@@ -20,9 +20,33 @@ import threading
 from dataclasses import dataclass
 from pathlib import Path
 
+from dodaios.memory.wiki_semantic import (
+    EmbedFn,
+    SemanticDocument,
+    SemanticHit,
+    configure_semantic_schema,
+    delete_semantic_row,
+    fuse_hybrid_rankings,
+    replace_semantic_rows,
+    search_semantic_rows,
+    upsert_semantic_row,
+)
+
 from .schema import Doc
 
 log = logging.getLogger(__name__)
+
+
+def _to_semantic_doc(doc: Doc) -> SemanticDocument:
+    return SemanticDocument(
+        doc_id=doc.frontmatter.slug,
+        title=doc.frontmatter.title,
+        text=doc.body,
+        category=doc.frontmatter.diataxis.value,
+        phase=doc.frontmatter.phase,
+        tags=" ".join(doc.frontmatter.tags),
+        headings=" ".join(text for _level, text, _slug in doc.headings),
+    )
 
 
 @dataclass(frozen=True, slots=True)
@@ -44,10 +68,18 @@ class DocSearch:
     thread.
     """
 
-    def __init__(self, db_path: Path | None) -> None:
+    def __init__(
+        self,
+        db_path: Path | None,
+        *,
+        embed_fn: EmbedFn | None = None,
+        use_fastembed: bool = True,
+    ) -> None:
         self.db_path = Path(db_path) if db_path is not None else None
         if self.db_path is not None:
             self.db_path.parent.mkdir(parents=True, exist_ok=True)
+        self._embed_fn = embed_fn
+        self._use_fastembed = use_fastembed
         self._lock = threading.Lock()
         # ``check_same_thread=False`` because watchdog wants to upsert from a
         # different thread. We serialise access via the lock.
@@ -90,6 +122,7 @@ class DocSearch:
             )
             """
         )
+        configure_semantic_schema(connection)
 
     def _init_schema(self) -> None:
         with self._lock:
@@ -123,10 +156,25 @@ class DocSearch:
                 """,
                 (slug, title, diataxis, phase, tags, headings, doc.body),
             )
+            try:
+                upsert_semantic_row(
+                    self._conn,
+                    _to_semantic_doc(doc),
+                    embed_fn=self._embed_fn,
+                    use_fastembed=self._use_fastembed,
+                )
+            except (sqlite3.Error, ValueError, RuntimeError):
+                log.warning(
+                    "doc semantic upsert failed for %r; lexical index kept", slug, exc_info=True
+                )
 
     def delete(self, slug: str) -> None:
         with self._lock:
             self._conn.execute("DELETE FROM docs_index WHERE slug = ?", (slug,))
+            try:
+                delete_semantic_row(self._conn, slug)
+            except sqlite3.Error:
+                log.debug("doc semantic delete skipped for %r", slug, exc_info=True)
 
     def replace_all(self, docs: list[Doc]) -> None:
         """Atomically replace the index with a newly built SQLite database.
@@ -147,6 +195,7 @@ class DocSearch:
             )
             for doc in docs
         ]
+        semantic_docs = [_to_semantic_doc(doc) for doc in docs]
         with self._lock:
             if self.db_path is None:
                 # The production index is derived and rebuilt on every start.
@@ -155,7 +204,13 @@ class DocSearch:
                 # for one user-global SQLite WAL on Windows.
                 replacement = self._connect(None)
                 try:
-                    self._populate_replacement(replacement, rows)
+                    self._populate_replacement(
+                        replacement,
+                        rows,
+                        semantic_docs,
+                        embed_fn=self._embed_fn,
+                        use_fastembed=self._use_fastembed,
+                    )
                 except Exception:
                     replacement.close()
                     raise
@@ -176,7 +231,13 @@ class DocSearch:
             current_connection_closed = False
             try:
                 temp_connection = self._connect(temp_path)
-                self._populate_replacement(temp_connection, rows)
+                self._populate_replacement(
+                    temp_connection,
+                    rows,
+                    semantic_docs,
+                    embed_fn=self._embed_fn,
+                    use_fastembed=self._use_fastembed,
+                )
                 temp_connection.close()
                 temp_connection = None
 
@@ -219,6 +280,10 @@ class DocSearch:
         cls,
         connection: sqlite3.Connection,
         rows: list[tuple[str, str, str, str, str, str, str]],
+        semantic_docs: list[SemanticDocument] | None = None,
+        *,
+        embed_fn: EmbedFn | None = None,
+        use_fastembed: bool = True,
     ) -> None:
         """Build a complete replacement without exposing a partial index."""
         # DELETE mode keeps a file-backed replacement self-contained; no
@@ -235,6 +300,16 @@ class DocSearch:
                 """,
                 rows,
             )
+            if semantic_docs is not None:
+                try:
+                    replace_semantic_rows(
+                        connection,
+                        semantic_docs,
+                        embed_fn=embed_fn,
+                        use_fastembed=use_fastembed,
+                    )
+                except (sqlite3.Error, ValueError, RuntimeError):
+                    log.warning("doc semantic rebuild failed; keeping lexical index", exc_info=True)
             connection.execute("COMMIT")
         except Exception:
             connection.execute("ROLLBACK")
@@ -255,15 +330,35 @@ class DocSearch:
         diataxis: str | None = None,
         limit: int = 20,
     ) -> list[SearchResult]:
-        """FTS5 MATCH with BM25 ranking and snippet.
+        """Hybrid FTS5 BM25 + local semantic retrieval with fail-open fallback.
 
         FTS5 MATCH syntax accepts spaces as implicit AND, ``"phrase match"``
         as a phrase, and ``-keyword`` as negation. User input is only lightly
-        sanitised — trailing operators are stripped.
+        sanitised — trailing operators are stripped. When the local semantic
+        index is available, lexical and semantic rankings are merged via
+        Reciprocal Rank Fusion; any semantic error fails open to pure FTS5.
         """
         clean = self._sanitize_query(q)
         if not clean:
             return []
+        fetch_limit = max(limit * 2, 20)
+        lexical = self._query_lexical(clean, q, diataxis=diataxis, limit=fetch_limit)
+        semantic = self._query_semantic(clean, diataxis=diataxis, limit=fetch_limit)
+        if not semantic:
+            return lexical[:limit]
+        has_quoted_phrase = '"' in clean and clean.count('"') >= 2
+        return self._fuse_results(
+            lexical, semantic, limit=limit, lexical_only_ids=has_quoted_phrase
+        )
+
+    def _query_lexical(
+        self,
+        clean: str,
+        raw_q: str,
+        *,
+        diataxis: str | None,
+        limit: int,
+    ) -> list[SearchResult]:
         params: list[object] = [clean]
         sql = (
             "SELECT slug, title, diataxis, phase, "
@@ -283,7 +378,7 @@ class DocSearch:
                 rows = cursor.fetchall()
             except sqlite3.OperationalError as exc:
                 # User input can break FTS5 MATCH — e.g. bare operators only
-                log.debug("FTS5 query failed for q=%r: %s", q, exc)
+                log.debug("FTS5 query failed for q=%r: %s", raw_q, exc)
                 return []
 
         return [
@@ -294,6 +389,71 @@ class DocSearch:
             )
             for row in rows
         ]
+
+    def _query_semantic(
+        self,
+        clean: str,
+        *,
+        diataxis: str | None,
+        limit: int,
+    ) -> list[SemanticHit]:
+        with self._lock:
+            try:
+                return search_semantic_rows(
+                    self._conn,
+                    clean,
+                    category=diataxis,
+                    limit=limit,
+                    embed_fn=self._embed_fn,
+                    use_fastembed=self._use_fastembed,
+                )
+            except (sqlite3.Error, ValueError, RuntimeError):
+                log.debug("doc semantic search failed open for q=%r", clean, exc_info=True)
+                return []
+
+    @staticmethod
+    def _fuse_results(
+        lexical: list[SearchResult],
+        semantic: list[SemanticHit],
+        *,
+        limit: int,
+        lexical_only_ids: bool,
+    ) -> list[SearchResult]:
+        lex_by_slug = {hit.slug: hit for hit in lexical}
+        sem_by_slug = {hit.doc_id: hit for hit in semantic}
+        fused = fuse_hybrid_rankings(
+            [hit.slug for hit in lexical],
+            semantic,
+            lexical_only_ids=lexical_only_ids,
+        )
+        out: list[SearchResult] = []
+        for slug, score in fused[:limit]:
+            lex_hit = lex_by_slug.get(slug)
+            if lex_hit is not None:
+                out.append(
+                    SearchResult(
+                        slug=lex_hit.slug,
+                        title=lex_hit.title,
+                        diataxis=lex_hit.diataxis,
+                        phase=lex_hit.phase,
+                        snippet=lex_hit.snippet,
+                        score=round(score, 6),
+                    )
+                )
+                continue
+            sem_hit = sem_by_slug.get(slug)
+            if sem_hit is not None:
+                out.append(
+                    SearchResult(
+                        slug=sem_hit.doc_id,
+                        title=sem_hit.title,
+                        diataxis=sem_hit.category,
+                        phase=sem_hit.phase,
+                        snippet=sem_hit.preview,
+                        score=round(score, 6),
+                    )
+                )
+        return out
 
     @staticmethod
     def _sanitize_query(q: str) -> str:

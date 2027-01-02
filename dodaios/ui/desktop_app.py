@@ -141,6 +141,14 @@ _BACKEND_MIN_UPTIME_FOR_RECOVERY_S = 120.0
 # The force-exit backstop must outwait the server's bounded profile cleanup.
 # The asynchronous backend drain below continues to own orderly loop shutdown.
 _SHUTDOWN_FORCE_EXIT_MIN_S = 45.0
+_OFFLOAD_WAIT_S = 180.0
+
+
+def _quit_budget() -> float:
+    # Only the explicit opt-in gets extra time. Read it on quit, never on boot.
+    from dodaios.agentic_ide import offload_on_quit
+
+    return _SHUTDOWN_FORCE_EXIT_MIN_S + (_OFFLOAD_WAIT_S if offload_on_quit.target() else 0.0)
 
 
 def _cached_orb_window(cache: dict[str, Any]) -> Any | None:
@@ -505,6 +513,7 @@ def _mark_instance_quitting() -> None:
     if not meta or meta.get("pid") != os.getpid() or "quitting_at" in meta:
         return
     meta["quitting_at"] = time.time()
+    meta["offload_on_quit"] = _quit_budget() > _SHUTDOWN_FORCE_EXIT_MIN_S
     path = META_FILE_PATH
     tmp = path.with_name(f"{path.name}.{os.getpid()}.quitting.tmp")
     try:
@@ -533,6 +542,8 @@ def _quitting_grace_remaining(meta: Any, pid: int) -> float:
     except (KeyError, TypeError, ValueError, OverflowError):  # Invalid quit metadata grants no wait.
         return 0.0
     grace = _SHUTDOWN_FORCE_EXIT_MIN_S + 5.0
+    if meta.get("offload_on_quit") is True:
+        grace += _OFFLOAD_WAIT_S
     # The chained comparison also rejects NaN and either infinity.
     return grace - age if 0.0 <= age < grace else 0.0
 
@@ -2463,6 +2474,13 @@ class DesktopApp:
 
             return NullOverlay()
         if style == "jarvis_bar":
+            if sys.platform == "win32":
+                # Keep pointer events and animation independent of backend GIL stalls.
+                hosted = self._build_hosted_surface(
+                    style, gate_until_voice_ready=gate_until_voice_ready
+                )
+                if hosted is not None:
+                    return hosted
             from dodaios.ui.dodaiosbar import JarvisBarOverlay
 
             # The startup gate is stronger than merely starting withdrawn: early
@@ -2515,7 +2533,12 @@ class DesktopApp:
                 return None
             # The host imports its renderer before it reports ready; give a
             # cold interpreter more room than the 3 s default.
-            surface.start_in_thread(timeout=10.0)
+            # A startup-gated Windows bar warms up alongside voice. The host
+            # receives its initial state before it can reveal the window.
+            if sys.platform == "win32" and style == BAR_STYLE:
+                surface.start_in_thread(timeout=0.0)
+            else:
+                surface.start_in_thread(timeout=10.0)
         except Exception:  # noqa: BLE001 — cosmetic; the caller degrades
             logger.opt(exception=True).warning("Overlay host for style={} failed to start.", style)
             return None
@@ -3027,6 +3050,15 @@ class DesktopApp:
                 )
             last_completed = time.monotonic()
 
+    def _release_voice_boot_waiters(self) -> None:
+        """Skip the wake timeout if no detector will ever send a ready signal."""
+        from dodaios.core import runtime_refs
+
+        gate = getattr(self, "_wake_model_loaded", None)
+        if gate is not None:
+            gate.set()
+        runtime_refs.signal_wake_model_ready()
+
     async def _start_speech_and_orb(
         self,
         loop: asyncio.AbstractEventLoop,
@@ -3051,6 +3083,7 @@ class DesktopApp:
         if os.environ.get("JARVIS_VOICE", "").strip().lower() in ("0", "off", "false"):
             from loguru import logger
 
+            self._release_voice_boot_waiters()
             logger.info("Voice stack disabled via JARVIS_VOICE=0.")
             return
 
@@ -3297,7 +3330,7 @@ class DesktopApp:
             # gated by cfg.trigger.heavy_local_whisper. A custom-phrase wake
             # (engine="stt_match") also needs the local Whisper engine, so we
             # build it when the plan asks for it. See
-            # docs/local-wakeword/{RESEARCH-AND-DESIGN,CUSTOM-WAKE-WORD-DESIGN}.md.
+            # docs/local-wakeword/{LIGHTWEIGHT-WAKE-HISTORY,CUSTOM-WAKE-WORD-DESIGN}.md.
             stt = None
             # Progressive wake-model state: when we build the LIGHT base/cpu wake
             # model (fast_first), remember the phrase so a background task can
@@ -3475,7 +3508,7 @@ class DesktopApp:
                 enable_openwakeword=(
                     self.cfg.trigger.wake_word_enabled
                     and wake_plan.wake_available
-                    and wake_plan.engine in ("openwakeword", "custom_onnx", "vosk_kws")
+                    and wake_plan.engine in ("openwakeword", "custom_onnx", "vosk_kws", "dodaios")
                 ),
                 enable_whisper_wake=(
                     self.cfg.trigger.wake_word_enabled
@@ -3773,48 +3806,10 @@ class DesktopApp:
                     _upgrade_wake_model_bg(), name="wake-model-turbo-upgrade"
                 )
         except Exception as exc:  # noqa: BLE001
-            from loguru import logger
+            from dodaios.ui.desktop_boot import report_voice_init_failure
 
-            # FAIL-LOUD (2026-05-28 "Hey Jarvis silently dead" incident): a
-            # fatal speech-pipeline init crash used to degrade to a SILENT
-            # warning, so voice went dead with no signal at all. Degrading is
-            # still allowed (cloud-first: the app must not die without a mic),
-            # but never silently — ERROR-level log PLUS an audible disconnect
-            # tone so a voice-first user notices immediately. AD-OE6 ("zero
-            # silent drops").
-            logger.opt(exception=exc).error(
-                "VOICE OFFLINE — Speech-Pipeline crashed at startup; "
-                "the wake word will not respond until restart."
-            )
-            try:
-                from dodaios.audio.alerts import play_voice_offline_alert
-
-                loop.create_task(
-                    play_voice_offline_alert(self.cfg.audio.output_device or None),
-                    name="voice-offline-alert",
-                )
-            except Exception:  # noqa: BLE001 — the alert must never crash boot
-                logger.debug("could not schedule voice-offline alert", exc_info=True)
-            # UI un-stick (permanent "Getting ready to listen" bug): the frontend's
-            # startup banner + top-left "STARTING…" status clear ONLY when a
-            # VoiceBootStatus(ready=True) is published. A crash in pipeline
-            # construction here would otherwise publish NO status at all (warm-up
-            # never runs), so the banner sticks forever even though the user can
-            # already type. Voice is genuinely offline, so emit ready=True with an
-            # honest "voice_unavailable" detail to release the UI — text works,
-            # voice does not until restart. Guarded so the un-stick never re-crashes
-            # boot. (A slower, pipeline-independent backstop also lives in the
-            # WebServer's voice-ready watchdog for the warm-up-hang case.)
-            try:
-                from dodaios.core.events import VoiceBootStatus as _VBS
-
-                if bus is not None:
-                    loop.create_task(
-                        bus.publish(_VBS(ready=True, detail="voice_unavailable")),
-                        name="voice-offline-ready-signal",
-                    )
-            except Exception:  # noqa: BLE001 — the un-stick must never crash boot
-                logger.debug("could not publish voice-unavailable ready signal", exc_info=True)
+            self._release_voice_boot_waiters()
+            report_voice_init_failure(self, loop, bus, exc)
 
     def _install_focus_route(self, server: WebServer) -> None:
         """Replaces the placeholder ``/api/window/focus`` with a real call.
@@ -3860,6 +3855,14 @@ class DesktopApp:
             # A second launch during a quit must not "raise" the window that is
             # being destroyed and then exit as if it had succeeded (2026-09-30).
             return {"ok": False, "focused": False, "reason": "quitting"}
+        from dodaios.ui.electron_host import active_electron_host  # noqa: PLC0415
+
+        if (host := active_electron_host(self)) is not None:
+            res = host.focus_window()
+            if isinstance(res, dict) and res.get("ok"):
+                self._window_visible = True
+                self._restore_overlay_for_visible_window()
+            return res
         if self._window is None:
             # A detached view also keeps the GUI loop alive after main closes.
             # A second launch must reopen main just like the tray's Open action,
@@ -3870,6 +3873,16 @@ class DesktopApp:
                 self._ensure_main_window()
             if self._window is None:
                 return {"ok": False, "reason": "no_window"}
+        if sys.platform == "darwin" and getattr(self._window, "native", None) is not None:
+            from dodaios.ui.macos_app_lifecycle import (  # noqa: PLC0415
+                raise_pywebview_window_macos,
+            )
+
+            raised = raise_pywebview_window_macos(self._window)
+            if raised:
+                self._window_visible = True
+                self._restore_overlay_for_visible_window()
+            return {"ok": raised, "focused": raised}
         needs_restore = window_needs_restore(WINDOW_TITLE)
         to_maximized = window_restores_maximized(WINDOW_TITLE)
         self._window.show()
@@ -4323,14 +4336,12 @@ class DesktopApp:
             pass
         self._register_native_drop(window)
         try:
-            from dodaios.ui.icon_utils import (  # noqa: PLC0415
-                project_icon_path,
-                set_window_icon_by_title,
-            )
+            from dodaios.ui.app_icon import window_icon_path  # noqa: PLC0415
+            from dodaios.ui.icon_utils import set_window_icon_by_title  # noqa: PLC0415
 
             # By TITLE, never by PID: with two windows the PID heuristic
             # ("largest window of the process") is ambiguous.
-            set_window_icon_by_title(self._detached_title(view), project_icon_path())
+            set_window_icon_by_title(self._detached_title(view), window_icon_path())
         except Exception:  # noqa: BLE001, S110
             # Cosmetic and Win32-only — the window works with the default icon.
             pass
@@ -4400,8 +4411,9 @@ class DesktopApp:
             "height": 800,
             "min_size": (900, 600),
             "resizable": True,
-            # Keep Cocoa's real close/minimize/zoom controls on every main window.
-            "frameless": sys.platform != "darwin",
+            # Keep native Windows resize hit testing outside the WebView2
+            # client area, and preserve the native controls on macOS.
+            "frameless": sys.platform not in {"darwin", "win32"},
             "easy_drag": False,
             "confirm_close": False,
             "background_color": self._window_background(),
@@ -4419,7 +4431,8 @@ class DesktopApp:
         # A `loaded` hook, not `func`: pywebview forgets DOM handlers on every
         # page load, and the UI reloads itself after each frontend build.
         self._window.events.loaded += lambda w=self._window: self._register_native_drop(w)
-        self._arm_window_frame(self._window)
+        if self._window.frameless:
+            self._arm_window_frame(self._window)
         if sys.platform == "win32":
             self._window.events.shown += self._park_browser_panel_window
 
@@ -4483,7 +4496,9 @@ class DesktopApp:
         (non-MainThread → pywebview accepts the runtime create). Failure is an
         honest logged no-op — the tray must survive it.
         """
-        if self._window is not None:
+        from dodaios.ui.electron_host import active_electron_host  # noqa: PLC0415
+
+        if active_electron_host(self) is not None or self._window is not None:
             self._safe_window_show()
             return
         from loguru import logger
@@ -4506,12 +4521,10 @@ class DesktopApp:
             )
             return
         try:
-            from dodaios.ui.icon_utils import (  # noqa: PLC0415
-                project_icon_path,
-                set_window_icon_by_title,
-            )
+            from dodaios.ui.app_icon import window_icon_path  # noqa: PLC0415
+            from dodaios.ui.icon_utils import set_window_icon_by_title  # noqa: PLC0415
 
-            set_window_icon_by_title(WINDOW_TITLE, project_icon_path())
+            set_window_icon_by_title(WINDOW_TITLE, window_icon_path())
         except Exception:  # noqa: BLE001, S110
             # Cosmetic; see _inject_into_secondary.
             pass
@@ -4579,12 +4592,10 @@ class DesktopApp:
             pass
 
         try:
-            from dodaios.ui.icon_utils import (
-                project_icon_path,
-                set_window_icon_by_title,
-            )
+            from dodaios.ui.app_icon import window_icon_path
+            from dodaios.ui.icon_utils import set_window_icon_by_title
 
-            set_window_icon_by_title(WINDOW_TITLE, project_icon_path())
+            set_window_icon_by_title(WINDOW_TITLE, window_icon_path())
         except Exception:  # noqa: BLE001, S110
             # Window-icon polish is cosmetic and Win32-only; the app works
             # identically with the default icon.
@@ -5004,15 +5015,11 @@ class DesktopApp:
         # NSApplication (a bare interpreter run otherwise shows the Python
         # rocket). Each is a no-op on the other platforms.
         try:
-            from dodaios.ui.icon_utils import (
-                apply_macos_dock_icon,
-                ensure_linux_desktop_entry,
-                pin_linux_wm_class,
-            )
+            from dodaios.ui import icon_utils
 
-            pin_linux_wm_class()
-            ensure_linux_desktop_entry()
-            apply_macos_dock_icon()
+            icon_utils.pin_linux_wm_class()
+            icon_utils.ensure_linux_desktop_entry()
+            icon_utils.apply_macos_dock_icon()
         except Exception:  # noqa: BLE001, S110 - icon/identity pins are never load-bearing
             pass
 
@@ -5042,6 +5049,10 @@ class DesktopApp:
         except Exception:  # noqa: BLE001, S110 - the app's own menu stays
             pass
 
+        from dodaios.ui.webview_renderer_recovery import install_renderer_recovery
+
+        install_renderer_recovery()
+
         # macOS share sheet for the Artifacts stage's "Share" button: the page
         # posts a staged file and AppKit opens NSSharingServicePicker beside the
         # button. A logged no-op elsewhere, where the stage downloads instead.
@@ -5052,14 +5063,25 @@ class DesktopApp:
         except Exception:  # noqa: BLE001, S110 - the share bridge is never load-bearing
             pass
 
-        # macOS: Cmd+W goes to the page (closes a code-editor tab) instead of
-        # closing the window; a logged no-op everywhere else. Before start().
+        # macOS, before start(): Cmd+W goes to the page (closes a code-editor tab),
+        # and the page's microphone follows the system permission. No-ops elsewhere.
         try:
-            from dodaios.ui.macos_editor_keys import install_macos_editor_keys
+            from dodaios.ui.macos_webview_fixes import install_macos_webview_fixes
 
-            install_macos_editor_keys()
-        except Exception:  # noqa: BLE001, S110 - key routing is never load-bearing
+            install_macos_webview_fixes(self._url)
+        except Exception:  # noqa: BLE001, S110 - neither fix is load-bearing
             pass
+
+        # macOS, before start(): clicking the Dock icon brings back a hidden,
+        # minimized, or closed-behind-detached pywebview window. No-op elsewhere.
+        try:
+            from dodaios.ui.macos_app_lifecycle import install_macos_pywebview_dock_reopen
+
+            install_macos_pywebview_dock_reopen(self)
+        except Exception as exc:  # noqa: BLE001  # broad-except: Dock reopen hook is best-effort
+            from loguru import logger as _dock_logger
+
+            _dock_logger.warning("macOS Dock reopen hook unavailable: {}", exc)
 
         # webview.start blocks the main thread. func/args gets called after
         # the first load (pywebview-internal), so evaluate_js hits a
@@ -5155,6 +5177,18 @@ class DesktopApp:
             url,
             sys.executable,
         )
+        # On macOS a detached pystray NSStatusItem needs NSApplication.run() on
+        # the main thread; if pywebview never started, stop the tray before
+        # parking so WindowServer does not mark Dodaios unresponsive.
+        if sys.platform == "darwin" and getattr(self, "_tray", None) is not None:
+            try:
+                self._tray.stop()
+            except Exception as tray_exc:  # noqa: BLE001  # broad-except: teardown best-effort before browser fallback
+                _logger.debug(
+                    "Stopping macOS tray before browser-UI fallback failed: {}",
+                    tray_exc,
+                )
+            self._tray = None
         default_remedy = (
             "  - Or install the system GTK 3 + WebKit2GTK packages pywebview "
             "needs and restart\n"
@@ -5215,9 +5249,9 @@ class DesktopApp:
         if sys.platform == "win32":
             return None
         try:
-            from dodaios.assets import bundled_app_icon_png
+            from dodaios.ui.app_icon import window_icon_png
 
-            png = bundled_app_icon_png()
+            png = window_icon_png()
         except Exception as exc:  # noqa: BLE001 — icon is cosmetic, never blocks the window
             from loguru import logger
 
@@ -5240,20 +5274,17 @@ class DesktopApp:
         if sys.platform != "win32":
             return
 
-        from dodaios.ui.icon_utils import (
-            project_icon_path,
-            set_window_icon_by_title,
-            set_window_icon_for_pid,
-        )
-
-        ico = project_icon_path()
-        if not ico.is_file():
-            return
+        from dodaios.ui.app_icon import window_icon_path
+        from dodaios.ui.icon_utils import set_window_icon_by_title, set_window_icon_for_pid
 
         own_pid = os.getpid()
 
         def _poll() -> None:
             from loguru import logger
+
+            ico = window_icon_path()  # here, off the boot path: a pet face may be drawn once
+            if not ico.is_file():
+                return
 
             # 30s window (was 5s): a voice-loaded boot delays the WebView2 host
             # window past the old 5s deadline, so the icon was never set and the
@@ -5276,7 +5307,7 @@ class DesktopApp:
                         # Late shortcut self-heal: the import-time ensure runs
                         # before anything else — if the Start-Menu shortcut got
                         # deleted after that (an uninstall/reinstall race, a
-                        # cleanup tool), Windows search loses "Personal Jarvis"
+                        # cleanup tool), Windows search loses "Dodaios"
                         # for the whole session. Re-ensure once now that the
                         # window is up; idempotent + best-effort off the boot
                         # path (regression: search found no app, 2026-07-09).
@@ -5415,11 +5446,38 @@ class DesktopApp:
         await asyncio.to_thread(self._safe_window_show)
 
     def _safe_window_show(self) -> None:
+        if getattr(self, "_user_requested_quit", False) or getattr(self, "_shutdown_done", False):
+            return
+        from dodaios.ui.electron_host import active_electron_host  # noqa: PLC0415
+
+        if (host := active_electron_host(self)) is not None:
+            try:
+                res = host.focus_window()
+                if isinstance(res, dict) and res.get("ok"):
+                    self._window_visible = True
+                    self._restore_overlay_for_visible_window()
+            except Exception as exc:  # noqa: BLE001  # broad-except: overlay/tray show must log, never crash
+                from loguru import logger
+
+                logger.opt(exception=exc).warning("Showing the Electron desktop window failed")
+            return
         if self._window is None:
-            if getattr(getattr(self, "_background", None), "keeper", None) is not None:
+            if getattr(self, "_detached_windows", None) or getattr(
+                getattr(self, "_background", None), "keeper", None
+            ) is not None:
                 self._ensure_main_window()
             return
         try:
+            if sys.platform == "darwin" and getattr(self._window, "native", None) is not None:
+                from dodaios.ui.macos_app_lifecycle import (  # noqa: PLC0415
+                    raise_pywebview_window_macos,
+                )
+
+                if raise_pywebview_window_macos(self._window):
+                    self._window_visible = True
+                    self._reload_window_if_stale()
+                    self._restore_overlay_for_visible_window()
+                return
             # pywebview's restore() un-maximizes a visible window too; only a
             # minimized or hidden one needs it.
             needs_restore = window_needs_restore(WINDOW_TITLE)
@@ -5661,7 +5719,7 @@ class DesktopApp:
         bounded worst case, so it only fires on a genuine infinite hang.
         """
 
-        after_s = max(after_s, _SHUTDOWN_FORCE_EXIT_MIN_S)
+        after_s = max(after_s, _quit_budget())
 
         def _kill() -> None:
             time.sleep(after_s)
@@ -5911,21 +5969,10 @@ class DesktopApp:
                     # must not hold the whole quit open.
                     pass
 
-            # Keep working when this PC closes (opt-in, Computers section):
-            # running IDE panes move to the chosen computer before we exit.
-            async def _offload_panes() -> None:
-                from dodaios.agentic_ide import offload_on_quit
-                from dodaios.agentic_ide.session import get_registry
+            # Opt-in (Computers section): running IDE panes move to another computer first.
+            from dodaios.agentic_ide.offload_on_quit import finish_before_shutdown
 
-                if offload_on_quit.target():
-                    await offload_on_quit.offload_before_quit(get_registry())
-
-            try:
-                asyncio.run_coroutine_threadsafe(_offload_panes(), loop).result(timeout=180.0)
-            except Exception as exc:  # noqa: BLE001 - quitting must go on
-                from loguru import logger as _logger
-
-                _logger.warning("Offload before quit did not finish: {}", exc)
+            finish_before_shutdown(loop, _OFFLOAD_WAIT_S)
 
             # Cleanly close PTY sessions — otherwise zombies remain
             async def _pty_cleanup() -> None:

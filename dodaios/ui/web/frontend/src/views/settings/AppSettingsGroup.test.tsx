@@ -15,6 +15,13 @@ vi.mock("@/hooks/useTheme", async (importOriginal) => ({
   }),
 }));
 
+// Same reason: the HTML links and call-behavior rows read their own settings.
+vi.mock("@/views/settings/HtmlLinkRow", () => ({ HtmlLinkRow: () => null }));
+vi.mock("@/views/settings/CallBehaviorRows", () => ({
+  OrbOnlyCallRow: () => null,
+  SpeakCallsRow: () => null,
+}));
+
 import { AppSettingsGroup } from "./AppSettingsGroup";
 
 // A supported desktop host with autostart enabled (the default after the
@@ -107,7 +114,10 @@ describe("AppSettingsGroup", () => {
       expect(sw.hasAttribute("disabled")).toBe(true);
     });
     expect(
-      screen.getByText(/not available on this host/i),
+      screen.getByText(/autostart-at-login is not available on this host/i),
+    ).toBeTruthy();
+    expect(
+      screen.getByText(/keep awake is not available on this host/i),
     ).toBeTruthy();
   });
 
@@ -176,6 +186,74 @@ describe("AppSettingsGroup", () => {
       expect(putCall?.[0]).toBe("/api/settings/autostart");
       expect(JSON.parse(putCall?.[1]?.body as string)).toMatchObject({
         enabled: false,
+        persist: true,
+      });
+    });
+  });
+
+  it("keeps the look picker while background-server switches and tour replay run on defaults", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockResolvedValue({ ok: true, json: async () => SUPPORTED_ON }),
+    );
+    render(<AppSettingsGroup />);
+
+    await waitFor(() => {
+      expect(screen.getByRole("switch", { name: "Launch app at login" })).toBeTruthy();
+    });
+    expect(screen.getByTestId("look-picker")).toBeTruthy();
+    expect(screen.queryByTestId("settings-replay-tour")).toBeNull();
+    expect(screen.queryByRole("switch", { name: "Independent agent server" })).toBeNull();
+  });
+
+  it("renders the Keep computer awake toggle and PUTs /api/settings/keep-awake", async () => {
+    const fetchMock = vi.fn().mockImplementation(async (url: string, opts?: RequestInit) => {
+      if (url === "/api/settings/keep-awake" && opts?.method === "PUT") {
+        return {
+          ok: true,
+          json: async () => ({
+            ok: true,
+            persisted: true,
+            enabled: true,
+            supported: true,
+            active: false,
+            active_leases: 0,
+            platform: "win32",
+            mechanism: "set_thread_execution_state",
+          }),
+        };
+      }
+      if (url === "/api/settings/keep-awake") {
+        return {
+          ok: true,
+          json: async () => ({
+            enabled: false,
+            supported: true,
+            active: false,
+            active_leases: 0,
+            platform: "win32",
+            mechanism: "set_thread_execution_state",
+          }),
+        };
+      }
+      return { ok: true, json: async () => SUPPORTED_ON };
+    });
+    vi.stubGlobal("fetch", fetchMock);
+    render(<AppSettingsGroup />);
+
+    const sw = await waitFor(() =>
+      screen.getByRole("switch", { name: "Keep computer awake during runs" }),
+    );
+    await waitFor(() => expect(sw.hasAttribute("disabled")).toBe(false));
+    fireEvent.click(sw);
+
+    await waitFor(() => {
+      const putCall = fetchMock.mock.calls.find(
+        ([u, opts]) => u === "/api/settings/keep-awake" && opts?.method === "PUT",
+      );
+      expect(putCall).toBeTruthy();
+      expect(JSON.parse(putCall?.[1]?.body as string)).toMatchObject({
+        enabled: true,
         persist: true,
       });
     });

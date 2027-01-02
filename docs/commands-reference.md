@@ -146,7 +146,7 @@ The user's open pull requests on GitHub across their repositories, and the ones 
 Switch the ACTIVE main brain (LLM) provider, e.g. from openai to claude-api. Reversible; validated against the provider catalog and stored credentials.
 
 - **Endpoint:** `POST /api/brain/switch`
-- **Arguments:** `provider` (one of: claude-api, deepseek, gemini, grok, litellm, local-openai, nvidia, ollama, openai, openrouter, vertex; required); `persist` (boolean; optional)
+- **Arguments:** `provider` (one of: claude-api, deepseek, gemini, grok, litellm, local-openai, nvidia, ollama, omniroute, openai, openrouter, vertex; required); `persist` (boolean; optional)
 - **Requires confirmation:** no
 - **Desktop UI section:** `apikeys`
 - **Voice example (EN):** "switch the brain provider to claude"
@@ -156,7 +156,7 @@ Switch the ACTIVE main brain (LLM) provider, e.g. from openai to claude-api. Rev
 Switch the active text-to-speech provider (live, no restart).
 
 - **Endpoint:** `POST /api/tts/switch`
-- **Arguments:** `provider` (one of: cartesia, elevenlabs, gemini-flash-tts, grok-voice, inworld, openrouter-tts, piper-local, vertex-tts; required); `persist` (boolean; optional)
+- **Arguments:** `provider` (one of: cartesia, elevenlabs, gemini-flash-tts, grok-voice, inworld, kokoro-local, openrouter-tts, piper-local, vertex-tts; required); `persist` (boolean; optional)
 - **Requires confirmation:** no
 - **Desktop UI section:** `apikeys`
 - **Voice example (EN):** "switch the voice to elevenlabs"
@@ -196,7 +196,7 @@ Select the Ollama brain and speech model for the managed local realtime server, 
 Switch the dedicated Computer-Use planner provider (screen control), decoupled from the main brain.
 
 - **Endpoint:** `POST /api/computer-use/switch`
-- **Arguments:** `provider` (one of: antigravity, claude-api, claude-cli, codex, deepseek, gemini, grok, grok-build, litellm, local-openai, nvidia, ollama, openai, opencode, openrouter, vertex; required); `persist` (boolean; optional)
+- **Arguments:** `provider` (one of: antigravity, claude-api, claude-cli, codex, deepseek, gemini, grok, grok-build, litellm, local-openai, nvidia, ollama, omniroute, openai, opencode, openrouter, vertex; required); `persist` (boolean; optional)
 - **Requires confirmation:** no
 - **Desktop UI section:** `apikeys`
 - **Voice example (EN):** "switch the computer use provider to gemini"
@@ -206,7 +206,7 @@ Switch the dedicated Computer-Use planner provider (screen control), decoupled f
 Switch the provider used for new missions (e.g. codex to openai). The next mission uses the new provider.
 
 - **Endpoint:** `POST /api/jarvis-agent/switch`
-- **Arguments:** `provider` (one of: antigravity, claude-api, claude-cli, codex, deepseek, gemini, grok, grok-build, litellm, local-openai, nvidia, ollama, openai, opencode, openrouter, vertex; required); `persist` (boolean; optional)
+- **Arguments:** `provider` (one of: antigravity, claude-api, claude-cli, codex, deepseek, gemini, grok, grok-build, litellm, local-openai, nvidia, ollama, omniroute, openai, opencode, openrouter, vertex; required); `persist` (boolean; optional)
 - **Requires confirmation:** no
 - **Desktop UI section:** `agents`
 - **Voice example (EN):** "switch the agent provider to openai"
@@ -226,7 +226,7 @@ List all configured providers and which ones are active.
 Test connectivity and authentication for one provider.
 
 - **Endpoint:** `POST /api/providers/{provider_id}/test`
-- **Arguments:** `provider_id` (one of: antigravity, cartesia, claude-api, claude-cli, codex, deepseek, elevenlabs, faster-whisper, gemini, gemini-api, gemini-flash-tts, gemini-live, gemini-polish, grok, grok-build, grok-realtime, grok-voice, groq-api, groq-polish, inworld, litellm, local-openai, local-realtime, local-voice, nemotron-local, nvidia, ollama, ollama-polish, openai, openai-api, openai-live, openai-live-subscription, openai-polish, opencode, openrouter, openrouter-polish, openrouter-stt, openrouter-tts, parakeet-local, piper-local, vertex, vertex-live, vertex-stt, vertex-tts; required)
+- **Arguments:** `provider_id` (one of: antigravity, cartesia, claude-api, claude-cli, codex, deepseek, elevenlabs, faster-whisper, gemini, gemini-api, gemini-flash-tts, gemini-live, gemini-polish, grok, grok-build, grok-realtime, grok-voice, groq-api, groq-polish, inworld, kokoro-local, litellm, local-openai, local-realtime, local-voice, nemotron-local, nvidia, ollama, ollama-polish, omniroute, openai, openai-api, openai-live, openai-live-subscription, openai-polish, opencode, openrouter, openrouter-polish, openrouter-stt, openrouter-tts, parakeet-local, piper-local, vertex, vertex-live, vertex-stt, vertex-tts; required)
 - **Requires confirmation:** no
 - **Desktop UI section:** `apikeys`
 - **Voice example (EN):** "test the openai provider"
@@ -236,7 +236,7 @@ Test connectivity and authentication for one provider.
 Pin the language Dodaios answers in (auto follows the spoken language).
 
 - **Endpoint:** `PUT /api/settings/reply-language`
-- **Arguments:** `language` (one of: auto, de, en, es, pt; required); `persist` (boolean; optional)
+- **Arguments:** `language` (one of: auto, de, en, es, fr, it, ja, pt, ru, tr; required); `persist` (boolean; optional)
 - **Requires confirmation:** no
 - **Desktop UI section:** `languages`
 - **Voice example (EN):** "answer in german from now on"
@@ -283,7 +283,7 @@ List the app's designs (colours plus an optional animated background): the built
 
 ## `design-save` — Make or change a design
 
-Make a new design for the whole app from what the person describes, or change one of theirs by id (send only what changes); it is switched on at once (apply=false only saves it). Keep text readable: contrast of at least 7:1. Give both a `dark` and a `light` palette, each with background, foreground and accent as #rrggbb; optional overrides: sidebar, card, popover, surface, border, muted, primary, user_bubble, bubble_out, bubble_in, success, warning, destructive. `background` is animated: style glow, waves, stars, gradient or none; colors 1 to 5 #rrggbb; speed slow, medium or fast; strength 0 to 1. The person can switch designs in Settings > Designs.
+Make a new design for the whole app from what the person describes, or change one of theirs by id (send only what changes); it is switched on at once (apply=false only saves it). Keep text readable: contrast of at least 7:1. Give both a `dark` and a `light` palette, each with background, foreground and accent as #rrggbb; optional overrides: sidebar, card, popover, surface, border, muted, primary, user_bubble, bubble_out, bubble_in, success, warning, destructive. `background` is animated: style glow, waves, stars, snow, gradient or none; colors 1 to 5 #rrggbb; speed slow, medium or fast; strength 0 to 1. The person can switch designs in Settings > Designs.
 
 - **Endpoint:** `POST /api/designs`
 - **Arguments:** `id` (string; optional); `name` (string; optional); `description` (string; optional); `dark` (object; optional); `light` (object; optional); `background` (object; optional); `apply` (boolean; optional)

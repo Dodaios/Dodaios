@@ -30,6 +30,7 @@ want it removed, open an issue and it will be taken out.
 | claude-code | lobehub/lobe-icons, `@lobehub/icons-static-svg` 1.102.0 `icons/claudecode-color.svg` (root width/height/style dropped) | MIT | colour | 2026-11-14 |
 | codex | lobehub/lobe-icons, `@lobehub/icons-static-svg` 1.102.0 `icons/codex-color.svg` (root width/height/style dropped) | MIT | colour | 2026-11-14 |
 | cursor | lobehub/lobe-icons, `@lobehub/icons-static-svg` 1.102.0 `icons/cursor.svg` (root width/height/style dropped) | MIT | mono | 2026-11-14 |
+| devin | Devin's official brand page, `https://devin.ai/assets/brand/logos/devin/Devin_Symbol.svg` (root width/height dropped) | vendor asset | mono | 2026-11-30 |
 | grok-build | lobehub/lobe-icons, `@lobehub/icons-static-svg` 1.102.0 `icons/grok.svg` (root width/height/style dropped) | MIT | mono | 2026-11-14 |
 | kimi | simple-icons 16.30.0 `icons/kimi.svg` (byte-for-byte) | CC0-1.0 | mono | 2026-10-27 |
 | opencode | lobehub/lobe-icons, `@lobehub/icons-static-svg` 1.102.0 `icons/opencode.svg` (root width/height/style dropped) | MIT | mono | 2026-11-14 |

@@ -86,6 +86,17 @@ def test_a_click_into_the_text_opens_the_editor_only_where_the_app_asks() -> Non
     assert '[data-node-tap-edit] [data-at]:not([data-at="@title"]){cursor:text}' in bridge.BRIDGE_CSS
 
 
+def test_a_field_keeps_its_line_breaks_until_its_text_is_read() -> None:
+    # The value is read when the focus has already left the field. A rule that
+    # holds only while the field has the focus is gone by then, and WebKit then
+    # hands the text back as one line: a document lost all its line breaks.
+    js = bridge.BRIDGE_JS
+    assert 'el.style.whiteSpace="pre-wrap";' in js
+    assert js.index('el.style.whiteSpace="pre-wrap";') < js.index("el.textContent=field.before;")
+    assert "f.el.style.whiteSpace=f.space" in js
+    assert ":focus{white-space:pre-wrap}" not in bridge.BRIDGE_CSS
+
+
 def test_the_page_never_reaches_a_microphone_itself() -> None:
     # The sandbox allows no device; the field's microphone only asks the app.
     js = bridge.BRIDGE_JS

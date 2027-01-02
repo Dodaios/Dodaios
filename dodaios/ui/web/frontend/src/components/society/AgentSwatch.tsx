@@ -2,7 +2,7 @@ import { useContext } from "react";
 import { QueryClientContext, useQuery } from "@tanstack/react-query";
 
 import { GigiAvatar } from "./GigiAvatar";
-import { PetSprite } from "@/components/pets/PetSprite";
+import { PetFigure } from "@/components/pets/PetFigure";
 import { petKeys, pickActivePet } from "@/hooks/usePets";
 import { fetchPets } from "@/lib/petsApi";
 import { cn } from "@/lib/utils";
@@ -92,7 +92,7 @@ function LeadFace({ size, thinking }: { size: number; thinking: boolean }) {
 function LeadPet({ size, thinking }: { size: number; thinking: boolean }) {
   const { data, isError } = useQuery({ queryKey: petKeys.all, queryFn: fetchPets, staleTime: Infinity });
   const pet = pickActivePet(data);
-  if (pet) return <span data-agent-mascot="pet" data-pet={pet.id} className="inline-flex"><PetSprite pet={pet} state={thinking ? "working" : "idle"} px={size} /></span>;
+  if (pet) return <span data-agent-mascot="pet" data-pet={pet.id} className="inline-flex"><PetFigure pet={pet} state={thinking ? "working" : "idle"} size={size} /></span>;
   if (isError || data) return <GigiAvatar size={size} />;
   return <span style={{ width: size, height: size }} />;
 }

@@ -30,9 +30,16 @@ export interface NativeDropDetail {
 export function inDesktopShell(): boolean {
   const host = window as unknown as {
     __JARVIS_EMBEDDED_DESKTOP?: boolean;
+    __DODAIOS_SHELL?: string;
+    dodaiosDesktop?: { shell?: string };
     pywebview?: unknown;
   };
-  return Boolean(host.__JARVIS_EMBEDDED_DESKTOP || host.pywebview);
+  return Boolean(
+    host.__JARVIS_EMBEDDED_DESKTOP ||
+      host.__DODAIOS_SHELL === "electron" ||
+      host.dodaiosDesktop?.shell === "electron" ||
+      host.pywebview,
+  );
 }
 
 /**

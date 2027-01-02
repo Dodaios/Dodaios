@@ -229,7 +229,7 @@
       "longevity": "self_renewing",
       "auth": {
         "mode": "hosted_mcp_oauth_dcr",
-        "discovery_url": "https://observability.mcp.cloudflare.com/.well-known/oauth-protected-resource",
+        "discovery_url": "https://observability.mcp.cloudflare.com/.well-known/oauth-protected-resource/mcp",
         "mcp_url": "https://observability.mcp.cloudflare.com/mcp",
         "refresh_supported": true,
         "capabilities": [
@@ -299,9 +299,9 @@
         "token_creation_url": "https://t.me/BotFather",
         "token_prefix": "",
         "validation_endpoint": "https://api.telegram.org/bot{token}/getMe",
-        "instruction_md": "1. Open @BotFather in Telegram (https://t.me/BotFather).\n2. Send /newbot, pick a name and a username ending in 'bot'.\n3. Copy the token BotFather gives you (looks like 123456789:AAH...).\n4. Paste it below, then send /start to your new bot so it can reach you."
+        "instruction_md": "1. Open @BotFather in Telegram (https://t.me/BotFather).\n2. Send /newbot, pick a name and a username ending in 'bot'.\n3. Copy the token BotFather gives you (looks like 123456789:AAH...).\n4. Paste it below with your numeric Telegram user ID (message.from.id, see docs/telegram-owner-access.md). Only that user, in a private chat, can use the bot. To change the ID later, disconnect and connect again."
       },
-      "post_install_hint_md": "This enables the Telegram channel — message your bot to talk to Dodaios. Outbound replies pass through the voice scrubber and your allowlist."
+      "post_install_hint_md": "This enables the Telegram channel — message your bot in a private chat to talk to Dodaios. It answers only the owner user ID you entered; to change it, disconnect and connect again."
     },
     {
       "id": "asana",

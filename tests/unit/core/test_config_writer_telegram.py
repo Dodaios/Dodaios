@@ -6,11 +6,34 @@ class), so this exercises the real tomlkit round-trip against a temp file.
 
 import tomllib
 
+import pytest
+
+from dodaios.channels.telegram_access import owner_user_id
+from dodaios.core.config import TelegramConfig
 from dodaios.core.config_writer import (
     add_telegram_allowed_user_id,
     set_telegram_enabled,
+    set_telegram_owner_id,
     set_telegram_pairing,
 )
+
+
+def test_owner_id_persists_and_reloads(tmp_path, monkeypatch):
+    monkeypatch.delenv("DODAIOS_TELEGRAM_OWNER_ID", raising=False)
+    cfg = tmp_path / "jarvis.toml"
+    set_telegram_owner_id(12345, path=cfg)
+    data = tomllib.loads(cfg.read_text(encoding="utf-8"))
+    loaded = TelegramConfig(**data["integrations"]["telegram"])
+    assert owner_user_id(loaded) == 12345
+    set_telegram_owner_id(67890, path=cfg)
+    data = tomllib.loads(cfg.read_text(encoding="utf-8"))
+    assert owner_user_id(TelegramConfig(**data["integrations"]["telegram"])) == 67890
+
+
+@pytest.mark.parametrize("user_id", [0, -1, True, 10**17])
+def test_owner_writer_rejects_invalid_id(tmp_path, user_id):
+    with pytest.raises(ValueError, match="owner ID"):
+        set_telegram_owner_id(user_id, path=tmp_path / "jarvis.toml")
 
 
 def test_creates_nested_table_when_absent(tmp_path):

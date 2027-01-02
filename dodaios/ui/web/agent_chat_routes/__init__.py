@@ -11,7 +11,16 @@ Prefix ``/api/agent-chat``:
     PATCH  /sessions/{id}                    title/provider/model/effort/cwd/permission_mode
     DELETE /sessions/{id}
     POST   /sessions/{id}/messages           {text, attachments} -> starts a turn
+    GET    /sibling-access?source=&mode=&build=&account=&provider=  the access mode each
+                                             sibling would get
+    POST   /sessions/{id}/siblings           {provider, model, folder, base, text,
+                                             attachments} -> the same first message for
+                                             one more model, in a worktree of its own
     POST   /sessions/{id}/cancel
+    GET    /sessions/{id}/devin              gates and cloud state of a Devin thread
+    PUT    /sessions/{id}/devin/folder-trust   trust the folder settings shown
+    PUT    /sessions/{id}/devin/cloud-consent  what a Devin Cloud send may include
+    POST   /sessions/{id}/activities/stop
     POST   /sessions/{id}/approvals/{aid}    {decision: allow | allow_always | deny,
                                              scope?: agent | chat, breadth?: action | app}
     POST   /sessions/{id}/approvals/{aid}/rule  {kind: always_allow | require_approval,
@@ -28,6 +37,7 @@ Prefix ``/api/agent-chat``:
                                              a coding agent's plan card
     WS     /sessions/{id}/ws?after=<seq>     snapshot, then live events
     POST   /attachments                      drop/paste/pick files for the next message
+    GET    /local-media?path=&cwd=           stream a media file a chat link names locally
     POST   /pick-folder                      the system folder dialog (desktop only)
     GET    /check-folder?path=               does the folder exist / is it a directory
     GET    /typeahead?trigger=&surface=&provider=&cwd=&q=
@@ -51,14 +61,18 @@ from dodaios.agent_chat.service import resolve_runner  # noqa: E402,F401
 from dodaios.ui.web.agent_chat_routes import (  # noqa: E402
     catalog,
     cloud,
+    devin,
     factory,
     files,
+    handoff,
     lead,
     prompts,
     queue,
     selection,
     sessions,
+    siblings,
     threads,
+    topics,
     turns,
 )
 from dodaios.ui.web.agent_chat_routes.catalog import (  # noqa: E402,F401
@@ -70,6 +84,7 @@ from dodaios.ui.web.agent_chat_routes.catalog import (  # noqa: E402,F401
     get_catalog,
     get_composer_tools,
     get_provider_health,
+    get_smart_model,
     get_typeahead,
 )
 from dodaios.ui.web.agent_chat_routes.common import (  # noqa: E402,F401
@@ -84,6 +99,7 @@ from dodaios.ui.web.agent_chat_routes.common import (  # noqa: E402,F401
     HIDDEN_SURFACES,
     SURFACE_NAMES,
     _health_cache,
+    _health_seeded,
     _service_from_state,
     log,
 )
@@ -97,6 +113,7 @@ from dodaios.ui.web.agent_chat_routes.files import (  # noqa: E402,F401
     attach_files,
     attachment_file,
     check_folder,
+    local_media_file,
     pick_folder,
     session_stream,
 )
@@ -110,6 +127,7 @@ from dodaios.ui.web.agent_chat_routes.helpers import (  # noqa: E402,F401
     _validate_computer,
     _validate_cwd,
     _ws_service,
+    chat_working_folder,
     schedule_turn_reattach,
 )
 from dodaios.ui.web.agent_chat_routes.lead import (  # noqa: E402,F401
@@ -179,6 +197,9 @@ from dodaios.ui.web.agent_chat_routes.models import (  # noqa: E402,F401
     QuestionSubmitBody,
     QueuedEditBody,
     SurfaceName,
+    TopicCreateBody,
+    TopicUpdateBody,
+    TurnTopicBody,
     VoiceChatBody,
     VoiceChatResponse,
 )
@@ -216,6 +237,7 @@ from dodaios.ui.web.agent_chat_routes.selection import (  # noqa: E402,F401
 )
 from dodaios.ui.web.agent_chat_routes.sessions import (  # noqa: E402,F401
     _cli_title,
+    _decorate_session_title,
     _team_sessions,
     _title_chats,
     create_session,
@@ -234,11 +256,20 @@ from dodaios.ui.web.agent_chat_routes.threads import (  # noqa: E402,F401
     post_message,
     thread_from_terminal,
 )
+from dodaios.ui.web.agent_chat_routes.topics import (  # noqa: E402,F401
+    assign_turn_topic,
+    create_session_topic,
+    delete_session_topic,
+    list_session_topics,
+    update_session_topic,
+)
 from dodaios.ui.web.agent_chat_routes.turns import (  # noqa: E402,F401
     _preload_local_model,
     _preload_provider_model,
     cancel_turn,
     preload_model,
+    stop_activity,
+    stop_all_turns,
     warm_session,
 )
 
@@ -247,9 +278,13 @@ router.include_router(catalog.router)
 router.include_router(sessions.router)
 router.include_router(lead.router)
 router.include_router(threads.router)
+router.include_router(topics.router)
+router.include_router(siblings.router)
 router.include_router(turns.router)
 router.include_router(queue.router)
 router.include_router(prompts.router)
 router.include_router(files.router)
+router.include_router(devin.router)
 router.include_router(factory.router)
 router.include_router(cloud.router)
+router.include_router(handoff.router)

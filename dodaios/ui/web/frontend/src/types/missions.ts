@@ -58,7 +58,7 @@ export interface MissionDispatched extends BasePayload {
   prompt: string;
   parent_mission_id: string | null;
   priority: number;
-  language: "de" | "en" | "es" | "pt";
+  language: "de" | "en" | "es" | "fr" | "it" | "ja" | "pt" | "ru" | "tr";
 }
 
 export interface MissionPlanReady extends BasePayload {
@@ -536,4 +536,67 @@ export interface PtyPauseMessage {
 export interface PtyResumeMessage {
   type: "resume";
   worker_id: string;
+}
+
+export type TaskDependencyStatus =
+  | "pending"
+  | "running"
+  | "completed"
+  | "failed"
+  | "cancelled";
+
+export interface TaskDependencyNode {
+  task_id: string;
+  title: string;
+  depends_on: string[];
+  status: TaskDependencyStatus;
+  artifacts: string[];
+  summary: string;
+  evidence: Record<string, unknown>;
+  required_capabilities: string[];
+  assigned_runner: string;
+  updated_at_ms: number;
+  blocked_by: string[];
+  failed_upstream: string[];
+  is_ready: boolean;
+  prerequisite_handoff: string;
+}
+
+export interface MissionDependenciesResponse {
+  mission_id: string;
+  tasks: TaskDependencyNode[];
+  counts: Record<string, number>;
+  total: number;
+}
+
+export interface CapacityWaitCheckpoint {
+  version: number;
+  mission_id: string;
+  state: MissionState | string;
+  reason: string;
+  provider: string;
+  paused_at: number;
+  resume_after: number;
+  completed_task_ids: string[];
+  pending_task_ids: string[];
+  paid_override_approved: boolean;
+  detail: string;
+}
+
+export interface CapacityCheckpointResponse {
+  mission_id: string;
+  state: MissionState;
+  checkpoint: CapacityWaitCheckpoint | null;
+}
+
+export interface ResumeCapacityResponse {
+  ok: boolean;
+  mission_id: string;
+  state: MissionState | string;
+  resumed: boolean;
+  paid_override_approved: boolean;
+  completed_task_ids: string[];
+  pending_task_ids: string[];
+  reason: string;
+  checkpoint: CapacityWaitCheckpoint | null;
 }

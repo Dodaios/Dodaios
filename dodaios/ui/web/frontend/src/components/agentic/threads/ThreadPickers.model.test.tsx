@@ -1,4 +1,4 @@
-import { cleanup, render, screen } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import type { ComposerDraft, ProviderOption } from "@/store/agentChat";
@@ -23,13 +23,23 @@ function shown(provider: string, model: string, locked: string | null): string {
 
 describe("AgentModelPicker names what runs", () => {
   it("shows the model a started thread reported", () => {
-    expect(shown("openai-codex", "gpt-6.2-astra", "openai-codex")).toContain("Codex · GPT-6.2 Astra");
+    const text = shown("openai-codex", "gpt-6.2-astra", "openai-codex");
+    expect(text).toContain("GPT-6.2 Astra");
+    expect(text).not.toContain("Codex");
   });
 
-  it("names the selected runner for both a resolved model and a historical rejected pair", () => {
-    expect(shown("google-antigravity", "gemini-neon", "google-antigravity")).toContain("Antigravity · Gemini Neon");
+  it("names only the model beside the agent's mark, without the family word", () => {
+    const text = shown("claude-api", "claude-opus-5-5", "claude-api");
+    expect(text).toContain("Opus 5.5");
+    expect(text).not.toContain("Claude");
+    // Hovering still names the agent in words.
+    expect(document.querySelector('[title="Claude Code · Claude Opus 5.5"]')).not.toBeNull();
+  });
+
+  it("names the model for both a resolved model and a historical rejected pair, the runner only when it has no mark", () => {
+    expect(shown("google-antigravity", "gemini-neon", "google-antigravity")).toContain("Gemini Neon");
     cleanup();
-    expect(shown("openai-codex", "Gemini Neon", "openai-codex")).toContain("Codex · Gemini Neon");
+    expect(shown("openai-codex", "Gemini Neon", "openai-codex")).toContain("Gemini Neon");
     cleanup();
     expect(shown("removed-runner", "custom", "removed-runner")).toContain("removed-runner · custom");
   });
@@ -45,8 +55,36 @@ describe("AgentModelPicker names what runs", () => {
   });
 
   it("names a reported long-context model by its list name, and any other by its id", () => {
-    expect(shown("claude-api", "claude-opus-5-5[1m]", "claude-api")).toContain("Claude Opus 5.5");
+    expect(shown("claude-api", "claude-opus-5-5[1m]", "claude-api")).toContain("Opus 5.5");
     cleanup();
     expect(shown("openai-codex", "my-own-model", "openai-codex")).toContain("my-own-model");
+  });
+
+  it("renders model cost tag, usage badge and usage tip when opened", () => {
+    const pricedProviders = [
+      {
+        id: "claude-api",
+        agent: "claude",
+        label: "Anthropic Claude",
+        family: "claude",
+        runner: "api",
+        keyless: false,
+        connected: true,
+        curated_models: [
+          {
+            id: "claude-opus-5-5",
+            label: "Claude Opus 5.5",
+            pricing: { billing: "api", input_per_mtok: 4, output_per_mtok: 20, cost_tier: "high" },
+            use_case: "thinking",
+          },
+        ],
+      },
+    ] as unknown as ProviderOption[];
+    const draft = { provider: "claude-api", model: "claude-opus-5-5" } as unknown as ComposerDraft;
+    render(<AgentModelPicker providers={pricedProviders} liveModels={{}} draft={draft} lockedProvider={null} onPick={() => undefined} />);
+    fireEvent.click(screen.getByTestId("thread-model-picker"));
+    expect(screen.getByTestId("model-cost-tag")).toBeTruthy();
+    expect(screen.getByText("agent_chat.model_use_thinking")).toBeTruthy();
+    expect(screen.getByText(/agent_chat\.model_use_thinking_tip/)).toBeTruthy();
   });
 });

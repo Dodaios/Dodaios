@@ -1,0 +1,48 @@
+{
+  "slug": "nelson-custom-pet",
+  "tasks": [
+    {
+      "id": "T1",
+      "title": "Add Nelson procedural design and generate jarvis-pet/1 assets",
+      "layer": "assets",
+      "deps": [],
+      "acs": [
+        "AC-01",
+        "AC-02",
+        "AC-03"
+      ],
+      "dod": "scripts/pets/designs/nelson.py defines design(bp) with all 10 PET_STATES and 6 one-shot acts; scripts/pets/build_pets.py --only nelson writes dodaios/ui/pets/builtin/nelson/{pet.json,sheet.png,acts.png}; sheets visually inspected.",
+      "files_hint": [
+        "scripts/pets/designs/nelson.py",
+        "scripts/pets/build_pets.py",
+        "dodaios/ui/pets/builtin/nelson/pet.json",
+        "dodaios/ui/pets/builtin/nelson/sheet.png",
+        "dodaios/ui/pets/builtin/nelson/acts.png"
+      ],
+      "file": "docs/features/nelson-custom-pet/tasks/nelson-design-and-assets.md",
+      "status": "done"
+    },
+    {
+      "id": "T2",
+      "title": "Wire Nelson parity lists and verify backend, frontend, and gates",
+      "layer": "tests",
+      "deps": [
+        "T1"
+      ],
+      "acs": [
+        "AC-01",
+        "AC-02",
+        "AC-03",
+        "AC-04"
+      ],
+      "dod": "companion.py, appearance.ts, and test_builtin_pets.py include nelson; pytest, vitest, tsc -b, ruff, git diff --check, and run_gates.py pass.",
+      "files_hint": [
+        "dodaios/society/companion.py",
+        "dodaios/ui/web/frontend/src/components/society/companion/appearance.ts",
+        "tests/unit/ui/pets/test_builtin_pets.py"
+      ],
+      "file": "docs/features/nelson-custom-pet/tasks/nelson-parity-and-tests.md",
+      "status": "done"
+    }
+  ]
+}

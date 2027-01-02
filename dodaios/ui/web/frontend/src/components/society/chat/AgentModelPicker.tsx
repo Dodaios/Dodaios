@@ -12,6 +12,8 @@ import { cn } from "@/lib/utils";
 import { effortsFor, type BrainSeat } from "../create/brainPicker";
 import { RuntimeProviderUnsupported, useUpdateAgentModel, type SocietyAgent } from "../data";
 import { rankModels } from "@/lib/modelRanking";
+import { formatModelCost, formatModelUseCase, modelSearchExtras } from "@/lib/modelPresentation";
+import { ModelCostTag } from "@/components/agentchat/ModelCostTag";
 import { orderBy, useProviderOrder } from "@/lib/providerOrder";
 import { collapsibleModels, matchesModel, modelEffort, modelGroupOrder, modelSeats, providerTitle, runtimeSeats, seatBlocked, visibleModels } from "./modelChoices";
 import { blockedReasonKey } from "../create/seatChoice";
@@ -107,7 +109,14 @@ export function AgentModelPicker({ agent, busy, onSavingChange, anchorRef, bare 
   const groups = useMemo(() => {
     const titles = JSON.parse(titleKey) as string[];
     return accessSeats.map((seat, index) => {
-      const matched = seat.provider.curated_models.filter((model) => matchesModel(seat, model, search, titles[index]));
+      const matched = seat.provider.curated_models.filter((model) =>
+        matchesModel(
+          seat,
+          model,
+          search,
+          titles[index],
+          search.trim() ? modelSearchExtras(model, { access: seat.kind, extraUsage: seat.extraUsage }, t) : "",
+        ));
       // Newest of each model line first; earlier versions fold away. Catalogs
       // with their own fold (OpenCode, OpenRouter) keep their order.
       const ranked = seat.kind === "local" || collapsibleModels(seat)
@@ -159,7 +168,7 @@ export function AgentModelPicker({ agent, busy, onSavingChange, anchorRef, bare 
       const rect = (anchorRef?.current ?? trigger.current)?.getBoundingClientRect();
       if (!rect) return;
       const above = rect.top > window.innerHeight - rect.bottom;
-      const width = Math.min(380, window.innerWidth - 16);
+      const width = Math.min(420, window.innerWidth - 16);
       const next: CSSProperties = { position: "fixed", width, left: Math.max(8, Math.min(rect.left, window.innerWidth - width - 8)),
         maxHeight: Math.min(560, Math.max(120, (above ? rect.top : window.innerHeight - rect.bottom) - 16)),
         ...(above ? { bottom: window.innerHeight - rect.top + 6 } : { top: rect.bottom + 6 }),
@@ -262,6 +271,9 @@ export function AgentModelPicker({ agent, busy, onSavingChange, anchorRef, bare 
     const value = brainValue(seat.provider.id, model.id);
     const isFavorite = favorites.includes(value);
     const starLabel = t(isFavorite ? "agent_chat.favorite_remove" : "agent_chat.favorite_add");
+    const useCase = formatModelUseCase(model, t);
+    const cost = formatModelCost(model, { access: seat.kind, extraUsage: seat.extraUsage }, t);
+    const subline = [owner ? providerTitle(seat, t) : "", model.note, useCase?.tip].filter(Boolean).join(" · ");
     return <div key={value} className={cn("group flex items-center", selected && "bg-secondary/70")}>
       <button type="button" role="menuitemradio" aria-checked={selected} disabled={busy || saving || Boolean(blockedFor(seat))} data-menu-choice
         onKeyDown={(event) => {
@@ -271,13 +283,18 @@ export function AgentModelPicker({ agent, busy, onSavingChange, anchorRef, bare 
           }
         }}
         onClick={() => void save(seat, model)} className={cn(menuRow, "min-w-0 flex-1")} title={model.id}>
-        <span className="flex min-w-0 flex-col">
-          <span className="min-w-0 truncate">{model.label || model.id}<span className="ml-1 text-muted-foreground">{effort ? effortLabel(effort, t) : ""}</span></span>
-          {owner ? <span className="flex min-w-0 items-center gap-1.5 text-xs text-muted-foreground">
-            <ProviderLogo providerId={seat.provider.id} label={seat.provider.label} size="sm" /><span className="truncate">{providerTitle(seat, t)}</span>
+        <span className="flex min-w-0 flex-1 flex-col">
+          <span className="flex min-w-0 items-center gap-1.5">
+            <span className="min-w-0 truncate">{model.label || model.id}<span className="ml-1 text-muted-foreground">{effort ? effortLabel(effort, t) : ""}</span></span>
+            {useCase ? <span className="shrink-0 rounded-md border border-border-strong px-1.5 text-micro font-medium leading-4 text-muted-foreground">{useCase.badge}</span> : null}
+          </span>
+          {subline ? <span className="mt-0.5 flex min-w-0 items-center gap-1.5 text-xs text-muted-foreground" title={useCase?.tip}>
+            {owner ? <ProviderLogo providerId={seat.provider.id} label={seat.provider.label} size="sm" /> : null}
+            <span className="truncate">{subline}</span>
           </span> : null}
         </span>
-        {selected ? <Check className="ml-auto h-3.5 w-3.5 shrink-0" aria-hidden /> : null}
+        {cost ? <ModelCostTag cost={cost} className="ml-1.5" /> : null}
+        {selected ? <Check className={cn("h-3.5 w-3.5 shrink-0", !cost && "ml-auto")} aria-hidden /> : null}
       </button>
       <button type="button" aria-label={starLabel} aria-pressed={isFavorite} title={starLabel} data-testid="agent-model-star"
         onClick={() => toggleFavorite(value)}

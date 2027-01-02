@@ -51,11 +51,23 @@ class _FakeWebServer:
         if _FakeWebServer.events is not None:
             _FakeWebServer.events.append("feature_setup")
 
-    async def start(self, *, start_serving: bool = True) -> None:
+    async def start(
+        self, *, start_serving: bool = True, ambient_loops_in_background: bool = False
+    ) -> None:
         if _FakeWebServer.events is not None:
             _FakeWebServer.events.append("server_start")
+            if ambient_loops_in_background:
+                _FakeWebServer.events.append("ambient_loops_left_in_background")
         self.start_serving = start_serving
         return None
+
+    async def wait_ambient_subscribers(self) -> None:
+        if _FakeWebServer.events is not None:
+            _FakeWebServer.events.append("ambient_subscribers_awaited")
+
+    async def wait_ambient_loops(self) -> None:
+        if _FakeWebServer.events is not None:
+            _FakeWebServer.events.append("ambient_loops_awaited")
 
     async def stop(self) -> None:
         self.stopped = True
@@ -69,6 +81,9 @@ class _FakeBootstrap:
 
     async def serve(self, _host: str, _port: int) -> None:
         return None
+
+    def set_desktop_config(self, config: Any) -> None:
+        self.config = config
 
     def set_app(self, app: Any) -> None:
         self.app_set = app
@@ -310,7 +325,7 @@ def test_desktop_voice_start_does_not_wait_for_brain_ready(monkeypatch, tmp_path
 
     app = DesktopApp.__new__(DesktopApp)
     app.cfg = _cfg(tmp_path)
-    app.session_token = "test-session-token"
+    app.session_token = "test-session-token"  # noqa: S105 - inert test fixture
     app._backend_loop = None
     app._server = None
     app._shutdown_done = False
@@ -377,5 +392,56 @@ def test_desktop_voice_start_does_not_wait_for_brain_ready(monkeypatch, tmp_path
     assert events.index("speech") < events.index("build_brain"), (
         f"wake must arm before the brain build; got {events}"
     )
+    # The window's stores (missions, sessions, tasks) come up without waiting
+    # for the ambient loops, and so does the brain build: it is handed to the
+    # boot queue once the wake-model gate opens, not behind the ambient loops
+    # (test_desktop_boot_restore_order.py pins that order with a slow loop).
+    assert "ambient_loops_left_in_background" in events
+    assert events.index("server_start") < events.index("ambient_loops_awaited")
+    assert events.index("server_start") < events.index("build_brain")
+    # ...but only once learning, notify and triggers listen to the bus.
+    assert events.index("ambient_subscribers_awaited") < events.index("build_brain")
     # The orchestrator runs every phase exactly once, in boot order.
     assert phases == _BOOT_PHASES
+
+
+def test_voice_prefetch_keeps_the_fork_wake_warmups(monkeypatch):
+    started = []
+    _install_fake_module(
+        monkeypatch,
+        "dodaios.speech.warmup_prefetch",
+        start_wake_import_prefetch=lambda: started.append("wake_import"),
+        start_tts_import_prefetch=lambda: started.append("tts"),
+    )
+    _install_fake_module(
+        monkeypatch,
+        "dodaios.audio.device_init",
+        start_audio_device_prefetch=lambda: started.append("audio"),
+    )
+    _install_fake_module(
+        monkeypatch,
+        "dodaios.plugins.stt",
+        start_wake_model_prefetch=lambda stt, app_cfg: started.append(
+            ("wake_model", stt, app_cfg is cfg)
+        ),
+    )
+    monkeypatch.setenv("JARVIS_VOICE", "1")
+    cfg = SimpleNamespace(stt="stt-config")
+
+    from dodaios.ui.desktop_boot import BackendBoot
+
+    BackendBoot(SimpleNamespace(cfg=cfg))._kick_voice_prefetch()
+
+    assert started == ["wake_import", "tts", "audio", ("wake_model", "stt-config", True)]
+
+async def test_disabled_voice_releases_both_boot_waiters(monkeypatch):
+    from dodaios.core import runtime_refs
+
+    releases = []
+    monkeypatch.setenv("JARVIS_VOICE", "off")
+    monkeypatch.setattr(runtime_refs, "signal_wake_model_ready", lambda: releases.append(True))
+    app = DesktopApp.__new__(DesktopApp)
+    app._wake_model_loaded = asyncio.Event()
+    await app._start_speech_and_orb(asyncio.get_running_loop(), None, None, None)
+    assert app._wake_model_loaded.is_set()
+    assert releases == [True]

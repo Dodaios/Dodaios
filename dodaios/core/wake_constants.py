@@ -10,10 +10,10 @@ Why this module exists:
 - ``WAKE_ENGINES`` is the SoT for the five-layer enum (Python ↔ TOML ↔ Pydantic
   ↔ TS ↔ UI). The TS mirror (``frontend/src/constants/wakeEngines.ts``) is held
   in lockstep by ``tests/unit/speech/test_wake_engine_parity.py``.
-- The product ships NO named wake model and never resolves a phrase against a
-  pretrained one (design 2026-07-07): every phrase goes through the generic
-  engine chain in ``wake_phrase.resolve_wake_plan`` (user-trained custom .onnx
-  -> any-word Vosk KWS -> local-Whisper transcript match -> honest degrade).
+- No phrase is a default. Every phrase goes through the engine chain in
+  ``wake_phrase.resolve_wake_plan`` (user-trained custom .onnx -> the bundled
+  detector when the phrase is exactly "Dodaios" -> any-word Vosk KWS ->
+  local-Whisper transcript match -> honest degrade).
 """
 
 from __future__ import annotations
@@ -33,7 +33,21 @@ from pathlib import Path
 #:                   Vosk model directory — see ``resolve_vosk_model_path``).
 #: ``stt_match``   — local-Whisper transcript match (any phrase, needs whisper).
 #: ``custom_onnx`` — a user-supplied/trained .onnx model (CPU, any phrase).
-WAKE_ENGINES: tuple[str, ...] = ("auto", "openwakeword", "vosk_kws", "stt_match", "custom_onnx")
+#: ``dodaios``     — the bundled detector for the single word "Dodaios" (CPU,
+#:                   NumPy only, every OS and language, nothing to download).
+WAKE_ENGINES: tuple[str, ...] = (
+    "auto",
+    "openwakeword",
+    "vosk_kws",
+    "stt_match",
+    "custom_onnx",
+    "dodaios",
+)
+
+#: The one word the bundled detector knows, and the score two overlapping
+#: windows must both clear. Any other phrase stays with the engines above.
+DODAIOS_WAKE_PHRASE = "Dodaios"
+DODAIOS_WAKE_THRESHOLD = 0.99
 
 DEFAULT_WAKE_PHRASE = ""  # empty = neutral pre-onboarding default; user must opt in
 
@@ -145,21 +159,24 @@ WAKE_PREFIXES: frozenset[str] = frozenset(
 # every phrase resolves through the generic engine chain.
 INSTANT_WAKE_PHRASES: tuple[str, ...] = ()
 
-_NORMALISE_RE = re.compile(r"[^0-9a-zäöüß]+")  # i18n-allow
+_NORMALISE_RE = re.compile(r"(?:[^\w]|_)+", re.UNICODE)
 _MATCH_NORMALISE_RE = re.compile(r"[^0-9a-z]+")
 
 
-def _strip_diacritics(text: str) -> str:
-    """Return an ASCII-ish form for STT matching, not display."""
+def strip_diacritics(text: str) -> str:
+    """Strip Unicode combining diacritics (NFKD) for accent-insensitive matching."""
     decomposed = unicodedata.normalize("NFKD", text or "")
     stripped = "".join(ch for ch in decomposed if not unicodedata.combining(ch))
     return stripped.replace("ß", "ss")  # i18n-allow
 
 
+_strip_diacritics = strip_diacritics
+
+
 def normalize_phrase(phrase: str) -> list[str]:
     """Lower-case, strip punctuation, split into word tokens.
 
-    Keeps German umlauts/ß. Empty/whitespace input returns ``[]``.  # i18n-allow
+    Preserves Unicode letters (including accented characters). Empty input returns ``[]``.
     """
     cleaned = _NORMALISE_RE.sub(" ", (phrase or "").lower()).strip()
     return cleaned.split() if cleaned else []
@@ -167,7 +184,7 @@ def normalize_phrase(phrase: str) -> list[str]:
 
 def normalize_phrase_for_match(phrase: str) -> list[str]:
     """Tokenise for fuzzy wake matching with accents folded away."""
-    folded = _strip_diacritics(phrase).lower()
+    folded = strip_diacritics(phrase).lower()
     cleaned = _MATCH_NORMALISE_RE.sub(" ", folded).strip()
     return cleaned.split() if cleaned else []
 
@@ -329,6 +346,8 @@ def resolve_vosk_model_paths(primary_language: str | None = None) -> list[str]:
 
 
 __all__ = [
+    "DODAIOS_WAKE_PHRASE",
+    "DODAIOS_WAKE_THRESHOLD",
     "WAKE_ENGINES",
     "DEFAULT_WAKE_PHRASE",
     "WAKE_PREFIXES",
@@ -338,6 +357,7 @@ __all__ = [
     "phrase_core",
     "phrase_core_for_match",
     "sound_fold",
+    "strip_diacritics",
     "resolve_vosk_model_path",
     "resolve_vosk_model_paths",
 ]

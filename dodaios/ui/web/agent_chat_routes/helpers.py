@@ -20,15 +20,26 @@ from dodaios.agent_chat.surface_kits import kit_for
 from dodaios.ui.web import agent_chat_routes as _r
 
 
+def _has_pending_remote_turns(state: Any) -> bool:
+    """Read-only probe for pending cloud or detached-SSH turns after a cold reboot."""
+    db_path = getattr(state, "agent_chat_db", None)
+    if not db_path:
+        return False
+    from dodaios.agent_chat.remote_turn_resume import has_remote_turns_in_db
+
+    return has_remote_turns_in_db(db_path)
+
+
 def schedule_turn_reattach(state: Any) -> asyncio.Task[None] | None:
-    """Carry on the thread turns the turn host kept running, right after boot.
+    """Carry on turns the turn host or remote runners kept alive, right after boot.
 
     Called by the two real app entry points beside the Agentic IDE's
     ``schedule_boot_restore``. Without it a reattached turn waited for the
-    first window to open a chat: its output piled up in the host and an
-    approval its CLI asked for stayed unanswered meanwhile. Building the
+    first window to open a chat: its output piled up in the host or cloud and
+    an approval its CLI asked for stayed unanswered meanwhile. Building the
     service is what reattaches (``AgentChatService._seal_orphaned_turns``),
-    so this builds it only when the host or its spool holds something.
+    so this builds it only when the host, its spool, or the DB holds a live
+    hosted/remote turn.
     """
     from dodaios.agent_chat import turn_host_client
 
@@ -49,7 +60,11 @@ def schedule_turn_reattach(state: Any) -> asyncio.Task[None] | None:
 
     async def _run() -> None:
         await asyncio.sleep(_r._REATTACH_DELAY_S)
-        if not await asyncio.to_thread(turn_host_client.may_hold_turns):
+        has_hosted = await asyncio.to_thread(turn_host_client.may_hold_turns)
+        has_remote = (
+            False if has_hosted else await asyncio.to_thread(_has_pending_remote_turns, state)
+        )
+        if not has_hosted and not has_remote:
             return
         if (await asyncio.to_thread(_r._service_from_state, state)) is None:
             _r.log.warning("agent chat: thread turns wait — the chat service could not be built")
@@ -116,35 +131,19 @@ def _folder_for(surface: str, raw: str | None) -> str | None:
 
 
 def _validate_computer(raw: str | None, surface: str, *, runner: str = "") -> str:
-    """A thread's placement: "" (this computer), "cloud[:env]", or a computer id."""
+    """Validate a thread's placement: local, provider cloud or SSH computer.
+
+    Returns ``""`` for this computer, ``"cloud"`` / ``"cloud:<env>"`` for
+    subscription cloud execution, or a configured computer id.
+    """
     value = (raw or "").strip()
     if not value:
         return ""
-    from dodaios.agent_chat.runner_cli.cloud import (
-        cloud_env_from_target,
-        is_cloud_target,
-        make_cloud_target,
-        supports_cloud,
-    )
-
-    if is_cloud_target(value):
-        if surface != "agent":
-            raise HTTPException(400, "Only coding threads can run in provider cloud")
-        if runner and not supports_cloud(runner):
-            raise HTTPException(400, "This coding agent does not support provider cloud")
-        try:
-            return make_cloud_target(cloud_env_from_target(value))
-        except ValueError as exc:
-            raise HTTPException(400, str(exc)) from exc
+    if value == "cloud" or value.startswith("cloud:"):
+        return _validate_cloud_computer(value, surface, runner)
     if surface != "agent":
         raise HTTPException(400, "Only coding threads can run on another computer")
-    from dodaios.computers.service import get_service
-
-    try:
-        get_service().get(value)
-    except Exception as exc:
-        raise HTTPException(400, "Unknown computer") from exc
-    return value
+    return _lookup_computer(value)
 
 
 def _validate_cwd(raw: str | None) -> str | None:
@@ -159,6 +158,19 @@ def _validate_cwd(raw: str | None) -> str | None:
     return str(p.resolve())
 
 
+def chat_working_folder(service: Any, surface: str, raw: str | None) -> str:
+    """Resolve an explicit folder, or the service's approved default."""
+    selected = _r._validate_cwd(raw)
+    if selected:
+        return selected
+    from dodaios.agentic_ide.thread_folders import approved_chat_roots, private_chat_folder
+    from dodaios.platform.approved_paths import approved_path
+
+    default = service.default_cwd(surface)
+    target = approved_path(default, approved_chat_roots()) if default else None
+    return str(target) if target is not None and target.is_dir() else private_chat_folder()
+
+
 async def _session_or_bound_agent_chat(svc: Any, session_id: str) -> Any | None:
     """The chat session, binding an agent's own chat that does not exist yet.
 
@@ -168,7 +180,7 @@ async def _session_or_bound_agent_chat(svc: Any, session_id: str) -> Any | None:
     those requests bind it themselves instead of answering 404. Binding is
     idempotent and runs nothing. Any other id is only looked up.
     """
-    session = svc.store.get_session(session_id)
+    session = await asyncio.to_thread(svc.store.get_session, session_id)
     if session is not None or not session_id.startswith("society:"):
         return session
     agent_id = session_id.removeprefix("society:")
@@ -193,3 +205,22 @@ async def _session_or_bound_agent_chat(svc: Any, session_id: str) -> Any | None:
     except Exception:  # noqa: BLE001 - an unbound chat stays "not found", never a 500
         _r.log.warning("agent chat: could not bind %s on demand", session_id, exc_info=True)
         return None
+
+
+def _lookup_computer(value: str) -> str:
+    from dodaios.computers.service import get_service
+
+    try:
+        get_service().get(value)
+    except Exception as exc:
+        raise HTTPException(400, "Unknown computer") from exc
+    return value
+
+
+def _validate_cloud_computer(value: str, surface: str, runner: str) -> str:
+    from dodaios.agent_chat.runner_cli.cloud import validate_cloud_target
+
+    try:
+        return validate_cloud_target(value, surface, runner)
+    except ValueError as exc:
+        raise HTTPException(400, str(exc)) from exc

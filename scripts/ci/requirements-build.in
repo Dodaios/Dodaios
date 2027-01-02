@@ -1,0 +1,10 @@
+# Reviewed direct build tools for release.yml, compiled with hashes into
+# requirements-build.txt (regenerate with the command in its header).
+build==1.6.1
+twine==7.0.0
+setuptools==84.2.1
+wheel==0.48.0
+# Security floor for a transitive dependency (twine -> requests): GHSA-65pc-fj4g-8rjx.
+idna>=3.20
+# Security floor for a transitive dependency (twine -> requests): PYSEC-2026-4320.
+certifi>=2026.10.23

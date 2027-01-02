@@ -251,6 +251,7 @@ def test_a_typed_node_is_a_card_with_its_preview(tmp_path: Path) -> None:
                 "kept_current": True,
                 "refreshing": True,
                 "every_minutes": 45,
+                "unfinished": False,
                 "request": "",
                 "preview": {"probe": 1},
             }
@@ -260,6 +261,27 @@ def test_a_typed_node_is_a_card_with_its_preview(tmp_path: Path) -> None:
         "skipped_runs": 0,
     }
     assert result["nodes"][0]["size"] > 0
+
+
+def test_what_an_assistant_left_empty_is_an_unfinished_card(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, kinds: dict[str, NodeKind]
+) -> None:
+    from dataclasses import replace
+
+    from dodaios.nodes import live
+
+    # The type says which places of a spec are empty; the store says who wrote it.
+    reads = replace(kinds["slides"], gaps=lambda spec: [] if spec.get("rows") else ["slide 2"])
+    monkeypatch.setitem(kinds, "slides", reads)
+    store = NodeStore(root=tmp_path)
+    with live.writing(live.Author(kind=live.ASSISTANT, name="Nova", id="lead")):
+        shell = store.create(type="slides", title="Release note", spec={"rows": []}, now=1.0)
+        filled = store.create(type="slides", title="Deck", spec={"rows": [1]}, now=2.0)
+    mine = store.create(type="slides", title="My deck", spec={"rows": []}, now=3.0)
+
+    cards = {card["id"]: card["unfinished"] for card in _library(tmp_path)["nodes"]}
+
+    assert cards == {shell.id: True, filled.id: False, mine.id: False}
 
 
 def test_a_node_nobody_keeps_current_does_not_claim_a_refresh(tmp_path: Path) -> None:
@@ -456,6 +478,7 @@ def test_a_page_still_being_built_is_a_build_card_until_it_lands(tmp_path: Path)
             "kept_current": False,
             "refreshing": False,
             "every_minutes": 0,
+            "unfinished": False,
             "request": "Sales dashboard",
             "preview": None,
         }

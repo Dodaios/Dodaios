@@ -1,7 +1,9 @@
 """Cross-platform capability guards for Screen Context ports."""
 from __future__ import annotations
 
+import ast
 from contextlib import nullcontext
+from pathlib import Path
 
 import pytest
 
@@ -114,3 +116,26 @@ def test_foreground_snapshot_reads_the_app_window_not_an_overlay(
     assert snapshot.handle == 2
     assert snapshot.facts.title == "Editor"
     assert snapshot.facts.frame_rect == (0, 0, 1200, 800)
+
+
+def test_bar_locator_reads_the_saved_position_from_below_ui(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    cfg = tmp_path / "jarvis.toml"
+    cfg.write_text("[jarvisbar]\nplacement = 'pill'\npos_x = 640\npos_y = 874\n", encoding="utf-8")
+    monkeypatch.setattr("dodaios.core.config_writer.DEFAULT_CONFIG_FILE", cfg)
+
+    assert ports.PersistedBarLocator().position() == (640, 874)
+
+
+def test_ports_reach_the_bar_position_without_importing_ui() -> None:
+    source = Path(ports.__file__).read_bytes()
+    imported: list[str] = []
+    for node in ast.walk(ast.parse(source)):
+        if isinstance(node, ast.Import):
+            imported += [alias.name for alias in node.names]
+        elif isinstance(node, ast.ImportFrom) and node.module:
+            imported += [f"{node.module}.{alias.name}" for alias in node.names]
+
+    assert "dodaios.desktop_shell.bar_placement" in imported
+    assert [name for name in imported if name.startswith("dodaios.ui")] == []

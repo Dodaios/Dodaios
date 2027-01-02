@@ -99,6 +99,7 @@ describe("connecting an agent from the model picker", () => {
     const done = connectSubscription("grok_build", (key) => key);
     await act(async () => { await vi.advanceTimersByTimeAsync(2_600); });
     await done;
+    expect(logins).toBe(0);
     expect(saved).toEqual(expected);
   });
 
@@ -121,6 +122,7 @@ describe("connecting an agent from the model picker", () => {
     window.addEventListener(SUBSCRIPTION_CHANGED, changed);
     const first = connectSubscription("grok_build", (key) => key);
     await connectSubscription("grok_build", (key) => key);
+    await vi.advanceTimersByTimeAsync(0);
     expect(logins).toBe(1);
     await act(async () => { await vi.advanceTimersByTimeAsync(2_600); });
     expect(changed).not.toHaveBeenCalled();
@@ -130,6 +132,17 @@ describe("connecting an agent from the model picker", () => {
     window.removeEventListener(SUBSCRIPTION_CHANGED, changed);
     expect(changed).toHaveBeenCalledTimes(1);
     expect(useSubscriptionLogins.getState().steps.grok_build).toBeUndefined();
+  });
+
+  it("releases the button and explains when sign-in expires", async () => {
+    vi.useFakeTimers();
+    const toast = vi.spyOn(useEventStore.getState(), "pushToast");
+    const done = connectSubscription("grok_build", (key) => key);
+    await vi.advanceTimersByTimeAsync(180_001);
+    await done;
+    expect(toast).toHaveBeenCalledWith("error", "plugins_view.err_timeout");
+    expect(useSubscriptionLogins.getState().steps.grok_build).toBeUndefined();
+    toast.mockRestore();
   });
 
   it("leads to the API Keys page when the CLI is missing or a key is needed", () => {

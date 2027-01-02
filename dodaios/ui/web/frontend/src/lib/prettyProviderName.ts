@@ -13,6 +13,7 @@ const PROVIDER_NAMES: Record<string, string> = {
   "claude-api": "Claude (API)",
   openrouter: "OpenRouter",
   litellm: "LiteLLM",
+  omniroute: "OmniRoute",
   "ollama-cloud": "Ollama (Cloud)",
   gemini: "Gemini",
   vertex: "Vertex AI",

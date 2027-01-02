@@ -1,5 +1,15 @@
 {
   "computers": {
+    "pair_again": "请在“电脑”中重新配对此服务器。",
+    "ssh_project": "从此电脑复制项目",
+    "last_offload": "上次退出于 {when} · 已确认 {moved} 个工作区 · 未确认 {unconfirmed} 个",
+    "remote_files": "远程文件和更改",
+    "files": "文件",
+    "remote_diff": "上传后的更改",
+    "close_review": "关闭预览",
+    "parent_folder": "上级文件夹",
+    "copy_unavailable": "无法预览。请检查连接、文件类型及副本是否存在。",
+    "preview_limit": "仅显示部分预览",
     "title": "电脑",
     "subtitle": "除了这台电脑之外，{name} 还能在这些服务器和虚拟机上工作。",
     "loading": "正在加载你的电脑…",
@@ -432,6 +442,20 @@
     "pair_link": "配对链接",
     "pair_expires": "有效期至",
     "pair_revoke": "撤销访问权限",
-    "paired_no_ssh": "尚无 SSH 计算机"
+    "paired_no_ssh": "尚无 SSH 计算机",
+    "new_identity": "新身份",
+    "confirm_new_identity": "确认新身份并重新连接",
+    "cx_verify_hostkey_title": "验证服务器身份",
+    "cx_verify_hostkey_body": "在发送登录凭据之前，请先确认此 SSH 指纹。",
+    "cx_trust_and_connect": "信任指纹并连接",
+    "wol_title": "网络唤醒 (Wake-on-LAN)",
+    "wol_body": "当此电脑休眠或关机时，通过局域网将其唤醒。",
+    "wol_mac": "MAC 地址",
+    "wol_broadcast": "广播 IPv4（可选）",
+    "wol_broadcast_hint": "留空默认使用 255.255.255.255，或填写子网广播地址（例如 192.168.1.255）。",
+    "wol_save": "保存网络唤醒",
+    "wol_saved": "已保存网络唤醒设置。",
+    "wol_wake": "唤醒 (WoL)",
+    "wol_sent": "已向 {mac} 发送魔术包，请稍候片刻等待设备启动。"
   }
 }

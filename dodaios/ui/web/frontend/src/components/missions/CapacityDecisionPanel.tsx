@@ -21,6 +21,7 @@ import { MISSION_BILLING_ANCHOR, requestApiKeysTab } from "@/lib/apiKeysTab";
 import { useEventStore } from "@/store/events";
 import type { CapacityDecision, MissionState, PaidOffer } from "@/types/missions";
 import { decideCapacity, fetchPaidOffer, paidOfferQueryKey } from "./api";
+import { CapacityWaitBanner } from "./CapacityWaitBanner";
 
 const OFFER_REFRESH_MS = 15_000;
 
@@ -83,6 +84,8 @@ export function CapacityDecisionPanel({
         <Clock3 className="h-3.5 w-3.5" />
         {t("capacity_decision.title")}
       </div>
+
+      <CapacityWaitBanner missionId={missionId} state={state} />
 
       {offerQuery.isLoading ? (
         <p className="flex items-center gap-1.5 text-muted-foreground">

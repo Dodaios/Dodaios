@@ -52,6 +52,7 @@ export interface AgentRowStatus {
 
 export interface AgentStatus {
   brain_primary: string;
+  sub_model_override?: string | null;
   mapping: AgentRowStatus[];
 }
 
@@ -74,7 +75,7 @@ export function subscriptionStatusUrl(kind: SubscriptionKind): string {
  * also run on an API key; that mode is the key section's business, so it does
  * not count as "subscription connected" here.
  */
-export function subscriptionConnected(status: SubscriptionStatus | null | undefined): boolean {
+export function subscriptionConnected(status: { connected?: boolean; mode?: string | null } | null | undefined): boolean {
   return Boolean(status?.connected) && status?.mode !== "api_key";
 }
 
@@ -88,8 +89,9 @@ export function subscriptionAccount(status: SubscriptionStatus | null | undefine
   return [email, showPlan ? plan : null].filter(Boolean).join(" · ") || null;
 }
 
-/** A subscription was signed in or out: every list of usable models reloads. */
-export const SUBSCRIPTION_CHANGED = "jarvis:subscription-changed";
+import { SUBSCRIPTION_CHANGED } from "@/lib/subscriptionEvents";
+
+export { SUBSCRIPTION_CHANGED };
 
 const REFRESH_EVENTS = [
   SUBSCRIPTION_CHANGED,
@@ -177,6 +179,21 @@ export function useProviderFamilies() {
   return { families, subscriptions, agents, error, checkedAt, loading, reload };
 }
 
+/** Read a fresh login status without letting a stalled request hold the picker. */
+export async function readSubscriptionConnected(url: string, timeoutMs: number): Promise<boolean> {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    const res = await fetch(url, { cache: "no-store", signal: controller.signal });
+    return res.ok && subscriptionConnected((await res.json()) as SubscriptionStatus);
+  } catch {
+    // The local backend may be restarting.
+    return false;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 /**
  * Poll a subscription status endpoint after a login was started, until it
  * reports connected or the time runs out. A CLI login finishes in its own
@@ -192,12 +209,8 @@ export async function pollUntilConnected(
   while (Date.now() < deadline) {
     await new Promise((resolve) => setTimeout(resolve, intervalMs));
     await onTick();
-    try {
-      const res = await fetch(url, { cache: "no-store" });
-      if (res.ok && subscriptionConnected((await res.json()) as SubscriptionStatus)) return true;
-    } catch {
-      // The app may be restarting; keep polling until the deadline.
-    }
+    const remaining = deadline - Date.now();
+    if (remaining > 0 && await readSubscriptionConnected(url, Math.min(remaining, 5000))) return true;
   }
   return false;
 }

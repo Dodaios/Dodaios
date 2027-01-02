@@ -1,6 +1,7 @@
 import { lazy, Suspense, useRef, useState } from "react";
 import { ChevronDown } from "lucide-react";
 import { AssistantRow } from "@/components/layout/AssistantRow";
+import { SidebarFilterButton } from "@/components/agentic/threads/SidebarFilterControl";
 import { startCodingChat } from "@/components/agentic/threads/startCodingChat";
 import { NewThreadIcon, SearchThreadsIcon } from "@/components/agentic/threads/ThreadStartIcons";
 import { useT } from "@/i18n";
@@ -33,11 +34,14 @@ export function SidebarHead() {
         <span className="truncate text-[17px] font-semibold tracking-tight">{t("sidebar.conversation")}</span>
         <ChevronDown aria-hidden strokeWidth={1.75} className="h-3.5 w-3.5 shrink-0 text-muted-foreground transition-colors group-hover:text-foreground" />
       </button>
-      <button type="button" data-testid="sidebar-search" aria-haspopup="dialog" aria-label={search} title={search}
-        onClick={() => useThreadSearchStore.getState().setOpen(true)}
-        className={cn("flex h-8 w-8 shrink-0 items-center justify-center rounded-lg text-muted-foreground transition-colors hover:bg-secondary hover:text-foreground", FOCUS_RING)}>
-        <SearchThreadsIcon className="h-4 w-4" />
-      </button>
+      <div className="flex shrink-0 items-center gap-0.5">
+        <SidebarFilterButton />
+        <button type="button" data-testid="sidebar-search" aria-haspopup="dialog" aria-label={search} title={search}
+          onClick={() => useThreadSearchStore.getState().setOpen(true)}
+          className={cn("flex h-8 w-8 shrink-0 items-center justify-center rounded-lg text-muted-foreground transition-colors hover:bg-secondary hover:text-foreground", FOCUS_RING)}>
+          <SearchThreadsIcon className="h-4 w-4" />
+        </button>
+      </div>
     </div>
     <div className="flex flex-col gap-px">
       <button type="button" data-testid="sidebar-new-chat" onClick={startCodingChat}

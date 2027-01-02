@@ -19,7 +19,7 @@ import { defaultReveal, type RevealAdapter, type RevealInput, type RevealStep } 
 import { canWriteText, cellsWriting, skeletonReveal, textWriting } from "../writing";
 
 /** Blocks that hold a line of text the agent writes at its caret, like a paragraph. */
-const WRITTEN = new Set(["h1", "h2", "h3", "h4", "h5", "h6", "li", "blockquote", "summary"]);
+const WRITTEN = new Set(["h1", "h2", "h3", "h4", "h5", "h6", "li", "blockquote", "summary", "pre"]);
 
 function stepFor(change: BlockChange): RevealStep {
   const { block } = change;
@@ -43,8 +43,8 @@ export const docsReveal: RevealAdapter = {
     const content = editorOf(input.root);
     if (!content) return defaultReveal.steps(input);
     const blocks = blocksOf(content);
-    // Opened while the agent builds: what is there fades in, block by block.
-    if (input.initial) return blocks.map((block) => ({ target: { element: block.el } }));
+    // Opened while the agent builds: every block writes or draws in reading order.
+    if (input.initial) return blocks.map((block) => stepFor({ type: "new", block }));
     const before = blocksBefore(content);
     if (!before) return defaultReveal.steps(input);
     return diffBlocks(before, blocks).map(stepFor);

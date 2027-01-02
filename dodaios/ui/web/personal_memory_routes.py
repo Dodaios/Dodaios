@@ -2,7 +2,9 @@
 
 * ``GET    /api/memory/vault``                 stats, kinds and the prompt block.
 * ``GET    /api/memory/vault/items``           memories (``kind``, ``origin``, ``since``,
-  ``until``, ``q``, ``history``, ``sort``, ``offset``/``limit`` paging, ``total``).
+  ``until``, ``q``, ``history``, ``sort``, ``subject``, ``offset``/``limit`` paging, ``total``).
+* ``GET    /api/memory/vault/subjects``        how many current memories the owner and each
+  household member have (the owner's view by speaker).
 * ``POST   /api/memory/vault/forget``          forget a selection; answers an undo token.
 * ``POST   /api/memory/vault/undo/{token}``    bring a just-forgotten selection back.
 * ``POST   /api/memory/vault/items``           add one in the user's words.
@@ -13,6 +15,9 @@
 * ``GET    /api/memory/vault/items/{id}/history``
 * ``GET    /api/memory/vault/activity``        recent changes.
 * ``PUT    /api/memory/vault/items/{id}/scope`` mark it work, private or neither.
+* ``GET    /api/memory/vault/expiring``        temporary/ephemeral memories expiring soon.
+* ``POST   /api/memory/vault/{id}/extend``     extend a current memory's ``valid_to``.
+* ``POST   /api/memory/vault/{id}/promote``    promote a temporary memory to a durable kind.
 * ``GET    /api/memory/vault/export``          zip: ``format=all``, ``bundle`` or ``markdown``.
 * ``POST   /api/memory/vault/import``          a bundle zip as the request body.
 * ``POST   /api/memory/vault/import/read``     another assistant's export -> review list.
@@ -35,7 +40,15 @@ from fastapi import APIRouter, HTTPException, Query, Request
 from fastapi.responses import Response
 from pydantic import BaseModel, Field
 
-from dodaios.memory.vault.models import KINDS, ORIGINS, SCOPES, Memory
+from dodaios.memory.vault.models import (
+    EVERYONE,
+    KINDS,
+    ORIGINS,
+    OWNER,
+    SCOPES,
+    Memory,
+    Subject,
+)
 
 router = APIRouter(prefix="/api/memory/vault", tags=["memory"])
 
@@ -50,11 +63,21 @@ class NewMemory(BaseModel):
     entities: list[str] = Field(default_factory=list, max_length=12)
     pinned: bool = False
     sensitive: bool = False
+    valid_to: str | None = Field(default=None, max_length=64)
 
 
 class EditMemory(BaseModel):
     text: str = Field(min_length=1, max_length=2000)
     kind: str = Field(default="", max_length=20)
+
+
+class ExtendValidityBody(BaseModel):
+    new_valid_to: str | None = Field(default=None, min_length=1, max_length=64)
+    valid_to: str | None = Field(default=None, min_length=1, max_length=64)
+
+
+class PromoteBody(BaseModel):
+    kind: str = Field(default="reference", min_length=1, max_length=20)
 
 
 class ForgetMany(BaseModel):
@@ -73,7 +96,9 @@ class ForeignUpload(BaseModel):
     #: The file name, only to tell JSON from text.
     name: str = Field(default="", max_length=300)
     #: The file's text, read in the browser.
-    text: str = Field(min_length=1, max_length=_MAX_FOREIGN_CHARS)
+    text: str = Field(default="", max_length=_MAX_FOREIGN_CHARS)
+    #: Base64 bytes for binary exports (a zipped chat history); wins over text.
+    data_b64: str = Field(default="", max_length=_MAX_FOREIGN_CHARS * 2)
 
 
 class ForeignItem(BaseModel):
@@ -150,6 +175,22 @@ def _row(memory: Memory, now: str) -> dict[str, Any]:
     return data
 
 
+def _subject(raw: str) -> Subject | None:
+    """``None`` keeps today's view (the running turn's subject, the owner's on the desktop);
+    ``owner`` is the owner's rows, ``everyone`` every row, anything else one member's."""
+    raw = raw.strip()
+    if not raw:
+        return None
+    if raw == "owner":
+        return OWNER
+    if raw == "everyone":
+        return EVERYONE
+    try:
+        return Subject.member(raw)
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+
 def _kind(kind: str, text: str) -> str:
     from dodaios.memory.vault.runtime import guess_kind
 
@@ -215,18 +256,25 @@ def items(
     q: str = Query(default="", max_length=300),
     history: bool = Query(default=False),
     sort: str = Query(default="", pattern="^(|newest)$"),
+    subject: str = Query(default="", max_length=80),
     offset: int = Query(default=0, ge=0),
     limit: int = Query(default=500, ge=1, le=5000),
 ) -> dict[str, Any]:
     if origin and origin not in ORIGINS:
         raise HTTPException(status_code=422, detail=f"unknown origin {origin!r}")
+    whose = _subject(subject)
     vault = _vault()
     now = vault.now()
     if q.strip():
-        hits = vault.search(q, limit=100, kinds=[kind] if kind else None, include_closed=history)
+        hits = vault.search(
+            q, limit=100, kinds=[kind] if kind else None, include_closed=history, subject=whose
+        )
         found = [(h.memory, round(h.score, 3)) for h in hits]
     else:
-        found = [(m, None) for m in vault.list(kind=kind or None, include_closed=history)]
+        found = [
+            (m, None)
+            for m in vault.list(kind=kind or None, include_closed=history, subject=whose)
+        ]
     if origin:
         found = [(m, s) for m, s in found if m.origin == origin]
     if since:
@@ -248,6 +296,16 @@ def items(
     }
 
 
+@router.get("/subjects")
+def subjects() -> dict[str, Any]:
+    """Who has current memories: the owner's count and one row per household member."""
+    owner, members = _vault().subject_counts()
+    return {
+        "owner": owner,
+        "members": [{"ref": ref, "count": count} for ref, count in sorted(members.items())],
+    }
+
+
 @router.post("/items")
 def add(body: NewMemory) -> dict[str, Any]:
     vault = _vault()
@@ -260,6 +318,7 @@ def add(body: NewMemory) -> dict[str, Any]:
             source={"via": "memory section"},
             pinned=body.pinned,
             sensitivity="sensitive" if body.sensitive else "normal",
+            valid_to=body.valid_to,
         )
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
@@ -359,6 +418,57 @@ def upcoming(days: int = Query(default=14, ge=1, le=365)) -> dict[str, Any]:
     return {"items": [_row(m, now) for m in vault.upcoming(days=days)]}
 
 
+@router.get("/expiring")
+def expiring(
+    within_hours: float = Query(default=48.0, ge=0.0, le=24.0 * 365),
+) -> dict[str, Any]:
+    """Temporary/ephemeral memories approaching expiry (soonest first)."""
+    vault = _vault()
+    now = vault.now()
+    rows = [_row(m, now) for m in vault.list_expiring(within_hours=within_hours)]
+    return {"items": rows, "count": len(rows), "within_hours": within_hours}
+
+
+@router.post("/{memory_id}/extend")
+def extend_validity(memory_id: str, body: ExtendValidityBody) -> dict[str, Any]:
+    """Extend a current temporary/ephemeral memory's ``valid_to`` timestamp."""
+    target = (body.new_valid_to or body.valid_to or "").strip()
+    if not target:
+        raise HTTPException(status_code=422, detail="new_valid_to is required")
+    vault = _vault()
+    try:
+        updated = vault.extend_validity(memory_id, target)
+    except KeyError as exc:
+        raise HTTPException(status_code=404, detail="no such memory") from exc
+    except ValueError as exc:
+        detail = str(exc)
+        status = 409 if "no longer current" in detail else 422
+        raise HTTPException(status_code=status, detail=detail) from exc
+    _changed()
+    return {"ok": True, "item": _row(updated, vault.now())}
+
+
+@router.post("/{memory_id}/promote")
+def promote_to_durable(
+    memory_id: str,
+    body: PromoteBody | None = None,
+) -> dict[str, Any]:
+    """Promote a current temporary/ephemeral memory into a durable kind."""
+    target_kind = body.kind if body is not None else "reference"
+    vault = _vault()
+    try:
+        result = vault.promote_to_durable(memory_id, kind=target_kind)
+    except KeyError as exc:
+        raise HTTPException(status_code=404, detail="no such memory") from exc
+    except ValueError as exc:
+        detail = str(exc)
+        status = 409 if "no longer current" in detail else 422
+        raise HTTPException(status_code=status, detail=detail) from exc
+    _changed()
+    memory = result.memory
+    return {"action": result.action, "item": _row(memory, vault.now()) if memory else None}
+
+
 @router.get("/pause")
 def pause_state() -> dict[str, Any]:
     until = _vault().learning_paused_until()
@@ -418,7 +528,17 @@ async def import_read(body: ForeignUpload) -> dict[str, Any]:
     from dodaios.memory.vault import foreign_import
 
     vault = _vault()
-    parsed = await asyncio.to_thread(foreign_import.parse_upload, body.name, body.text)
+    if body.data_b64:
+        import base64
+        import binascii
+
+        try:
+            data = base64.b64decode(body.data_b64, validate=True)
+        except (binascii.Error, ValueError) as exc:
+            raise HTTPException(status_code=422, detail="data_b64 is not valid base64") from exc
+        parsed = await asyncio.to_thread(foreign_import.parse_upload_bytes, body.name, data)
+    else:
+        parsed = await asyncio.to_thread(foreign_import.parse_upload, body.name, body.text)
     facts: list[str] = list(parsed.facts)
     extracted: list[str] = []
     model_missing = False

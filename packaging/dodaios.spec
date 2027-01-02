@@ -1,4 +1,4 @@
-# PyInstaller spec for the natively installed Personal Jarvis desktop app.
+# PyInstaller spec for the natively installed Dodaios desktop app.
 #
 # Strategy:
 # - `onedir` instead of `onefile` avoids 3-5 seconds of MEIPASS extraction and
@@ -31,10 +31,12 @@
 
 import re
 import sys
+import sysconfig
 from pathlib import Path
 
 from PyInstaller.utils.hooks import (
     collect_data_files,
+    collect_dynamic_libs,
     collect_submodules,
     copy_metadata,
 )
@@ -117,6 +119,14 @@ datas.append((str(PROJECT_ROOT / "dodaios/society/browser/model_reply.py"), "dod
 datas.append((str(PROJECT_ROOT / "dodaios/society/browser/commit_target.py"), "dodaios/society/browser"))
 # The worker cannot start without its request check (public websites only).
 datas.append((str(PROJECT_ROOT / "dodaios/society/browser/request_guard.py"), "dodaios/society/browser"))
+# The debugger starts this file with the person's own Python, so it has to be a
+# real file on disk, not bytecode inside the archive (agentic_ide/debugging).
+datas.append(
+    (
+        str(PROJECT_ROOT / "dodaios/agentic_ide/debugging/debuggee/pytracer.py"),
+        "dodaios/agentic_ide/debugging/debuggee",
+    )
+)
 # The Hermes / OpenClaw pins (agent_runtimes/versions.py). The package-data
 # sweep below also finds them; named here so a narrower sweep cannot drop them
 # and send a frozen app's setup to upstream latest.
@@ -124,6 +134,9 @@ datas.append((str(PROJECT_ROOT / "dodaios/agent_runtimes/runtime-versions.json")
 # Translated system phrases (dodaios/i18n/catalog.py); without them every
 # error and fallback phrase would raise instead of being spoken.
 datas.append((str(PROJECT_ROOT / "dodaios/i18n/locales"), "dodaios/i18n/locales"))
+# The lexicon of fields of work (dodaios/briefs/field_terms.py); without it a
+# brief gets no terms of the person's field.
+datas.append((str(PROJECT_ROOT / "dodaios/briefs/field_data"), "dodaios/briefs/field_data"))
 # The data-directory migration engine as a plain file: the runtime hook loads it
 # by path before anything from the package is importable
 # (packaging/pyinstaller_rthook_frozen.py::_load_engine).
@@ -137,6 +150,14 @@ for entry in _VOICE_ENGINE.rglob("*"):
     if entry.is_file() and "__pycache__" not in entry.parts and entry.suffix != ".pyc":
         rel = entry.relative_to(_VOICE_ENGINE).parent
         datas.append((str(entry), str(Path("dodaios/voice_engine") / rel)))
+
+# Thin Electron desktop shell sources (runtime binary is provisioned on demand
+# into <data_dir>/desktop/electron/runtime). Keep node_modules and tests out.
+_ELECTRON_SHELL = PROJECT_ROOT / "dodaios" / "ui" / "electron_shell"
+if _ELECTRON_SHELL.is_dir():
+    for entry in _ELECTRON_SHELL.iterdir():
+        if entry.is_file() and (entry.suffix == ".js" or entry.name == "package.json"):
+            datas.append((str(entry), "dodaios/ui/electron_shell"))
 
 # Include the frontend build when present. Preserve its package-relative layout
 # so the FastAPI static-files mount can serve it from a frozen application.
@@ -159,6 +180,19 @@ for name in ("TERMS.md", "LICENSE-MIT-5.7.0.txt"):
 datas.append((str(PROJECT_ROOT / "docs" / "licensing.md"), "docs"))
 for name in ("LICENSE", "NOTICE"):
     datas.append((str(PROJECT_ROOT / name), "."))
+# The interpreter has no distribution metadata for the graph collector.
+# Keep the actual build interpreter's notice, including its bundled libraries.
+for python_license in (
+    Path(sys.base_prefix) / "LICENSE.txt",
+    Path(sysconfig.get_path("stdlib")) / "LICENSE.txt",
+):
+    if python_license.is_file():
+        datas.append((str(python_license), "licenses/cpython"))
+        break
+else:
+    print("WARNING: CPython LICENSE.txt missing. Supply the interpreter notice before distribution.")
+for name in ("THIRD_PARTY_NOTICES.txt", "inventory.json"):
+    datas.append((str(PROJECT_ROOT / "external-licenses" / name), "external-licenses"))
 for pattern in ("*/LICENSE", "*/NOTICE*", "*/ThirdPartyNotices.txt"):
     for entry in sorted((PROJECT_ROOT / "third_party").glob(pattern)):
         if entry.is_file():
@@ -173,7 +207,7 @@ if assets_dir.exists():
             datas.append((str(entry), str(Path("assets") / rel)))
 
 # Package assets are runtime dependencies, not downloadable models. This
-# explicitly includes the bundled CPU ONNX VAD model, wake backbones, licenses,
+# explicitly includes the bundled CPU ONNX VAD model, Dodaios wake weights, licenses,
 # and icons in the same paths that ``dodaios.assets`` resolves after freezing.
 if PACKAGE_ASSETS.exists():
     for entry in PACKAGE_ASSETS.rglob("*"):
@@ -207,6 +241,12 @@ for entry in _package_root.rglob("*"):
         continue
     rel = entry.relative_to(PROJECT_ROOT).parent
     datas.append((str(entry), str(rel)))
+
+# Claude Code executes the session hook as a standalone Python script on disk,
+# so keep it collected even though the sweep above skips ``.py`` modules.
+_claude_hook = PROJECT_ROOT / "dodaios" / "agentic_ide" / "claude_session_hook.py"
+if _claude_hook.is_file():
+    datas.append((str(_claude_hook), "dodaios/agentic_ide"))
 
 # The Conductor jobs engine reads its SQL schema and seed jobs beside its own
 # modules; analysis finds the modules, not these files.
@@ -313,10 +353,7 @@ _optional_hidden = [
     "webview",
     "pystray",
     "PIL",
-    # Wake keyword spotting imports vosk through a guarded helper
-    # (dodaios/plugins/wake/vosk_native.py), invisible to import analysis; its
-    # DLLs come from packaging/pyinstaller_hooks/hook-vosk.py.
-    "vosk",
+    "dodaios.plugins.wake.dodaios_provider",
 ]
 if sys.platform == "win32":
     _optional_hidden += [
@@ -385,12 +422,25 @@ excludes = [
 
 block_cipher = None
 
+binaries: list[tuple[str, str]] = []
+if sys.platform == "win32":
+    # ConPTY requires winpty Python submodules + winpty-agent.exe + OpenConsole.exe.
+    try:
+        hiddenimports += collect_submodules("winpty")
+    except Exception as exc:
+        print(f"[dodaios.spec] WARNING: cannot collect winpty submodules: {exc}")
+    for _collector in (collect_data_files, collect_dynamic_libs):
+        try:
+            binaries.extend(_collector("winpty"))
+        except Exception as exc:
+            print(f"[dodaios.spec] WARNING: cannot collect winpty artifacts: {exc}")
+
 a = Analysis(
     # Absolute like every other path here: PyInstaller resolves a relative
     # script against this file's folder (packaging/), not the checkout root.
     [str(PROJECT_ROOT / "dodaios" / "__main__.py")],
     pathex=[str(PROJECT_ROOT)],
-    binaries=[],
+    binaries=binaries,
     datas=datas,
     hiddenimports=hiddenimports,
     # Outranks pyinstaller-hooks-contrib (HOOK_PRIORITY_USER_HOOKS); see the

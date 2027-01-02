@@ -468,4 +468,16 @@ describe("AssistantProfileView", () => {
       }
     });
   });
+
+  it("opens the full memory vault from Nova's Memory section", async () => {
+    installFetch({
+      "GET /api/soul": () => ({ body: profile() }),
+      "GET /api/standing-tasks": () => ({ body: { tasks: [], limits: STANDING_LIMITS } }),
+    });
+    useEventStore.setState({ activeSection: "agent-instructions" });
+    renderWithClient(<AssistantProfileView />);
+
+    fireEvent.click(await screen.findByTestId("assistant-open-memory-vault"));
+    expect(useEventStore.getState().activeSection).toBe("memory");
+  });
 });

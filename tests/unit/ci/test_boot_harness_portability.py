@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import importlib.util
+import os
 import sys
 from pathlib import Path
 from types import SimpleNamespace
@@ -31,6 +32,25 @@ def test_default_benchmark_interpreter_exists_on_this_host() -> None:
     assert selected.is_file()
     if sys.platform != "win32":
         assert selected.samefile(sys.executable)
+
+
+def test_benchmark_imports_from_its_own_checkout(monkeypatch, tmp_path) -> None:
+    monkeypatch.setenv("PYTHONPATH", str(tmp_path))
+
+    env = measure_boot._bench_env(8000)
+
+    assert env["PYTHONPATH"].split(os.pathsep) == [str(REPO_ROOT), str(tmp_path)]
+
+
+def test_cold_boot_budget_requires_a_frontend_build(monkeypatch, tmp_path, capsys) -> None:
+    def unexpected_boot() -> bool:
+        pytest.fail("The guard must check the frontend prerequisite before probing audio.")
+
+    monkeypatch.setattr(check_boot_budget, "DIST_INDEX", tmp_path / "dist" / "index.html")
+    monkeypatch.setattr(check_boot_budget, "_audio_capable", unexpected_boot)
+
+    assert check_boot_budget.main() == check_boot_budget.SKIP_EXIT
+    assert "frontend build missing" in capsys.readouterr().out
 
 
 def test_pre_push_prefers_the_repository_venv() -> None:

@@ -27,18 +27,71 @@ second harness sits in between.
 A thread belongs to a project: the one it was started in, else the deepest
 connected project folder that holds the thread's folder.
 
+## Forking at an answer
+
+A fork stores its own event log through the selected completed answer, even
+when the parent is still running a later turn. Its first send never loads
+the parent's mutable provider session. The last copied `turn_finished`
+marks the boundary between inherited history and the branch's own work.
+
+API runners receive the inherited user and assistant messages in their
+original roles. CLI and ACP runners that accept a single prompt receive the
+same text as quoted JSON before the new question when opening a session.
+Subsequent sends resume the branch's own session when supported. A runner
+without resume receives the conversation again. No historical tool calls,
+approvals, or handover packets are sent. The provider's context window and
+the system command length limit for argument-based runners still apply.
+A same-folder fork shares files on disk. A worktree fork can restore the
+selected checkpoint when one exists.
+
+## Changed files under a finished turn
+
+Every finished turn that changed files shows a card with them, for every
+runner. When a turn ends, `agent_chat/turn_file_report.py` asks Git on a worker
+thread and stores the answer as a `turn_files` event. `agentic_ide/turn_files.py`
+reads three sources: the files the editing calls named, the commits the turn's
+commands made, and changed files that were written while one of its commands
+ran. Worktrees the agent made and other repositories it edited are read too.
+Both sides of each diff are kept as Git objects under `refs/dodaios/turn-files/`,
+so a row opens the same change after a commit or after the worktree is gone.
+
+In a folder another running thread shares, a command-written file counts only
+when a command of the turn names it. The card then says that some changes may
+not be listed. Without the event (an older turn, a thread on another computer,
+a folder without Git) the card lists what the editing calls name. Undo opens the
+time machine and shows only when the turn worked in the thread's own checkout.
+
+
+## Time machine
+
+Use [Time machine](coding-time-machine.md) under a completed coding answer
+to undo individual edits. A saved entry in the chat opens a new preview to
+reverse the operation without losing later messages or unrelated changes.
+
 ## Sidebar
 
 The sidebar has two columns on two grounds. The rail on the left shares the
-window frame's darkest ground with the caption: the house (back to the chat
-that was open; from a chat, to the assistant's), the pages reached most
-(Extensions, Voice, Nodes, Folio, Appshots), what needs the person, and at its
+window frame's darkest ground with the caption: the house (it always brings
+the list back; from another page it returns to the chat page that was open
+last, from the assistant's conversation it shows the coding chats, and from a
+coding chat it opens the assistant's conversation), the pages reached most
+(Plugins, Dictation, Nodes, Code Review, Ideas & Implementation, Factory,
+Appshots), what needs the person, and at its
 foot the marketplace, the update button and the person's own button. It is
 52 px wide with 36 px tiles. The list beside it is a panel one step lighter,
 with a line along its left and top edge; the top line runs straight on over
 the main area, whose corner is square. The first caption button folds the list
 away and brings it back, and the list can be dragged wider or shut; shut, the
-rail stands alone with the assistant under the house.
+rail stands alone with the assistant under the house. On a page that fills the
+window (Docs, Memory, Factory) or lies over it (the Settings pages) there is no
+sidebar, so the first caption button is Home there and does what the house does
+(`SectionNavButtons.tsx`, `lib/fullscreenSections.ts`). Plugins, MCPs and Skills
+stand beside the rail with a list of their own, which the button folds. Beside it stand Back and Forward over the places
+visited (`store/viewHistory.ts`). A place is the page plus what is open in it:
+the thread, the file, the side panel's tab, a page's own detail. One press is
+one step; typing, and what the app changes on its own, is none. Back passes
+over what was deleted and stays disabled with nowhere to go. A store adds its
+part with `registerPlacePart`, a page keeps its open detail in `useNavState`.
 
 Every row of the list is 30 px high. Groups are set apart by space and a
 quiet heading, with no lines between them. Top to bottom:
@@ -59,7 +112,11 @@ quiet heading, with no lines between them. Top to bottom:
 - **Projects:** every connected folder (the folder icon connects another). A
   folder with threads is open until the person shuts it; it lists twenty of
   its threads, newest first, with day lines, then "Show more", and its
-  archive. The chats' names stand flush under the folder's name. A shut
+  archive. The chats' names stand flush under the folder's name. The person
+  can set an order of their own: drag a thread within its folder, press Alt
+  with Arrow Up or Down on its row, or use "Move up" and "Move down" in the
+  row menu. A folder ordered by hand shows no day lines, and "Sort project by
+  recent activity" in the row menu returns it to newest first. A shut
   project with a working thread shows a spinner. The folder's menu also starts a terminal workspace in it.
 - **Terminals:** the terminal grid's workspaces, under the projects that have
   one, folded until opened (the heading then says how many are open). Its `⋯`
@@ -68,8 +125,8 @@ quiet heading, with no lines between them. Top to bottom:
 There is no "Recent" group: one was tried for half a day (2026-12-01) and
 listed every thread a second time.
 
-Pins and the archive are kept in this browser profile (`localStorage`), like
-the flags.
+Pins, the archive and a folder's manual order are kept in this browser
+profile (`localStorage`), like the flags.
 
 A thread is named by the title its
 CLI gave the conversation (Claude Code's session title, Codex's thread name —
@@ -79,9 +136,25 @@ starts with the CLI's logo; its end shows how long ago it last moved, a spinner
 while it works, an amber dot while it waits for an approval and a blue dot for
 news since it was last opened.
 
+The pull request icon belongs to the thread that opened the pull request
+and to any later thread that published an update through the landing script.
+All runners share the same tool events. For a creation, GitHub's creation
+time must match the recorded call. For an update, the script's push and
+confirmation must name the same repository and head branch GitHub reports
+for that number. This works even after the worktree is gone. Reading a link
+or a log alone cannot prove an update. A runner that reports neither a
+receipt nor a branch can only be matched from a call-free turn's answer
+and the creation time. Verified links survive restarts.
+
+A fork starts with a copy of its source's calls, which alone prove nothing:
+the fork may turn to something else. A pull request named there gets the
+icon on the fork's row once the fork goes on with it: it commits to that
+branch, a push to it shows up in a call or in a landing log it reads, or it
+marks the pull request ready or merges it.
+
 ## Thread view
 
-- **New thread:** the top row, or the pen on a hovered project row. The empty thread asks what
+- **New thread:** the "New chat" row in the sidebar's head, or the pen on a hovered project row. The empty thread asks what
   to build in the project; the project name is a picker.
 - **Title bar:** an open thread has the same controls as a grid pane's
   header: review the changes in the thread's folder, show them in the Git
@@ -90,6 +163,83 @@ news since it was last opened.
   moves the thread to the archive (not while it works or waits for an
   approval). After the title stands the thread's code (`#3f9a2c`); a click
   copies it for Dodaios (see "Pointing Dodaios at a coding agent").
+- **Export as Markdown:** the title bar's download button (also in its menu)
+  saves the whole conversation as `<title>.md`. The file starts with the
+  title; every message follows in the order it was written, under a heading
+  with who wrote it and when: date, time and time zone of this computer
+  (`## You — 2026-12-03 19:17:05 UTC+01:00`). A message stored without a
+  time gets its speaker alone. The bodies are the messages as written,
+  Markdown and code fences included. It is read from the stored conversation
+  at the click, so messages the window has not loaded are in it; the agent's
+  work is not (thinking, tool calls and their output, approvals, usage,
+  status lines), nor a message taken back with Escape. The desktop app
+  writes the file into Downloads and says where; a browser gets a normal
+  download. When it fails, a message says so and no file is written. The
+  same for every coding agent (`components/agentic/threads/exportThread.ts`,
+  `lib/conversationMarkdown.ts`).
+- **Overview:** while no side panel is open, a card stands at the top right of
+  the conversation and says what the thread's agent touched. Four rows lead
+  into the side panel or the terminal: **Changes** with the folder's
+  uncommitted files and their lines, **Files** with the folder's name,
+  **Terminal** with how many the folder has open, **Git** with the branch.
+  Below them, each only when the thread has it: the **dev servers** running out
+  of the thread's folder, each with its address, what runs and for how long, and
+  a button that stops it; the **background tasks**
+  running beside the agent right now (a shell it sent to the background, a
+  background agent, a monitor), each with how long it has run; its **pull
+  requests** with how each stands (checks running or failed, awaiting review,
+  in the merge queue, merged; the same wording as the Agents tab); the
+  **files the agent edited**, newest first, with the lines of all its edits to
+  each (its sub-agents' included); the **links** the agent named in its
+  answers, newest first, each address once, under the name the conversation
+  gives it; and its **to-do list** as a progress bar with the step it is on
+  while entries are open. A click on a row opens what it names: the tab, the
+  terminal drawer, the pull request or link in the Browser tab, the file
+  beside the conversation with what the agent changed in it, a background
+  agent's conversation (a background shell has nothing to open). Longer lists
+  fold after three pull requests and four files, tasks or links.
+
+  A dev server is a web server whose process works in the thread's folder,
+  whoever started it: the agent, the terminal drawer or a terminal outside the
+  app. It is still listed after the turn has ended and after a restart of
+  Dodaios. Threads that share a checkout share its servers; a worktree inside
+  the folder keeps its own. Only what answers HTTP counts, so a database does
+  not, and never this app, a coding CLI, an MCP server or a browser. A server
+  inside a container or a virtual machine works in no folder of this computer
+  and is not found. Stop ends the server and everything below it, and what
+  restarts it by itself (a reloader); the command around it goes on or ends as
+  if the server had quit. It takes only a handle the last reading gave out, for
+  the process that was measured. The list is read when the card shows, after a
+  step of the thread and every ten seconds, never while card or window is
+  hidden. A thread on another computer has none, and a person looking at the
+  app from another device sees what runs but cannot open or stop it
+  (`dodaios/agentic_ide/dev_servers.py`, `threads/ThreadServers.tsx`).
+
+  Background tasks come from the `background_tasks` event, which the runner
+  sends whenever the list changes, also while the agent still writes; a turn
+  that only waits adds what it waits for by name (`background_wait`), and the
+  list is gone once the turn is over. Claude Code's stream names its tasks and
+  says which of them the agent waits for in its own message (a slow command, a
+  sub-agent it called): those are not background tasks and are not listed
+  until the agent sends them to the background. Grok Build's tool results name
+  what was started in the background; a CLI that names no background work sends
+  nothing, and its threads show no such section
+  (`components/agentchat/backgroundWork.ts`). A link is what an answer of the
+  thread's own agent shows as one: a Markdown link, a bare address, or a code
+  span that is nothing but an address (a dev server). Addresses in a code
+  block, pictures, a sub-agent's report, the person's own messages and a pull
+  request already listed above are left out (`threads/threadLinks.ts`). Opening any side panel takes the card
+  away; closing it brings the card back. The title bar's overview button folds
+  it away for every thread, and the choice is kept. A wide column keeps the
+  conversation centred beside the card; a narrower one moves the conversation
+  over as far as the card needs; in a column too narrow for both, the card
+  opens over the conversation from the title bar's button and closes on a
+  press elsewhere. The main column only: a side column, a new thread without
+  a message and a team's shared view have none (a member's own thread has it). Every count is read from the thread
+  (its tool calls, its folder, GitHub's answer for it), so the card is the
+  same for every coding agent, and a row shows no number before it is known
+  (`components/agentic/threads/ThreadOverview.tsx`, `threadOverviewModel.ts`,
+  `store/threadOverview.ts`).
 - **Conversation:** the person's messages on the right, the agent's answer as
   reading text, the work in between as folded rows ("Ran 3 commands, read 2
   files") that open to each call, its diff or its output. A running turn ends
@@ -109,7 +259,8 @@ news since it was last opened.
   (`config.py · L3134`). Two named files with the same name get the parent
   folder that tells them apart (`memory.py · society`). The path as written
   shows on hover. A click opens a file in the side panel's File tab at that
-  line, marked and in view, and a folder of the project in the Files tab.
+  line, marked and in view. A folder opens there too, as a list of its
+  entries, and each entry opens the same way.
   A relative path that is not in the thread's folder as written is looked
   for in the project: the one file or folder whose path ends in it (agents
   often name a file from inside a package, `core/config.py` for
@@ -146,6 +297,16 @@ news since it was last opened.
   `CLAUDE_CODE_ENABLE_TODO_TOOLS=true`; the variable set to `false` in the
   app's own environment leaves them off. Codex's stream says only whether an
   entry is done, so a Codex list has checks and open entries and no ring.
+- **Sub-agents:** an agent that starts sub-agents shows each one in the
+  conversation. Every runner, the ACP ones included, reports them as
+  `subagent_started` and `subagent_finished` from one shared table of spawn
+  tools (`dodaios/agent_chat/subagent_events.py`; the frontend copy in
+  `threads/subagents.ts` must stay in step). Codex, Antigravity, OpenCode and
+  Grok Build do not name every sub-agent in their stream, so the thread also
+  reads their transcripts from disk while a turn runs
+  (`GET /api/agent-chat/sessions/{session_id}/subagents`, every four seconds,
+  up to four levels deep). The catalog row's `subagent_discovery` flag says
+  which runners need that.
 - **When a turn ends:** as soon as the CLI sent its final answer, is idle
   and has nothing running in the background. A background task that ends
   after an answer wakes the agent again, and its next answer still belongs
@@ -155,9 +316,23 @@ news since it was last opened.
   for it). Stop also ends that wait. A process the CLI left behind that
   still holds its output open does not hold the turn either.
 - **Composer:** one toolbar — coding agent and model, reasoning effort, access
-  mode — beside the paperclip and the send button. A new thread starts on the
+  mode — beside the paperclip and the send button. Between turns a started
+  thread can move to another connected coding agent: the new one is handed the
+  thread's history, and the access mode is carried over to its closest level.
+  A thread keeps at most one conversation of each agent: going back to one it
+  used resumes it, told only what happened since its last answer. A new thread
+  starts new ones, and so do a cleared thread and a changed folder or computer.
+  Claude threads load the connectors of the signed-in Claude account, which adds
+  context to every message; the switch for them is on the Subscriptions tab
+  (`[agentic_ide] thread_account_connectors`).
+  While a turn runs, and in a team member's thread, the agent stays. A new
+  thread starts on the
   agent, model, effort and access the person picked last (else the newest
-  thread's). Files and images go in by drop, paste or paperclip; `/` `@` `$`
+  thread's). The model list of Codex, Antigravity, Grok Build and OpenCode is
+  the CLI's own, saved in `agent_chat/cli_models.json` in the data folder and
+  read again in the background; the catalog answers at once and sets
+  `models_loading` while a read runs (`dodaios/agent_chat/model_lists.py`).
+  Files and images go in by drop, paste or paperclip; `/` `@` `$`
   open the typeahead where the CLI offers it. On Claude Code and GLM the `/`
   list is the one the CLI itself reports: its built-in commands (`/goal`,
   `/compact`, `/context`, ...), the skills and the plugin commands, each with
@@ -166,10 +341,25 @@ news since it was last opened.
   list (about a second, no model call, no session kept, no hook run); a turn
   refreshes it as it runs. The message goes to the CLI as typed, so the
   command runs there and its answer is the turn's answer (`/btw` and `/clear`
-  are the two Dodaios carries out itself, below). Nothing is put in
+  are the two Dodaios carries out itself, below). Every other coding agent
+  has a `/` list too (`TRIGGERS_BY_RUNNER` in
+  `dodaios/agent_chat/typeahead.py`; only a custom CLI has none). The list has
+  two parts. The first is the commands the thread carries out itself, with no
+  model turn (`dodaios/agent_chat/thread_commands.py`): `/clear`, `/rename`,
+  `/status` and `/diff` everywhere, `/model`, `/effort`, `/plan` and
+  `/permissions` where the CLI has that switch, `/usage` on Grok Build and
+  `/ask` on Cursor. Their answer is a notice in the thread (`thread_command`).
+  The second part is the CLI's own: its skills and saved commands read from
+  disk, or the list the CLI reports (Devin reports it over ACP). Codex
+  `/review` runs `codex exec review`, Codex `/compact` compacts the
+  conversation through the Codex app server, and an OpenCode command goes to
+  the CLI as `--command <name>`. A message with an attachment is never read
+  as a thread command. Nothing is put in
   front of a message that opens with a command (not even the effort note),
-  because the CLI runs a command only as the message's first word. The list is plain,
-  like the CLI's own: one line per entry, no icons, files by their whole path.
+  because the CLI runs a command only as the message's first word. The menu groups
+  adjacent suggestions and shows icons, filenames and parent folders. A file pick
+  inserts the full relative path. Provider descriptions stay visible. Built-in
+  commands can supply localized descriptions for display and search.
   In the text box a command the seat knows, a known `$skill` and a picked
   `@file` are drawn in blue; a name the seat does not know stays plain, which
   shows a typo before it is sent. An approval or a question the
@@ -180,6 +370,17 @@ news since it was last opened.
   answers it at once; the wait for the tasks goes on. Every other coding
   agent, and a message with tool picks, queues it as the next turn; after
   Stop the queue waits.
+- **Earlier messages:** Arrow Up in the empty composer brings back what the
+  person sent in this thread, one message per press; Arrow Down goes forward
+  again to the empty box. A changed message is a new draft, and the arrows
+  move the caret again. Quotes and files are not brought back
+  (`threads/usePromptRecall.ts`).
+- **Find in conversation:** Ctrl+F (Cmd+F on a Mac) searches the whole thread
+  for words in the person's messages and the agent's answers, also in messages
+  the page has not drawn yet. It starts at the newest one; Enter goes to the
+  one before, Shift+Enter to the one after, Escape closes. Work folded behind
+  "Worked for" is not searched. In a terminal, in an editor and in the side
+  panel the keys keep their own meaning (`threads/ThreadFind.tsx`).
 - **Side questions (`/btw`):** on Claude Code and GLM, `/btw <question>`
   asks the agent something without stopping or steering its work, at any
   time. Print mode has no `/btw`, so Dodaios answers it
@@ -219,12 +420,36 @@ news since it was last opened.
   CLI's own line points to `/resume`, which a thread does not have).
 - **Under the composer:** a strip that says where the agent works — the
   current checkout or a fresh git worktree for a new thread — and on which
-  branch (the base of the worktree, or the branch to switch the checkout to).
+  branch (the base of the worktree, or the branch to switch the checkout to),
+  plus the machine picker (`ThreadMachineChip.tsx`) for targeting this
+  computer, a paired SSH computer, or the active runner's subscription cloud.
+- **One message, several models:** the plus beside a new thread's model pick
+  adds up to three further models, also the same one again. A bar above the
+  composer lists them. Sending starts one thread per model, each in a git
+  worktree of its own from the same branch, and shows them side by side as far
+  as columns are free (four in all unless **Settings → Threads side by side**
+  says otherwise, from two to eight; the list holds every one). Each is an
+  ordinary thread from then on. Attached files are copied into each worktree.
+  The first model's thread starts first: when that fails, no other starts, and
+  the words come back with the picked models. A further
+  model that cannot start leaves neither thread nor worktree, and a message
+  names it. The backend starts them, so closing the window afterwards loses
+  none. They take over the first thread's effort and its access mode, or the
+  closest one their agent has. Not every coding CLI has one as strict (some
+  cannot ask back in a chat), so the bar says which one each gets, in amber
+  when it does more without asking than the one picked, whatever the mode is
+  called, or when its access could not be read. In Plan it names the plan and
+  the mode it is built in. Escape does not take
+  back a message that went to several. Offered in a Git repository on this
+  computer only; it works for every coding agent, whatever its CLI
+  (`agent_chat_routes/siblings.py`, `threads/AlsoModels.tsx`).
 - **Caption buttons:** at the right end of the window caption, beside the
   window buttons. In threads there are two: the terminal drawer, then the side
   panel. The grid has only the side panel button, since its panes are
   terminals already. Over the assistant's conversation the same place holds
-  the button of the assistant's own panel. A shut side panel leaves no rail on the window edge. Its
+  the button of the assistant's own panel. That panel starts shut; a badge at
+  the top centre of the conversation (the assistant's pet above its name)
+  opens and shuts it too, and the choice is kept in `localStorage`. A shut side panel leaves no rail on the window edge. Its
   button gets an amber dot while an agent of the active workspace waits for
   the person.
 - **Terminal drawer:** plain shells under the conversation, in the open
@@ -245,7 +470,7 @@ news since it was last opened.
   | Column | What stands there |
   |--------|-------------------|
   | Building | the agent works |
-  | Waiting | the agent waits for its background tasks or sits out one long command, or it is done and its pull request still runs checks, waits for a review or merges by itself |
+  | Waiting | the agent waits for its background tasks, for a usage limit to reset, or sits out one long command, or it is done and its pull request still runs checks, waits for a review or merges by itself |
   | Needs you | the agent asks a question, wants an approval, shows a plan, needs a secret or failed, or it is done and its pull request has failed checks, a merge conflict or requested changes |
   | Ready | the agent is done |
 
@@ -274,6 +499,181 @@ news since it was last opened.
   projects. GitHub is not asked again about a resting thread whose pull
   requests are finished.
 
+### Cloud execution in the machine picker
+
+Coding-agent runners that ship a subscription-backed cloud execution mode can
+be targeted directly from the thread machine picker (`ThreadMachineChip.tsx`).
+When a cloud target is selected, `Session.computer_id` stores `"cloud"`
+(`CLOUD_TARGET`) or `"cloud:<env>"` (`CLOUD_PREFIX`), where `<env>` is an
+environment or project identifier validated against
+`^[A-Za-z0-9._:/@-]{1,160}$`.
+
+Capabilities are declared in one shared table in
+`dodaios/agent_chat/runner_cli/cloud.py` (`RUNNER_CLOUD` and
+`cloud_capability()`) and exposed via `GET /api/agent-chat/catalog`; routes and
+frontend views gate strictly on `cloud_capability()` rather than hardcoding
+runner names:
+
+| Runner | Mode | Environment / project ID | CLI execution (`cloud_runner.py` / `drive.py`) |
+|---|---|---|---|
+| `claude-cli` | `session` | Optional; self-hosted `ccpool_…` IDs only | `claude --cloud "<prompt>"` opens a session, with `--environment <id>` when a self-hosted one is picked; follow-ups run `claude -p --output-format json --cloud <session_id>` (`stream-json` is unsupported with `--cloud`); supports local apply/teleport and portal links |
+| `codex-cli` | `task` | Resolved from the repository on creation | WHAM creates the task. A follow-up carries the stored task ID and the preceding assistant turn ID. The CLI fallback supports initial submission, status, diff and apply. |
+| `devin-cli` | `session` | Provider default | The first cloud prompt opens a session. Follow-ups pass its ID with `-r`. |
+
+All other CLI runners and ACP runtimes report `cloud_capability() -> None` and
+omit cloud targets from the picker. Selecting a different cloud repository
+or branch starts a new conversation. Reopening the same thread keeps its
+cloud task.
+
+For async cloud threads (`mode` `"session"` or `"task"`), the backing cloud
+routes live in `dodaios/ui/web/agent_chat_routes/cloud.py`:
+
+- `GET /api/agent-chat/cloud/environments?provider=...&surface=...&account_id=...`
+- `GET /api/agent-chat/sessions/{session_id}/cloud/status`
+- `GET /api/agent-chat/sessions/{session_id}/cloud/diff`
+- `POST /api/agent-chat/sessions/{session_id}/cloud/apply`
+
+A Claude Cloud turn reads the session's own event stream
+(`claude_cloud_stream.py`) through the same translator as a local Claude Code
+turn, so tool calls, sub-agents (`parent_tool_use_id`, `task_*` lines), edited
+files and pull requests show the same way, and the cloud's `result` line fills
+`turn_finished` with the turn's tokens and cost. A cloud turn has no wall-clock
+limit, like a local one: the thread stops watching only once the stream has
+been silent for 30 minutes and the session no longer reports it is running
+(Codex Cloud: once the task shows no progress for 30 minutes). A provider
+cloud takes text only, so a picture attached to a cloud thread keeps its
+vision description in the prompt instead of going to the CLI as an image; the
+same holds for Codex on a connected computer, whose `--image=` path names a
+file on this computer (`plain_chat.native_images_reach`).
+
+### Moving a thread between machines
+
+`dodaios/agent_chat/thread_moves.py` decides what a move keeps. The picker
+works at any time:
+
+- **While a turn runs**, the pick is stored as `Session.pending_move`
+  (`"here"` for this computer, otherwise the target `computer_id`) instead of
+  being refused. The chip shows a clock and the waiting target. The move is
+  made when the turn ends (`_send_turn_cleanup`, and `_carry_on` in
+  `restore.py` for a turn reattached after a restart), or at the next send
+  when the restart itself ended the turn. A pick of the current place
+  cancels a waiting move. A target that is gone by then drops the move with
+  a notice.
+- **Between this computer and an SSH computer** (and between two SSH
+  computers) a runner whose conversation lives in a file
+  (`CONVERSATION_FILES`: `claude-cli` and `codex-cli`) keeps its
+  conversation id. `Session.conversation_on` records where the file still
+  is. Right before the next turn, `carry_for_turn` pulls the file here or
+  pushes it to the target with `remote.pull_conversation` /
+  `remote.push_conversation`, into the account's seat home and the remote
+  project folder (`remote.remote_folder_of`, the same mapping as the code
+  copy). If the copy fails, the turn starts a new conversation with the
+  context handover summary and a `carry_failed` notice names the source.
+- **From a provider cloud to this computer**, a runner whose capability sets
+  `continues_locally` stores `vendor_session = "teleport:<cloud id>"`. Its
+  next local turn runs with `--teleport <id>`: the CLI checks the git state,
+  fetches the cloud session, checks out its branch and continues the same
+  conversation; the stream's first line names the local id, which replaces
+  the marker. `ThreadCloudBar.tsx` offers this as "Continue here".
+  Teleport needs a clean working tree in the same repository and the
+  subscription sign-in the cloud session ran under.
+- **Every other move** (into a provider cloud, or a runner without a
+  conversation file) starts a new conversation there; the first turn gets
+  the context handover summary of the thread so far. A provider cloud cannot
+  adopt a local conversation, so this direction is one-way by design.
+
+Each move leaves a `thread_moved` notice in the timeline
+(`ThreadNoticeLines.tsx`): where the thread runs now and whether the agent
+kept its conversation, continues the cloud one, or starts fresh.
+
+A Claude Cloud turn reads the session's own event stream
+(`claude_cloud_stream.py`) through the same translator as a local Claude Code
+turn, so tool calls, sub-agents (`parent_tool_use_id`, `task_*` lines), edited
+files and pull requests show the same way, and the cloud's `result` line fills
+`turn_finished` with the turn's tokens and cost. A cloud turn has no wall-clock
+limit, like a local one: the thread stops watching only once the stream has
+been silent for 30 minutes and the session no longer reports it is running
+(Codex Cloud: once the task shows no progress for 30 minutes). A provider
+cloud takes text only, so a picture attached to a cloud thread keeps its
+vision description in the prompt instead of going to the CLI as an image; the
+same holds for Codex on a connected computer, whose `--image=` path names a
+file on this computer (`plain_chat.native_images_reach`).
+
+### Moving a thread between machines
+
+`dodaios/agent_chat/thread_moves.py` decides what a move keeps. The picker
+works at any time:
+
+- **While a turn runs**, the pick is stored as `Session.pending_move`
+  (`"here"` for this computer, otherwise the target `computer_id`) instead of
+  being refused. The chip shows a clock and the waiting target. The move is
+  made when the turn ends (`_send_turn_cleanup`, and `_carry_on` in
+  `restore.py` for a turn reattached after a restart), or at the next send
+  when the restart itself ended the turn. A pick of the current place
+  cancels a waiting move. A target that is gone by then drops the move with
+  a notice.
+- **Between this computer and an SSH computer** (and between two SSH
+  computers) a runner whose conversation lives in a file
+  (`CONVERSATION_FILES`: `claude-cli` and `codex-cli`) keeps its
+  conversation id. `Session.conversation_on` records where the file still
+  is. Right before the next turn, `carry_for_turn` pulls the file here or
+  pushes it to the target with `remote.pull_conversation` /
+  `remote.push_conversation`, into the account's seat home and the remote
+  project folder (`remote.remote_folder_of`, the same mapping as the code
+  copy). If the copy fails, the turn starts a new conversation with the
+  context handover summary and a `carry_failed` notice names the source.
+- **From a provider cloud to this computer**, a runner whose capability sets
+  `continues_locally` stores `vendor_session = "teleport:<cloud id>"`. Its
+  next local turn runs with `--teleport <id>`: the CLI checks the git state,
+  fetches the cloud session, checks out its branch and continues the same
+  conversation; the stream's first line names the local id, which replaces
+  the marker.
+  Teleport needs a clean working tree in the same repository and the
+  subscription sign-in the cloud session ran under.
+- **Every other move** (into a provider cloud, or a runner without a
+  conversation file) starts a new conversation there; the first turn gets
+  the context handover summary of the thread so far. A provider cloud cannot
+  adopt a local conversation, so this direction is one-way by design.
+
+Each move leaves a `thread_moved` notice in the timeline
+(`ThreadNoticeLines.tsx`): where the thread runs now and whether the agent
+kept its conversation, continues the cloud one, or starts fresh.
+
+## A suggested next message
+
+After a turn, a coding agent may predict what you will write next. The thread
+shows that guess greyed in the empty composer, with the key that takes it
+behind it. **Tab** (or Right Arrow) writes it into the box as if you had typed
+it; it is never sent by itself, so you can edit it first and send it with
+Enter. **Escape** waves it off, and Tab moves the focus again. Typing anything
+hides it, deleting what you typed brings it back. It is gone once you send a
+message, the agent goes on, or a question or plan card asks for the answer.
+
+Every runner reports it as the same `prompt_suggestion` event
+(`dodaios/agent_chat/events.py`), and both composers show whatever arrives: the
+IDE's (`ThreadComposer.tsx`) and the chat's (`ComposerChipField.tsx`), with the
+same keys (`usePromptSuggestion.ts`). In the IDE the key hint is also a button,
+for a phone without a Tab key. The
+guess comes from one of two sources, and neither runs on every turn: an agent
+gives none when no next step is obvious.
+
+| Runner | Source |
+|---|---|
+| `claude-cli` | The CLI's own prediction, asked for in the control handshake of a coding thread. It prints it about a second after its answer (`runner_cli/reap.py`), and none for the first message of a conversation. |
+| `codex-cli`, `grok-cli`, `opencode-cli`, `kimi-cli`, `cursor-cli`, `agy-cli`, `devin-cli`, `dsh-cli`, `custom-cli`, the ACP runtimes and the API models | The agent writes it: the first message of a conversation carries `NEXT_PROTOCOL` (`dodaios/agent_chat/turn_prompts.py`), and the reply ends with a fenced `jarvis-next` block. |
+| `glm-cli` | The same block, asked for in the system prompt. The CLI's own prediction would cost one more model call on an endpoint that never documented it. |
+
+The block costs a few output tokens and no model call of its own.
+`AgentChatService._emit` takes it out of the reply before the reply is stored,
+so no reader of the thread sees it; the frontend hides it while it streams in
+(`nextFence.ts`). A conversation that began before its runner knew the protocol
+gets suggestions once a new conversation starts.
+
+An ACP runtime that sends `prompt_suggestions_update` itself is shown too:
+Dodaios announces `session.promptSuggestions`. Claude Code running in its
+vendor's cloud gives no suggestion: that path has neither the handshake nor a
+system prompt of ours.
+
 ## Questions, approvals and plans
 
 Every coding agent gets the same cards at the top of the composer
@@ -283,7 +683,7 @@ Every coding agent gets the same cards at the top of the composer
 |---|---|---|
 | The agent has a question | Its own `AskUserQuestion` opens the question card mid-turn; the answers go back on the control protocol and it keeps working | It ends its reply with a `jarvis-ask` block (the protocol rides in front of every prompt); the card opens when the turn ends and the answers are the next message |
 | The plan is ready | `ExitPlanMode` opens a plan card with the plan itself; **Build it** switches the thread back to the access mode its permission pill names and the same turn starts building | A turn that finished in plan mode opens a plan card; **Build it** switches the thread back to the access mode its permission pill names and sends the go-ahead |
-| A tool needs permission | The approval card (Approve, Always allow, Decline) | The CLI cannot ask from a headless run: the access mode decides, as each mode's description says |
+| A tool needs permission | The approval card (Approve, Always allow, Decline) | The CLI cannot ask from a headless run: the access mode decides, as each mode's description says. Devin is the exception: it asks over ACP and the approval card opens. In Plan every request is declined, in Auto-accept edits a command waits for the card, and in Bypass only what the organisation's Devin rules require asks |
 
 While Plan Mode is on, the permission pill names the access mode **Build it**
 returns to: the mode the thread had when Plan Mode was switched on, or the one
@@ -297,7 +697,7 @@ plan leaves the thread's access mode as it is.
 
 A thread in Plan Mode that kept no mode to return to (one from before the
 field existed) shows and returns to the lowest rung of its ladder ("Ask before
-edits" on Claude Code), never the ladder's default "Bypass permissions". A
+edits" on Claude Code), never a wider one. A
 fork keeps its source's mode. **Build it** sends the mode the pill shows, so
 the button's words are what runs. "Always allow" on the plan card approves
 the plan only: the CLI's own suggestion to switch the session to another
@@ -389,10 +789,24 @@ only when you ask for one: a terminal, a pane, or the grid.
   model you named ("a Fable 5.2 agent"), else the one your newest thread runs
   on, else the first one installed.
 - **Model and effort:** the ones you named ("Fable 5.2 on max"), else the
-  coding agent's own defaults.
+  coding agent's own defaults. A model name is looked up in the installed
+  coding agents' own model lists before any thread or worktree is made
+  (`dodaios/agent_chat/launch_models.py`). When several models fit, Dodaios
+  asks which one you mean and starts nothing (`needs_clarification`). When no
+  installed agent has the model, or the agent you named does not have it, the
+  request is refused with the reason (`not_accepted`). A thread started
+  without a model takes over the model its CLI reports, so the composer names
+  the real one (Claude Code, Codex, OpenCode and Antigravity;
+  `dodaios/agent_chat/thread_model.py`).
+- **Several at once:** one request can start any number of agents, in
+  different folders and on different coding agents, with at most 16 threads
+  in one group. The same call again is a retry and returns the first receipt,
+  not a second thread. The same brief or agent name with other details is
+  refused unless the call carries a new `request_id` of its own
+  (`dodaios/agentic_ide/creation_claims.py`).
 - **Access:** the app's default access mode, the one a grid pane opens in
-  too. For Claude Code and Codex that is the mode that never asks (bypass
-  permissions, full access). You can lower it in the thread's composer.
+  too: the one that asks (Ask before edits on Claude Code), or a sandboxed one
+  (Auto on Codex). You can change it in the thread's composer.
 - **What you see:** after a spoken request the IDE comes forward in Chat on
   the new thread. Dodaios's chat adds no line for the start: you asked for it,
   and the thread is in the IDE.
@@ -478,6 +892,15 @@ every line the CLI prints and streams them to the app.
   even when a process the CLI started still holds its output open.
 - **Another app process takes over** (a second start of the same instance):
   the old process hands its turns over without ending them.
+- **The connection to the host drops:** the app connects again and attaches
+  to its running turns (`turn_host_client.py`, `_recover_or_fail` and
+  `reattach`). Only when that fails do the turns end with an error. Before a
+  thread starts a new turn, a turn of the same thread that no app reads is
+  ended, so two CLIs never write one conversation.
+- **Other processes on the same data:** the app writes an owner record beside
+  the chat database (`<database>.owner.json`). A test or script that opens the
+  same database does not mark an open turn as ended while another process
+  owns it (`service_parts/restore.py`).
 - **Input after the answer:** Claude Code reads its input on while it waits
   for background tasks. The host keeps that input open while an app reads
   the turn, and the app closes it when the turn is over. A turn no app has
@@ -516,7 +939,7 @@ one thread (`dodaios/agent_chat/model_fallback.py`, called from
   with its own error, on the model the thread had.
 - **Chain:** `[agentic_ide] model_fallback_chains`, one list per runner, most
   preferred first. Without it, Claude Code uses Fable 5.2, Opus 5.5, Sonnet
-  5.5, and Codex uses GPT-5.6 Sol, Terra, Luna. A thread walks down the chain
+  5.5, and Codex uses GPT-6.2 Sol, GPT-6.2 Astra, GPT-6.1 Terra. A thread walks down the chain
   from its own model and never up: an Opus thread goes on on Sonnet, not on
   Fable. A model outside the chain tries it from the top. A limit that names
   a family ("Fable limit") skips every model of that family. An empty list
@@ -536,6 +959,37 @@ one thread (`dodaios/agent_chat/model_fallback.py`, called from
 Only coding threads switch. The lead's own chat and society agents keep the
 model the person picked. A turn that the turn host carried over an app
 restart ends with the limit error. The next message switches.
+
+## Going on after a usage limit
+
+When no other model, subscription or provider can carry a thread past a usage
+limit, the turn ends in red. If the provider named the reset time, the failed
+turn offers **Continue at 15:02**. One click, and the thread goes on by itself
+at that time; the line under the turn says so and has **Don't continue**. Once
+the reset has passed, the button reads **Continue now**.
+
+- **For every thread:** the switch "Continue after a limit resets" in the
+  Subscriptions bar, or `[agentic_ide] resume_after_limit = true` (off by
+  default). It covers threads that the person or Dodaios wrote to last. A team
+  thread, a Folio run and any other agent decide about their own threads.
+- **What is sent:** an agent that had begun is told to continue where it
+  stopped. A message the provider refused outright goes to it again. Either
+  way the thread shows one quiet line and no bubble, since nobody typed it.
+- **Only where the limit left it:** a newer message, a waiting message, a
+  running turn or `/clear` ends the wait. So does a reset more than a day ago.
+- **Refused again:** the thread waits for the new reset time. If the provider
+  names none, it is tried again after 2, 5 and 15 minutes and then left to the
+  person.
+- **Restarts:** the wait is a one-shot task of the task scheduler, listed with
+  the other tasks. It survives a restart; one that came due while the app was
+  closed runs at the next start.
+- **Everywhere the same:** the runner reports the limit as `usage_limit` on
+  `turn_finished` (its own signal, else the words of the error), and each step
+  is a `limit_resume` event in the thread. On the Agents board such a thread
+  stands under Waiting, not under Needs you.
+
+The code is `dodaios/agent_chat/limit_resume.py`,
+`components/agentic/threads/LimitResume.tsx` and `components/agentchat/turnLimit.ts`.
 
 ## Scrolling back in a grid pane
 
@@ -571,7 +1025,7 @@ What the person sees:
 
 | What happens | Are the earlier rows still there? |
 |---|---|
-| A switch between Chat and Grid, or to another workspace and back | Yes |
+| Another page, a thread or another workspace comes on screen, and the grid comes back | Yes |
 | The pane is resized, maximized or moved | Yes. The agent draws its current screen again for the new size; the rows above it stay |
 | The window is reloaded, or the app is closed and opened while the agent keeps running | Yes. The PTY host keeps them with the agent |
 | The pane is restarted or closed, or the computer restarts | No. The rows belong to the process that printed them. A resumed CLI prints what it shows of its own conversation |

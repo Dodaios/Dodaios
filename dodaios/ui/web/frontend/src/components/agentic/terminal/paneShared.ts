@@ -541,4 +541,10 @@ export interface AgenticTerminalProps {
    * gesture. Read at mount. See ./paneSizeLead.
    */
   sizeLead?: boolean;
+  /**
+   * Build the terminal in its turn among the other panes opening now, rather
+   * than in the same task as all of them (see ../paneSetupQueue). Set by the
+   * workspace grid, which mounts every pane in one commit. Read at mount.
+   */
+  staggerBuild?: boolean;
 }

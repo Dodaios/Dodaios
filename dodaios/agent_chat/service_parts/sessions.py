@@ -96,6 +96,8 @@ class SessionsMixin(_HostBase):
         computer_id: str = "",
         speed: str = "",
         build_mode: str = "",
+        cloud_repo: str = "",
+        cloud_branch: str = "",
     ) -> AgentChatSession:
         row = _s.provider_row(provider)
         if row is None and not _s.supports_api_runner(provider):
@@ -107,6 +109,12 @@ class SessionsMixin(_HostBase):
             )
         runner = _s.resolve_runner(provider, surface=surface, account_id=account_id)
         ladder = _s.ladder_key(surface, runner)
+        if surface == "agent" and not permission_mode:
+            from dodaios.agent_chat.catalog import OLLAMA_IDS
+            from dodaios.agent_chat.permissions import safest_mode
+
+            if provider in OLLAMA_IDS:
+                permission_mode = safest_mode(ladder)
         permission_mode = _s.normalize_permission(ladder, permission_mode)
         # A thread that starts in Plan: the mode its permission pill showed, so
         # an approved plan builds in the mode the person picked.
@@ -132,6 +140,8 @@ class SessionsMixin(_HostBase):
             computer_id=computer_id,
             speed=_s.normalize_speed(speed),
             build_mode=build,
+            cloud_repo=cloud_repo,
+            cloud_branch=cloud_branch,
         )
 
     def _keep_conversation(self, session: AgentChatSession, vendor: str) -> None:
@@ -150,6 +160,34 @@ class SessionsMixin(_HostBase):
                 "agent chat %s: conversation id not saved yet", session.session_id, exc_info=True
             )
 
+    def _note_remote_turn(
+        self, session_id: str, turn_id: str, kind: str, state: dict[str, Any]
+    ) -> None:
+        """Persist remote-turn resume metadata so a restart or reboot can reattach."""
+        try:
+            self.store.save_remote_turn(session_id, turn_id, kind, state)
+        except sqlite3.Error:
+            _s.log.warning(
+                "agent chat %s: remote turn state not saved for %s",
+                session_id,
+                turn_id,
+                exc_info=True,
+            )
+
+    def _is_remote_persistent_turn(self, session_id: str, turn_id: str) -> bool:
+        """Whether ``turn_id`` executes remotely and survives an app shutdown/reboot."""
+        try:
+            if turn_id and self.store.get_remote_turn(session_id, turn_id) is not None:
+                return True
+        except sqlite3.Error as exc:
+            _s.log.debug("agent chat %s: remote turn lookup failed: %s", session_id, exc)
+        session = self.store.get_session(session_id)
+        if session is None:
+            return False
+        from dodaios.agent_chat.remote_turn_resume import is_recoverable_cloud_session
+
+        return is_recoverable_cloud_session(session, _s.session_runner(session))
+
     def _set_steerer(
         self, session_id: str, turn_id: str, writer: Callable[..., Awaitable[bool]] | None
     ) -> None:
@@ -166,6 +204,9 @@ class SessionsMixin(_HostBase):
         session_id: str,
         text: str,
         attachments: list[dict[str, Any]] | None = None,
+        *,
+        display_text: str | None = None,
+        author: dict[str, str] | None = None,
     ) -> bool:
         """Hand a message to the CLI of the running turn; False when it cannot take one.
 
@@ -182,13 +223,18 @@ class SessionsMixin(_HostBase):
         if entry is None or not (body or attached) or not self.is_running(session_id):
             return False
         turn_id, writer = entry
+        receipt: dict[str, Any] = {"turn_id": turn_id, "steered": True}
+        if display_text is not None:
+            receipt["typed"] = display_text
+        if author:
+            receipt["author"] = dict(author)
         if not attached:
             if not await writer(body):
                 return False
             _note_order(session_id, turn_id)
             await self._emit(
                 session_id,
-                _s.make_event("user_message", {"text": body, "turn_id": turn_id, "steered": True}),
+                _s.make_event("user_message", {"text": body, **receipt}),
             )
             return True
         from dodaios.agent_chat import plain_chat
@@ -196,6 +242,7 @@ class SessionsMixin(_HostBase):
         session = self.store.get_session(session_id)
         if session is None or _s.session_runner(session) not in _s._STEER_FILE_RUNNERS:
             return False
+        attached = _s.chat_attachments.fill_from_pending(attached, cwd=session.cwd)
         found = await asyncio.to_thread(plain_chat.image_paths, session.cwd, attached, limit=None)
         images = tuple(str(path) for path in found)
         attached = _s._seen_directly(session.cwd, attached, images)
@@ -211,8 +258,7 @@ class SessionsMixin(_HostBase):
                     "text": prompt,
                     "typed": body,
                     "attachments": _s._attachment_receipts(attached),
-                    "turn_id": turn_id,
-                    "steered": True,
+                    **receipt,
                 },
             ),
         )
@@ -301,19 +347,31 @@ class SessionsMixin(_HostBase):
     def turns_a_restart_would_end(self) -> list[str]:
         """Sessions whose running turn dies with this process.
 
-        A thread turn's CLI runs in the turn host, and the next process
-        carries it on. Every other chat (the front page's, a created agent's)
+        A thread turn's CLI runs in the turn host, and a cloud or detached SSH
+        turn runs remotely: the next process carries them on. Every other chat
         runs its turn in this process: a restart closes it as failed, and the
         person has to send the message again.
         """
         from dodaios.agent_chat import turn_host_client
 
-        hosted = turn_host_client.host_available()
-        return [
-            sid
-            for sid in dict.fromkeys(self.running_session_ids())
-            if not (hosted and self._may_be_hosted(sid))
-        ]
+        sessions = self.running_session_ids()
+        if not sessions:
+            return []
+        known_live = turn_host_client.restart_safe_turn_ids()
+        out: list[str] = []
+        for sid in dict.fromkeys(sessions):
+            if sid in self._preparing:
+                out.append(sid)
+                continue
+            if sid in self._held_for_reattach:
+                continue
+            run = self._running.get(sid)
+            if run is not None and run.turn_id in known_live:
+                continue
+            if run is not None and self._is_remote_persistent_turn(sid, run.turn_id):
+                continue
+            out.append(sid)
+        return out
 
     async def seal_stopped_turn(self, session_id: str) -> bool:
         """Close a turn the stop button can still see after its runner is gone.

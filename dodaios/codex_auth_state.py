@@ -24,13 +24,16 @@ dead-codex mission).
 """
 from __future__ import annotations
 
-import hashlib
 import logging
 import os
 import threading
 from pathlib import Path
 
+from dodaios.claude_credentials import credential_fingerprint as _hkdf_fingerprint
+
 log = logging.getLogger(__name__)
+
+_CODEX_AUTH_FINGERPRINT_CONTEXT = "dodaios:codex-auth-state:v1"
 
 _lock = threading.Lock()
 _needs_reauth = False
@@ -59,7 +62,7 @@ def codex_auth_fingerprint(path: Path | None = None) -> str | None:
         return None
     if not data:
         return None
-    return hashlib.sha256(data).hexdigest()[:16]
+    return _hkdf_fingerprint(data, context=_CODEX_AUTH_FINGERPRINT_CONTEXT, hex_chars=16)
 
 
 def mark_codex_needs_reauth(*, fingerprint: str | None = None) -> None:

@@ -29,12 +29,19 @@ from pydantic import AliasChoices, BaseModel, ConfigDict, Field, field_validator
 
 from .ack_brain_config import AckBrainConfig
 from .branding import KEYRING_SERVICE_NAME, LEGACY_KEYRING_SERVICE_NAMES
+from .coding_thread_config import CodingThreadConfig
 from .env_prefix import accepted_names
+from .google_auth_config import GoogleAuthConfig
+from .home_lights_config import HomeLightsConfig
 from .identity_boot import resolve_config_file
 from .instance import current_instance, data_dir_source, resolve_data_dir
 from .live_config import LiveConfig
+from .marketplace_config import MarketplaceConfig
+from .ntfy_config import NtfyConfig
 from .pet_defaults import DEFAULT_PET_ID
 from .protocols import RiskTier
+from .speech_config import SUBTITLE_LANGUAGE_CHOICES as SUBTITLE_LANGUAGE_CHOICES
+from .speech_config import SpeechConfig
 
 # Pure stdlib: the wake-engine enum + the default phrase (single source of truth).
 from .wake_constants import DEFAULT_WAKE_PHRASE, WAKE_ENGINES
@@ -157,6 +164,8 @@ PROVIDER_SECRET_CANDIDATES: dict[str, tuple[tuple[str, str], ...]] = {
         ("litellm_api_key", "LITELLM_API_KEY"),
         ("litellm_master_key", "LITELLM_MASTER_KEY"),
     ),
+    # OmniRoute: another self-hosted OpenAI-compatible gateway (own key + URL).
+    "omniroute": (("omniroute_api_key", "OMNIROUTE_API_KEY"),),
     # Groq stays a speech-to-text credential family though it is not a brain provider.
     "groq": (("groq_api_key", "GROQ_API_KEY"),),
     # NVIDIA NIM: only the build.nvidia.com key (nvapi-), not the legacy NGC key.
@@ -236,6 +245,10 @@ JARVIS_AGENT_SECRET_CANDIDATES: dict[str, tuple[tuple[str, str], ...]] = {
         ("jarvis_agent_litellm_api_key", "JARVIS_AGENT_LITELLM_API_KEY"),
         *PROVIDER_SECRET_CANDIDATES["litellm"],
     ),
+    "omniroute": (
+        ("jarvis_agent_omniroute_api_key", "JARVIS_AGENT_OMNIROUTE_API_KEY"),
+        *PROVIDER_SECRET_CANDIDATES["omniroute"],
+    ),
     "grok": (
         ("jarvis_agent_grok_api_key", "JARVIS_AGENT_GROK_API_KEY"),
         *PROVIDER_SECRET_CANDIDATES["grok"],
@@ -258,15 +271,40 @@ _PROVIDER_SECRET_OVERRIDES: ContextVar[Mapping[str, str | None] | None] = Contex
 # Sub-configs (Pydantic models per layer)
 
 
+_PROFILE_NAME_RE = re.compile(r"^[A-Za-z0-9_-]{1,64}$")
+
+
 class ProfileConfig(BaseModel):
     name: str = "default"
     language: str = "auto"
+
+    @field_validator("name")
+    @classmethod
+    def _validate_profile_name(cls, value: str) -> str:
+        cleaned = (value or "").strip()
+        if not _PROFILE_NAME_RE.fullmatch(cleaned):
+            raise ValueError(
+                "Profile name must match ^[A-Za-z0-9_-]{1,64}$ (no path separators or traversal)."
+            )
+        return cleaned
 
 
 class PersonaConfig(BaseModel):
     """Reserved ``[persona]`` table; the assistant name derives from the wake phrase."""
 
     model_config = ConfigDict(extra="ignore")
+
+
+class ProductConfig(BaseModel):
+    """``[product]`` — which surfaces this install ships."""
+
+    model_config = ConfigDict(extra="allow")
+
+    #: ``work`` keeps the work surfaces; ``consumer`` hides the ones that
+    #: consult the profile. Kept a plain string so a typo cannot make the
+    #: whole config unloadable; ``dodaios.core.product_profile.normalize``
+    #: decides what is known.
+    profile: str = "work"
 
 
 class WakeWordConfig(BaseModel):
@@ -354,7 +392,7 @@ class TriggerConfig(BaseModel):
 
     # False (default): lightweight local wake (openWakeWord only, CPU, no faster-whisper). True adds
     # the heavy RollingWhisperWake backstop + VAD probe (see
-    # docs/local-wakeword/RESEARCH-AND-DESIGN.md).
+    # docs/local-wakeword/LIGHTWEIGHT-WAKE-HISTORY.md).
     heavy_local_whisper: bool = False
     # True (default): an OpenWakeWord hit is only a candidate, confirmed by cloud STT against a
     # strict "hey/hi/hallo + jarv" pattern to remove bare-"Jarvis" false fires. False restores
@@ -425,6 +463,7 @@ class TTSConfig(BaseModel):
     # SAPI5 (Windows robotic TTS) is an emergency brake: default false means no silent fallback to
     # the Windows voice when a cloud voice fails.
     allow_sapi5_fallback: bool = False
+    speak_calls: bool = False  # live calls speak with this voice, not the provider's
     # Voice-consistency knobs for generative TTS (Gemini only): one generation per utterance, pinned
     # RNG seed, lower prosody variance.
     chunk_by_sentence: bool = True
@@ -438,6 +477,11 @@ class TTSConfig(BaseModel):
     vertex_project: str | None = None
     vertex_location: str = "us-central1"
     service_account_path: str | None = None
+    # Piper voice colour / DSP shaping (pure NumPy; all 0.0 = bit-for-bit pass-through).
+    piper_pitch_semitones: float = Field(default=0.0, ge=-6.0, le=6.0)
+    piper_warmth_db: float = Field(default=0.0, ge=-6.0, le=6.0)
+    piper_presence_db: float = Field(default=0.0, ge=-6.0, le=6.0)
+    piper_room_mix: float = Field(default=0.0, ge=0.0, le=0.5)
 
 
 #: Closed vocabulary of per-model Ollama options under ``[brain.providers.ollama.models."<tag>"]``;
@@ -1241,6 +1285,11 @@ class BrainConfig(BaseModel):
     # Show the model a small frozen core of tools; the rest sit behind ``find_tools``. Better choice
     # and a stable prompt-cache prefix with hundreds of tools. Small-window models always defer.
     defer_tools: bool = True
+    # OpenRouter privacy & rate-limit resilience (read by dodaios/plugins/brain/openrouter.py):
+    # - ``openrouter_zero_data_retention`` attaches ``provider.data_collection = "deny"``.
+    # - ``openrouter_fallback_models`` defines ordered HTTP 429 fallback targets.
+    openrouter_zero_data_retention: bool = False
+    openrouter_fallback_models: list[str] = Field(default_factory=list)
 
     @field_validator("proactivity", mode="before")
     @classmethod
@@ -1320,6 +1369,10 @@ class MemoryConfig(BaseModel):
     # No chroma backend exists any more; default to the sqlite store.
     archival_store: str = "sqlite"
     retention_days_recall: int = 90
+    #: Days to keep the full output of a tool call in a chat thread; older ones keep a
+    #: short preview (``dodaios.agent_chat.retention``). 0 = keep everything (the
+    #: default, since this rewrites stored history); 1-6 are raised to 7.
+    chat_tool_output_retention_days: int = Field(default=0, ge=0, le=3650)
     data_dir: str = "./data"
     legacy_curator: LegacyCuratorConfig = Field(default_factory=LegacyCuratorConfig)
     learning: JarvisLearningConfig = Field(default_factory=JarvisLearningConfig)
@@ -1514,12 +1567,27 @@ class UIConfig(BaseModel):
     # it is resolved; the validator sanitizes only the SHAPE. Old desktop-pet keys are ignored
     # extras.
     pet_id: str = DEFAULT_PET_ID
+    # How lively the assistant's face is (docs/features/assistant-presence/spec.md FR-16):
+    # "calm" plays turn outcomes only, "normal" the default rhythm, "lively" more idle variants.
+    pet_expressiveness: Literal["calm", "normal", "lively"] = "normal"
+    # Show the active pet's face as the running app's icon (taskbar/Dock, title bar, tray);
+    # read by dodaios/ui/app_icon.py (docs/pets.md, "The app icon").
+    pet_app_icon: bool = False
     # In-app look where the voice orb sits (docs/looks.md): "orb" or a look id; a missing look falls
     # back to the orb.
     look_id: str = ORB_LOOK_ID
     # Remembered "open with" choice for Outputs artifacts ("default", "browser" or an editor key);
     # empty = ask.
     preferred_opener: str = ""
+    # How an HTML link in an answer opens: "ask" (first click asks), "browser" or "source".
+    html_link_open: str = "ask"
+
+    @field_validator("html_link_open", mode="before")
+    @classmethod
+    def _normalize_html_link_open(cls, v: object) -> object:
+        # A hand-edited value outside the choices asks again rather than guessing.
+        value = str(v).strip().lower()
+        return value if value in {"ask", "browser", "source"} else "ask"
 
     @field_validator("orb_style", mode="before")
     @classmethod
@@ -1684,19 +1752,20 @@ class SecurityConfig(BaseModel):
 
 
 class TelegramConfig(BaseModel):
-    """Telegram channel. Token: Credential Manager. Empty ``allowed_user_ids`` replies to nobody."""
+    """Telegram channel. Token: Credential Manager; owner: local config or environment."""
 
     chat_id: str = ""
     parse_mode: str = "Markdown"
 
     enabled: bool = False
+    owner_user_id: str = ""
     allowed_user_ids: list[int] = Field(default_factory=list)
-    allowed_chat_ids: list[int] = Field(default_factory=list)
-    group_policy: str = "allowlist"  # "open" | "allowlist" | "disabled"
+    # Old ``allowed_chat_ids`` / ``group_policy`` keys in a config file are
+    # ignored on load: groups never reach the owner-only Telegram channel.
     require_mention: bool = True
     polling_interval_s: float = 1.0
     auto_register_friends: bool = False
-    # Marketplace connect cannot know the ID: the first private sender claims an empty list.
+    # Legacy setting, retained for config compatibility; no inbound pairing occurs.
     pair_on_first_private_message: bool = True
 
 
@@ -2088,7 +2157,6 @@ class VoiceConfig(BaseModel):
     pipeline``). ``extra="allow"`` is mandatory — a self-mod or drift-guard
     write of an unknown future key must NOT block boot (AP-16).
     """
-
     model_config = ConfigDict(extra="allow")
 
     # Realtime tool exposure (ADR-0035, 2026-08-19). "hybrid" (default): the
@@ -2118,45 +2186,6 @@ class VoiceConfig(BaseModel):
     # DEFAULT OFF since 2026-06-09 (maintainer mandate): a question fired on
     # every unclear turn interrogated the user about perfectly clear commands.
     clarify_incomplete_enabled: bool = False
-
-
-class SpeechConfig(BaseModel):
-    """Top-level [speech] config block.
-
-    Speech settings that do not already have a dedicated top-level field on
-    JarvisConfig (stt, tts and trigger stay at the root for backward
-    compatibility).
-
-    TOML path: [speech]
-    Attribute path: JarvisConfig.speech
-    """
-
-    model_config = ConfigDict(extra="allow")
-
-    # Voice-call silence window: how long a call waits in silence before
-    # treating an utterance as finished. User-tunable "think buffer" (desktop
-    # Settings → Voice slider).
-    #
-    # 0 = AUTOMATIC and the default: Jarvis sends NO turn-detection override,
-    # so the realtime provider ends the turn on its own timing — the same
-    # latency a caller gets straight from the vendor's API (maintainer,
-    # 2026-08-23: "it should just be what the API does out of the box").
-    #
-    # Any other value (500–5000 ms) is an EXPLICIT patience override: a
-    # realtime session forwards it as the provider's silence window plus the
-    # "read a pause as a pause" sensitivity, for a user who would rather wait
-    # than be cut off mid-sentence. Read once per call, so a Settings change
-    # applies to the next call. extra="allow" keeps the self-mod pre-validate
-    # path safe (AP-16).
-    vad_silence_ms: int = Field(default=0, ge=0, le=5000)
-
-    @field_validator("vad_silence_ms")
-    @classmethod
-    def _bound_silence_window(cls, value: int) -> int:
-        """0 stays 0 (automatic); positive values clamp to 500-5000 ms."""
-        if value <= 0:
-            return 0
-        return max(500, min(5000, int(value)))
 
 
 #: Every language the recogniser can transcribe: ONE source for ``[stt]``, ``[dictation]``, the
@@ -2532,21 +2561,6 @@ class DictationConfig(BaseModel):
         return _clamped_polish_int(value, default=12_000, low=4_000, high=20_000)
 
 
-class MarketplaceConfig(BaseModel):
-    """Marketplace OAuth: a hosted callback base (headless VPS); empty = loopback."""
-
-    public_callback_base_url: str = ""
-    # Community index (public registry by default); empty disables the community section.
-    community_index_url: str = "https://dodaios.github.io/marketplace/index.json"
-    # Publish endpoint; empty hides Publish (the hosted endpoint was retired).
-    publish_endpoint: str = ""
-    # Registry repo for Publish without an endpoint: an issue opened as the signed-in user
-    # (docs/marketplace/agent-templates.md).
-    publish_registry_repo: str = "Dodaios/marketplace"
-    publish_github_client_id: str = "Iv23li1YcX62KJO67whO"
-    model_config = ConfigDict(extra="allow")
-
-
 class PointerConfig(BaseModel):
     """[pointer]: resolves the element under the cursor when the utterance points at it."""
 
@@ -2608,7 +2622,6 @@ class MissionsConfig(BaseModel):
     """``[missions]``: ``paid_api_fallback`` (OFF) lets a mission use the user's API key within the
     ``missions/capacity.py`` caps. Settings-only, never an agent (``self_mod/forbidden.py``).
     """
-
     model_config = ConfigDict(extra="allow")
 
     paid_api_fallback: bool = False
@@ -2620,7 +2633,6 @@ class GlmCodingPlanConfig(BaseModel):
     ``base_url`` differs for mainland-China accounts; empty model ids send no override.
     The API key is NOT here: credential store ``zai_api_key`` (AP-12).
     """
-
     model_config = ConfigDict(extra="allow")
 
     base_url: str = Field(
@@ -2652,7 +2664,7 @@ class GlmCodingPlanConfig(BaseModel):
     )
 
 
-class AgenticIdeConfig(BaseModel):
+class AgenticIdeConfig(CodingThreadConfig):
     """Agentic IDE behaviour that is not per-workspace state."""
 
     # AP-16: a key written by a NEWER install must not fail this one's boot.
@@ -2693,6 +2705,18 @@ class AgenticIdeConfig(BaseModel):
         ),
     )
 
+    follow_main_restart_gap_minutes: float = Field(
+        default=30.0,
+        ge=0.0,
+        le=1440.0,
+        description=(
+            "With follow_main on: how long the app runs at least before it restarts "
+            "itself for new Python code. Merges that land meanwhile are fetched and "
+            "their frontend is built as always; one restart then loads them all. "
+            "0 restarts as soon as nothing would be lost."
+        ),
+    )
+
     pane_notifications: bool = Field(
         default=True,
         description=(
@@ -2702,40 +2726,7 @@ class AgenticIdeConfig(BaseModel):
             "what was already collected."
         ),
     )
-
-    model_fallback: bool = Field(
-        default=True,
-        description=(
-            "When a coding thread's model hits its usage or rate limit, switch that "
-            "same thread to the next model of its CLI's fallback chain and continue "
-            "the conversation (a notice in the thread says so). Off leaves the thread "
-            "stopped with the limit error, as before."
-        ),
-    )
-
-    model_fallback_chains: dict[str, list[str]] = Field(
-        default_factory=dict,
-        description=(
-            "Per-CLI fallback chains, most preferred model first, keyed by runner "
-            "('claude-cli', 'codex-cli', ...). A CLI not listed uses the built-in "
-            "chain (Claude Code: Fable 5.2, Opus 5.5, Sonnet 5.5); an empty list "
-            "switches fallback off for that CLI."
-        ),
-    )
-
-    @field_validator("model_fallback_chains", mode="before")
-    @classmethod
-    def _usable_chains(cls, value: object) -> dict[str, list[str]]:
-        """Anything that is not a table of model lists becomes "no override"."""
-        if not isinstance(value, dict):
-            return {}
-        out: dict[str, list[str]] = {}
-        for runner, models in value.items():
-            if isinstance(models, str):
-                models = models.split(",")
-            if isinstance(models, list | tuple):
-                out[str(runner)] = [str(m).strip() for m in models if str(m).strip()]
-        return out
+    keep_awake: bool = Field(default=False, description="Keep host awake while agent turns run.")
 
     @field_validator("prompt_writer", mode="before")
     @classmethod
@@ -2746,26 +2737,6 @@ class AgenticIdeConfig(BaseModel):
         if not text or not text[0].isalpha():
             return "auto"
         return text if text.replace("-", "").replace("_", "").isalnum() else "auto"
-
-
-class GoogleAuthConfig(BaseModel):
-    """Google credential routing: AI Studio vs Vertex express mode (``core.google_genai``).
-
-    Newer AI Studio keys also start with ``AQ.``, so ``auto`` probes an ambiguous key once per
-    process; ``always``/``never`` force the route. The ``vertex_*`` fields are the FULL Vertex
-    path (a Cloud project, ADC); it excludes express mode (``genai.Client`` refuses ``api_key``
-    with ``project``), so a ``vertex_project`` selects it and empty keeps the express key.
-    """
-
-    model_config = ConfigDict(extra="allow")
-
-    vertex_mode: Literal["auto", "always", "never"] = "auto"
-    vertex_project: str | None = None
-    vertex_location: str = "global"
-    #: Region for the Live socket (``global`` opens none). Empty = ``vertex_location`` if a region.
-    vertex_realtime_location: str | None = None
-    #: Service-account JSON (exported as ``GOOGLE_APPLICATION_CREDENTIALS``); None = ambient ADC.
-    service_account_path: str | None = None
 
 
 #: Voices the local voice engine can load today (ADR-0037). Pocket TTS is the
@@ -2890,6 +2861,9 @@ class BriefsConfig(BaseModel):
     #: ``revise``: a faulty brief goes back to its writer once. ``note``: checked
     #: and recorded, never sent back. ``off``: briefs go out as written.
     check: Literal["revise", "note", "off"] = "revise"
+    #: Engineering advice in direct coding threads. Only research opts into
+    #: sending bounded source excerpts to the explicitly configured writer.
+    direct_mode: Literal["auto", "local", "research", "off"] = "auto"
     #: Pick the effort from the size of the job when none was named.
     auto_effort: bool = True
     #: A thread an agent opened gets the standing rules for work orders once.
@@ -2910,6 +2884,7 @@ class JarvisConfig(BaseModel):
 
     profile: ProfileConfig = Field(default_factory=ProfileConfig)
     persona: PersonaConfig = Field(default_factory=PersonaConfig)
+    product: ProductConfig = Field(default_factory=ProductConfig)
     trigger: TriggerConfig = Field(default_factory=TriggerConfig)
     stt: STTConfig = Field(default_factory=STTConfig)
     tts: TTSConfig = Field(default_factory=TTSConfig)
@@ -2923,6 +2898,8 @@ class JarvisConfig(BaseModel):
     self_build: SelfBuildConfig = Field(default_factory=SelfBuildConfig)
     rsi: RsiConfig = Field(default_factory=RsiConfig)
     briefs: BriefsConfig = Field(default_factory=BriefsConfig)
+    ntfy: NtfyConfig = Field(default_factory=NtfyConfig)
+    home_lights: HomeLightsConfig = Field(default_factory=HomeLightsConfig)
     safety: SafetyConfig = Field(default_factory=SafetyConfig)
     skills: SkillsConfig = Field(default_factory=SkillsConfig)
     harness: HarnessConfig = Field(default_factory=HarnessConfig)
@@ -3396,7 +3373,15 @@ def load_config(
         profile = os.environ.get("JARVIS_PROFILE") or data.get("profile", {}).get("name")
 
     if profile and profile != "default":
-        profile_file = PROFILES_DIR / f"{profile}.yaml"
+        profile_str = str(profile).strip()
+        if not _PROFILE_NAME_RE.fullmatch(profile_str):
+            raise ValueError(
+                f"Invalid profile name {profile_str!r}: must match ^[A-Za-z0-9_-]{{1,64}}$."
+            )
+        base_profiles = PROFILES_DIR.resolve()
+        profile_file = (base_profiles / f"{profile_str}.yaml").resolve()
+        if not profile_file.is_relative_to(base_profiles):
+            raise ValueError(f"Profile path escapes profiles directory: {profile_str!r}")
         if profile_file.exists():
             data = _deep_merge(data, _load_yaml(profile_file))
 
@@ -4007,6 +3992,7 @@ _SECRET_BASE_FAMILIES: tuple[str, ...] = (
     "openrouter",
     "deepseek",
     "litellm",
+    "omniroute",
     "groq",
     "nvidia",
     "gemini",
@@ -4338,7 +4324,7 @@ def set_secret(key: str, value: str) -> bool:
         # raises even though _ensure_keyring_backend saw a viable backend. Degrade
         # to the 0600 file store and retry once, so in-app key save never 500s and
         # the credential actually persists (recoverable in-app, AGENTS.md).
-        if _install_file_cred_backend(f"keyring write failed: {exc!r}"):
+        if _install_file_cred_backend(f"keyring write failed: {type(exc).__name__}"):
             try:
                 import keyring
 

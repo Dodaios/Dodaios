@@ -13,6 +13,7 @@ from dodaios.agent_chat import dodaios_harness, mcp_mounts, model_lists
 from dodaios.agent_chat import runner_cli as _rc
 from dodaios.agent_chat.cli_catalog import catalog_key
 from dodaios.agent_chat.events import make_event
+from dodaios.agent_chat.model_fallback import LimitSignal, limit_from_agy_result
 from dodaios.agent_chat.permissions import (
     normalize_permission,
 )
@@ -35,6 +36,12 @@ from dodaios.agent_chat.subagent_events import (
     make_subagent_started,
     parse_launch_receipt,
 )
+from dodaios.agent_chat.terminal_activity import TerminalActivity, exit_fields, terminal_fields
+from dodaios.agent_chat.usage_telemetry import (
+    LiveUsageTracker,
+    normalize_usage,
+    usage_context_tokens,
+)
 from dodaios.core.process_utils import NO_WINDOW_CREATIONFLAGS
 
 #: agy's print mode stops itself after 5 min unless told otherwise.
@@ -42,18 +49,34 @@ _AGY_PRINT_TIMEOUT: Final[str] = f"{365 * 24 * 3600}s"
 
 
 def agy_argv_prefix() -> list[str]:
-    try:
-        from dodaios.google_cli.resolver import resolve_google_cli
+    from dodaios.google_cli.resolver import (
+        GoogleCli,
+        google_cli_compatibility_issue,
+        resolve_google_cli,
+    )
 
+    try:
         cli = resolve_google_cli()
     except Exception:  # noqa: BLE001 — fall back to PATH below
         cli = None
+        google_cli_compatibility_issue = None
+        GoogleCli = None
     if cli is not None and cli.kind == "agy":
-        return list(cli.argv_prefix)
-    binary = _rc._which(*CLI_BINARIES["agy-cli"])
-    if not binary:
-        raise CliUnavailable("Antigravity CLI (agy) is not installed or not on PATH.")
-    return [binary]
+        prefix = list(cli.argv_prefix)
+    else:
+        binary = _rc._which(*CLI_BINARIES["agy-cli"])
+        if not binary:
+            raise CliUnavailable("Antigravity CLI (agy) is not installed or not on PATH.")
+        prefix = [binary]
+        cli = GoogleCli(kind="agy", argv_prefix=prefix) if GoogleCli is not None else None
+    if cli is not None and google_cli_compatibility_issue is not None:
+        # An agy too old for the flags below dies at Go flag parsing with exit 2
+        # before the prompt is read (agy 1.0.8, live 2026-11-30). Fail here with
+        # the update command instead — the turn error shows it verbatim.
+        issue = google_cli_compatibility_issue(cli)
+        if issue:
+            raise CliUnavailable(issue)
+    return prefix
 
 
 #: agy's own model ids as of 1.5.21, for a login whose ``agy models`` has never
@@ -287,14 +310,20 @@ def plan_agy(
     if mode == "plan":
         argv += ["--mode", "plan"]
     else:
-        # Print-mode agy 1.1.26: a tool that still wants a confirmation is
-        # soft-denied and the process exits. ``accept-edits`` still asks for
-        # RunCommand, so without this flag the turn dies after the first
-        # shell call (live 2026-09-04, society:test / society:gamil-agent).
-        argv += ["--dangerously-skip-permissions"]
+        if not cloud:
+            # Print-mode agy 1.1.26: a tool that still wants a confirmation is
+            # soft-denied and the process exits. ``accept-edits`` still asks for
+            # RunCommand, so without this flag the turn dies after the first
+            # shell call (live 2026-09-04, society:test / society:gamil-agent).
+            argv += ["--dangerously-skip-permissions"]
         if mode == "accept-edits":
             argv += ["--mode", "accept-edits"]
-    argv += agy_model_args(model, effort, _rc._agy_catalog_cached(), live=_agy_catalog_is_live())
+    # A local catalog cannot replace a model selected for a different host.
+    remote = cloud or _REMOTE_PLANNING.get()
+    argv += agy_model_args(
+        model, effort, None if remote else _rc._agy_catalog_cached(),
+        live=not remote and _agy_catalog_is_live(),
+    )
     if resume:
         argv += ["--conversation", resume]
     env = dodaios_harness.apply_env(_rc._account_env("antigravity"))
@@ -459,6 +488,8 @@ def _ask_agy(argv: list[str], env: dict[str, str], timeout_s: float) -> list[dic
 @dataclass(slots=True)
 class _AgyState:
     turn_id: str
+    model: str = ""
+    terminals: TerminalActivity = field(default_factory=TerminalActivity, init=False)
     vendor_session: str | None = None
     status: str = "done"
     error: str | None = None
@@ -475,6 +506,55 @@ class _AgyState:
     agents: dict[str, str] = field(default_factory=dict)
     #: text per agent_response step (a DONE step repeats its last delta)
     text_acc: dict[int, str] = field(default_factory=dict)
+    #: single-step context window reading from the latest step_update usage
+    context_used: int = 0
+    context_window: int | None = None
+    context_model: str = ""
+    #: What the stream said about a usage / rate limit (``model_fallback``).
+    limit: LimitSignal = field(default_factory=LimitSignal)
+    usage_tracker: LiveUsageTracker | None = None
+
+
+def _agy_tracker(st: _AgyState) -> LiveUsageTracker:
+    if st.usage_tracker is None:
+        from dodaios.agent_chat.context_window import resolved_window
+
+        model = st.context_model or st.model
+        st.usage_tracker = LiveUsageTracker(
+            st.turn_id, runner="agy-cli", context_model=model,
+            context_window=st.context_window or resolved_window(model),
+        )
+    return st.usage_tracker
+
+
+def _agy_step_usage(step_usage: dict[str, Any], idx: int, st: _AgyState) -> list[dict[str, Any]]:
+    _agy_take_context(step_usage, st)
+    norm = normalize_usage(step_usage)
+    used = usage_context_tokens(norm, explicit_total=step_usage.get("total_tokens"))
+    raw_window = step_usage.get("context_window")
+    window = (
+        int(raw_window)
+        if isinstance(raw_window, int | float) and raw_window > 0
+        else None
+    )
+    tracker = _agy_tracker(st)
+    ev = tracker.note_step_usage(
+        f"agy-step-{idx}", norm, model=st.context_model or st.model,
+        context_used=used or None, context_window=window,
+    )
+    st.usage.update(tracker.real_usage)
+    return [ev] if ev is not None else []
+
+
+def _agy_result_usage(usage: dict[str, Any], st: _AgyState) -> list[dict[str, Any]]:
+    tracker = _agy_tracker(st)
+    ev = tracker.note_cumulative_usage(
+        normalize_usage(usage), model=st.context_model or st.model
+    )
+    st.usage.update(tracker.real_usage)
+    if st.context_used <= 0 and not st.tool_steps:
+        _agy_take_context(usage, st)
+    return [ev] if ev is not None else []
 
 
 _AGY_TOOL_SUMMARY_KEYS: Final[tuple[str, ...]] = (
@@ -584,9 +664,56 @@ def _agy_tool_events(
             # Antigravity's invoke_subagent always runs asynchronously in the background.
             bg = True if name.strip().lower() == "invoke_subagent" else None
             out.append(make_subagent_started(st.turn_id, call_id, params, background=bg))
+    terminal = name.lower() in {"run_command", "run_terminal_command", "bash", "shell"}
     if state in {"DONE", "ERROR", "CANCELED", "INVALID", "HALTED"}:
-        out.extend(_agy_tool_finish(su, info, params, idx, call_id, state, st))
+        st.terminals.clear(call_id)
+        finished = _agy_tool_finish(su, info, params, idx, call_id, state, st)
+        if terminal:
+            finished[0]["payload"].update(exit_fields(info.get("exit_code")))
+            finished[0]["payload"].update(terminal_fields({"status": state, **info}))
+        out.extend(finished)
+    elif terminal:
+        out.extend(
+            st.terminals.preview(
+                st.turn_id, call_id, _content_text(info.get("output")),
+                metadata={"status": state, **info},
+            )
+        )
     return out
+
+
+def _agy_take_context(raw: dict[str, Any], st: _AgyState) -> dict[str, Any] | None:
+    """Update ``st``'s single-step context reading from an agy ``usage`` dict."""
+    from dodaios.agent_chat.context_window import learn_window, resolved_window
+    from dodaios.agent_chat.context_window import reading as context_reading
+
+    model = str(raw.get("model") or st.context_model or st.model).strip()
+    if model:
+        st.context_model = model
+    for size_key in ("context_window", "contextWindow", "max_context_tokens", "size"):
+        size = raw.get(size_key)
+        if isinstance(size, int | float) and size > 0:
+            st.context_window = int(size)
+            if model:
+                learn_window(model, int(size))
+            break
+    explicit = raw.get("used")
+    if isinstance(explicit, int | float) and explicit > 0:
+        used = int(explicit)
+    else:
+        raw_inp = raw.get("input_tokens")
+        raw_cached = raw.get("cache_read_tokens")
+        raw_out = raw.get("output_tokens")
+        inp = int(raw_inp) if isinstance(raw_inp, int | float) else 0
+        cached = int(raw_cached) if isinstance(raw_cached, int | float) else 0
+        out = int(raw_out) if isinstance(raw_out, int | float) else 0
+        used = inp + cached + out
+    if used <= 0:
+        return None
+    st.context_used = used
+    return context_reading(
+        used, st.context_model, st.context_window or resolved_window(st.context_model)
+    )
 
 
 def translate_agy_line(obj: dict[str, Any], st: _AgyState) -> list[dict[str, Any]]:
@@ -606,6 +733,15 @@ def translate_agy_line(obj: dict[str, Any], st: _AgyState) -> list[dict[str, Any
         cid = obj.get("conversation_id")
         if cid:
             st.vendor_session = str(cid)
+        model = str(obj.get("model") or "").strip()
+        if model:
+            st.context_model = model
+            st.model = model
+        for size_key in ("context_window", "contextWindow", "max_context_tokens"):
+            size = obj.get(size_key)
+            if isinstance(size, int | float) and size > 0:
+                st.context_window = int(size)
+                break
         return out
 
     if kind == "step_update":
@@ -615,12 +751,19 @@ def translate_agy_line(obj: dict[str, Any], st: _AgyState) -> list[dict[str, Any
         cid = su.get("conversation_id")
         if cid and not st.vendor_session:
             st.vendor_session = str(cid)
+        model = str(su.get("model") or "").strip()
+        if model:
+            st.context_model = model
+            st.model = model
         try:
             idx = int(su.get("step_index") or 0)
         except (TypeError, ValueError):
             idx = 0
         state = str(su.get("state") or "")
         stype = str(su.get("step_type") or "")
+        step_usage = su.get("usage")
+        if isinstance(step_usage, dict):
+            out.extend(_agy_step_usage(step_usage, idx, st))
 
         if stype == "agent_response":
             delta = str(su.get("text_delta") or "")
@@ -652,7 +795,8 @@ def translate_agy_line(obj: dict[str, Any], st: _AgyState) -> list[dict[str, Any
             return out
 
         if stype in {"tool", "subagent", "invoke_subagent"}:
-            return _agy_tool_events(su, idx, state, st)
+            out.extend(_agy_tool_events(su, idx, state, st))
+            return out
         return out
 
     if kind == "result":
@@ -660,27 +804,32 @@ def translate_agy_line(obj: dict[str, Any], st: _AgyState) -> list[dict[str, Any
         cid = res.get("conversation_id")
         if cid:
             st.vendor_session = str(cid)
+        model = str(res.get("model") or "").strip()
+        if model:
+            st.context_model = model
         status = str(res.get("status") or "SUCCESS").upper()
         st.result_text = str(res.get("response") or "")
         usage = res.get("usage") or {}
         if isinstance(usage, dict):
-            for k in (
-                "input_tokens",
-                "output_tokens",
-                "thinking_tokens",
-                "cache_read_tokens",
-                "total_tokens",
-            ):
-                if isinstance(usage.get(k), int | float):
-                    st.usage[k] = int(usage[k])
+            out.extend(_agy_result_usage(usage, st))
+        if st.context_used > 0:
+            _agy_tracker(st).note_context(
+                st.context_used, st.context_window, st.context_model or st.model
+            )
+        final_context = _agy_tracker(st).finish_context_event()
+        if final_context is not None:
+            out.append(final_context)
         if status == "SUCCESS":
             st.status = "done"
+            st.error = None
+            st.limit = LimitSignal()
         elif status in {"CANCELED", "INTERRUPTED"}:
             st.status = "error"
             st.error = str(res.get("error") or f"agy stopped the turn ({status.lower()})")
         else:
             st.status = "error"
             st.error = str(res.get("error") or f"agy reported {status}")
+            limit_from_agy_result(st.limit, res)
         return out
     return out
 

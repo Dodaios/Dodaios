@@ -1,0 +1,293 @@
+{
+  "slug": "mobile-decisions-v1",
+  "tasks": [
+    {
+      "id": "T1",
+      "title": "Reconcile upstream security baseline",
+      "layer": "infra",
+      "deps": [],
+      "acs": [
+        "AC-13"
+      ],
+      "dod": "Pin reviewed upstream/fork SHAs and establish cookie, Origin and keyring prerequisites with TP-02 negative tests.",
+      "files_hint": [
+        "docs/features/mobile-decisions-v1/upstream.md",
+        "dodaios/ui/web/surface_security.py",
+        "dodaios/ui/web/mobile_routes.py",
+        "dodaios/mobile/webpush.py"
+      ],
+      "file": "docs/features/mobile-decisions-v1/tasks/t1.md",
+      "status": "done"
+    },
+    {
+      "id": "T2",
+      "title": "Enforce versioned restricted grants",
+      "layer": "domain",
+      "deps": [
+        "T1"
+      ],
+      "acs": [
+        "AC-01",
+        "AC-02",
+        "AC-10",
+        "AC-13"
+      ],
+      "dod": "TP-01/TP-02 prove server expiry, session allowlists, revocation and denial of legacy send/audio including mixed credentials.",
+      "files_hint": [
+        "dodaios/mobile/devices.py",
+        "dodaios/ui/web/surface_security.py",
+        "dodaios/ui/web/mobile_routes.py",
+        "tests/unit/mobile/test_devices.py"
+      ],
+      "file": "docs/features/mobile-decisions-v1/tasks/t2.md",
+      "status": "done"
+    },
+    {
+      "id": "T3",
+      "title": "Project authoritative pending decisions",
+      "layer": "app",
+      "deps": [
+        "T2"
+      ],
+      "acs": [
+        "AC-03",
+        "AC-07",
+        "AC-11",
+        "AC-12",
+        "AC-14"
+      ],
+      "dod": "TP-03 passes for enrolled non-lead sessions, old event tails, unsupported adapters and absent live waiters.",
+      "files_hint": [
+        "dodaios/mobile/decisions.py",
+        "dodaios/agent_chat/service_parts/questions.py",
+        "dodaios/agent_chat/service_parts/approvals.py",
+        "dodaios/agent_chat/turn_prompts.py"
+      ],
+      "file": "docs/features/mobile-decisions-v1/tasks/t3.md",
+      "status": "done"
+    },
+    {
+      "id": "T4",
+      "title": "Persist decision receipts and dispatch intent",
+      "layer": "infra",
+      "deps": [
+        "T1"
+      ],
+      "acs": [
+        "AC-08",
+        "AC-09",
+        "AC-13"
+      ],
+      "dod": "TP-06/TP-07 establish unique operations, transactional reservation, recovery and cleanup using a temporary store.",
+      "files_hint": [
+        "dodaios/agent_chat/store.py",
+        "dodaios/agent_chat/decision_ledger.py",
+        "tests/unit/agent_chat/test_decision_ledger.py"
+      ],
+      "file": "docs/features/mobile-decisions-v1/tasks/t4.md",
+      "status": "done"
+    },
+    {
+      "id": "T5",
+      "title": "Coordinate desktop and phone decision commits",
+      "layer": "domain",
+      "deps": [
+        "T2",
+        "T3",
+        "T4"
+      ],
+      "acs": [
+        "AC-08",
+        "AC-09",
+        "AC-10",
+        "AC-11"
+      ],
+      "dod": "TP-06/TP-07 show no extra continuations for desktop races, revocation races and uncertain delivery.",
+      "files_hint": [
+        "dodaios/agent_chat/service_parts/questions.py",
+        "dodaios/agent_chat/service_parts/approvals.py",
+        "dodaios/agent_chat/turn_prompts.py",
+        "dodaios/agent_chat/approval_defer.py"
+      ],
+      "file": "docs/features/mobile-decisions-v1/tasks/t5.md",
+      "status": "done"
+    },
+    {
+      "id": "T6",
+      "title": "Submit complete structured question cards",
+      "layer": "ports",
+      "deps": [
+        "T5"
+      ],
+      "acs": [
+        "AC-04",
+        "AC-05",
+        "AC-08",
+        "AC-11"
+      ],
+      "dod": "TP-04 passes live/deferred, multi-answer, permitted text and invalid-card cases with zero partial mutation.",
+      "files_hint": [
+        "dodaios/ui/web/mobile_routes.py",
+        "dodaios/agent_chat/service_parts/questions.py",
+        "dodaios/agent_chat/turn_prompts.py",
+        "tests/unit/ui/web/test_mobile_routes.py"
+      ],
+      "file": "docs/features/mobile-decisions-v1/tasks/t6.md",
+      "status": "done"
+    },
+    {
+      "id": "T7",
+      "title": "Enforce exact once-only approval capabilities",
+      "layer": "app",
+      "deps": [
+        "T5"
+      ],
+      "acs": [
+        "AC-06",
+        "AC-07",
+        "AC-08",
+        "AC-11",
+        "AC-14"
+      ],
+      "dod": "TP-05 proves actual allow-once/reject-once options across capability fixtures; permanent-only options never execute.",
+      "files_hint": [
+        "dodaios/agent_chat/runner_cli/plans.py",
+        "dodaios/agent_runtimes/acp.py",
+        "dodaios/agent_chat/service_parts/approvals.py",
+        "dodaios/ui/web/mobile_routes.py"
+      ],
+      "file": "docs/features/mobile-decisions-v1/tasks/t7.md",
+      "status": "done"
+    },
+    {
+      "id": "T8",
+      "title": "Deliver scoped private notifications",
+      "layer": "wiring",
+      "deps": [
+        "T2",
+        "T3"
+      ],
+      "acs": [
+        "AC-03",
+        "AC-10",
+        "AC-12",
+        "AC-14"
+      ],
+      "dod": "TP-08 passes scope filtering, generic payload, throttling, endpoint safety and revoked-device cases.",
+      "files_hint": [
+        "dodaios/mobile/notify.py",
+        "dodaios/mobile/webpush.py",
+        "tests/unit/mobile/test_notify.py"
+      ],
+      "file": "docs/features/mobile-decisions-v1/tasks/t8.md",
+      "status": "done"
+    },
+    {
+      "id": "T9",
+      "title": "Build the mobile decision inbox and review screens",
+      "layer": "ui",
+      "deps": [
+        "T6",
+        "T7",
+        "T8"
+      ],
+      "acs": [
+        "AC-02",
+        "AC-04",
+        "AC-05",
+        "AC-06",
+        "AC-07",
+        "AC-09",
+        "AC-12",
+        "AC-14"
+      ],
+      "dod": "TP-09 passes all five locales, offline/stale states, keyboard, 320px/390px layouts and no new-prompt controls.",
+      "files_hint": [
+        "dodaios/ui/web/frontend/src/mobile",
+        "dodaios/ui/web/frontend/src/i18n/locales"
+      ],
+      "file": "docs/features/mobile-decisions-v1/tasks/t9.md",
+      "status": "done"
+    },
+    {
+      "id": "T10",
+      "title": "Guide private HTTPS enrollment and recovery",
+      "layer": "ui",
+      "deps": [
+        "T2"
+      ],
+      "acs": [
+        "AC-01",
+        "AC-10",
+        "AC-12",
+        "AC-13"
+      ],
+      "dod": "TP-01/TP-02/TP-09 prove configured HTTPS QR origin, login-lock prerequisite, repair states and truthful offline logout.",
+      "files_hint": [
+        "dodaios/ui/web/frontend/src/views/PhoneView.tsx",
+        "dodaios/ui/web/mobile_routes.py",
+        "dodaios/ui/web/frontend/src/i18n/locales",
+        "docs/mobile-companion.md"
+      ],
+      "file": "docs/features/mobile-decisions-v1/tasks/t10.md",
+      "status": "done"
+    },
+    {
+      "id": "T11",
+      "title": "Validate the composite decision journey",
+      "layer": "tests",
+      "deps": [
+        "T9",
+        "T10"
+      ],
+      "acs": [
+        "AC-01",
+        "AC-02",
+        "AC-03",
+        "AC-04",
+        "AC-05",
+        "AC-06",
+        "AC-07",
+        "AC-08",
+        "AC-09",
+        "AC-10",
+        "AC-11",
+        "AC-12",
+        "AC-13",
+        "AC-14"
+      ],
+      "dod": "TP-10 and applicable platform/headless checks pass on exact candidate; build/served Dev bundle evidence is recorded.",
+      "files_hint": [
+        "tests/integration",
+        "tests/fakes",
+        "tests/unit/mobile",
+        "dodaios/ui/web/frontend/src/mobile"
+      ],
+      "file": "docs/features/mobile-decisions-v1/tasks/t11.md",
+      "status": "done"
+    },
+    {
+      "id": "T12",
+      "title": "Record external-network acceptance and release gates",
+      "layer": "docs",
+      "deps": [
+        "T11"
+      ],
+      "acs": [
+        "AC-03",
+        "AC-06",
+        "AC-09",
+        "AC-10",
+        "AC-12",
+        "AC-13"
+      ],
+      "dod": "TP-11 has owner-selected device/network evidence, or remains explicitly blocked; no false remote-readiness declaration.",
+      "files_hint": [
+        "docs/features/mobile-decisions-v1/test-report.md",
+        "docs/mobile-companion.md"
+      ],
+      "file": "docs/features/mobile-decisions-v1/tasks/t12.md",
+      "status": "todo"
+    }
+  ]
+}

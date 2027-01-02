@@ -39,6 +39,7 @@ EXPECTED_PETS = (
     "sprout",
     "flick",
     "aurelia",
+    "nelson",
 )
 
 

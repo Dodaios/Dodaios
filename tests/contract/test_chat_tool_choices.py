@@ -365,3 +365,45 @@ async def test_subscription_turn_receives_browser_selection_only_for_current_tur
     finally:
         await svc.cancel(session.session_id)
         svc.store.close()
+
+
+async def test_team_build_skills_appear_in_add_catalog_and_briefing():
+    """Built-in team build skills are searchable in Add and wired to run-skill."""
+    from dodaios.skills.builtin import builtin_skill_path
+    from dodaios.skills.loader import parse_skill
+
+    suggestions = []
+    for slug in ("peer-build", "planner-builder"):
+        parsed = parse_skill(builtin_skill_path(slug))
+        assert parsed.frontmatter is not None
+        suggestions.append(
+            SimpleNamespace(
+                value=slug,
+                label=parsed.frontmatter.name,
+                hint=parsed.frontmatter.description,
+            )
+        )
+    rows = build_catalog({"run-skill": tool("run-skill", "Load a skill")}, skills=suggestions)
+    by_id = {row.id: row for row in rows}
+    assert by_id["skill:peer-build"].available is True
+    assert by_id["skill:planner-builder"].available is True
+    assert by_id["skill:peer-build"].tool_names == ("run-skill",)
+    assert by_id["skill:planner-builder"].tool_names == ("run-skill",)
+
+    peer_hits, _ = await search_catalog(rows, "peer")
+    assert [row.id for row in peer_hits] == ["skill:peer-build"]
+
+    planner_hits, _ = await search_catalog(rows, "planner")
+    assert [row.id for row in planner_hits] == ["skill:planner-builder"]
+
+    builder_hits, _ = await search_catalog(rows, "builder")
+    assert [row.id for row in builder_hits] == ["skill:planner-builder"]
+
+    build_hits, _ = await search_catalog(rows, "build")
+    assert {row.id for row in build_hits} == {"skill:peer-build", "skill:planner-builder"}
+
+    assert '"skill": "peer-build"' in tool_catalog.selection_briefing([by_id["skill:peer-build"]])
+    assert '"skill": "planner-builder"' in tool_catalog.selection_briefing(
+        [by_id["skill:planner-builder"]]
+    )
+

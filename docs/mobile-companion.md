@@ -22,29 +22,49 @@ Three pieces, in the order they are useful:
 ## Pairing and access
 
 There is no open access. Every phone call to `/api/mobile/app/*` carries a
-device token (`Authorization: Bearer mdt_...`), and only that prefix accepts it
-(`SurfaceSecurity._mobile_token_accepted`). The token never opens the desktop
-routes, the Control API or a WebSocket.
+device credential: an HttpOnly `SameSite=Strict` cookie (`jarvis_mobile`,
+scoped to that prefix) that JavaScript never sees. A legacy
+`Authorization: Bearer mdt_...` header is still accepted and is upgraded to
+the cookie on the first `/api/mobile/app/me` call; only that prefix accepts
+either form (`SurfaceSecurity._mobile_token_accepted`). The credential never
+opens the desktop routes, the Control API or a WebSocket.
 
-Flow:
+Flow (the restricted `mobile_decisions_v1` grant):
 
-1. **Settings → Phone → Show pairing code.** The desktop mints a ten-character
-   code (`POST /api/mobile/pair/code`, desktop credentials only). It lives five
-   minutes in memory and works once. Twenty wrong guesses drop every open code.
-2. The code is shown as a QR that carries `http://<lan-ip>:<port>/m/#pair=CODE`.
-   The code travels in the URL fragment, so it never reaches a server log.
-3. The phone opens the link (or types the code), and `POST /api/mobile/pair/redeem`
-   answers once with the device token. Only the token's SHA-256 digest is
-   stored (`<data dir>/mobile/devices.json`); the phone keeps the token in its
-   browser storage.
-4. **Settings → Phone → Paired phones** lists every device (name, paired,
-   last seen, notifications on/off). **Remove** revokes it: the next call from
-   that phone answers 401 and its push subscription is deleted. The phone can
-   also unpair itself from its menu.
+1. **Settings → Phone** lists the existing conversations
+   (`GET /api/mobile/sessions`) and the owner picks which ones the phone may
+   see. The page states the fixed capability summary — notifications,
+   question answers and one-time approvals; no new messages, microphone,
+   settings or standing grants — and that access expires 7 days after
+   pairing (24 h idle) and ends on revoke.
+2. **Show pairing code** mints a five-minute, single-use code bound to that
+   session snapshot (`POST /api/mobile/pair/code`, desktop credentials
+   only). Twenty wrong guesses drop every open code.
+3. The code is shown as a QR. Over HTTPS the link carries the configured
+   origin the app is served on (`scheme://host/m/#pair=CODE` — the private
+   ingress hostname when one fronts the app); over plain LAN HTTP it carries
+   one `http://<lan-ip>:<port>/m/#pair=CODE` per LAN address. The code
+   travels in the URL fragment, so it never reaches a server log.
+4. The phone opens the link (or types the code), and
+   `POST /api/mobile/pair/redeem` answers once and sets the device cookie.
+   Only the token's SHA-256 digest is stored
+   (`<data dir>/mobile/devices.json`); the phone keeps no token in browser
+   storage.
+5. **Settings → Phone → Paired phones** lists every device (name, policy,
+   enrolled conversation count, grant expiry, paired, last seen,
+   notifications on/off). A `legacy` row is a pre-V1 credential with no
+   decision authority — the page marks it and the remedy is re-pairing or
+   **Remove**, which revokes it: the next call answers 401 and its push
+   subscription is deleted. The phone can also unpair itself; when the
+   server cannot be reached the phone says remote access may remain active
+   instead of claiming a revocation it never confirmed.
 
 Transport rule: HTTPS anywhere; plain HTTP only from a private (LAN) or
 loopback address. From a public address over plain HTTP, pairing and every
-phone route answer 403.
+phone route answer 403. For private HTTPS ingress the recommended topology
+keeps the browser login lock on (`ui.require_browser_login`) so the app
+itself asks for the Control Key; the Phone page reports the flag and shows
+the guidance when HTTPS is served without it.
 
 ### Reaching the computer from the phone
 
@@ -73,23 +93,23 @@ Settings; nothing pretends otherwise.
 
 ## The phone app
 
-`GET /m/` serves `dist/m/index.html`. The app:
+`GET /m/` serves `dist/m/index.html`. The app is a restricted decision
+surface (no composer, no microphone — those routes answer 403 for every
+phone credential):
 
 - reads `#pair=CODE`, removes it from the address and redeems it;
-- polls `GET /api/mobile/app/lead?tail=160`, which returns the conversation
-  folded into phone rows (`dodaios/mobile/timeline.py`: user, assistant,
-  approval, question, notice, error) plus `pending_approvals`, `waiting`,
-  `running`; every 2.5 s while a turn runs or something waits, every 7 s when
-  idle, never while the page is hidden; a push nudges it to refresh;
-- sends typed text with `POST /api/mobile/app/lead/messages` (the same
-  `send_or_queue` as the desktop: a running turn queues the message);
-- answers approval cards with `POST .../approvals/{id}` (`allow` or `deny`,
-  never a standing rule; questions are shown and answered on the desktop);
-- records a voice note with the phone's microphone, decodes and resamples it
-  in the browser to 16 kHz mono int16 PCM and posts it to
-  `POST .../lead/voice-note`; the computer transcribes it with the dictation
-  lane's recognizer (local first) and sends the text. Without a recognizer the
-  phone is told so (503);
+- shows the decision inbox (`GET /api/mobile/app/decisions`): pending
+  questions and once-only approvals on the enrolled conversations only,
+  polled every 3 s while something waits and 10 s when idle, never while
+  the page is hidden; a push nudges it to refresh;
+- reviews a whole question card and submits it once
+  (`POST .../decisions/{id}/answers` with `operation_id` + `revision`);
+- reviews the exact action preview and answers `allow_once` / `deny_once`
+  (`POST .../decisions/{id}/approval`) — never a standing rule, never an
+  edited argument;
+- reconciles uncertain deliveries by `GET .../operations/{id}` and
+  `.../receipts/{id}`; it never queues or replays a submission offline, and
+  drafts live only in memory;
 - turns push on and off from its menu (`PUT/DELETE .../push/subscription`).
 
 The phone's strings are the `mobile.app` namespace of the five locale files,

@@ -102,7 +102,7 @@ def test_a_proposal_is_applied_only_by_its_own_route(tmp_path: Path) -> None:
     assert runtime is not None
 
 
-def test_the_lead_wears_the_wake_word_name_and_follows_a_change(tmp_path: Path) -> None:
+def test_the_lead_name_tracks_wake_word_changes(tmp_path: Path) -> None:
     app, _ = _app(tmp_path)
     wake = SimpleNamespace(phrase="Hey George")
     app.state.config = SimpleNamespace(trigger=SimpleNamespace(wake_word=wake))

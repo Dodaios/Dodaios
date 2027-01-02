@@ -125,10 +125,16 @@ export function modelEffort(seat: BrainSeat, model: string, preferred: string): 
     : levels.includes(seat.provider.default_effort) ? seat.provider.default_effort : levels[0] ?? "";
 }
 
-export function matchesModel(seat: BrainSeat, model: CuratedModel, query: string, title: string): boolean {
+export function matchesModel(
+  seat: BrainSeat,
+  model: CuratedModel,
+  query: string,
+  title: string,
+  extra = "",
+): boolean {
   if (!query.trim()) return true;
   const fold = (value: string) => value.toLocaleLowerCase().normalize("NFD").replace(/\p{Diacritic}/gu, "").replace(/[-_./]/g, " ");
-  const haystack = fold([title, seat.provider.id, seat.provider.label, model.id, model.label,
+  const haystack = fold([title, seat.provider.id, seat.provider.label, model.id, model.label, extra,
     ...seat.accounts.map((account) => `${account.label} ${account.email ?? ""}`)].join(" "));
   return fold(query).trim().split(/\s+/).every((word) => haystack.includes(word));
 }

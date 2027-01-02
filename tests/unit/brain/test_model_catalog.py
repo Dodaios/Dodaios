@@ -702,7 +702,7 @@ class TestListModels:
         from dodaios.brain.app_control import LOCAL_PROVIDERS
 
         for provider in CATALOG_PROVIDERS:
-            if provider in LOCAL_PROVIDERS or provider == "litellm":
+            if provider in LOCAL_PROVIDERS or provider in {"litellm", "omniroute"}:
                 # Local servers and a LiteLLM proxy have NO curated list: the
                 # names are whatever that server is configured to serve, and a
                 # fake fallback would advertise models it does not have.
@@ -730,6 +730,8 @@ class TestListModels:
             # the user's own server holds (/api/tags resp. /v1/models).
             "ollama",
             "local-openai",
+            # User-hosted OmniRoute proxy: the live catalog comes from the proxy.
+            "omniroute",
         }
 
 
@@ -830,8 +832,7 @@ class TestRealtimeCatalog:
 
         ids = [m.id for m in REALTIME_MODELS["gemini-live"]]
         # Matches _MODEL in dodaios/plugins/realtime/gemini_live.py.
-        assert ids[0] == "gemini-3.1-flash-live-preview"
-        assert len(ids) == len(set(ids))
+        assert ids == ["gemini-4-live", "gemini-3.8-live"]
 
     def test_vertex_live_models_lead_with_the_hardcoded_default(self) -> None:
         from dodaios.brain.model_catalog import REALTIME_MODELS

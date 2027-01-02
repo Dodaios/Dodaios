@@ -30,9 +30,8 @@ class BlockingFeatureBuild:
 
 
 async def _wait_for_thread(signal: threading.Event) -> None:
-    async with asyncio.timeout(5):
-        while not signal.is_set():
-            await asyncio.sleep(0.001)
+    if not await asyncio.to_thread(signal.wait, 5):
+        raise TimeoutError("Backend did not reach the expected stage")
 
 
 @pytest.mark.asyncio
@@ -156,7 +155,9 @@ async def test_blocking_feature_work_is_removed_from_voice_constructor_path(
         assert build.calls == 1
     finally:
         build.release.set()
-        await asyncio.gather(construction, *([preparing] if preparing else []), return_exceptions=True)
+        await asyncio.gather(
+            construction, *([preparing] if preparing else []), return_exceptions=True
+        )
 
 
 @pytest.mark.asyncio
@@ -175,7 +176,7 @@ def test_desktop_shutdown_timeout_keeps_loop_until_builder_and_cleanup_finish(
     """Exercise DesktopApp.shutdown, including its bounded cross-thread waits."""
     import sys
 
-    import dodaios.agentic_ide as ide
+    from dodaios.agentic_ide import offload_on_quit
     from dodaios.core import runtime_refs
     from dodaios.ui import desktop_app as desktop
 
@@ -205,9 +206,7 @@ def test_desktop_shutdown_timeout_keeps_loop_until_builder_and_cleanup_finish(
     server = Server()
     monkeypatch.setattr(runtime_refs, "set_web_app", publications.append)
     monkeypatch.setattr(desktop, "META_FILE_PATH", tmp_path / "instance.json")
-    offload = SimpleNamespace(target=lambda: None)
-    monkeypatch.setattr(ide, "offload_on_quit", offload, raising=False)
-    monkeypatch.setitem(sys.modules, "dodaios.agentic_ide.offload_on_quit", offload)
+    monkeypatch.setattr(offload_on_quit, "target", lambda: None)
     monkeypatch.setitem(
         sys.modules, "dodaios.agentic_ide.session", SimpleNamespace(get_registry=lambda: None)
     )

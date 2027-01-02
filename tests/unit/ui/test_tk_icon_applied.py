@@ -46,9 +46,26 @@ def test_orb_wires_the_icon_helper() -> None:
 
 
 @pytest.mark.skipif(sys.platform != "win32", reason="Windows class-icon surface")
-def test_apply_sets_a_class_icon_on_a_real_tk_root() -> None:
-    """On a real Windows display, the applied class icon is the bundled mascot."""
+def test_apply_sets_a_class_icon_on_a_real_tk_root(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """On a real Windows display, the applied class icon is the bundled mascot.
+
+    The app identity step is replaced: run for real, it rewrites the person's
+    own Start Menu shortcut, taskbar pin and toast registry entry with this
+    checkout's icon, and their taskbar button then shows the wrong picture.
+    """
     import ctypes
+
+    from dodaios.desktop_shell import icon_utils as shell_icons
+
+    identity_calls: list[str] = []
+
+    def _record_identity(*_args: object, **_kwargs: object) -> bool:
+        identity_calls.append("called")
+        return True
+
+    monkeypatch.setattr(shell_icons, "ensure_windows_app_identity", _record_identity)
 
     tk = pytest.importorskip("tkinter")
     try:
@@ -80,5 +97,6 @@ def test_apply_sets_a_class_icon_on_a_real_tk_root() -> None:
         # window no longer falls back to the pythonw.exe process icon.
         assert class_icon != 0
         assert wm_icon != 0
+        assert identity_calls == ["called"]
     finally:
         root.destroy()

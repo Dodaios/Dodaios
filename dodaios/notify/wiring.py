@@ -23,6 +23,9 @@ log = logging.getLogger(__name__)
 
 _scheduler: ReminderScheduler | None = None
 _telegram_bridge: Any | None = None
+_telegram_questions: Any | None = None
+_telegram_limit: Any | None = None
+_quota_monitor: Any | None = None
 _urgent_caller: Any | None = None
 
 
@@ -105,8 +108,99 @@ def install(
     return notifier
 
 
+def _bind_telegram_channel(channel: Any, router: Any, monitor: Any) -> None:
+    if channel is None:
+        return
+    channel.on_callback_router = router.dispatch
+    channel.on_command = monitor.handle_tokens_command
+
+
+def _install_telegram_suite(
+    service: Any, *, app_state: Any, cfg: Any, channel_fn: Callable[[], Any | None]
+) -> None:
+    global _telegram_bridge, _telegram_questions, _telegram_limit, _quota_monitor
+    from dodaios.channels.telegram_approvals import (
+        CALLBACK_PREFIX as APR_PREFIX,
+    )
+    from dodaios.channels.telegram_approvals import (
+        TelegramApprovalBridge,
+    )
+    from dodaios.channels.telegram_approvals import (
+        parse_callback as parse_apr_callback,
+    )
+    from dodaios.channels.telegram_callbacks import CallbackOutcome, TelegramCallbackRouter
+    from dodaios.channels.telegram_limit import TelegramLimitBridge
+    from dodaios.channels.telegram_questions import TelegramQuestionBridge
+    from dodaios.notify.quota_recovery import QuotaRecoveryMonitor, default_state_path
+    from dodaios.notify.settings import load_settings
+
+    router = TelegramCallbackRouter()
+    _telegram_bridge = TelegramApprovalBridge(service, channel=channel_fn, config=lambda: cfg)
+    _telegram_bridge.install()
+
+    async def _apr_handler(data: str, from_user: int | None) -> CallbackOutcome:
+        parsed = parse_apr_callback(data)
+        if parsed is None or _telegram_bridge is None:
+            return CallbackOutcome(handled=True, toast="")
+        decision, approval_id = parsed
+        answer = await _telegram_bridge.on_callback(approval_id, decision, from_user)
+        return CallbackOutcome(handled=True, toast=answer, keep_original_append=True)
+
+    router.register(APR_PREFIX, _apr_handler)
+
+    _telegram_questions = TelegramQuestionBridge(
+        service, channel=channel_fn, config=lambda: cfg, router=router
+    )
+    _telegram_questions.install()
+
+    _telegram_limit = TelegramLimitBridge(
+        service, channel=channel_fn, config=lambda: cfg, router=router
+    )
+    _telegram_limit.install()
+
+    _quota_monitor = QuotaRecoveryMonitor(
+        channel=channel_fn, config=lambda: cfg, path=default_state_path()
+    )
+    _quota_monitor.start()
+
+    _bind_telegram_channel(channel_fn(), router, _quota_monitor)
+    manager = getattr(app_state, "channel_manager", None)
+    add_late = getattr(manager, "add_late_start_listener", None)
+    if callable(add_late):
+
+        async def _on_late(name: str) -> None:
+            if name == "telegram":
+                _bind_telegram_channel(channel_fn(), router, _quota_monitor)
+
+        add_late(_on_late)
+
+    chat_bridge = getattr(app_state, "channel_chat_bridge", None)
+    attach_tg = getattr(chat_bridge, "attach_telegram_bridges", None)
+    if callable(attach_tg):
+
+        def _handles_card(kind: str) -> bool:
+            if kind == "approval":
+                return bool(load_settings().telegram_approvals) and channel_fn() is not None
+            if kind == "question":
+                return _telegram_questions is not None and _telegram_questions.is_active()
+            return False
+
+        def _on_turn_started(sid: str, tid: str, chat_id: int, language: str) -> None:
+            if _telegram_questions is not None:
+                _telegram_questions.mark_telegram_turn(sid, tid)
+            if _telegram_limit is not None:
+                _telegram_limit.mark_telegram_turn(sid, tid, chat_id=chat_id, language=language)
+
+        attach_tg(
+            on_reply=_telegram_questions.try_answer_reply,
+            handles_card=_handles_card,
+            handles_limit=_telegram_limit.is_active,
+            on_turn_started=_on_turn_started,
+        )
+
+
 def attach_chat_service(service: Any, *, app_state: Any, cfg: Any) -> None:
-    """Add the Telegram and Slack approval buttons once the chat service exists (idempotent)."""
+    """Add the Telegram and Slack interactive bridges once the chat service exists (idempotent)."""
     global _telegram_bridge
     if _telegram_bridge is not None:
         return
@@ -121,8 +215,7 @@ def attach_chat_service(service: Any, *, app_state: Any, cfg: Any) -> None:
         except Exception:  # noqa: BLE001 — a channel that is not up is "no Telegram"
             return None
 
-    _telegram_bridge = TelegramApprovalBridge(service, channel=_channel, config=lambda: cfg)
-    _telegram_bridge.install()
+    _install_telegram_suite(service, app_state=app_state, cfg=cfg, channel_fn=_channel)
 
     def _slack_channel() -> Any | None:
         manager = getattr(app_state, "channel_manager", None)
@@ -181,10 +274,19 @@ def _attach_urgent_calls(service: Any, cfg: Any) -> None:
 
 
 async def shutdown() -> None:
-    global _scheduler
+    global _scheduler, _telegram_questions, _telegram_limit, _quota_monitor
     if _scheduler is not None:
         await _scheduler.stop()
         _scheduler = None
+    if _telegram_questions is not None:
+        await _telegram_questions.stop()
+        _telegram_questions = None
+    if _telegram_limit is not None:
+        await _telegram_limit.stop()
+        _telegram_limit = None
+    if _quota_monitor is not None:
+        await _quota_monitor.stop()
+        _quota_monitor = None
 
 
 __all__ = ["attach_chat_service", "install", "shutdown"]

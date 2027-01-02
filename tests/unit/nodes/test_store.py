@@ -477,3 +477,47 @@ def test_a_renderer_fault_during_a_redraw_still_lists_the_node(
     monkeypatch.setattr(node_store, "RENDER_REVISION", RENDER_REVISION + 1)
 
     assert {n.id for n in store.list_nodes()} == {node.id, other.id}
+
+
+# ------------------------------------------------------------ whose content it is
+
+
+def test_an_assistants_write_is_marked_and_the_persons_takes_the_mark_away(
+    store: NodeStore,
+) -> None:
+    from dodaios.nodes import live
+    from dodaios.nodes.gaps import BUILT_BY
+
+    nova = live.Author(kind=live.ASSISTANT, name="Nova", id="lead")
+    with live.writing(nova):
+        node = store.create(type="docs", title="Plan", spec={"blocks": []})
+    assert node.extra[BUILT_BY] == {"name": "Nova", "id": "lead"}
+
+    with live.writing(nova):
+        node = store.update(node.id, spec={"blocks": [1]})
+    assert node.extra[BUILT_BY]["name"] == "Nova"
+
+    # A write nobody named is the person's: the node is theirs from then on.
+    node = store.update(node.id, spec={"blocks": [1, 2]})
+    assert BUILT_BY not in node.extra
+    assert BUILT_BY not in store.get(node.id).extra
+
+
+def test_a_node_the_person_made_carries_no_mark(store: NodeStore) -> None:
+    from dodaios.nodes.gaps import BUILT_BY
+
+    node = store.create(type="docs", title="Mine")
+
+    assert BUILT_BY not in node.extra
+
+
+def test_the_persons_save_from_an_editor_takes_the_mark_away(store: NodeStore) -> None:
+    from dodaios.nodes import live
+    from dodaios.nodes.gaps import BUILT_BY
+
+    with live.writing(live.Author(kind=live.ASSISTANT, name="Nova", id="lead")):
+        node = store.create(type="docs", title="Plan", spec={"blocks": []})
+
+    saved = store.save_spec(node.id, {"blocks": ["mine"]}, base_version=node.version)
+
+    assert BUILT_BY not in saved.extra and "last_save" in saved.extra

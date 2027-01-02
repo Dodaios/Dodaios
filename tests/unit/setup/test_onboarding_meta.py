@@ -7,13 +7,13 @@ from dodaios.setup import onboarding_meta as m
 
 def test_meta_constants():
     assert m.CURRENT_TERMS_VERSION == "1.1"
-    # Setup is one window with three steps (2026-10-05) — the name (the wake
-    # word), connecting an AI, how the user talks to it — then the walk
-    # through the app, which ends in the single completion restart.
-    assert m.ONBOARDING_STEPS == ["name", "connect", "voice", "tour"]
+    # Setup opens directly on connecting an AI/CLI, with optional voice and
+    # optional guided tour (fast-track completion without forced restart).
+    assert m.ONBOARDING_STEPS == ["connect", "voice", "tour"]
     assert m.ONBOARDING_STEPS[-1] == "tour"
     # Retired step ids must not come back through a partial revert.
     for retired in (
+        "name",
         "terms",
         "language",
         "api-keys",
@@ -43,6 +43,7 @@ def test_read_terms_text_returns_versioned_body():
 
 
 def _assert_authentication_disclosure(text: str) -> None:
+    assert "token.dodaios.ai" in text
     assert "token.personaljarvis.ai" in text
     assert "Cloudflare" in text
     assert "Google and Slack" in text

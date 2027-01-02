@@ -24,6 +24,7 @@ export const PET_ID = /^[a-z0-9][a-z0-9-]{0,31}$/;
 export const DEFAULT_PETS = [
   "ember", "miso", "bolt", "brew", "mochi", "shelly", "cocoa", "dodaios",
   "pip", "hazel", "otto", "nox", "kiko", "inky", "toasty", "cassie", "sprout", "flick", "aurelia",
+  "nelson",
 ] as const;
 export const companionSchema = z.object({
   shape: z.enum(COMPANION_SHAPES), color: z.string().regex(/^#[0-9a-fA-F]{6}$/),

@@ -84,9 +84,29 @@ def _extension_block(manifest: dict) -> dict:
     return {}
 
 
+def _without_instructional_markdown(node):
+    """Drop ``*_md`` fields: user-facing markdown guides humans, it is not config.
+
+    Hashing instruction text made doc-only catalog edits look like auth
+    changes and staled every e2e audit row bound to the plugin.
+    """
+    if isinstance(node, dict):
+        return {
+            key: _without_instructional_markdown(value)
+            for key, value in node.items()
+            if not (isinstance(key, str) and key.endswith("_md"))
+        }
+    if isinstance(node, list):
+        return [_without_instructional_markdown(item) for item in node]
+    return node
+
+
 def config_fingerprint(plugin: dict) -> str:
     """Bind observed evidence to the exact auth and execution configuration."""
-    config = {field: plugin.get(field) for field in FINGERPRINT_FIELDS}
+    config = {
+        field: _without_instructional_markdown(plugin.get(field))
+        for field in FINGERPRINT_FIELDS
+    }
     encoded = json.dumps(config, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
     return hashlib.sha256(encoded.encode("utf-8")).hexdigest()
 

@@ -35,9 +35,9 @@ jobs:
       # agent_runtime_e2e.py ends with `pytest tests/unit/agent_runtimes` on the
       # same machine, so the test runner must be there like in ci.yml's legs.
       - name: Install the base app
-        run: |
-          python scripts/pip_install.py -e "."
-          python -m pip install pytest pytest-asyncio
+        uses: ./.github/actions/install-locked
+        with:
+          with: pytest pytest-asyncio
       # The app's own setup installs whatever the pin names; in this checkout
       # only, the pin points at upstream latest (newest OpenClaw on npm, the
       # head of Hermes' default branch).

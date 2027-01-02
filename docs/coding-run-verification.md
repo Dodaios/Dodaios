@@ -386,7 +386,10 @@ read-only and calls no model.
 - Coding agents run as the same user as the app and have a shell, so nothing
   stops one from editing the record. The scan protects against shortcuts, not
   against an agent that sets out to deceive it.
-- Codex names no answering model in its stream; the field stays empty there.
+- Codex names no answering model in its stream. For a thread started without
+  a model, the model its CLI reports is written to the run
+  (`dodaios/agent_chat/thread_model.py`, a `session_updated` event marked
+  `reported`); otherwise the field stays empty there.
 - The scan reads a diff. A test that asserts nothing new, or a check weakened in
   a way no rule names, passes it.
 

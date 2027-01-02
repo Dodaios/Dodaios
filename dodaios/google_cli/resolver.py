@@ -13,12 +13,15 @@ invoked — the stored OAuth token is never read to make our own HTTP request
 from __future__ import annotations
 
 import os
+import re
 import shutil
 import subprocess
 import sys
+import threading
 from collections.abc import Callable
 from contextlib import suppress
 from dataclasses import dataclass, field
+from typing import Final
 
 from dodaios.core.process_utils import NO_WINDOW_CREATIONFLAGS
 
@@ -180,3 +183,138 @@ def resolve_google_cli(
         node = which("node") or "node"
         return GoogleCli(kind="gemini", argv_prefix=[node, bundle])
     return None
+
+
+# ---------------------------------------------------------------------------
+# Live probes: version + flag capability
+# ---------------------------------------------------------------------------
+#
+# The adapters are written against a moving target: ``agy`` is a closed binary
+# that self-updates, and a release can add OR remove flags. agy 1.0.8 predated
+# ``--output-format``/``--mode``/``--effort``, so every headless turn died at
+# Go flag parsing with exit 2 before the prompt was ever read (live
+# 2026-11-30). The probes below let callers fail with an actionable "run
+# ``agy update``" instead of a bare exit code. Both are best-effort: a probe
+# that cannot run returns ``None`` and callers must not block on it.
+
+_PROBE_TIMEOUT_S: Final[float] = 5.0
+_FLAG_RE: Final[re.Pattern[str]] = re.compile(r"--([A-Za-z][\w-]*)")
+
+_probe_lock = threading.Lock()
+#: (argv, probe-arg) -> (binary stamp, captured text). Only definitive answers
+#: are cached — a failed spawn is retried on the next call.
+_probe_cache: dict[tuple[tuple[str, ...], str], tuple[tuple, str]] = {}
+
+
+def _binary_stamp(argv: list[str]) -> tuple:
+    """(mtime, size) of the binary and the trailing file arg, for cache keys."""
+    stamps: list[tuple[int, int] | None] = []
+    for path in (argv[0], argv[-1]):
+        try:
+            st = os.stat(path)
+            stamps.append((st.st_mtime_ns, st.st_size))
+        except OSError:  # noqa: BLE001 - a vanished binary just means "no stamp"; the probe re-runs and fails on its own
+            stamps.append(None)
+    return tuple(stamps)
+
+
+def _probe_text(argv: list[str], arg: str) -> str | None:
+    """stdout of ``<argv> <arg>`` — cached per binary stamp; ``None`` on failure."""
+    key = (tuple(argv), arg)
+    stamp = _binary_stamp(argv)
+    with _probe_lock:
+        hit = _probe_cache.get(key)
+        if hit is not None and hit[0] == stamp:
+            return hit[1]
+    try:
+        proc = subprocess.run(  # noqa: S603 — fixed argv, no shell
+            [*argv, arg],
+            capture_output=True,
+            timeout=_PROBE_TIMEOUT_S,
+            creationflags=NO_WINDOW_CREATIONFLAGS,
+        )
+    except (OSError, subprocess.SubprocessError):  # noqa: BLE001 - a probe that cannot spawn must not break resolution; callers treat None as "unknown"
+        return None
+    text = (proc.stdout or b"").decode("utf-8", errors="replace")
+    if not text.strip():
+        text = (proc.stderr or b"").decode("utf-8", errors="replace")
+    if proc.returncode != 0 and not text.strip():
+        return None
+    with _probe_lock:
+        _probe_cache[key] = (stamp, text)
+    return text
+
+
+def cli_version(cli: GoogleCli) -> str | None:
+    """Best-effort ``<cli> --version`` first line, cached per binary stamp."""
+    text = _probe_text(list(cli.argv_prefix), "--version")
+    if text is None:
+        return None
+    for line in text.splitlines():
+        line = line.strip()
+        # A failed ``--version`` prints the usage dump instead of a version.
+        if line and not line.lower().startswith(("usage", "flags provided", "error")):
+            return line[:120]
+    return None
+
+
+#: Long flags the agent-chat and subscription-brain adapters may send to
+#: ``agy``. Conditional ones (``--model``/``--effort``/``--mode``) are included
+#: anyway: an agy old enough to lack them cannot serve those turns, and failing
+#: fast with an update hint beats an exit-2 flag-parse crash mid-turn.
+AGY_TURN_FLAGS: Final[tuple[str, ...]] = (
+    "--output-format",
+    "--add-dir",
+    "--print-timeout",
+    "--dangerously-skip-permissions",
+    "--mode",
+    "--model",
+    "--effort",
+    "--conversation",
+)
+
+#: The smaller set the Phase-6 mission worker sends (``--print`` prompt, no
+#: stream-json). agy 1.0.x already satisfies it, so the worker keeps working on
+#: older installs the chat/brain paths cannot.
+AGY_WORKER_FLAGS: Final[tuple[str, ...]] = (
+    "--print",
+    "--add-dir",
+    "--print-timeout",
+    "--dangerously-skip-permissions",
+)
+
+
+def cli_missing_flags(cli: GoogleCli, flags: tuple[str, ...]) -> list[str] | None:
+    """Required ``flags`` absent from ``<cli> --help``.
+
+    agy only: the Gemini CLI's flag names differ, so a gemini-kind result is
+    ``None`` (unknown — never block on it). ``None`` also means the help probe
+    could not run; an empty list means every flag is present.
+    """
+    if cli.kind != "agy":
+        return None
+    text = _probe_text(list(cli.argv_prefix), "--help")
+    if text is None:
+        return None
+    present = {f"--{m}" for m in _FLAG_RE.findall(text)}
+    return [f for f in flags if f not in present]
+
+
+def google_cli_compatibility_issue(
+    cli: GoogleCli, flags: tuple[str, ...] = AGY_TURN_FLAGS
+) -> str | None:
+    """Actionable reason the resolved CLI cannot serve the adapters, or None.
+
+    ``None`` covers "compatible", "not an agy" and "probe could not answer" —
+    a probe that cannot run never blocks a turn.
+    """
+    missing = cli_missing_flags(cli, flags)
+    if not missing:
+        return None
+    version = cli_version(cli)
+    name = f"Antigravity CLI {version}" if version else "The installed Antigravity CLI"
+    return (
+        f"{name} is too old for Dodaios (missing {' '.join(missing)}). "
+        "Update it with `agy update` or reinstall from "
+        "https://antigravity.google, then try again."
+    )

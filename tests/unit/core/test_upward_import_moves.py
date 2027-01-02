@@ -223,7 +223,7 @@ def test_claude_api_slot_is_a_seat_only_with_a_subscription_login(
 
 @pytest.fixture
 def spawn_env(monkeypatch: pytest.MonkeyPatch) -> dict[str, object]:
-    from dodaios.ui import relauncher
+    from dodaios.desktop_shell import relauncher
 
     seen: dict[str, object] = {}
     monkeypatch.setattr(relauncher, "fresh_user_env", lambda: {"BASE": "1"})
@@ -238,8 +238,8 @@ def spawn_env(monkeypatch: pytest.MonkeyPatch) -> dict[str, object]:
 
 def test_service_starts_detached_on_posix(spawn_env, monkeypatch: pytest.MonkeyPatch) -> None:
     from dodaios.core import background_service as bg
+    from dodaios.desktop_shell import relauncher
     from dodaios.ui import background_launch as launch
-    from dodaios.ui import relauncher
 
     monkeypatch.setattr(sys, "platform", "linux")
     started: list[tuple] = []
@@ -257,8 +257,8 @@ def test_service_starts_detached_on_posix(spawn_env, monkeypatch: pytest.MonkeyP
 def test_service_start_failure_is_reported_not_raised(
     spawn_env, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    from dodaios.desktop_shell import relauncher
     from dodaios.ui import background_launch as launch
-    from dodaios.ui import relauncher
 
     monkeypatch.setattr(sys, "platform", "linux")
 
@@ -273,8 +273,8 @@ def test_service_starts_outside_the_job_on_windows(
     spawn_env, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     from dodaios.core import background_service as bg
+    from dodaios.desktop_shell import relauncher
     from dodaios.ui import background_launch as launch
-    from dodaios.ui import relauncher
 
     monkeypatch.setattr(sys, "platform", "win32")
     popen: list[tuple] = []
@@ -340,7 +340,7 @@ def test_wmi_start_errors_are_reported_not_raised(
 
 def test_service_log_sits_beside_the_desktop_log() -> None:
     from dodaios.core import background_service as bg
-    from dodaios.ui.desktop_log import desktop_log_path
+    from dodaios.desktop_shell.desktop_log import desktop_log_path
 
     assert bg.log_path() == desktop_log_path().with_name("jarvis_background.log")
     assert os.fspath(bg.log_path()).endswith("jarvis_background.log")

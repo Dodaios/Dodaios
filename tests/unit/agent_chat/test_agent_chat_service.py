@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import json
 from collections.abc import AsyncIterator
 from pathlib import Path
 from types import SimpleNamespace
@@ -14,11 +15,24 @@ from fastapi.testclient import TestClient
 
 from dodaios.agent_chat import runner_api
 from dodaios.agent_chat.catalog import rows_for
+from dodaios.agent_chat.events import make_event
 from dodaios.agent_chat.service import AgentChatService, SessionBusy
 from dodaios.agent_chat.store import AgentChatStore
 from dodaios.core.protocols import BrainDelta, BrainRequest
 from dodaios.core.response_style import CONVERSATIONAL_RESPONSE_STYLE
+from dodaios.plugins.brain._openai_base import _to_openai_messages
 from dodaios.ui.web.agent_chat_routes import router
+
+
+def _allow_provider_failover(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Opt this test into cross-provider failover (the root conftest seals it off
+    so an uninvited switch can never reach the machine's real CLIs)."""
+    from types import SimpleNamespace
+
+    monkeypatch.setattr(
+        "dodaios.agent_chat.provider_failover._ide_config",
+        lambda: SimpleNamespace(provider_failover=True),
+    )
 
 
 class ScriptedBrain:
@@ -97,7 +111,7 @@ async def test_api_stream_preserves_complete_replies_under_the_short_default(
         await runner_api.run_api_turn(handle, user_text)
         sent = scripted.seen[0]
         assert CONVERSATIONAL_RESPONSE_STYLE in sent.system
-        assert "Respond in this language: es" in sent.system
+        assert runner_api.reply_language_line(session.surface, "es") in sent.system
         assert sent.messages[-1].content == user_text
         assert sent.max_tokens == runner_api.MAX_TOKENS
         assert "".join(e["payload"]["text"] for e in events if e["kind"] == "text_delta") == reply
@@ -121,6 +135,243 @@ async def _drain(q: asyncio.Queue, until_kind: str, budget_s: float = 5.0) -> li
         out.append(ev)
         if ev["kind"] == until_kind:
             return out
+
+
+async def test_api_quota_error_walks_to_another_configured_provider(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A spent API seat is a fallback, not the turn's terminal error."""
+    builds: list[tuple[str, str]] = []
+
+    class QuotaThenAnswer:
+        def __init__(self, provider: str, model: str) -> None:
+            self.provider = provider
+            self.model = model
+            self.context_window = 128_000
+
+        async def complete(self, req: BrainRequest) -> AsyncIterator[BrainDelta]:
+            if self.provider == "openai":
+                raise RuntimeError("429 insufficient quota: purchase more credits")
+            yield BrainDelta(content="recovered")
+
+    def build(provider: str, model: str) -> QuotaThenAnswer:
+        builds.append((provider, model))
+        return QuotaThenAnswer(provider, model)
+
+    _allow_provider_failover(monkeypatch)
+    monkeypatch.setattr(runner_api, "build_brain", build)
+    monkeypatch.setattr(
+        runner_api, "_api_credential_ready", lambda provider: provider in {"openai", "gemini"}
+    )
+    events = []
+
+    async def emit(event):
+        events.append(event)
+
+    async def no_approval(*args):
+        pytest.fail("A text-only turn must not request approval")
+
+    store = AgentChatStore(":memory:")
+    try:
+        session = store.create_session(
+            provider="openai", model="gpt-6.2-sol", effort="", cwd=str(tmp_path)
+        )
+        handle = runner_api.TurnHandle(
+            session=session, turn_id="api-fallback", emit=emit, request_approval=no_approval,
+            cancel=asyncio.Event(),
+        )
+        await runner_api.run_api_turn(handle, "continue please")
+    finally:
+        store.close()
+
+    assert builds == [("openai", "gpt-6.2-sol"), ("gemini", "")]
+    assert events[-1]["payload"]["status"] == "done"
+    assert events[-1]["payload"]["provider"] == "gemini"
+    notices = [event["payload"] for event in events if event["kind"] == "notice"]
+    assert any(item.get("kind") == "model_fallback" for item in notices)
+    assert "".join(
+        event["payload"]["text"] for event in events if event["kind"] == "assistant_text"
+    ) == "recovered"
+
+
+async def test_api_quota_error_walks_several_configured_providers(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Fallback is a chain: a spent spare does not become the terminal error either."""
+    builds: list[tuple[str, str]] = []
+
+    class TwoSpendersThenAnswer:
+        def __init__(self, provider: str, model: str) -> None:
+            self.provider = provider
+            self.model = model or f"{provider}-default"
+
+        async def complete(self, req: BrainRequest) -> AsyncIterator[BrainDelta]:
+            if self.provider in {"openai", "gemini"}:
+                raise RuntimeError("weekly usage quota exhausted")
+            yield BrainDelta(content="third provider answered")
+
+    _allow_provider_failover(monkeypatch)
+    monkeypatch.setattr(
+        runner_api,
+        "build_brain",
+        lambda provider, model: (
+            builds.append((provider, model)), TwoSpendersThenAnswer(provider, model)
+        )[1],
+    )
+    monkeypatch.setattr(
+        runner_api,
+        "_api_credential_ready",
+        lambda provider: provider in {"openai", "gemini", "grok"},
+    )
+    events = []
+
+    async def emit(event):
+        events.append(event)
+
+    async def no_approval(*args):
+        pytest.fail("A text-only turn must not request approval")
+
+    store = AgentChatStore(":memory:")
+    try:
+        session = store.create_session(provider="openai", model="m", effort="", cwd=str(tmp_path))
+        await runner_api.run_api_turn(runner_api.TurnHandle(
+            session=session, turn_id="api-fallback-chain", emit=emit,
+            request_approval=no_approval, cancel=asyncio.Event(),
+        ), "hello")
+    finally:
+        store.close()
+
+    assert builds == [("openai", "m"), ("gemini", ""), ("grok", "")]
+    assert events[-1]["payload"]["status"] == "done"
+    assert events[-1]["payload"]["provider"] == "grok"
+    assert events[-1]["payload"]["model"] == "grok-default"
+    assert sum(
+        1
+        for event in events
+        if event["kind"] == "notice" and event["payload"].get("kind") == "model_fallback"
+    ) == 2
+
+
+async def test_api_fallback_skips_spares_without_a_usable_credential(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """An unconfigured provider is not a fallback plan; the configured spare is."""
+    builds: list[tuple[str, str]] = []
+
+    class FailingThenAnswer:
+        def __init__(self, provider: str, model: str) -> None:
+            self.provider = provider
+            self.model = model
+
+        async def complete(self, req: BrainRequest) -> AsyncIterator[BrainDelta]:
+            if self.provider == "openai":
+                raise RuntimeError("insufficient_quota")
+            yield BrainDelta(content="gemini answered")
+
+    _allow_provider_failover(monkeypatch)
+    monkeypatch.setattr(
+        runner_api,
+        "build_brain",
+        lambda provider, model: (
+            builds.append((provider, model)), FailingThenAnswer(provider, model)
+        )[1],
+    )
+    monkeypatch.setattr(runner_api, "_api_credential_ready", lambda provider: provider != "grok")
+    events = []
+
+    async def emit(event):
+        events.append(event)
+
+    async def no_approval(*args):
+        pytest.fail("A text-only turn must not request approval")
+
+    store = AgentChatStore(":memory:")
+    try:
+        session = store.create_session(provider="openai", model="m", effort="", cwd=str(tmp_path))
+        await runner_api.run_api_turn(runner_api.TurnHandle(
+            session=session, turn_id="api-fallback-filter", emit=emit,
+            request_approval=no_approval, cancel=asyncio.Event(),
+        ), "hello")
+    finally:
+        store.close()
+
+    assert ("grok", "") not in builds
+    assert builds[1] == ("gemini", "")
+    assert events[-1]["payload"]["status"] == "done"
+
+
+async def test_api_tool_ids_stay_paired_after_reopening_the_conversation(
+    tmp_path: Path, scripted,
+) -> None:
+    def read(target: str, call_id: str) -> BrainDelta:
+        return BrainDelta(tool_call={
+            "id": call_id, "name": "Read", "input": {"file_path": f"{target}.txt"},
+        })
+
+    targets = ("alpha", "beta", "gamma", "delta")
+    for target in targets:
+        (tmp_path / f"{target}.txt").write_text(f"payload for {target}", encoding="utf-8")
+    done = [BrainDelta(content="Done.", finish_reason="stop")]
+    scripted.script = [
+        [read("alpha", "repeated"), read("beta", "repeated")], done,
+        [read("gamma", "repeated"), read("delta", "")], done,
+        done,
+    ]
+
+    database = tmp_path / "events.sqlite"
+    store = AgentChatStore(database)
+    session = store.create_session(provider="fakeprov", model="m", effort="", cwd=str(tmp_path))
+    store.close()
+    session_id = session.session_id
+
+    async def no_approval(*args: Any) -> str:
+        pytest.fail("A file read should not request approval")
+
+    async def run_turn(prompt: str, turn_id: str) -> list[dict[str, Any]]:
+        reopened = AgentChatStore(database)
+        try:
+            async def emit(event: dict[str, Any]) -> None:
+                reopened.append_event(session_id, event)
+
+            history = reopened.list_events(session_id)
+            reopened.append_event(session_id, make_event("user_message", {"text": prompt}))
+            await runner_api.run_api_turn(runner_api.TurnHandle(
+                session=session, turn_id=turn_id, emit=emit,
+                request_approval=no_approval, cancel=asyncio.Event(), history=history,
+            ), prompt)
+            stored = reopened.list_events(session_id)
+            assert stored[-1]["kind"] == "turn_finished"
+            assert stored[-1]["payload"]["status"] == "done"
+            return stored
+        finally:
+            reopened.close()
+
+    await run_turn("Read the first two files.", "t1")
+    await run_turn("Read the next two files.", "t2")
+    events = await run_turn("Summarize.", "t3")
+    assert len(scripted.seen) == 5
+
+    calls = [e["payload"] for e in events if e["kind"] == "tool_call"]
+    ids = [call["call_id"] for call in calls]
+    assert len(set(ids)) == 4 and all(ids)
+    assert [call["input"]["file_path"] for call in calls] == [f"{t}.txt" for t in targets]
+    results = [e["payload"] for e in events if e["kind"] == "tool_result"]
+    outputs = [result["output"] for result in results]
+    assert [(r["turn_id"], r["call_id"]) for r in results] == [
+        (c["turn_id"], c["call_id"]) for c in calls
+    ]
+    for target, output in zip(targets, outputs, strict=True):
+        assert f"payload for {target}" in output
+    # The second turn's synthesis and the reopened third turn replay the same pairs.
+    for request in scripted.seen[-2:]:
+        wire = _to_openai_messages(request.messages, None)
+        wire_calls = [call for msg in wire for call in msg.get("tool_calls", [])]
+        assert [(call["id"], json.loads(call["function"]["arguments"])) for call in wire_calls] == [
+            (call["call_id"], call["input"]) for call in calls
+        ]
+        assert [(m["tool_call_id"], m["content"]) for m in wire if m["role"] == "tool"] == list(
+            zip(ids, outputs, strict=True)
+        )
 
 
 def test_turn_streams_text_runs_a_tool_and_asks_for_approval(tmp_path: Path, scripted):
@@ -731,7 +982,9 @@ def _exercise_routes(client: TestClient, tmp_path: Path) -> None:
     listed = client.get("/api/agent-chat/sessions").json()["sessions"]
     assert listed[0]["session_id"] == sid
 
-    assert client.post(f"/api/agent-chat/sessions/{sid}/cancel").json()["cancelled"] is False
+    stopped = client.post(f"/api/agent-chat/sessions/{sid}/cancel").json()
+    assert stopped["cancelled"] is False
+    assert stopped["running"] is False
     assert client.delete(f"/api/agent-chat/sessions/{sid}").json()["ok"]
     assert client.get(f"/api/agent-chat/sessions/{sid}").status_code == 404
 

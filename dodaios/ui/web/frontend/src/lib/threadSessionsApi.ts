@@ -21,10 +21,10 @@ export async function threadFromTerminal(
   return session;
 }
 
-/** Copy a thread into a new one, optionally in a fresh git worktree. */
+/** Copy a thread into a new one, optionally up to a completed turn or in a fresh git worktree. */
 export async function forkAgentChatSession(
   sessionId: string,
-  input: { worktree?: boolean; name?: string; title?: string } = {},
+  input: { worktree?: boolean; name?: string; title?: string; up_to_turn_id?: string } = {},
 ): Promise<AgentChatSession> {
   const session = await json<AgentChatSession>(
     await fetch(`/api/agent-chat/sessions/${encodeURIComponent(sessionId)}/fork`, {
@@ -33,6 +33,41 @@ export async function forkAgentChatSession(
       body: JSON.stringify(input),
     }),
     "fork-failed",
+  );
+  invalidateAgentChatSessions();
+  return session;
+}
+
+export interface HandoverSessionInput {
+  provider: string;
+  model?: string;
+  effort?: string | null;
+  speed?: string;
+  mode?: "in_place" | "new_thread";
+  worktree?: boolean;
+  name?: string;
+  title?: string;
+  prompt?: string;
+  send_now?: boolean;
+}
+
+export interface HandoverSessionResult extends AgentChatSession {
+  turn_id?: string;
+  source_session_id?: string;
+}
+
+/** Hand a coding thread's context over to another agent/model or a fresh session. */
+export async function handoverAgentChatSession(
+  sessionId: string,
+  input: HandoverSessionInput,
+): Promise<HandoverSessionResult> {
+  const session = await json<HandoverSessionResult>(
+    await fetch(`/api/agent-chat/sessions/${encodeURIComponent(sessionId)}/handover`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(input),
+    }),
+    "handover-failed",
   );
   invalidateAgentChatSessions();
   return session;

@@ -8,6 +8,7 @@ supported reply language.
 """
 from __future__ import annotations
 
+from string import Formatter
 from typing import get_args
 
 import pytest
@@ -49,7 +50,7 @@ def test_dispatch_payload_accepts_portuguese() -> None:
 
 @pytest.mark.parametrize(
     ("value", "expected"),
-    [("pt", "pt"), ("ES", "es"), ("fr", "en"), (None, "en"), ("", "en")],
+    [("pt", "pt"), ("ES", "es"), ("fr", "fr"), (None, "en"), ("", "en")],
 )
 def test_coerce_mission_language(value: object, expected: str) -> None:
     assert coerce_mission_language(value) == expected
@@ -59,6 +60,19 @@ def test_coerce_mission_language(value: object, expected: str) -> None:
 def test_every_readback_template_has_every_language(lang: str) -> None:
     for key, by_lang in READBACK_TEMPLATES.items():
         assert by_lang.get(lang), f"{key} has no {lang} template"
+        expected_fields = {
+            name for _, name, _, _ in Formatter().parse(by_lang["en"][0]) if name
+        }
+        for template in by_lang[lang]:
+            fields = {name for _, name, _, _ in Formatter().parse(template) if name}
+            assert fields <= expected_fields, (key, lang, template)
+        assert any(
+            {name for _, name, _, _ in Formatter().parse(template) if name}
+            == expected_fields
+            for template in by_lang[lang]
+        ), (key, lang)
+        if lang != "en":
+            assert by_lang[lang][0] != by_lang["en"][0], (key, lang)
 
 
 @pytest.mark.parametrize("lang", _SPOKEN)
@@ -94,7 +108,7 @@ def test_portuguese_capacity_wait_has_no_german_or_english() -> None:
 
 def test_unknown_language_readback_speaks_english() -> None:
     rb = MissionReadback()
-    assert rb.render_cancelled(language="fr") == "Task cancelled."  # type: ignore[arg-type]
+    assert rb.render_cancelled(language="nl") == "Task cancelled."  # type: ignore[arg-type]
 
 
 def _approved(**summaries: str) -> MissionApproved:

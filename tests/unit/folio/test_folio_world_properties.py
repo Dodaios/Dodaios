@@ -1,0 +1,210 @@
+"""The invariants of ``docs/folio.md``, checked over generated worlds and records.
+
+Hypothesis draws the worlds (cells, natures, seeds, what the person does,
+outages) and the records (outcomes, runs). Its draws are derandomized and keep
+no database, so a run is the same run every time and on every machine; a
+failure prints the smallest world that breaks the invariant. The worlds run
+``dodaios.folio.loop`` with ``dodaios.folio.store``, ``dodaios.folio.builder``
+and ``dodaios.folio.review``; the records go straight to
+``dodaios.folio.record``, ``dodaios.folio.capability`` and ``dodaios.folio.goals``.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Iterator
+from typing import Any
+
+from hypothesis import HealthCheck, given, settings
+from hypothesis import strategies as st
+
+from dodaios.folio import capability, goals, record
+from dodaios.folio.store import Proposal, Run
+from tests.folio_world import claims, oracles, worlds
+from tests.folio_world.driver import Outage, Plan, Trace, World
+from tests.folio_world.truth import NATURES, CellSpec
+
+#: Derandomized (the same draws every run), no example database, no per-example deadline
+#: (a world takes a tenth of a second or more), and few enough worlds to stay in seconds.
+WORLDS = settings(
+    max_examples=20,
+    derandomize=True,
+    database=None,
+    deadline=None,
+    suppress_health_check=[HealthCheck.too_slow],
+)
+#: Plain records are cheap: many more of them.
+RECORDS = settings(max_examples=300, derandomize=True, database=None, deadline=None)
+
+RUN_ENDS = ("merged", "closed", "failed", "declined", "stopped")
+
+
+@st.composite
+def plans(draw: st.DrawFn) -> Plan:
+    """A small world: one or two projects, any natures, any of what the person does."""
+    natures = draw(st.lists(st.sampled_from(NATURES), min_size=2, max_size=6))
+    one = list(worlds.grid(natures))
+    if draw(st.booleans()):
+        one.append(CellSpec("issue", "api", 2, draw(st.sampled_from(NATURES))))
+    projects = {"main": tuple(one)}
+    if draw(st.booleans()):
+        other = draw(st.lists(st.sampled_from(NATURES), min_size=1, max_size=3))
+        projects["other"] = worlds.grid(other)
+    return Plan(
+        projects=projects,
+        seed=draw(st.integers(0, 10_000)),
+        steps=draw(st.integers(30, 70)),
+        corrected_share=draw(st.sampled_from([0.0, 0.25])),
+        closed_share=draw(st.sampled_from([0.0, 0.3])),
+        seal_every=draw(st.sampled_from([0, 5, 9])),
+        discard_every=draw(st.sampled_from([0, 4, 7])),
+        effort=draw(st.sampled_from(["calm", "busy"])),
+        outages=(Outage(10, 18),) if draw(st.booleans()) else (),
+    )
+
+
+def _numbers(value: Any) -> Iterator[float]:
+    if isinstance(value, bool):
+        return
+    if isinstance(value, (int, float)):
+        yield value
+    elif isinstance(value, dict):
+        for item in value.values():
+            yield from _numbers(item)
+    elif isinstance(value, list):
+        for item in value:
+            yield from _numbers(item)
+
+
+def _outcomes_by_cell(trace: Trace, project: str) -> dict[tuple[str, str, int], tuple[str, ...]]:
+    """How the world ended each cell's runs, the newest first (a held run is no end)."""
+    found: dict[tuple[str, str, int], list[str]] = {}
+    for start in trace.starts:
+        if start.project == project and start.outcome != "held":
+            found.setdefault(start.cell, []).append(start.outcome)
+    return {cell: tuple(reversed(ends)) for cell, ends in found.items()}
+
+
+# ------------------------------------------------------------------ over worlds
+
+
+@WORLDS
+@given(plans())
+def test_counts_are_never_negative_and_are_what_happened(plan: Plan) -> None:
+    trace = World(plan).run()
+    for project in trace.keys.values():
+        runs, by_id = claims.facts(trace, project)
+        proposals = list(by_id.values())
+        rests = record.resting(claims.store_of(trace), project, trace.moments[-1])
+        shown = record.to_json(runs, proposals, rests)
+        assert all(number >= 0 for number in _numbers(shown))
+        for cell in shown["cells"]:
+            assert sum(cell[name] for name in record.OUTCOMES) == cell["settled"]
+        for source in shown["sources"]:
+            assert source["proposed"] >= source["started"]
+            assert source["proposed"] >= source["declined"] + source["discarded"] + source["merged"]
+        cells = record.cells(runs, by_id)
+        assert {key: cell.outcomes for key, cell in cells.items()} == _outcomes_by_cell(
+            trace, project
+        )
+        for goal in claims.goals(trace, project):
+            measured = goals.measure(goal, runs, proposals)
+            assert 0 <= measured["counted"] <= goal.span and measured["value"] >= 0
+
+
+@WORLDS
+@given(plans())
+def test_a_cell_is_mastered_only_with_4_of_its_last_5(plan: Plan) -> None:
+    trace = World(plan).run()
+    for project in trace.keys.values():
+        runs, by_id = claims.facts(trace, project)
+        for cell in record.cells(runs, by_id).values():
+            assert cell.mastered == oracles.mastered(cell.outcomes)
+            assert cell.progress()["verdict"] == oracles.progress(cell.outcomes)
+
+
+@WORLDS
+@given(plans())
+def test_everything_moves_only_as_the_doc_allows(plan: Plan) -> None:
+    """The lifecycle, the rests, the goals and the lessons, in one generated world."""
+    trace = World(plan).run()
+    assert oracles.illegal_moves(trace.moves) == []
+    assert claims.rests_follow_the_rule(trace) == []
+    assert claims.resting_never_chosen(trace) == []
+    assert claims.above_level_waits(trace) == []
+    assert claims.open_goals_at_most_two(trace) == []
+    assert claims.goals_judged_by_the_rule(trace) == []
+    assert claims.bets_kept(trace) == []
+    assert claims.predictions_from_the_past(trace) == []
+    assert claims.failures_leave_lessons(trace) == []
+
+
+# ------------------------------------------------------------------ over records
+
+
+@RECORDS
+@given(st.lists(st.sampled_from(record.OUTCOMES), max_size=14))
+def test_mastered_and_progress_over_any_outcomes(outcomes: list[str]) -> None:
+    cell = record.Cell("issue", "fix", 1, outcomes=tuple(outcomes))
+    assert cell.mastered == oracles.mastered(outcomes)
+    assert cell.progress()["verdict"] == oracles.progress(outcomes)
+
+
+@st.composite
+def histories(draw: st.DrawFn) -> tuple[list[Run], dict[str, Proposal]]:
+    """Runs of one project at levels 1 to 3, in any order of ends."""
+    count = draw(st.integers(0, 30))
+    runs: list[Run] = []
+    proposals: dict[str, Proposal] = {}
+    stamps = draw(st.permutations(list(range(1, count + 1))))
+    for index in range(count):
+        ident = f"r{index}"
+        level = draw(st.integers(1, 3))
+        state = draw(st.sampled_from(RUN_ENDS))
+        data = {
+            "corrected": draw(st.booleans()) if state == "merged" else False,
+            "nudges": draw(st.integers(0, 6)),
+        }
+        proposals[f"p{index}"] = Proposal(
+            id=f"p{index}",
+            project="p",
+            source="issue",
+            kind="fix",
+            title="t",
+            prompt="",
+            level=level,
+            state=state if state != "stopped" else "proposed",
+            run=ident,
+            updated_ms=stamps[index],
+        )
+        runs.append(
+            Run(
+                id=ident,
+                proposal=f"p{index}",
+                project="p",
+                state=state,
+                data=data,
+                updated_ms=stamps[index],
+            )
+        )
+    return runs, proposals
+
+
+@RECORDS
+@given(histories())
+def test_the_level_over_any_record(history: tuple[list[Run], dict[str, Proposal]]) -> None:
+    runs, proposals = history
+    levels = {run.id: proposals[run.proposal].level for run in runs}
+    assert capability.level(runs, proposals)["now"] == oracles.level(runs, levels)
+
+
+@RECORDS
+@given(histories(), st.sampled_from(["clean_runs", "median_nudges"]), st.integers(1, 6))
+def test_a_prediction_over_any_record(
+    history: tuple[list[Run], dict[str, Proposal]], metric: str, span: int
+) -> None:
+    runs, proposals = history
+    said = goals.predict("nudges", "", metric, span, runs, list(proposals.values()))
+    ended = [run for run in runs if run.state in oracles.RUN_ENDS]
+    value = oracles.metric(metric, ended)
+    assert said["so_far"] == {"counted": len(ended), "value": value}
+    assert said["value"] == oracles.predicted(metric, span, value, len(ended))

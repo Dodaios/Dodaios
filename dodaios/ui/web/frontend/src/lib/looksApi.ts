@@ -7,6 +7,29 @@
 /** The voice orb itself: the "no look" choice. */
 export const ORB_LOOK_ID = "orb";
 
+export type LookSettingValue = number | boolean | string;
+export type LookSettingValues = Record<string, LookSettingValue>;
+
+export interface LookSettingOption {
+  value: string;
+  label: string;
+  labels?: Record<string, string>;
+}
+
+export interface LookSetting {
+  key: string;
+  type: "range" | "color" | "boolean" | "select";
+  label: string;
+  default: LookSettingValue;
+  labels?: Record<string, string>;
+  group?: string;
+  groups?: Record<string, string>;
+  min?: number;
+  max?: number;
+  step?: number;
+  options?: LookSettingOption[];
+}
+
 export interface Look {
   id: string;
   name: string;
@@ -19,6 +42,7 @@ export interface Look {
   builtin: boolean;
   preview_url: string;
   frame_url: string;
+  settings?: LookSetting[];
 }
 
 export interface LooksState {
@@ -44,10 +68,15 @@ async function request<T>(url: string, init?: RequestInit): Promise<T> {
 function normalize(body: unknown): LooksState {
   const raw = (body && typeof body === "object" ? body : {}) as Partial<LooksState>;
   const looks = Array.isArray(raw.looks)
-    ? raw.looks.filter(
-        (look): look is Look =>
-          !!look && typeof look.id === "string" && typeof look.frame_url === "string",
-      )
+    ? raw.looks
+        .filter(
+          (look): look is Look =>
+            !!look && typeof look.id === "string" && typeof look.frame_url === "string",
+        )
+        .map((look) => ({
+          ...look,
+          settings: Array.isArray(look.settings) ? look.settings : [],
+        }))
     : [];
   const active = typeof raw.active === "string" ? raw.active : ORB_LOOK_ID;
   return { active, looks };

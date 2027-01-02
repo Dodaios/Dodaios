@@ -8,7 +8,7 @@ order: 2
 diataxis: reference
 status: active
 owner: maintainers
-last_reviewed: 2026-07-21
+last_reviewed: 2026-12-28
 phase: "-"
 audience: operator
 tags: [control-api, rest, authentication, openapi, cli, automation]
@@ -40,6 +40,8 @@ facade for configuration, providers, languages, secrets, and the Control key.
   providers, tools, and other mounted feature routes.
 - **`/api/control/*`** adds key-only authentication to most routes and exposes a
   machine-readable configuration allowlist.
+- **`/api/v1/*`** offers named actions with one uniform response envelope. Read
+  `GET /api/v1/docs.md` on the running instance for its current reference.
 - **`/api/commands`** describes a smaller, curated set of App Commands. Each
   command points to an existing REST operation.
 - **WebSocket routes** carry live chat, progress, audio, terminal data, and
@@ -94,8 +96,8 @@ Most `/api/control/*` routes apply a narrower guard and require the Control key
 even on loopback. Key management also accepts an app session or trusted local
 open access so the in-app panel works before the key is copied.
 
-Open **API Keys & Providers**, then choose the dedicated key tab named for
-your assistant. You can reveal, copy, replace, or regenerate the key. A custom
+Open **Settings > API Keys > Agents** and scroll to the **Control Key** card.
+You can reveal, copy, replace, or regenerate the key. A custom
 key must contain 12 to 128 letters, digits, or `. _ ~ -`. Replacement and
 regeneration require confirmation and immediately invalidate the old key, so
 update every CLI profile and integration. The corresponding routes are
@@ -134,7 +136,7 @@ a repeated, expired, or unknown confirmation returns `410 Gone`. Rejection is
 idempotent and returns success even when the entry no longer exists.
 
 Language, provider, secret, and key routes have their own confirmation behavior.
-For credential entry, prefer **API Keys & Providers** as described in
+For credential entry, prefer the protected fields described in
 [Credentials and Secrets](credentials-and-secrets). Generic configuration
 routes refuse protected secret paths.
 
@@ -196,7 +198,7 @@ private network and restrict who can reach it.
 
 ## Read Responses and Errors
 
-There is no single response envelope for the full API. Many successful routes
+Outside `/api/v1`, there is no single response envelope. Many successful routes
 return JSON, session creation can return an empty `204`, and other routes can
 return text, files, HTML, or XML. Most framework and route errors use a JSON
 `detail` field, which may contain text or structured validation details. Some

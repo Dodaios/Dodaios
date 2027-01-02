@@ -14,13 +14,18 @@ is disqualified (design decision AD-T1).
 **Which realtime connections can take a call.** A phone line carries plain
 audio, so the connection has to take that audio itself. A connection that needs
 a browser to set up its audio (a WebRTC offer, such as the GPT-Live connections)
-cannot serve a phone line. When no connection that can is set up, Twilio tells
+cannot serve a phone line. Gemini Live on a personal Google subscription
+cannot either: its audio belongs to the official client at the desk, and while
+that mode is selected no realtime connection is offered to a phone call, even
+if another provider has a key (`realtime_phone_ready` in
+`dodaios/realtime/factory.py`). When no connection that can is set up, Twilio tells
 the caller so and hangs up; a call never falls back to another voice engine.
 
 > **Cloud-first.** The telephony feature is an **optional extra**
-> (`pip install -e .[telephony]`). The base install boots without it, and the
-> Telephony section in the app degrades gracefully (a clear "feature disabled"
-> message, never a crash) when the `twilio` package is absent.
+> (`pip install -e .[telephony]`). The base install boots without it, and
+> `dodaios telephony status` says that the feature is disabled when the `twilio`
+> package is absent. The app has no page for the telephony settings any more;
+> they are set in the config file or through the API.
 
 ---
 
@@ -65,19 +70,19 @@ variable.
 ## 3. Configure the number (VPS path — recommended)
 
 Deploy Dodaios on a VPS and put a reverse proxy in front of the FastAPI port
-(default `8765`). A minimal **Caddyfile** that terminates TLS and proxies both
+(default `47821`). A minimal **Caddyfile** that terminates TLS and proxies both
 the HTTP webhook and the WebSocket:
 
 ```
 dodaios.example.com {
-    reverse_proxy localhost:8765
+    reverse_proxy localhost:47821
 }
 ```
 
 Caddy handles the WebSocket upgrade for `/api/telephony/media` automatically and
 gets a Let's Encrypt certificate for `dodaios.example.com` on first start.
 
-Then in the app's **Telephony** section (or in `dodaios.toml`) set:
+Then set in `dodaios.toml` (or with `POST /api/telephony/config`):
 
 ```toml
 [integrations.twilio]
@@ -93,8 +98,7 @@ max_call_seconds = 600
 
 **Who may call.** A call to the number is a conversation with the assistant
 and its tools, and anyone can dial a number. Only the numbers in
-`allowed_callers` (**Numbers that may call** in the Telephony section) get
-through; every other caller is hung up on. An empty list takes no inbound
+`allowed_callers` get through; every other caller is hung up on. An empty list takes no inbound
 call. Calls the app places itself are not affected. A caller's number is
 reported by the phone network and can be forged by a determined caller, so
 treat the list as a filter against strangers, not as proof of who is calling.
@@ -115,25 +119,25 @@ Twilio console.)
 Start a tunnel to the local port and copy the public URL it prints:
 
 ```powershell
-pwsh scripts/telephony-tunnel.ps1 -Port 8765
-# or:  pwsh scripts/telephony-tunnel.ps1 -Port 8765 -Provider ngrok
+pwsh scripts/telephony-tunnel.ps1 -Port 47821
+# or:  pwsh scripts/telephony-tunnel.ps1 -Port 47821 -Provider ngrok
 ```
 
-Paste the `https://…` URL into **Public base URL**, then run the
+Put the `https://…` URL into `public_base_url`, then run the
 `set-webhook` command above with that URL. Note: a free-tunnel URL changes every
 restart, so re-run `set-webhook` each time. The VPS path avoids this.
 
 ## 4. Verify and call
 
-- In the Telephony section, click **Test connection** (calls the Twilio REST API
-  to confirm the Auth Token), then **Self-test voice** (checks, without a call,
+- Call `POST /api/telephony/test` (calls the Twilio REST API
+  to confirm the Auth Token), then `POST /api/telephony/selftest` (checks, without a call,
   that a realtime connection that can serve a phone line is ready).
 - Call your Twilio number. Dodaios greets you, you talk, it answers in its
   realtime voice. Ask it to hang up, or just hang up yourself, to end the call;
   barge-in is supported (start talking while Dodaios is speaking and it stops to
   listen).
 
-Recent calls appear in the **Recent calls** table.
+Recent calls are listed by `GET /api/telephony/calls`.
 
 ---
 
@@ -203,4 +207,4 @@ in-repo proof of the transcode and the call lifecycle.
 
 Base path `/api/telephony`. UI-facing: `GET /status`, `GET/POST /config`,
 `POST /credentials`, `POST /test`, `POST /selftest`, `GET /calls`,
-`GET /scripts`. Twilio-facing: `POST /voice`, `WS /media`.
+`GET /scripts`, `POST /outbound`. Twilio-facing: `POST /voice`, `WS /media`.

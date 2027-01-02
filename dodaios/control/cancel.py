@@ -31,6 +31,12 @@ import time
 from collections.abc import Iterable
 from typing import TYPE_CHECKING
 
+from dodaios.control.stop_tickets import (
+    StopGenerationFence,
+    StopReceipt,
+    StopTicket,
+    get_stop_fence,
+)
 from dodaios.core.events import KillAcknowledged, KillRequested
 
 if TYPE_CHECKING:
@@ -128,11 +134,29 @@ class KillSwitch:
     Brain-Factory bus).
     """
 
-    def __init__(self) -> None:
+    def __init__(self, *, stop_fence: StopGenerationFence | None = None) -> None:
         self._tokens: dict[int, tuple[CancelToken, str, int]] = {}
         # id(token) -> (token, holder, registered_at_ns)
         self._bound_buses: list[EventBus] = []
         self._lock = asyncio.Lock()
+        self._stop_fence: StopGenerationFence = (
+            stop_fence if stop_fence is not None else get_stop_fence()
+        )
+        self._last_receipt: StopReceipt | None = None
+
+    @property
+    def stop_fence(self) -> StopGenerationFence:
+        """The :class:`StopGenerationFence` advanced whenever this kill switch trips."""
+        return self._stop_fence
+
+    @property
+    def last_receipt(self) -> StopReceipt | None:
+        """Most recent :class:`StopReceipt` produced by :meth:`trip`."""
+        return self._last_receipt
+
+    def issue_stop_ticket(self, scope: str, owner_id: str = "") -> StopTicket:
+        """Mint a generation-fenced :class:`StopTicket` tied to this kill switch."""
+        return self._stop_fence.issue_ticket(scope=scope, owner_id=owner_id)
 
     # ---- Token-Registry ----
 
@@ -178,6 +202,7 @@ class KillSwitch:
         (budget-exceed path: CostMeter calls `trip(...)` directly).
         """
         started_ns = time.time_ns()
+        self._last_receipt = self._stop_fence.trigger_stop(reason=reason)
         snapshot = list(self._tokens.values())
         for token, _holder, _registered in snapshot:
             token.cancel(reason)

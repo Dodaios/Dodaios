@@ -1,10 +1,11 @@
 import { showCodingThreads } from "@/components/agentic/threads/openCodingThread";
-import { lazy, Suspense, useEffect, useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from "react";
+import { lazy, Suspense, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from "react";
 import { Archive, Box, ChevronDown, ChevronRight, Columns3, Folder, GitBranch, Hourglass, Loader2, Plus, Search, SquareTerminal, X } from "lucide-react";
 import { fill, useT } from "@/i18n";
 import { cn } from "@/lib/utils";
 import { stopIdeRuntime, type IdeProject, type WorkspacePaneRow } from "@/lib/agenticIdeApi";
 import type { AgentChatSession } from "@/lib/agentChatApi";
+import { isWindowPaused } from "@/lib/windowActivity";
 import { useEventStore } from "@/store/events";
 import { useIdeChatStore } from "@/store/ideChat";
 import { useIdeProjectsStore } from "@/store/ideProjects";
@@ -16,16 +17,16 @@ import { usePaneReviewsStore } from "@/store/paneReviews";
 import { paneTitleFrom, recapsFor, usePaneRecapPoll, usePaneRecapsStore } from "@/store/paneRecaps";
 import { AgentMark } from "@/components/agentic/AgentMark";
 import { GitHubIcon } from "../GitHubIcon";
-import { PULL_REQUEST_TONE } from "../pullRequestTone";
 import { gitHubTargetId, peekGitHubReading, threadGitHubTarget, useGitHubReadings, type GitHubTarget } from "../useSessionGitHub";
 import { PULL_REQUEST_LOOK, type ThreadPullRequest } from "../threads/ThreadPullRequests";
-import { isInside, projectIdFor, shortAge, threadOrderMs, threadStatus, threadTitle, threadWorktree, useThreadChatStore } from "../threads/threadModel";
-import { openLinkInIdeBrowser } from "./browser/ideBrowserLinks";
+import { isInside, projectIdFor, shortAge, threadActivity, threadOrderMs, threadStatus, threadTitle, threadWorktree, useThreadChatStore } from "../threads/threadModel";
+import { openLink } from "./browser/ideBrowserLinks";
 import { agentSearchDocument, type AgentSearchDocument } from "./agentSearch";
 import { useAgentSearch } from "./useAgentSearch";
 import { dotKindFor, folderAgents, stateKeyFor } from "./agentStatus";
 import {
   BOARD_COLUMNS,
+  BOARD_TONE_TEXT as TONE_TEXT,
   boardFit,
   boardVerdict,
   gitHubSettled,
@@ -35,7 +36,6 @@ import {
   type BoardColumn,
   type BoardFit,
   type BoardItem,
-  type BoardTone,
   type BoardVerdict,
 } from "./agentBoard";
 import type { SimAgent } from "./sim/simLayout";
@@ -59,7 +59,9 @@ const FOCUS_RING = "focus-visible:outline-none focus-visible:ring-2 focus-visibl
 function useClock(): number {
   const [now, setNow] = useState(() => Date.now());
   useEffect(() => {
-    const timer = window.setInterval(() => setNow(Date.now()), CLOCK_TICK_MS);
+    const timer = window.setInterval(() => {
+      if (!document.hidden && !isWindowPaused()) setNow(Date.now());
+    }, CLOCK_TICK_MS);
     return () => window.clearInterval(timer);
   }, []);
   return now;
@@ -138,16 +140,6 @@ function useBoardView(): [BoardView, (view: BoardView) => void] {
   return [view, choose];
 }
 
-/** The status tokens, and the board's own colour for Waiting (light and dark). */
-const TONE_TEXT: Record<BoardTone, string> = {
-  building: "text-accent",
-  waiting: "text-[#bf3989] dark:text-[#f778ba]",
-  needs: "text-warning",
-  ready: "text-success",
-  danger: "text-destructive",
-  merged: PULL_REQUEST_TONE.merged,
-  quiet: "text-muted-foreground",
-};
 const COLUMN_DOT: Record<BoardColumn, string> = {
   building: "bg-accent",
   waiting: "bg-[#bf3989] dark:bg-[#f778ba]",
@@ -187,7 +179,7 @@ function RequestChip({ request }: { request: ThreadPullRequest }) {
     aria-label={`#${request.number} · ${t(look.label)}${request.title ? ` · ${request.title}` : ""}`}
     data-testid={`ide-agent-pr-${request.number}`} data-state={request.state}
     // WebView2 drops target=_blank: the IDE's Browser tab opens it.
-    onClick={() => { if (request.url) void openLinkInIdeBrowser(request.url); }}
+    onClick={() => { if (request.url) void openLink(request.url); }}
     className={cn(
       "relative z-10 -mx-1 flex items-center gap-1 rounded px-1 text-xs font-medium tabular-nums text-foreground-secondary transition-colors",
       "hover:bg-muted hover:text-foreground disabled:cursor-default", FOCUS_RING,
@@ -234,7 +226,13 @@ export function AgentsOverview() {
   const panes = useWorkspacePanes();
   const panesLoaded = useWorkspacePanesStore((state) => state.loaded);
   usePaneRecapPoll();
-  const recaps = usePaneRecapsStore((state) => state);
+  const recapWorkspaceId = usePaneRecapsStore((state) => state.workspaceId);
+  const recapsByName = usePaneRecapsStore((state) => state.byName);
+  const recapsByWorkspace = usePaneRecapsStore((state) => state.byWorkspace);
+  const recaps = useMemo(
+    () => ({ workspaceId: recapWorkspaceId, byName: recapsByName, byWorkspace: recapsByWorkspace }),
+    [recapWorkspaceId, recapsByName, recapsByWorkspace],
+  );
   const reviewed = usePaneReviewsStore((state) => state.reviewed);
   const markReviewed = usePaneReviewsStore((state) => state.markReviewed);
 
@@ -256,7 +254,9 @@ export function AgentsOverview() {
     if (layout === "threads" && store.sessions.length > 0) return;
     void store.loadSessions();
     if (layout === "threads") return;
-    const timer = window.setInterval(() => { void useThreadChatStore.getState().loadSessions(); }, THREADS_POLL_MS);
+    const timer = window.setInterval(() => {
+      if (!document.hidden && !isWindowPaused()) void useThreadChatStore.getState().loadSessions();
+    }, THREADS_POLL_MS);
     return () => window.clearInterval(timer);
   }, [layout]);
 
@@ -337,19 +337,19 @@ export function AgentsOverview() {
 
   const items: BoardItem[] = [
     ...listedThreads.map(({ session, project }): BoardItem => {
-      const status = threadStatus(session, seen, openSessionId);
-      const needs = session.needs ?? "";
+      // The same reading of the thread as its sidebar row, so the two never disagree.
+      const doing = threadActivity(session, seen, openSessionId);
       const waits = session.waiting_on ?? [];
       const [activity, activityKey]: [BoardActivity, string] =
-        status === "question" ? ["attention", "status.needs_answer"]
-        : status === "approval" ? ["attention", "status.needs_approval"]
-        : status === "running"
-          ? needs === "credential" ? ["attention", "status.needs_access"]
-          : waits.length > 0 ? ["waiting", "status.waiting"] : ["working", "status.working"]
-        : needs === "question" || needs === "reply" ? ["attention", "status.needs_answer"]
-        : needs === "plan" ? ["attention", "status.needs_plan"]
-        : needs === "failed" ? ["failed", "state.failed"]
-        : ["idle", status === "unseen" ? "status.new_reply"
+        doing === "question" || doing === "reply" ? ["attention", "status.needs_answer"]
+        : doing === "approval" ? ["attention", "status.needs_approval"]
+        : doing === "access" ? ["attention", "status.needs_access"]
+        : doing === "waiting" ? ["waiting", "status.waiting"]
+        : doing === "resumes" ? ["waiting", "status.resumes"]
+        : doing === "running" ? ["working", "status.working"]
+        : doing === "plan" ? ["attention", "status.needs_plan"]
+        : doing === "failed" ? ["failed", "state.failed"]
+        : ["idle", doing === "unseen" ? "status.new_reply"
           : session.outcome === "done" ? "state.done"
           : session.outcome === "cancelled" ? "state.stopped" : "status.idle"];
       const mark = agentOf.get(session.provider);
@@ -362,7 +362,7 @@ export function AgentsOverview() {
         activity,
         activityKey,
         waitingOn: activity === "waiting" ? waits : [],
-        news: status === "unseen",
+        news: threadStatus(session, seen, openSessionId) === "unseen",
         project: scope === "all" ? project.name : "",
         place: threadWorktree(session.cwd, project.path) ?? "",
         status: statusOf(threadGitHubTarget(session.session_id)),

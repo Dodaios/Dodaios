@@ -8,12 +8,18 @@
 export function hasEmbeddedDesktopBridge(): boolean {
   const host = window as unknown as {
     __JARVIS_EMBEDDED_DESKTOP?: boolean;
+    __DODAIOS_SHELL?: string;
+    dodaiosDesktop?: { shell?: string };
+    dodaiosBrowser?: { ensureSurface?: unknown };
     pywebview?: { api?: unknown };
     chrome?: { webview?: { postMessage?: unknown } };
     webkit?: { messageHandlers?: Record<string, unknown> };
   };
   return Boolean(
     host.__JARVIS_EMBEDDED_DESKTOP ||
+      host.__DODAIOS_SHELL === "electron" ||
+      host.dodaiosDesktop?.shell === "electron" ||
+      typeof host.dodaiosBrowser?.ensureSurface === "function" ||
       host.pywebview?.api ||
       typeof host.chrome?.webview?.postMessage === "function" ||
       host.webkit?.messageHandlers?.jarvisFileDrag,

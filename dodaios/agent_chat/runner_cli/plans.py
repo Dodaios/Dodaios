@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 from typing import Any, Final
 
 from dodaios.agent_chat.runner_cli.agy import plan_agy
@@ -10,7 +11,7 @@ from dodaios.agent_chat.runner_cli.claude import plan_claude, plan_glm
 from dodaios.agent_chat.runner_cli.codex import plan_codex
 from dodaios.agent_chat.runner_cli.cursor import plan_cursor
 from dodaios.agent_chat.runner_cli.custom import plan_custom_cli, plan_dsh
-from dodaios.agent_chat.runner_cli.devin import plan_devin
+from dodaios.agent_chat.runner_cli.devin import plan_devin, plan_devin_cloud
 from dodaios.agent_chat.runner_cli.grok import plan_grok
 from dodaios.agent_chat.runner_cli.kimi import plan_kimi
 from dodaios.agent_chat.runner_cli.opencode import plan_opencode
@@ -20,12 +21,13 @@ _PLANNERS: Final[dict[str, Any]] = {
     "grok-cli": plan_grok,
     "agy-cli": plan_agy,
     "codex-cli": plan_codex,
+    "devin-cli": plan_devin,
+    "devin-cloud-cli": plan_devin_cloud,
     "opencode-cli": plan_opencode,
     "kimi-cli": plan_kimi,
     "glm-cli": plan_glm,
     "dsh-cli": plan_dsh,
     "cursor-cli": plan_cursor,
-    "devin-cli": plan_devin,
     "custom-cli": plan_custom_cli,
 }
 
@@ -33,6 +35,22 @@ _PLANNERS: Final[dict[str, Any]] = {
 #: Every runner this module drives — the catalog route's "is this a CLI
 #: seat" question, answered from the planners rather than a second list.
 CLI_RUNNERS: Final[frozenset[str]] = frozenset(_PLANNERS)
+
+
+async def subscription_speeds(runner: str, model: str, account_id: str) -> list[dict[str, str]]:
+    """Only native planners with a subscription protocol can offer speed choices."""
+    from dodaios.agent_chat import runner_cli
+    from dodaios.agent_chat.speed_access import PLATFORMS, available
+
+    platform = PLATFORMS.get(runner)
+    if runner not in CLI_RUNNERS or not platform or not model or len(model) > 160:
+        return []
+    with runner_cli.cli_catalog_scope(account_id=account_id):
+        try:
+            env = await asyncio.to_thread(runner_cli._account_env, platform)
+        except runner_cli.CliUnavailable:
+            return []  # A removed or unreadable account cannot grant a tier.
+        return await available(runner, model, env)
 
 
 #: How long an ACP runtime may keep running after it answered the prompt.
@@ -66,6 +84,19 @@ def _release_plan(plan: CliPlan | None) -> None:
         return
     release, plan.after_turn = plan.after_turn, None
     release()
+
+
+def remote_binary(runner: str, plan: CliPlan) -> str:
+    """The host resolves its own executable, including user-defined and ACP plans."""
+    from dodaios.agent_chat.runner_cli.base import CLI_BINARIES
+
+    names = CLI_BINARIES.get(runner)
+    if names and names[0]:
+        return names[0]
+    if not plan.argv or not supports_cli_runner(runner):
+        return ""
+    command = plan.argv[0].replace("\\", "/").rsplit("/", 1)[-1]
+    return command.removesuffix(".exe").removesuffix(".cmd")
 
 
 def supports_cli_runner(runner: str) -> bool:

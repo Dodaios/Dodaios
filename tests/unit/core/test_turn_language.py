@@ -19,9 +19,11 @@ import pytest
 
 from dodaios.core.turn_language import (
     DEFAULT_LOCALE,
+    detect_conversation_language,
     detect_language_request,
     detect_text_language,
     normalize_language_tag,
+    resolve_conversation_language,
     resolve_output_language,
     resolve_transcript_language,
     resolve_turn_language,
@@ -484,11 +486,23 @@ def test_output_language_validator_does_not_count_repeated_tokens_as_vietnamese(
 def test_output_language_validator_keeps_unknown_target_non_blocking() -> None:
     result = validate_output_language(
         "这是一个很长的中文回答，应当保持安全。",
-        resolved_language="fr",
+        resolved_language="ko",
     )
 
     assert result.status == "indeterminate"
     assert result.resolved_language == "unknown"
+    assert result.should_block is False
+
+
+def test_output_language_validator_matches_japanese_with_kanji_and_kana() -> None:
+    result = validate_output_language(
+        "本日の予定を確認しました。問題ありません。",
+        resolved_language="ja",
+    )
+
+    assert result.status == "match"
+    assert result.resolved_language == "ja"
+    assert result.detected_language == "ja"
     assert result.should_block is False
 
 
@@ -558,9 +572,11 @@ def test_portuguese_pin_wins() -> None:
     assert resolve_output_language(" PT ", None, "What time is it?") == "pt"
 
 
-def test_french_speech_pin_does_not_become_a_catalog_language() -> None:
-    """French can be pinned for speech, but system phrases stay English."""
-    assert resolve_output_language("fr", None, "Quel temps fait-il ?") == DEFAULT_LOCALE
+def test_french_and_japanese_pins_are_catalog_languages_and_korean_is_not() -> None:
+    """French and Japanese have phrase catalogs; a language without one reads English."""
+    assert resolve_output_language("fr", None, "Quel temps fait-il ?") == "fr"
+    assert resolve_output_language("ja", None, "今日の天気は？") == "ja"
+    assert resolve_output_language("ko", None, "오늘 날씨는 어때요?") == DEFAULT_LOCALE
 
 
 @pytest.mark.parametrize("previous", ["de", "en", "es"])
@@ -677,8 +693,10 @@ def test_resolve_conversation_language_honors_french_and_bcp47_pins() -> None:
     assert resolve_conversation_language("fr-FR", "auto", "ok") == "fr"
     assert resolve_conversation_language("pt-PT", "auto", "ok") == "pt"
     assert resolve_conversation_language("de_DE", "auto", "ok") == "de"
-    # Output language still narrows non-catalog pins like 'fr' to DEFAULT_LOCALE ('en')
-    assert resolve_output_language("fr", "auto", "ok") == "en"
+    # Output language still narrows non-catalog pins like 'ko' to DEFAULT_LOCALE ('en')
+    assert resolve_output_language("fr", "auto", "ok") == "fr"
+    assert resolve_output_language("ja", "auto", "ok") == "ja"
+    assert resolve_output_language("ko", "auto", "ok") == "en"
     assert resolve_output_language("pt-PT", "auto", "ok") == "pt"
 
 
@@ -716,3 +734,53 @@ def test_output_language_validator_catches_non_catalog_language_under_supported_
     assert result.detected_language == expected_detected
     assert result.should_block is True
 
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "Quel temps fait-il à Nantes ?",
+        "Ouvre la porte",
+        "Mets de la musique dans le salon",
+        "Éteins la lumière de la cuisine",
+        "Mets un minuteur de dix minutes",
+        "Cherche un restaurant à Lyon",
+        "Envoie un message à Paul",
+        "Ferme la fenêtre",
+        "Joue de la musique",
+        "Rappelle-moi d'acheter du pain",
+        "Rappelle-moi d’acheter du pain",
+    ],
+)
+def test_short_french_commands_are_french(text: str) -> None:
+    """"la"/"un" counted for Spanish and "du" for German, never for French (#2010)."""
+    assert detect_conversation_language(text) == "fr"
+    assert resolve_conversation_language("auto", None, text) == "fr"
+
+
+@pytest.mark.parametrize(
+    ("text", "code"),
+    [
+        ("Abre la puerta grande", "es"),
+        ("Pon la música en el salón", "es"),
+        ("Kannst du mir helfen", "de"),  # i18n-allow
+        ("What is the question on the table", "en"),
+    ],
+)
+def test_words_french_shares_never_turn_another_language_french(text: str, code: str) -> None:
+    assert detect_conversation_language(text) == code
+
+
+@pytest.mark.parametrize(
+    ("conversation", "text"),
+    [
+        ("de", "Spiel La vie en rose von Edith Piaf"),
+        ("de", "Spiel Je veux von Zaz"),
+        ("en", "Play Je ne regrette rien"),
+        ("es", "Pon la canción La vie en rose"),
+    ],
+)
+def test_a_french_title_does_not_switch_the_conversation(conversation: str, text: str) -> None:
+    assert (
+        resolve_conversation_language("auto", None, text, conversation_language=conversation)
+        == conversation
+    )

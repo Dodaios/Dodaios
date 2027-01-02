@@ -61,7 +61,7 @@ describe("a notice's right-click menu", () => {
     expect(event.defaultPrevented).toBe(true);
     const menu = screen.getByTestId("rail-notice-menu");
     expect(menu.getAttribute("role")).toBe("menu");
-    expect(screen.getByTestId("rail-notice-menu-go").textContent).toBe("Reconnect");
+    expect(screen.getByTestId("rail-notice-menu-go").textContent).toBe("Reconnect Gmail");
     expect(screen.getByTestId("rail-notice-menu-snooze")).toBeTruthy();
     expect(screen.getByTestId("rail-notice-menu-close")).toBeTruthy();
     expect(screen.getByTestId("rail-notice-menu-close-all").textContent).toContain("2");

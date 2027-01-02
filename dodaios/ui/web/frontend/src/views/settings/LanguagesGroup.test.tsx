@@ -7,6 +7,7 @@ vi.mock("@/i18n", () => ({
   useT: () => (key: string) => key,
   useUiLanguage: () => "en",
   useReplyLanguage: () => "auto",
+  useSubtitleLanguage: () => "same",
   useSttLanguage: () => "auto",
   // A wide list on purpose: the recogniser accepts far more languages than the
   // three the interface is translated into, and the picker must show them.
@@ -20,8 +21,10 @@ vi.mock("@/i18n", () => ({
   ],
   setUiLanguage: vi.fn(),
   setReplyLanguage: vi.fn(),
+  setSubtitleLanguage: vi.fn(),
   setSttLanguage: vi.fn(),
   hydrateReplyLanguage: vi.fn(),
+  hydrateSubtitleLanguage: vi.fn(),
   hydrateSttLanguage: vi.fn(),
   hydrateUiLanguage: vi.fn(),
 }));
@@ -53,7 +56,7 @@ describe("LanguagesGroup (Languages folded into Settings)", () => {
     }
     fireEvent.click(screen.getByTestId("reply-language"));
     const reply = await waitFor(() => screen.getByTestId("reply-language-panel"));
-    for (const code of ["auto", "en", "de", "es", "pt"]) {
+    for (const code of ["auto", "en", "de", "es", "pt", "fr"]) {
       expect(reply.textContent).toContain(`languages_view.reply_options.${code}`);
     }
   });
@@ -130,5 +133,18 @@ describe("LanguagesGroup (Languages folded into Settings)", () => {
   it("does not render a standalone page header (it lives under the Settings header)", () => {
     render(<LanguagesGroup />);
     expect(screen.queryByText("languages_view.title")).toBeNull();
+  });
+
+  it("renders the separate subtitle language dropdown with all choices", async () => {
+    render(<LanguagesGroup />);
+    expect(screen.getByText("languages_view.subtitle_section")).toBeDefined();
+    expect(screen.getByTestId("subtitle-language").textContent).toContain(
+      "languages_view.options.same.label",
+    );
+    fireEvent.click(screen.getByTestId("subtitle-language"));
+    const panel = await waitFor(() => screen.getByTestId("subtitle-language-panel"));
+    for (const code of ["same", "en", "de", "es", "pt", "fr", "zh"]) {
+      expect(panel.textContent).toContain(`languages_view.subtitle_options.${code}`);
+    }
   });
 });

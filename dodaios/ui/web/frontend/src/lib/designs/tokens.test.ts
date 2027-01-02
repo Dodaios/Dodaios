@@ -71,6 +71,58 @@ describe("paletteTokens", () => {
     expect(t["--success"]).toBeDefined();
     expect(paletteTokens(LIGHT)["--success"]).toBeUndefined();
   });
+
+  it("keeps the Winter preset surfaces monotonic and high contrast in both appearances", () => {
+    const winterDark = {
+      background: "#08111c",
+      foreground: "#edf5fc",
+      accent: "#7cc7ff",
+      sidebar: "#0c1726",
+      card: "#112033",
+      popover: "#16273d",
+      surface: "#192c44",
+      border: "#233b57",
+      muted: "#9cb6cf",
+      primary: "#eef6fd",
+      success: "#4fd1a5",
+      warning: "#f4b961",
+      destructive: "#f06578",
+    };
+    const winterLight = {
+      background: "#f2f7fc",
+      foreground: "#0f2236",
+      accent: "#1868b8",
+      sidebar: "#e7f0f8",
+      card: "#fafdff",
+      popover: "#ffffff",
+      surface: "#e1ecf6",
+      border: "#c5d8ea",
+      muted: "#415d7a",
+      primary: "#132a42",
+      success: "#167c5c",
+      warning: "#a86008",
+      destructive: "#c22d44",
+    };
+
+    const darkTokens = paletteTokens(winterDark);
+    const lightOf = (t: Record<string, string>, name: string) => Number(t[name].split(" ")[2].replace("%", ""));
+    expect(lightOf(darkTokens, "--background")).toBeLessThan(lightOf(darkTokens, "--sidebar"));
+    expect(lightOf(darkTokens, "--sidebar")).toBeLessThan(lightOf(darkTokens, "--card"));
+    expect(lightOf(darkTokens, "--card")).toBeLessThan(lightOf(darkTokens, "--popover"));
+    expect(lightOf(darkTokens, "--popover")).toBeLessThan(lightOf(darkTokens, "--secondary"));
+
+    for (const palette of [winterDark, winterLight]) {
+      const t = paletteTokens(palette);
+      const room = rgbOf(t["--background"]);
+      const card = rgbOf(t["--card"]);
+      expect(contrast(rgbOf(t["--foreground"]), room)).toBeGreaterThan(14);
+      expect(contrast(rgbOf(t["--foreground"]), card)).toBeGreaterThan(14);
+      expect(contrast(rgbOf(t["--muted-foreground"]), room)).toBeGreaterThan(6);
+      expect(contrast(rgbOf(t["--muted-foreground"]), card)).toBeGreaterThan(6);
+      expect(contrast(rgbOf(t["--accent-foreground"]), rgbOf(t["--accent"]))).toBeGreaterThan(5);
+      expect(contrast(rgbOf(t["--primary-foreground"]), rgbOf(t["--primary"]))).toBeGreaterThan(14);
+    }
+  });
 });
 
 describe("designCss", () => {

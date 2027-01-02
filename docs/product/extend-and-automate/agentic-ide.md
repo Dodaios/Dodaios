@@ -27,15 +27,13 @@ Four terms make the rest of this guide easier:
 | **Coding agent** | An installed coding CLI running inside a pane; a plain terminal is a shell, not a coding agent |
 | **Dodaios-Agent** | A separate background mission worker with an isolated worktree and review flow |
 
-The app names the background Agents area from your configured assistant name.
-This documentation uses **Dodaios-Agents** for that separate feature.
-
 ## Before You Start
 
 - Install and sign in to at least one supported coding CLI on the same computer
   as Dodaios. The Agentic IDE enables only programs it can actually launch.
-- Open **API Keys** when you have more than one subscription. An
-  account choice applies to new panes; a running pane keeps its original one.
+- Open **Settings > API Keys > Agents** when you have more than one
+  subscription. An account choice applies to new panes; a running pane keeps its
+  original one.
 - Choose a folder you trust. Opening a workspace marks that folder as trusted
   in supported coding CLIs so their own trust question does not block a hidden
   pane.
@@ -50,7 +48,7 @@ This documentation uses **Dodaios-Agents** for that separate feature.
 
 ## Open Your First Workspace
 
-1. Open **Agentic IDE** from the sidebar and choose **New workspace**.
+1. In the sidebar, open your project's menu and choose **New terminal workspace**.
 2. Select or paste the project folder, or pick a GitHub repository under
    **GitHub**. Agent briefs use this folder as context.
 3. Choose the workspace shape and number of panes.
@@ -68,8 +66,8 @@ files they wrote remain.
 
 ### Every Coding CLI, as a Chat
 
-Chat mode's provider picker lists the same coding CLIs the pane step does —
-Claude Code, Codex, OpenCode, Kimi Code, GLM Coding Plan, Grok Build,
+A coding chat's agent picker lists the same coding CLIs the pane step does —
+Claude Code, Codex, Cursor CLI, OpenCode, Kimi Code, GLM Coding Plan, Grok Build,
 Antigravity, DeepSeek Harness and Devin — under **Coding CLIs**, each with the
 models, effort levels and permission modes that CLI actually takes. Each
 answers in the chat itself: the reply, the model's reasoning where the
@@ -162,7 +160,7 @@ For several panes, say whether they should receive the same work or divide it:
 - “Have T1 and T2 split the accessibility audit” creates separate assignments.
 
 When you ask Dodaios for a new coding agent ("start a Claude Code agent in this
-project and let it fix the tests"), the agent opens as a chat in Chat mode, in
+project and let it fix the tests"), the agent opens as a coding chat in
 that project's folder. Say that you want a terminal, a pane, or the grid to get
 a pane instead. Dodaios tells you when the agent finishes or needs you.
 
@@ -170,10 +168,10 @@ Voice and API fan-out can open and brief new panes. Existing panes are untouched
 unless named. Read **delivered** and **undelivered**; opening a pane does not
 prove it received the work.
 
-Each pane shows a receipt. **Submitted** means it visibly accepted the prompt.
-If text is waiting in its input box, press Enter there. **Unconfirmed** means
-Dodaios could not prove delivery, so inspect before retrying. The history button
-shows exact prompts and their recorded submission states.
+Each pane shows a receipt. **Prompt sent** means the agent took it and started.
+**Prompt typed, not started** means the text is waiting in the input box; press
+Enter there. If the start **could not be confirmed**, inspect before retrying.
+The history button shows exact prompts and their recorded delivery states.
 
 ### Add Files and Screenshots
 
@@ -209,11 +207,11 @@ Windows the host is started outside every job object of the app (through WMI
 when the app's job refuses to let it go), so it survives the app even when the
 app was launched from a terminal or an IDE.
 
-## Resume or Forget
+## Restore or Start Fresh
 
 The local restore point records folders, tab names, pane positions, the focused
 pane, call-signs, account choices, conversation handles, and whether each agent
-was running. **Resume** reopens only the most recent session; older remembered
+was running. **Restore** reopens only the most recent session; older remembered
 folders are not silently reopened. A damaged restore point is kept aside as
 `last_session.damaged-<time>.json` instead of being overwritten.
 
@@ -221,7 +219,7 @@ A pane is **available** when its folder and CLI can open. It is **resumable**
 only when that account's CLI history proves the conversation exists. Otherwise
 it opens fresh in the same layout.
 
-**Forget** removes only the restore point. It does not stop running agents,
+**Discard and start fresh** removes only the restore point. It does not stop running agents,
 delete project changes, clear prompt-history files, remove dropped files, or
 erase a coding CLI's own conversation history.
 
@@ -244,8 +242,8 @@ terminal backend.
 1. Open a non-sensitive project with one installed coding CLI.
 2. Send: “Summarize the purpose of this project from its top-level README. Do
    not edit files.”
-3. Confirm that the receipt says **Submitted** and that the pane begins showing
-   output.
+3. Confirm that the receipt says **Prompt sent** and that the pane begins
+   showing output.
 4. Open that pane's prompt history and confirm the exact instruction appears.
 5. When a completion notice appears, inspect the output yourself. **Finished**
    means the terminal went quiet; it does not mean the answer or code is correct.
@@ -257,8 +255,8 @@ terminal backend.
 | No coding CLI is available | Dodaios cannot resolve an installed program on its process path | Install or sign in with the CLI's official instructions, restart Dodaios if the process path changed, then recheck |
 | A pane says the account is not signed in | That pane's selected subscription has no usable CLI login | Open the account controls, test the intended account, and create a new pane with it |
 | A spoken instruction reaches no pane | The call-sign was missing, ambiguous, or referred to a pane that no longer exists | Read the current header, use its exact call-sign such as **T2**, and answer any clarification question |
-| The receipt is waiting or unconfirmed | The terminal did not visibly accept the prompt | Inspect the pane; press Enter only when the text is waiting, or retry after confirming it was missed |
-| Resume says a pane starts fresh | The folder or CLI is unavailable, or the selected CLI/account no longer has that conversation | Restore the folder or login, or continue in the fresh pane with the needed context |
+| The receipt says **not started** or **could not be confirmed** | The terminal did not visibly accept the prompt | Inspect the pane; press Enter only when the text is waiting, or retry after confirming it was missed |
+| The restore page marks a pane as **fresh** | The folder or CLI is unavailable, or the selected CLI/account no longer has that conversation | Restore the folder or login, or continue in the fresh pane with the needed context |
 | **Finished** appears but work is incomplete | The pane stopped drawing its busy state; correctness was not evaluated | Read the recap and terminal output, inspect changed files, and run the appropriate checks |
 
 ## Next Steps

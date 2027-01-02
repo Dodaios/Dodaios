@@ -544,10 +544,11 @@ def sherpa_status(
 class SherpaBundle:
     """One downloadable ONNX model bundle: where it comes from, what it is.
 
-    Two shapes, because the upstreams differ: an ASR model is a handful of loose
-    files in a model repo, while a Piper voice is a tar.bz2 whose payload
+    Three shapes, because the upstreams differ: an ASR model is a handful of
+    loose files in a model repo, a Piper voice is a tar.bz2 whose payload
     includes a 390-file phoneme-data directory that would be absurd to fetch one
-    file at a time. Exactly one of ``archive_url`` / ``hf_repo`` is set.
+    file at a time, and the speaker model is one loose file in a release.
+    Exactly one of ``archive_url`` / ``hf_repo`` / ``file_url`` is set.
     """
 
     #: Directory name under ``data/models/`` — also how every other layer names
@@ -563,7 +564,9 @@ class SherpaBundle:
     archive_url: str | None = None
     #: A HuggingFace repo whose ``required_files`` are fetched individually.
     hf_repo: str | None = None
-    #: SHA-256 of the archive behind ``archive_url``; the download is refused
+    #: One file, saved as the single entry of ``required_files``.
+    file_url: str | None = None
+    #: SHA-256 of the file behind ``archive_url`` or ``file_url``; the download is refused
     #: when it differs. Empty means not pinned. Only an archive whose digest a
     #: second source confirms is pinned (see ``_PIPER_ARCHIVE_SHA256``): the
     #: upstream project replaces these release files in place now and then, so
@@ -646,6 +649,10 @@ _PARAKEET_ARCHIVE = (
     "sherpa-onnx-nemo-parakeet-tdt-0.6b-v3-int8.tar.bz2"
 )
 
+#: The speaker-recognition model: 256-dim embeddings, CPU, about 26 MB.
+SPEAKER_MODEL_ID = "wespeaker-en-voxceleb-resnet34-lm"
+SPEAKER_MODEL_FILE = "wespeaker_en_voxceleb_resnet34_LM.onnx"
+
 #: Where the sherpa-onnx project publishes its converted TTS voices.
 _PIPER_RELEASE = "https://github.com/k2-fsa/sherpa-onnx/releases/download/tts-models/"
 
@@ -681,6 +688,14 @@ def _piper_bundle(name: str, *, label: str, language: str, gender: str) -> Sherp
         gender=gender,
         sha256=_PIPER_ARCHIVE_SHA256.get(name, ""),
     )
+
+
+#: Kokoro-82M v1.0 as the sherpa-onnx project converts it: one ONNX model, one
+#: style table holding every speaker (``voices.bin``), and the English
+#: lexicons plus ``espeak-ng-data`` for words a lexicon does not list. Unlike a
+#: Piper voice the bundle is MULTI-speaker: the speaker is a number handed to
+#: each generation, so one download serves every Kokoro voice.
+KOKORO_MODEL_ID = "kokoro-multi-lang-v1_0"
 
 
 #: Every model bundle the local providers can use, keyed by id.
@@ -741,8 +756,6 @@ SHERPA_BUNDLES: dict[str, SherpaBundle] = {
         language="pt",
         gender="masculine",
     ),
-    # French is opt-in until a sherpa-onnx 2.x-compatible phonemizer is wired.
-    # Upstream archive: k2-fsa/sherpa-onnx tts-models release.
     "vits-piper-fr_FR-siwis-medium": _piper_bundle(
         "vits-piper-fr_FR-siwis-medium",
         label="Siwis (French)",
@@ -767,16 +780,47 @@ SHERPA_BUNDLES: dict[str, SherpaBundle] = {
         language="es",
         gender="feminine",
     ),
+    # Not tagged with a language or gender: those describe a single-speaker
+    # Piper voice, and the Piper provider picks its voices by them. Kokoro's
+    # speakers are chosen inside the bundle by the Kokoro provider.
+    KOKORO_MODEL_ID: SherpaBundle(
+        model_id=KOKORO_MODEL_ID,
+        label="Kokoro-82M v1.0",
+        required_files=(
+            "model.onnx",
+            "voices.bin",
+            "tokens.txt",
+            "espeak-ng-data",
+            "lexicon-us-en.txt",
+            "lexicon-gb-en.txt",
+        ),
+        archive_url=f"{_PIPER_RELEASE}{KOKORO_MODEL_ID}.tar.bz2",
+    ),
+    # The optional speaker-recognition model (BL-010). The release tag is
+    # misspelled upstream. Pinned against the release's own digest and a
+    # download of it (checked 2027-01-01).
+    SPEAKER_MODEL_ID: SherpaBundle(
+        model_id=SPEAKER_MODEL_ID,
+        label="WeSpeaker ResNet34-LM (speaker recognition)",
+        required_files=(SPEAKER_MODEL_FILE,),
+        file_url=(
+            "https://github.com/k2-fsa/sherpa-onnx/releases/download/"
+            f"speaker-recongition-models/{SPEAKER_MODEL_FILE}"
+        ),
+        sha256="ce2c5db3fb2c438f1d58de35577c951bc27ea0d41ef74968de4a480a1a59e39b",
+    ),
 }
 
-#: The voices the local TTS install fetches — one per supported language, all
-#: the same gender. Anything less would leave the assistant mute in a language
-#: the rest of the app fully supports.
+#: The voices the local TTS install fetches — one per reply language. Anything
+#: less would read that language in another one's accent. All the same gender
+#: except French: of the masculine voices upstream, Tom's data is AGPL and Gilles
+#: had twice the word errors of Siwis in a speech recognition round trip (#2010).
 PIPER_DEFAULT_VOICES: tuple[str, ...] = (
     "vits-piper-de_DE-thorsten-medium",
     "vits-piper-en_US-ryan-medium",
     "vits-piper-es_ES-davefx-medium",
     "vits-piper-pt_PT-tugao-medium",
+    "vits-piper-fr_FR-siwis-medium",
 )
 
 #: One medium Piper archive, voice plus its ``espeak-ng-data`` copy: each of the
@@ -823,6 +867,16 @@ LOCAL_PROVIDERS: tuple[LocalProvider, ...] = (
         download_size=f"about {round(len(PIPER_DEFAULT_VOICES) * _PIPER_VOICE_DOWNLOAD_MB, -1)} MB",
         pip_package=SHERPA_ONNX_PACKAGE,
         bundles=PIPER_DEFAULT_VOICES,
+    ),
+    LocalProvider(
+        provider_id="kokoro-local",
+        tier="tts",
+        runtime="sherpa-onnx",
+        model_id=KOKORO_MODEL_ID,
+        model_label="Kokoro-82M",
+        download_size="about 350 MB",
+        pip_package=SHERPA_ONNX_PACKAGE,
+        bundles=(KOKORO_MODEL_ID,),
     ),
 )
 

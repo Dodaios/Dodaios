@@ -124,6 +124,8 @@ class WebServer(
         # let stop() drain it before pytest/asyncio tears the event loop down.
         self._anyio_pool_warm_task: asyncio.Task[None] | None = None
         self._deferred_reload_task: asyncio.Task[None] | None = None
+        self._ambient_loops_task: asyncio.Task[None] | None = None
+        self._ambient_subscribers_ready: asyncio.Event | None = None
         self.bus = bus if bus is not None else get_default_bus()
         self._clients: dict[str, WebSocket] = {}
         self._client_send_locks: dict[str, asyncio.Lock] = {}

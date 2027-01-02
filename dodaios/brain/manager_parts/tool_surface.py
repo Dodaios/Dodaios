@@ -312,10 +312,11 @@ class _ToolSurfaceMixin(_HostBase):
                 )
             else:
                 reveal_tokens = headroom - _m._FINDER_TOKENS
-        surface: dict[str, Tool] = (
-            order_direct(plan.direct, LEAD_DIRECT if lead else DEFAULT_DIRECT)
+        surface: dict[str, Tool] = order_direct(
+            plan.direct,
+            (LEAD_DIRECT if lead else DEFAULT_DIRECT)
             if defer_by_default
-            else dict(plan.direct)
+            else CORE_PRIORITY,
         )
         surface[FIND_TOOLS_NAME] = cast(
             Tool, FindToolsTool(plan.deferred, reveal_tokens=reveal_tokens)

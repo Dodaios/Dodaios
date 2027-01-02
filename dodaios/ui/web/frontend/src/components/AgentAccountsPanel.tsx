@@ -621,12 +621,14 @@ export function LoginFlowBox({
   onClose,
   onRetry,
   onFallback,
+  className,
 }: {
   flow: LoginFlowState;
   onFlow: (next: LoginFlowState) => void;
   onClose: () => void;
   onRetry: () => void;
   onFallback: () => void;
+  className?: string;
 }) {
   const t = useT();
   const pushToast = useEventStore((s) => s.pushToast);
@@ -651,6 +653,7 @@ export function LoginFlowBox({
   async function submit() {
     const value = code.trim();
     if (!value || sending) return;
+    if (flow.platform === "devin") setCode("");
     setSending(true);
     try {
       onFlow(await submitLoginFlowCode(flow.flow_id, value));
@@ -665,7 +668,7 @@ export function LoginFlowBox({
   return (
     <div
       data-testid={`login-flow-${flow.account_id}`}
-      className="ml-6 space-y-2 rounded-xl border border-border bg-background p-3"
+      className={cn("ml-6 space-y-2 rounded-xl border border-border bg-background p-3", className)}
     >
       <div className="flex items-center gap-2">
         {!flow.finished && (
@@ -679,7 +682,7 @@ export function LoginFlowBox({
         >
           {flow.status === "starting"
             ? t("agent_accounts.flow.starting")
-            : flow.status === "awaiting_input" && !flow.code_expected
+            : flow.status === "awaiting_input"
               ? t("agent_accounts.flow.waiting_browser")
               : flow.message || t("agent_accounts.flow.starting")}
         </span>
@@ -730,6 +733,7 @@ export function LoginFlowBox({
       {flow.code_expected && !flow.finished && (
         <div className="flex items-center gap-1.5">
           <input
+            type={flow.platform === "devin" ? "password" : "text"}
             value={code}
             onChange={(e) => setCode(e.target.value)}
             onKeyDown={(e) => {

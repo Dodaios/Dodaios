@@ -9,9 +9,9 @@
 #
 #  SECRETS DO NOT GO HERE. API keys live in your OS credential manager
 #  (run `python -m dodaios --wizard`) or in `.env` (see docs/examples/.env.example).
-#  Never commit a real jarvis.toml — it is gitignored.
+#  Never commit a real dodaios.toml — it is gitignored.
 #
-#  Overrides cascade: jarvis.toml  →  ENV (JARVIS__SECTION__KEY=...)
+#  Overrides cascade: dodaios.toml  →  ENV (JARVIS__SECTION__KEY=...)
 #  DODAIOS__SECTION__KEY=... is the same override; if both are set, it wins.
 #  Any section you delete falls back to the code defaults.
 #  This template ships cloud-first defaults (no GPU, no local model,
@@ -22,31 +22,19 @@
 name = "default"
 language = "auto"            # "de" | "en" | "auto" (bilingual auto-detect)
 
-[persona]
-# The assistant's name. Empty -> derived from your chosen wake-word phrase
-# below (e.g. a phrase like "Hey Nova" gives the name "Nova"). Leave blank
-# to keep the default. The wake word is always YOUR choice — nothing is
-# preset for you.
-name = ""
-
 # ── Voice trigger (optional; irrelevant on a headless/browser-only host) ──
 [trigger]
-wake_word_enabled = true     # always-on wake listener (needs a mic)
+wake_word_enabled = false    # opt in to offline Dodaios detection
 single_turn_mode = false     # false = conversation stays open until "hang up"/idle
 
-[trigger.wake_word]
-# Type any phrase you like — no wake word ships with the product (design
-# 2026-07-07). "auto" resolves the best generic engine for your phrase:
-# your own trained .onnx -> any-word Vosk keyword spotting -> local-Whisper
-# transcript match -> honest hotkey-only mode with a clear message.
-# Leave blank to pick your word during onboarding.
-phrase = ""
-engine = "auto"              # auto | openwakeword | vosk_kws | stt_match | custom_onnx
-sensitivity = 0.5            # 0.5..1 (values below 0.5 are lifted — the wake would be deaf)
+# The wake word is always Dodaios. No language or model path is needed.
 
 # ── Speech-to-Text ──
 [stt]
-provider = "groq-api"        # groq-api | openai-api | openrouter-stt | gemini-api | vertex-stt | faster-whisper (local)
+# openai-api | openrouter-stt | gemini-api | vertex-stt | faster-whisper (local) | parakeet-local (local)
+# "groq-api" is still the built-in default, but its recognizer is no longer included:
+# pick one of the ids above.
+provider = "groq-api"
 device = "cpu"               # cpu | cuda — keep "cpu" unless you have a local GPU
 language = "auto"            # auto, or a weak ISO-639 preference such as "fr"
 bias_prompt = ""             # optional comma-separated vocab to stabilize proper nouns
@@ -58,22 +46,11 @@ temperature = 0.0            # deterministic when the selected model supports it
 # openai-api = "gpt-4o-transcribe"
 # openrouter-stt = "openai/gpt-4o-transcribe"
 
-# ── Dictation quality ──
-[dictation]
-# Short segments update the live preview. Delivery comes from a second pass
-# over the complete recording in long overlapping windows.
-final_quality_pass = true
-final_window_seconds = 25.0
-final_overlap_seconds = 1.5
-# Auto-detect each final window so language changes remain in the spoken
-# language. Turn this off only to apply the preference as a hard monolingual pin.
-code_switching = true
-
 # ── Text-to-Speech ──
 # Cloud default = Gemini Flash TTS (reuses your GEMINI_API_KEY). Alternatives:
-#   provider = "cartesia"    (Sonic 3.5, 42 languages — needs CARTESIA_API_KEY + [tts.cartesia] voice ids)
+#   provider = "vertex-tts"  (the same voices, billed to a Google Cloud project)
 #   provider = "grok-voice"  (reuses GROK_API_KEY)
-#   provider = "elevenlabs"  (needs ELEVENLABS_API_KEY)
+#   provider = "piper-local" (local, no key)
 [tts]
 provider = "gemini-flash-tts"
 fallback = "grok-voice"
@@ -115,11 +92,10 @@ service_account_path = ""     # only when this machine is not signed in with gcl
 
 # ── Brain (multi-provider; never hardcode a single vendor) ──
 # Cloud-reachable default = Gemini (needs only GEMINI_API_KEY). Switch the
-# whole stack by changing these four to "claude-api" | "openai" | "grok" |
+# whole stack by changing these three to "claude-api" | "openai" | "grok" |
 # "openrouter" | "vertex" and supplying that provider's key.
 [brain]
 primary = "gemini"
-fallback = "gemini"
 deep_brain = "gemini"
 routing_provider = "gemini"
 routing_model = "gemini-3.5-flash"
@@ -158,7 +134,7 @@ base_url = "http://127.0.0.1:8080"
 [safety]
 approval_mode = "bypass"
 # The mode a NEW agent starts with: "bypass" | "ask" | "always_ask"
-# (Settings -> General -> Permission modes). Each agent keeps its own choice.
+# (Settings -> Trust and privacy -> Permission modes). Each agent keeps its own choice.
 agent_approval_mode = "bypass"
 default_tier = "safe"
 always_confirm_tiers = ["ask"]
@@ -191,13 +167,6 @@ output_device = "auto"
 echo_cancellation = true       # requested; raw PortAudio reports unavailable honestly
 sample_rate = 16000          # mandatory 16 kHz (AP-L-16)
 
-# ── Browser voice (hosts without a microphone: a VPS, `jarvis serve`) ──
-# The browser that presses Start holds the call over /ws/audio. Realtime mode
-# always serves it; this switch covers the classic speech-to-text -> brain ->
-# text-to-speech bridge in pipeline mode. See docs/headless-vps-deployment.md.
-[browser_voice]
-enabled = true
-
 # ── UI / tray ──
 [ui]
 tray_enabled = true
@@ -210,7 +179,7 @@ startup_chime = true
 # self-documented out-of-the-box choice and never silently disappears.
 orb_style = "jarvis_bar"
 bar_persistent = true        # keep the bar visible at all times (not only during a voice session)
-pet_id = "gigi"              # active pet, how the app draws the assistant: built-in id or your own u… id
+pet_id = "dodaios"           # active pet: single official Dodaios pet
 look_id = "orb"              # in-app look where the voice orb sits: "orb" or a look id (docs/looks.md)
 
 # ── Memory ──
@@ -218,13 +187,9 @@ look_id = "orb"              # in-app look where the voice orb sits: "orb" or a 
 archival_store = "sqlite"   # chromadb was removed; sqlite is the supported backend
 data_dir = "./data"          # per-user runtime data (gitignored)
 
-# ── Knowledge wiki (Obsidian vault) — self-creates an empty vault on first run ──
+# ── Retired knowledge wiki — only read, to import an older vault into Memory ──
 [wiki_integration]
-enabled = true
 vault_root = "wiki/obsidian-vault"
-# Runaway guard: the most model calls the wiki may make on its own per day
-# (it counts calls, it never shortens a prompt or an answer).
-# max_background_llm_calls_per_day = 200
 
 # ── Login autostart — ON by default; toggle in Settings ──
 # Launches the full desktop app (voice + Orb) at login so the wake listener
@@ -233,7 +198,7 @@ vault_root = "wiki/obsidian-vault"
 [autostart]
 enabled = true
 
-# Phase-5/6 features (vision, computer_use, admin, missions, board, telephony)
+# Phone calls ([integrations.twilio]) and Telegram ([integrations.telegram])
 # default to enabled = false in code. Enable them individually once configured;
 # see dodaios/core/config.py for every available section and its defaults.
 
@@ -250,9 +215,5 @@ enabled = true
 worker_tool_auto_approve = true
 auto_approve_tool_families = [
   "search_web",
-  "wiki-list",
-  "wiki-recall",
-  "wiki-page-read",
-  "wiki-ingest",
   "session-latest-turn",
 ]

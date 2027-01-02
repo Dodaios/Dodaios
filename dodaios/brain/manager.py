@@ -44,6 +44,7 @@ from uuid import UUID, uuid4
 # Real turn outcomes feed the passive health record behind the status dots.
 from dodaios.brain import provider_health_ledger as _health_ledger
 from dodaios.brain import seat_health as _seat_health
+from dodaios.brain.history_speakers import SpokenMessage, speaker_of_turn
 from dodaios.brain.local_context import LOCAL_CONTEXT_MARKER
 
 # ONE canonical billing/budget/quota marker list, shared with the test-badge
@@ -66,6 +67,7 @@ from dodaios.core.events import (
     BrainProviderSwitched,
     VisionInjected,
 )
+from dodaios.core.model_selection import GATEWAY_DEFAULTS
 from dodaios.core.protocols import (
     Brain,
     BrainMessage,
@@ -84,7 +86,8 @@ from dodaios.core.turn_language import (
 )
 from dodaios.i18n import catalog as i18n_catalog
 from dodaios.i18n.locales import (
-    SUPPORTED_LANGUAGE_NAMES,
+    LANGUAGE_NAMES,
+    REPLY_LANGUAGE_CHOICES,
     SUPPORTED_LOCALES,
     is_known_language,
     phrase_locale,
@@ -101,11 +104,11 @@ from . import proactivity as _proactivity
 from .dispatcher import BrainDispatcher
 from .evidence_gate import live_surface_covers
 from .intent_router import RoutingDecision, classify
-from .local_action_gate import match_local_action  # noqa: F401  (patched here, read via _m)
 from .local_action_gate import (
     _looks_like_desktop_control,
     external_integration_terms,
     is_open_app_intent,
+    match_local_action,  # noqa: F401  (patched here, read via _m)
     requires_external_integration,
 )
 from .local_action_gate import _normalize as _gate_normalize
@@ -303,6 +306,7 @@ PROVIDER_ALIASES = {
     "pro": "gemini",
     "openrouter": "openrouter",
     "litellm": "litellm",
+    "omniroute": "omniroute",
     "deepseek": "deepseek",
     "grok": "grok",
     "nvidia": "nvidia",
@@ -322,15 +326,11 @@ _MAIN_BRAIN_FALLBACK_PROVIDER_ORDER: tuple[str, ...] = (
     "grok",
     "nvidia",
     "litellm",
+    "omniroute",
 )
 
-# Human-readable display names for each brain provider id. Used to tell the
-# answering LLM which provider/model it is embodying this turn (the system
-# prompt never carried this before, so a "which model are you?" question got a
-# guessed answer that defaulted to "Gemini" — forensic 2026-06-20, voice session
-# 15:15: Grok was live and answering, yet Jarvis claimed to be Gemini). Kept
-# self-contained in the brain layer (no UI-catalog import — that would invert the
-# layer dependency) and defensive: an unmapped id degrades to a readable label.
+# Keep provider labels independent of the UI catalog so the brain can identify
+# the actual model answering the current turn even on a headless installation.
 _PROVIDER_DISPLAY_NAMES: dict[str, str] = {
     "claude-api": "Anthropic Claude",
     "openai": "OpenAI GPT",
@@ -341,6 +341,7 @@ _PROVIDER_DISPLAY_NAMES: dict[str, str] = {
     "openai-codex": "OpenAI Codex (GPT-5.5)",
     "openrouter": "OpenRouter",
     "litellm": "LiteLLM",
+    "omniroute": "OmniRoute",
     "deepseek": "DeepSeek",
     "grok": "xAI Grok",
     "nvidia": "NVIDIA NIM",
@@ -392,6 +393,7 @@ _SECRET_KEY_TO_BRAIN: dict[str, str] = {
     "deepseek_api_key": "deepseek",
     "litellm_api_key": "litellm",
     "litellm_master_key": "litellm",
+    "omniroute_api_key": "omniroute",
     "grok_api_key": "grok",
     "xai_api_key": "grok",
     "nvidia_api_key": "nvidia",
@@ -451,19 +453,14 @@ TIER_DEFAULTS_BY_PROVIDER: dict[str, dict[str, str]] = {
         # Anthropic id (that billed Opus/Haiku on a free key — §3/AP-22). A free
         # general-purpose model degrades with a clean 404 if ever retired, instead
         # of silently billing the most expensive model in the catalog.
-        "openrouter": "nvidia/nemotron-3-ultra-550b-a55b:free",
+        "openrouter": GATEWAY_DEFAULTS["openrouter"],
         # Proxy aliases belong to the user's config. Empty means the plugin
         # asks the proxy which model to use.
         "litellm": "",
+        "omniroute": "",
         # Grok 4.3 is available across regions and supports local tool use.
         "grok": "grok-4.3",
-        # NVIDIA NIM router pick: a widely-hosted, tool-capable, low-latency model
-        # (the reasoning Nemotron flagships are the deep tier). The user's own pick
-        # from the live catalog wins over this. 2026-08-09: moved off Meta's
-        # Llama 3.3 70B (dense, late 2024) to NVIDIA's own current sparse
-        # generation — 12B of 120B activate per token, so it answers faster than
-        # the dense model it replaces. Verified against integrate.api.nvidia.com.
-        "nvidia": "nvidia/nemotron-3-super-120b-a12b",
+        "nvidia": GATEWAY_DEFAULTS["nvidia"],
         "mistral": "mistral-small-3.1",
         # Local providers: no server-side catalog is knowable ahead of time —
         # empty means "the plugin discovers the first installed model".
@@ -483,8 +480,9 @@ TIER_DEFAULTS_BY_PROVIDER: dict[str, dict[str, str]] = {
         "deepseek": "deepseek-v4-pro",
         # Gateway: never a paid Anthropic default for a model-less OpenRouter
         # user (§3/AP-22) — see the router-tier note above.
-        "openrouter": "nvidia/nemotron-3-ultra-550b-a55b:free",
+        "openrouter": GATEWAY_DEFAULTS["openrouter"],
         "litellm": "",
+        "omniroute": "",
         "grok": "grok-4.3",
         # NVIDIA NIM deep pick: NVIDIA's own reasoning flagship. 2026-08-09:
         # the Llama-3.1-based Nemotron Ultra gives way to the current
@@ -2068,12 +2066,14 @@ def _extract_leaked_tool_call(text: str) -> tuple[str, dict[str, Any]] | None:
     return None
 
 
-# Single source of truth for the reply-language vocabulary (Python ↔ REST ↔ TS).
+# The reply languages with translated system phrases. What a person can pick is
+# ``REPLY_LANGUAGE_CHOICES`` (Python ↔ REST ↔ TS), which adds French.
 # "auto" = mirror the user's input language; the rest hard-pin that language.
 SUPPORTED_REPLY_LANGUAGES: tuple[str, ...] = ("auto", *SUPPORTED_LOCALES)
-# French speech can be pinned in configuration without adding a translated UI.
-_REPLY_LANGS: frozenset[str] = frozenset((*SUPPORTED_REPLY_LANGUAGES, "fr"))
-_REPLY_LANG_NAMES: dict[str, str] = {**SUPPORTED_LANGUAGE_NAMES, "fr": "French"}
+_REPLY_LANGS: frozenset[str] = frozenset(REPLY_LANGUAGE_CHOICES)
+_REPLY_LANG_NAMES: dict[str, str] = {
+    code: LANGUAGE_NAMES[code] for code in REPLY_LANGUAGE_CHOICES if code != "auto"
+}
 
 # Spoken confirmation for a deterministic reply-language switch (the
 # voice_command_gate "language_switch" path). Keyed by target code and phrased
@@ -2104,6 +2104,7 @@ _SUBAGENT_VOICE_TO_CANONICAL: dict[str, str] = {
     "gemini": "gemini",
     "openrouter": "openrouter",
     "litellm": "litellm",
+    "omniroute": "omniroute",
     "grok": "grok",
     "nvidia": "nvidia", "nim": "nvidia", "nemotron": "nvidia",
     "antigravity": "antigravity",
@@ -2114,7 +2115,7 @@ _SUBAGENT_VOICE_TO_CANONICAL: dict[str, str] = {
 }
 _SUBAGENT_DISPLAY: dict[str, str] = {
     "openai": "OpenAI", "openai-codex": "Codex", "claude-api": "Claude",
-    "gemini": "Gemini", "openrouter": "OpenRouter", "litellm": "LiteLLM", "grok": "xAI Grok",
+    "gemini": "Gemini", "openrouter": "OpenRouter", "litellm": "LiteLLM", "omniroute": "OmniRoute", "grok": "xAI Grok",
     "nvidia": "NVIDIA NIM",
     "antigravity": "Antigravity",
     "grok-build": "Grok Build",
@@ -2172,9 +2173,13 @@ _CORE_CONTRACT = (
     "never supply its answer yourself; say what was blocked and why.\n"
     "Research and fresh facts (news, prices, weather): search_web, never cli_*; cli_* "
     "and plugin tools act on the user's own accounts; evergreen knowledge needs no tool. "
-    "Work for one of your agents: delegate_to_agent; spawn_worker only for heavy "
-    "background work the user asked for.\n"
-    "Dodaios's own settings (wake phrase, voice, providers, language, restart) are yours "
+    "Clear code, UI, bugfix, or feature requests for the user's project (including "
+    "annotated bug/UI screenshots): delegate directly to a coding agent without waiting "
+    "for 'spawn an agent' (never auto-spawn for pure questions, small talk, explicit "
+    "thinking out loud, or sensitive external actions). Work for one of your team "
+    "agents: delegate_to_agent; spawn_worker only for heavy background work the user "
+    "asked for.\n"
+    "Dodaios's own settings (wake listening, voice, providers, language, restart) are yours "
     "to change: its command tools such as `brain-switch` or `wake-word-set`, "
     "`set_config_value` for a plain key, `cli_jarvisctl` as the fallback."
 )
@@ -2452,6 +2457,14 @@ from dodaios.brain.manager_parts.skills import _SkillsMixin  # noqa: E402
 from dodaios.brain.manager_parts.spawn import _SpawnMixin  # noqa: E402
 from dodaios.brain.manager_parts.tool_surface import _ToolSurfaceMixin  # noqa: E402
 from dodaios.brain.manager_parts.turn_loop import _TurnLoopMixin  # noqa: E402
+
+
+from dodaios.brain.manager_parts.override_chain import (  # noqa: E402
+    build_override_chain as _build_override_chain,
+)
+from dodaios.brain.manager_parts.override_chain import (  # noqa: E402
+    override_spare_credential_ready as _override_spare_credential_ready,
+)
 
 
 class BrainManager(_SkillsMixin, _ToolSurfaceMixin, _AgenticIdeMixin, _SpawnMixin, _LocalActionMixin, _TurnLoopMixin, _PromptMixin):
@@ -2811,19 +2824,16 @@ class BrainManager(_SkillsMixin, _ToolSurfaceMixin, _AgenticIdeMixin, _SpawnMixi
         #   fall back to the default. Fresh installs have no [brain.router]
         #   block, so ignoring providers.<name>.model here would overwrite the
         #   model selected in the UI on every boot.
-        if provider_override:
-            override_pc = (local_config.brain.providers or {}).get(effective_provider)
-            explicit_model = getattr(override_pc, "model", None) or None
-        else:
-            provider_pc = (local_config.brain.providers or {}).get(effective_provider)
-            explicit_model = (
-                tier_cfg.model
-                or getattr(provider_pc, "model", None)
-                or None
-            )
-        resolved_model = _resolve_tier_model(tier, effective_provider, explicit_model)
-        if resolved_model and effective_provider in (local_config.brain.providers or {}):
-            local_config.brain.providers[effective_provider].model = resolved_model
+        provider_pc = (local_config.brain.providers or {}).get(effective_provider)
+        explicit_model = None if provider_override else tier_cfg.model
+        explicit_model = explicit_model or getattr(provider_pc, "model", None)
+        # Keep a gateway preference distinguishable from an explicit pin on boot.
+        if provider_pc is not None and (
+            explicit_model or effective_provider not in GATEWAY_DEFAULTS
+        ):
+            resolved_model = _resolve_tier_model(tier, effective_provider, explicit_model)
+            if resolved_model:
+                provider_pc.model = resolved_model
 
         # BUG-LATENCY (2026-05-24): the router is a pure dispatcher — it must not
         # burn seconds on "extended thinking". Cap the thinking budget on the
@@ -2840,43 +2850,23 @@ class BrainManager(_SkillsMixin, _ToolSurfaceMixin, _AgenticIdeMixin, _SpawnMixi
 
         configured_fallbacks: list[tuple[str, str | None]] = []
 
-        if tier_cfg.fallback_provider:
-            resolved_fallback = _resolve_tier_model(
-                tier, tier_cfg.fallback_provider, tier_cfg.fallback_model
-            )
-            configured_fallbacks.append((tier_cfg.fallback_provider, resolved_fallback))
-        # BUG-LATENCY (2026-05-24): only mutate the fallback provider's `model`
-        # when it is a DIFFERENT provider than the primary. When primary ==
-        # fallback (e.g. [brain.router] provider="gemini" + fallback_provider=
-        # "gemini"), both share the same providers["gemini"] entry, so this
-        # write used to clobber the primary's fast model (flash) with the deep
-        # fallback model (pro) — the router then ran every turn on the slow
-        # reasoning model (~9 s thinking). The same-provider fallback model is
-        # still carried in `configured_fallbacks` for the chain below.
-        if (
-            tier_cfg.fallback_provider
-            and tier_cfg.fallback_provider != effective_provider
-            and tier_cfg.fallback_provider in (local_config.brain.providers or {})
+        for fallback, model in (
+            (tier_cfg.fallback_provider, tier_cfg.fallback_model),
+            (tier_cfg.fallback_provider_2, tier_cfg.fallback_model_2),
         ):
-            resolved_fallback = _resolve_tier_model(
-                tier, tier_cfg.fallback_provider, tier_cfg.fallback_model
-            )
-            if resolved_fallback:
-                local_config.brain.providers[tier_cfg.fallback_provider].model = resolved_fallback
-
-        if tier_cfg.fallback_provider_2:
-            resolved_fallback_2 = _resolve_tier_model(
-                tier, tier_cfg.fallback_provider_2, tier_cfg.fallback_model_2
-            )
-            configured_fallbacks.append((tier_cfg.fallback_provider_2, resolved_fallback_2))
-            if (
-                resolved_fallback_2
-                and tier_cfg.fallback_provider_2 != effective_provider
-                and tier_cfg.fallback_provider_2 in (local_config.brain.providers or {})
-            ):
-                local_config.brain.providers[tier_cfg.fallback_provider_2].model = (
-                    resolved_fallback_2
-                )
+            if not fallback:
+                continue
+            # A gateway with no fallback override keeps its own selection.
+            # Let _fast_model / _deep_model read it at call time.
+            if fallback in GATEWAY_DEFAULTS and not model:
+                configured_fallbacks.append((fallback, None))
+                continue
+            resolved = _resolve_tier_model(tier, fallback, model)
+            configured_fallbacks.append((fallback, resolved))
+            # A same-provider fallback must never overwrite the primary model.
+            pc = (local_config.brain.providers or {}).get(fallback)
+            if resolved and pc is not None and fallback != effective_provider:
+                pc.model = resolved
 
         manager = cls(
             config=local_config,
@@ -3115,6 +3105,7 @@ class BrainManager(_SkillsMixin, _ToolSurfaceMixin, _AgenticIdeMixin, _SpawnMixi
             "grok",
             "nvidia",
             "litellm",
+            "omniroute",
             *self._registry.available(),
         ]
         seen: set[str] = set()
@@ -3487,17 +3478,11 @@ class BrainManager(_SkillsMixin, _ToolSurfaceMixin, _AgenticIdeMixin, _SpawnMixi
         if max_turns is not None:
             kwargs["max_turns"] = max_turns
         return BrainDispatcher(
-            brain,
-            tools=tools,
-            executor=self._tool_executor,
-            system_prompt=system_prompt,
-            max_tokens=self._config.brain.max_tokens,
-            deadline_s=deadline_s,
-            reasoning_effort=reasoning_effort,
-            tool_context=tool_context,
-            loop_control=loop_control,
-            deferred_tools=deferred,
-            **kwargs,
+            brain, tools=tools, executor=self._tool_executor, system_prompt=system_prompt,
+            max_tokens=self._config.brain.max_tokens, deadline_s=deadline_s,
+            reasoning_effort=reasoning_effort, tool_context=tool_context,
+            loop_control=loop_control, deferred_tools=deferred,
+            internal_tools=self._tools, **kwargs,
         )
 
     def _apply_turn_override_tools(
@@ -4713,7 +4698,7 @@ class BrainManager(_SkillsMixin, _ToolSurfaceMixin, _AgenticIdeMixin, _SpawnMixi
         db = self._config.brain.deep_brain
         if db:
             order.append(db)
-        order += ["gemini", "claude-api", "openai", "openrouter", "grok", "nvidia", "litellm"]
+        order += ["gemini", "claude-api", "openai", "openrouter", "grok", "nvidia", "litellm", "omniroute"]
         from dodaios.brain.voice_key import bills_voice_key
 
         # The realtime voice key leads a turn only when no other provider can
@@ -4769,14 +4754,8 @@ class BrainManager(_SkillsMixin, _ToolSurfaceMixin, _AgenticIdeMixin, _SpawnMixi
     def _override_chain(
         self, override: TurnOverride, level: str
     ) -> list[tuple[str, str | None]]:
-        """The chain for a caller-picked turn: exactly the pick, no stand-in.
-
-        A person who chose a model in the chat gets that model or an honest
-        error — never a silent cross-provider fallback. A tool-incapable pick
-        does not authorize another provider to lead or bill this turn.
-        """
-        pick: tuple[str, str | None] = (override.provider, override.model)
-        return [pick]
+        """The chain for a caller-picked turn: the pick first, then spare seats."""
+        return _build_override_chain(self, override, level)
 
     def _build_fallback_chain(self, level: str) -> list[tuple[str, str | None]]:
         """Returns a prioritised list of (provider, model) attempts."""
@@ -4899,6 +4878,7 @@ class BrainManager(_SkillsMixin, _ToolSurfaceMixin, _AgenticIdeMixin, _SpawnMixi
             "grok",                 # xAI Grok
             "nvidia",               # NVIDIA NIM (free dev tier)
             "litellm",              # user-hosted LiteLLM proxy
+            "omniroute",            # user-hosted OmniRoute gateway
         ]
         for name in cross_order:
             if name == active:
@@ -5115,7 +5095,9 @@ class BrainManager(_SkillsMixin, _ToolSurfaceMixin, _AgenticIdeMixin, _SpawnMixi
         if text and text.strip():
             if getattr(self, "_history", None) is None:
                 self._history = []
-            self._history.append(BrainMessage(role="user", content=text.strip()))
+            self._history.append(
+                SpokenMessage(role="user", content=text.strip(), speaker=speaker_of_turn())
+            )
             if len(self._history) > 40:
                 self._history = self._history[-40:]
         log.info(
@@ -5271,9 +5253,8 @@ class BrainManager(_SkillsMixin, _ToolSurfaceMixin, _AgenticIdeMixin, _SpawnMixi
             )
             return ()
 
-    # Pipeline-Adapter
     async def __call__(self, text: str) -> str:
-        return await self.generate(text)
+        return await self.generate(text, source_layer="speech.pipeline")
 
     async def generate_stream(
         self,
@@ -5343,6 +5324,7 @@ class BrainManager(_SkillsMixin, _ToolSurfaceMixin, _AgenticIdeMixin, _SpawnMixi
                     on_progress=on_progress,
                     allow_voice_confirm=allow_voice_confirm,
                     conversation_id=conversation_id,
+                    source_layer="speech.pipeline",
                     consume_pending_voice_attachments=(
                         consume_pending_voice_attachments
                     ),
@@ -5759,11 +5741,9 @@ class BrainManager(_SkillsMixin, _ToolSurfaceMixin, _AgenticIdeMixin, _SpawnMixi
         if target_bus is None:
             return
 
-        async def _on_tools_changed(ev: BrainToolsChanged) -> None:
-            log.info("BrainToolsChanged received (reason=%s); refreshing tools", ev.reason)
-            await self.refresh_tools_async()
+        from dodaios.brain.manager_parts.tools_debounce import make_debounced_tools_handler
 
-        target_bus.subscribe(BrainToolsChanged, _on_tools_changed)
+        target_bus.subscribe(BrainToolsChanged, make_debounced_tools_handler(self.refresh_tools_async))
         target_bus.subscribe(AnnouncementRequested, self._on_cu_tool_completion)
 
         async def _on_secret_configured(ev: SecretConfigured) -> None:
@@ -6686,6 +6666,7 @@ _PROVIDER_SETUP_HINTS: dict[str, str] = {
     "openai": "OPENAI_API_KEY setzen",
     "openrouter": "OPENROUTER_API_KEY setzen",
     "litellm": "Set LITELLM_API_KEY and the proxy server URL",
+    "omniroute": "Set OMNIROUTE_API_KEY and the gateway server URL",
     "deepseek": "Set DEEPSEEK_API_KEY (key from platform.deepseek.com)",
     "grok": "Set XAI_API_KEY (key from console.x.ai)",
     "nvidia": "Set NVIDIA_API_KEY (nvapi- key from build.nvidia.com)",

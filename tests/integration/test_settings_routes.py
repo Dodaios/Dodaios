@@ -12,6 +12,7 @@ from fastapi.testclient import TestClient
 
 from dodaios.core.bus import EventBus
 from dodaios.core.config import JarvisConfig
+from dodaios.i18n.locales import SUPPORTED_LOCALES
 from dodaios.ui.web.server import WebServer
 
 
@@ -28,7 +29,7 @@ class _FakeBrain:
 
     def set_reply_language(self, lang: str) -> None:
         code = lang.strip().lower()
-        if code not in {"auto", "de", "en", "es", "pt"}:
+        if code not in {"auto", *SUPPORTED_LOCALES}:
             raise ValueError(f"unknown reply language {lang!r}")
         self._reply_language = code
 
@@ -61,7 +62,7 @@ def test_get_returns_current_language_and_options(server: WebServer) -> None:
         assert resp.status_code == 200
         body = resp.json()
         assert body["language"] == "auto"
-        assert set(body["options"]) == {"auto", "de", "en", "es", "pt"}
+        assert set(body["options"]) == {"auto", *SUPPORTED_LOCALES}
 
 
 def test_put_switches_live_brain(server: WebServer) -> None:

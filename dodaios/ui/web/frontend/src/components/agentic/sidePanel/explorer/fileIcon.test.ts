@@ -22,6 +22,10 @@ describe("fileIconToken", () => {
     ["dodaios/ui/web/vite.config.ts", "vite"],
     ["config-drift-guard.log.1", "default"],
     ["Makefile", "default"],
+    ["src/constructor", "default"],
+    ["src/component.constructor", "default"],
+    ["src/__proto__", "default"],
+    ["src/example.__proto__", "default"],
   ])("%s -> %s", (name, token) => {
     expect(fileIconToken(name)).toBe(token);
   });

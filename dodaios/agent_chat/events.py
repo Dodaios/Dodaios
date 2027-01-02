@@ -28,6 +28,8 @@ Kinds (``payload`` keys in brackets):
                         the context window (``context_window.py``), ``window`` null
                         when the CLI named no size
 ``tool_call``          [turn_id, call_id, name, input]
+``tool_output``        [turn_id, call_id, output, pid?, cwd?, progress?]
+                        bounded, recoverable tail while a call is still running.
 ``tool_result``        [turn_id, call_id, output, is_error, duration_ms]
 ``tool_summary``       [turn_id, summary, call_ids]    — the CLI's short title for
                                                          the tool calls it just made
@@ -67,6 +69,11 @@ Kinds (``payload`` keys in brackets):
                         it when they finish; ``tasks`` names them, [] = no longer
                         waiting. A turn held open for its delegates says the same
                         (delegation_wait.py): ``tasks`` names the agents it waits for
+``background_tasks``   [turn_id, tasks, ended?] — what runs beside the agent right now, also
+                        while it still writes: ``tasks`` is [{id, text, kind,
+                        agent_id?, call_id?, pid?, can_stop?}] with kind shell,
+                        monitor, agent or task. The optional ended list carries
+                        terminal outcomes and known exit codes for removed IDs.
 ``setup_step``         [turn_id, step, where?, host?, cli?] — a thread placed on another
                         computer: which setup step began (connect | fetch | send | unpack |
                         start), shown until the agent's first output
@@ -76,6 +83,12 @@ Kinds (``payload`` keys in brackets):
                         auto | manual; one ``call_id`` per compaction
 ``turn_finished``      [turn_id, status, duration_ms, usage, error, cost_usd]
                         status: done | cancelled | error
+``turn_files``         [turn_id, files, undone, partial] — the files the finished turn
+                        changed, read from Git just after ``turn_finished``
+                        (turn_file_report.py); none when it changed nothing. ``files`` is
+                        [{path, folder, status, added, removed, base, after, pending}]
+``turn_resumed``       [turn_id] — live only: a remote/cloud turn whose earlier
+                        restart record was superseded resumed streaming live
 ``session_updated``    [title?, provider?, model?, effort?, cwd?, permission_mode?,
                         build_mode?, reported?] — ``reported``: the CLI named the model it
                         already runs on (``thread_model.py``); the thread did not switch
@@ -85,6 +98,8 @@ Kinds (``payload`` keys in brackets):
                         agent's next turn opens a new conversation of its CLI
 ``error``              [turn_id?, message]
 ``notice``              [kind, ...]                      — a system line outside a turn
+                        (e.g. ``context_handover`` when a thread hands its
+                        conversation context over to another provider/session)
 
 A sub-agent's own text, thoughts and calls are the ordinary kinds with an
 ``agent_id`` in the payload: they belong to that sub-agent's conversation,
@@ -96,8 +111,9 @@ reads the list from the call's input and draws it as a checklist
 as a notification instead of a call is told as one (:func:`plan_update_events`).
 
 ``text_delta`` / ``reasoning_delta`` / ``reasoning_started`` / ``usage_delta`` /
-``subagent_progress`` are the transient kinds: the finished block carries the whole text and the
-``turn_finished`` event the whole usage, so the log never stores token dust.
+``subagent_progress`` / ``turn_resumed`` are the transient kinds: the finished
+block carries the whole text and the ``turn_finished`` event the whole usage, so
+the log never stores token dust.
 """
 
 from __future__ import annotations
@@ -106,7 +122,19 @@ import time
 from typing import Any, Final
 
 TRANSIENT_KINDS: Final[frozenset[str]] = frozenset(
-    {"text_delta", "reasoning_delta", "reasoning_started", "usage_delta", "subagent_progress"}
+    {
+        # A partial raster for one open tool call. No database or replay entry.
+        "image_preview",
+        # Checkpointed separately while open, never appended to conversation history.
+        "tool_output",
+        "text_delta",
+        "reasoning_delta",
+        "reasoning_started",
+        "usage_delta",
+        "subagent_progress",
+        "network_probe",
+        "turn_resumed",
+    }
 )
 
 
@@ -121,6 +149,26 @@ def now_ms() -> int:
 def make_event(kind: str, payload: dict[str, Any] | None = None, *, seq: int = 0) -> dict[str, Any]:
     """Build one event dict. ``seq`` is assigned by the store on persist."""
     return {"seq": seq, "ts_ms": now_ms(), "kind": kind, "payload": dict(payload or {})}
+
+
+PROMPT_SUGGESTION_MAX: Final[int] = 400
+
+
+def prompt_suggestion_event(text: Any, turn_id: str | None = None) -> dict[str, Any] | None:
+    """The agent's predicted next message as an event, or None when it named none.
+
+    One shape for every runner: a CLI stream line, an ACP update and a line
+    read after the turn ended all go through here.
+    """
+    if not isinstance(text, str):
+        return None
+    cleaned = " ".join(text.split())
+    if not cleaned or len(cleaned) > PROMPT_SUGGESTION_MAX:
+        return None
+    payload: dict[str, Any] = {"text": cleaned}
+    if turn_id:
+        payload["turn_id"] = turn_id
+    return make_event("prompt_suggestion", payload)
 
 
 #: The tool a runtime's own to-do list is filed under when the runtime reports

@@ -214,7 +214,7 @@ Deterministic, regex-based, O(1), no model call. An LLM classifier on the voice
 path is exactly the latency tax AP-9 forbids, and it would make the "did it look
 at my screen?" question unanswerable after the fact.
 
-Three tiers of evidence, all defined per supported locale (de/en/es today, and a
+Three tiers of evidence, all defined per supported locale (de/en/es/pt today, and a
 new locale is a data entry, not code):
 
 - **Explicit** → `SCREEN`: a look-verb bound to a screen object or a deictic
@@ -410,15 +410,15 @@ replay and wrong for this feature; Screen Context therefore does not use
 
 #### The deck preview (added 2026-08-17)
 
-The mission deck shows the picture Dodaios just took, so the person at the
-keyboard sees what was looked at. That is a second copy with its own, narrower
+The mission deck showed the picture Dodaios just took, so the person at the
+keyboard could see what was looked at. The deck and its route
+(`GET /api/deck/frame`) are gone; the service still keeps the frame, but nothing
+serves it. It is a second copy with its own, narrower
 promise (`dodaios/screen_context/last_frame.py`):
 
 - At most ONE frame, in memory only, replaced by the next capture.
 - Gone after `[screen_context].deck_preview_s` seconds (default 120, the same
   budget as an unconsumed handle). `0` switches the preview off entirely.
-- Served by `GET /api/deck/frame` with `Cache-Control: no-store`; the label
-  next to it is the same scrubbed one the receipt event carries.
 - The model's single-use handle above is unaffected: consuming it does not
   touch the preview, and the preview never feeds a turn.
 - Cleared whenever the service is reset (a settings change tightening the

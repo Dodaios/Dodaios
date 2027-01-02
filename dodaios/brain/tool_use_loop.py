@@ -34,6 +34,7 @@ from dodaios.brain.cu_gate import (
     llm_computer_use_allowed as llm_computer_use_allowed,
 )
 from dodaios.brain.spawn_gate import (
+    is_spawn_decline_or_feature_talk,
     is_spawn_vehicle_call,
 )
 from dodaios.brain.spawn_gate import (
@@ -45,6 +46,12 @@ from dodaios.brain.spawn_gate import (
 from dodaios.brain.spawn_gate import (
     spawn_blocked_feedback as spawn_blocked_feedback,
 )
+from dodaios.brain.turn_planner import is_action_order, is_assistant_tasking
+from dodaios.core.agent_orchestration import (
+    AGENT_HANDOFF_TOOLS,
+    NON_EXTERNAL_SYSTEM_TOOLS,
+    normalized_tool_name,
+)
 from dodaios.core.bounded_json import bound_json
 from dodaios.core.protocols import (
     Brain,
@@ -55,10 +62,11 @@ from dodaios.core.protocols import (
     Tool,
     ToolResult,
 )
+from dodaios.core.tool_call_ids import history_tool_call_ids, reserve_tool_call_id
 from dodaios.core.tool_read_only import allows_read
 from dodaios.core.turn_language import TURN_LANGUAGE, resolve_output_language
-from dodaios.i18n.locales import phrase_locale
 from dodaios.i18n import catalog as i18n_catalog
+from dodaios.i18n.locales import phrase_locale
 from dodaios.safety.tool_executor import VOICE_CONFIRM_SENTINEL, ToolExecutor
 from dodaios.trust.expectations import schema_for
 
@@ -296,6 +304,8 @@ _IMPERATIVE_VERB_RE = re.compile(
     r"wechsle|wechsel|setz|setze|stell|stelle|"  # i18n-allow: input data
     r"leg|lege|hol|hole|nimm|geh|fahr|fahre|"  # i18n-allow: input-matching data
     r"aktivier|aktiviere|deaktivier|deaktiviere|"  # i18n-allow: input data
+    r"spawn|spawne|delegier|delegiere|delegate|"  # i18n-allow: input data
+    r"launch|fix|fixe|debug|debugge|"  # i18n-allow: input data
     r"open|close|restart|reboot|run|launch|play|send|install|uninstall|delete|"
     r"remove|click|type|switch|show|list|turn|stop|start|"
     r"abre|cierra|inicia|reinicia|ejecuta|envia|envía|"  # i18n-allow: input data
@@ -496,24 +506,35 @@ def _has_indicative_subject_before(text: str, end: int) -> bool:
 
 
 def _has_trailing_imperative(utterance: str) -> bool:
-    """True when a command follows the question inside the SAME turn.
+    """True when a command or explicit request follows the question in the SAME turn.
 
     Only the part after the FIRST clause break is searched. In "How do I open
     Spotify?" the verb belongs to the question itself and must not defuse the
-    guard. In "Warum ist Spotify nicht offen, mach es auf" the order  # i18n-allow
-    sits behind the comma, and it is what the user actually wants done.
+    guard. In "Warum ist Spotify nicht offen, mach es auf" or "Warum hat der  # i18n-allow
+    Voice Call gebuggt? Kannst du einen Agenten starten?" the order sits behind  # i18n-allow
+    the break, and it is what the user actually wants done.
     """
     parts = _CLAUSE_BREAK_RE.split(utterance or "", maxsplit=1)
     if len(parts) < 2:
         return False
-    tail = parts[1]
+    tail = parts[1].strip()
+    if not tail:
+        return False
     for match in _IMPERATIVE_VERB_RE.finditer(tail):
         if _INDICATIVE_SUBJECT_RE.match(tail, match.end()):
             continue
         if _has_indicative_subject_before(tail, match.start()):
             continue
         return True
-    return False
+    if _INSTRUCTIONAL_QUESTION_RE.search(tail):
+        return False
+    # Polite 2nd-person tasking ("Kannst du ... starten?", "Please open ...")
+    # or an explicit agent order behind a question opener is a real request,
+    # never a pure how-to question.
+    explicit_agent = names_spawn_vehicle(tail) and not is_spawn_decline_or_feature_talk(tail)
+    if is_assistant_tasking(tail) and (is_action_order(tail) or explicit_agent):
+        return True
+    return explicit_agent
 
 
 def _is_instructional_question(utterance: str) -> bool:
@@ -558,10 +579,8 @@ def _is_action_tool(tool: Any) -> bool:
     return bool(getattr(tool, "is_action_tool", False))
 
 
-# Handing work to one of the user's own agents is never a query against a
-# connected system: a research agent asked to research is the intended route,
-# so the research guard below must not turn the hand-off into a denial.
-_AGENT_HANDOFF_TOOLS = frozenset({"delegate_to_agent", "message_agent", "ask_agent"})
+# Backwards-compatible alias for tests/callers inspecting the handoff tool set.
+_AGENT_HANDOFF_TOOLS = AGENT_HANDOFF_TOOLS
 
 
 def _should_block_action_as_research(
@@ -571,9 +590,10 @@ def _should_block_action_as_research(
     intent_level: str | None,
     evidence_required_tool: str = "",
 ) -> bool:
-    """Research-intent sanity guard: block an action tool (CLI/MCP) when the
-    utterance is research-shaped — UNLESS the evidence gate already mandated
-    THIS exact tool for the turn.
+    """Research-intent sanity guard: block an external action tool (CLI/MCP)
+    when the utterance is research-shaped — UNLESS the tool is one of Dodaios's
+    own agent/workspace/app orchestration tools, or the evidence gate already
+    mandated THIS exact tool for the turn.
 
     The evidence mandate is the *more specific* rule (it named a concrete tool
     for a concrete data lookup, e.g. ``cli_gcloud`` for "...meine Google-Cloud-
@@ -593,7 +613,8 @@ def _should_block_action_as_research(
     """
     if tool is None or not _is_action_tool(tool):
         return False
-    if tool_name in _AGENT_HANDOFF_TOOLS:
+    canonical = normalized_tool_name(tool_name or getattr(tool, "name", ""))
+    if canonical in NON_EXTERNAL_SYSTEM_TOOLS:
         return False
     if tool_name and tool_name == evidence_required_tool:
         return False
@@ -697,9 +718,11 @@ class ToolUseLoop(_GuardsMixin):
         tool_context: dict[str, Any] | None = None,
         loop_control: LoopControl | None = None,
         deferred_tools: Iterable[str] = (),
+        internal_tools: dict[str, Tool] | None = None,
     ) -> None:
         self._brain = brain
         self._tools = tools
+        self._internal_tools: dict[str, Tool] = dict(internal_tools or {})
         self._executor = executor
         # Tools of this turn whose schemas are NOT sent (dodaios/brain/
         # tool_shortlist.py). They stay in ``tools`` and run when called; the
@@ -726,6 +749,12 @@ class ToolUseLoop(_GuardsMixin):
             canon = _canonical_tool_name(registered)
             self._alias_map[canon] = (
                 None if canon in self._alias_map else registered
+            )
+        self._internal_alias_map: dict[str, str | None] = {}
+        for registered in self._internal_tools:
+            canon = _canonical_tool_name(registered)
+            self._internal_alias_map[canon] = (
+                None if canon in self._internal_alias_map else registered
             )
         self._system_prompt = system_prompt
         self._budget = budget or IterationBudget()
@@ -775,9 +804,13 @@ class ToolUseLoop(_GuardsMixin):
         if tool is None or not isinstance(args, dict):
             return None
         tool, name, args = self._reroute_music_tool(tool, name, args, user_utterance)
+        tier_fn = getattr(tool, "risk_tier_for_args", None) if tool is not None else None
+        eff_tier = tier_fn(args) if callable(tier_fn) else getattr(tool, "risk_tier", "safe")
+        if eff_tier is None:
+            eff_tier = getattr(tool, "risk_tier", "safe")
         if (
             tool is None
-            or getattr(tool, "risk_tier", "safe") != "safe"
+            or eff_tier != "safe"
             or getattr(tool, "suppress_response", False)
             or name == "spawn_worker"
             or is_spawn_vehicle_call(name, args)
@@ -840,6 +873,21 @@ class ToolUseLoop(_GuardsMixin):
         )
         return tool, alias
 
+    def _resolve_internal_tool(self, requested: str) -> tuple[Tool | None, str]:
+        """Resolve *requested* against visible tools first, then internal-only tools."""
+        tool, resolved = self._resolve_tool(requested)
+        if tool is not None:
+            return tool, resolved
+        tool = self._internal_tools.get(requested)
+        if tool is not None:
+            return tool, requested
+        alias = self._internal_alias_map.get(_canonical_tool_name(requested))
+        if alias is not None:
+            tool = self._internal_tools.get(alias)
+            if tool is not None:
+                return tool, alias
+        return None, requested
+
     def _reroute_music_tool(
         self,
         tool: Tool | None,
@@ -847,29 +895,27 @@ class ToolUseLoop(_GuardsMixin):
         tool_args: Any,
         user_utterance: str,
     ) -> tuple[Tool | None, str, Any]:
-        """Send an unnamed music call to the preferred/only connected service.
-
-        Same resolver the skill capture uses. A named service still wins.
-        Never raises — a fault keeps the model's pick.
-        """
+        """Apply unified music / YouTube / media_control rerouting. Never raises."""
         try:
             from dodaios.core.music_constants import MUSIC_PLUGIN_IDS
-            from dodaios.core.music_service import (
-                adapt_music_arguments,
-                reroute_music_tool,
-            )
-        except Exception:  # noqa: BLE001 — a routing nicety must never break a turn
+            from dodaios.core.music_service import plan_music_reroute
+        except ImportError as exc:
+            log.debug("tool_use_loop: music helpers unavailable: %s", exc)
             return tool, tool_name, tool_args
         if tool_name not in MUSIC_PLUGIN_IDS:
             return tool, tool_name, tool_args
+        args = tool_args if isinstance(tool_args, dict) else {}
+        available = set(self._tools) | set(self._internal_tools)
         try:
-            target = reroute_music_tool(tool_name, user_utterance)
+            target, planned_args = plan_music_reroute(
+                tool_name, args, user_utterance, available=available
+            )
         except Exception as exc:  # noqa: BLE001
             log.debug("tool_use_loop: music tool reroute skipped: %s", exc)
             return tool, tool_name, tool_args
         if target == tool_name:
             return tool, tool_name, tool_args
-        new_tool, new_name = self._resolve_tool(target)
+        new_tool, new_name = self._resolve_internal_tool(target)
         if new_tool is None:
             return tool, tool_name, tool_args
         log.info(
@@ -877,15 +923,7 @@ class ToolUseLoop(_GuardsMixin):
             tool_name,
             new_name,
         )
-        args = tool_args if isinstance(tool_args, dict) else {}
-        try:
-            adapted = adapt_music_arguments(
-                user_utterance, source=tool_name, target=new_name, args=args
-            )
-        except Exception as exc:  # noqa: BLE001
-            log.debug("tool_use_loop: music arg adapt skipped: %s", exc)
-            adapted = args
-        return new_tool, new_name, adapted
+        return new_tool, new_name, planned_args
 
     async def _publish_guard_denied(
         self, tool_name: str, reason: str, tid: UUID,
@@ -1090,6 +1128,7 @@ class ToolUseLoop(_GuardsMixin):
             messages=current_messages,
             tools_payload=tools_payload,
             final_agg=final_agg,
+            used_call_ids=history_tool_call_ids(current_messages),
         )
 
         while True:
@@ -1171,15 +1210,27 @@ class ToolUseLoop(_GuardsMixin):
             stream=True,
             reasoning_effort=self._reasoning_effort,
         )
-        stream = self._brain.complete(req)
-        if st.text_consumer is not None:
-            agg = await aggregate_with_consumer(
-                stream,
-                st.text_consumer,
-                delta_consumer=st.delta_progress,
-            )
-        else:
-            agg = await aggregate(stream)
+        attempt = 0
+        while True:
+            try:
+                stream = self._brain.complete(req)
+                if st.text_consumer is not None:
+                    agg = await aggregate_with_consumer(
+                        stream,
+                        st.text_consumer,
+                        delta_consumer=st.delta_progress,
+                    )
+                else:
+                    agg = await aggregate(stream)
+                break
+            except Exception as exc:  # broad-except: provider SDK errors vary; re-raise unless retried
+                retry = self._control.retry_model if self._control else None
+                paused = time.monotonic()
+                if retry is None or not await retry(exc, attempt):
+                    raise
+                st.loop_started += time.monotonic() - paused
+                attempt += 1
+                st.progress()
         # A model round finished — the brain is alive and working. Reset the
         # pipeline's no-progress deadline before the (possibly long) tool
         # execution + next round so a slow-but-working turn is not cut off.
@@ -1218,7 +1269,7 @@ class ToolUseLoop(_GuardsMixin):
                     agg.finish_reason = "tool_use"
 
     def _drop_duplicate_calls(self, st: _RunState, agg: StreamingAggregate) -> bool:
-        """Drop calls whose id already ran; True when only repeats were left."""
+        """Drop repeated provider calls and assign each accepted call an internal id."""
         duplicate_only_round = False
         if agg.tool_calls:
             had_tool_calls = True
@@ -1233,6 +1284,7 @@ class ToolUseLoop(_GuardsMixin):
                     continue
                 if call_id:
                     st.seen_call_ids.add(call_id)
+                call["id"] = reserve_tool_call_id(call_id, st.used_call_ids)
                 unique_calls.append(call)
             agg.tool_calls = unique_calls
             duplicate_only_round = had_tool_calls and not unique_calls
@@ -1363,7 +1415,7 @@ class ToolUseLoop(_GuardsMixin):
         for tc in agg.tool_calls:
             tool_use_part: dict[str, Any] = {
                 "type": "tool_use",
-                "id": tc.get("id", f"call_{uuid4().hex[:8]}"),
+                "id": tc["id"],
                 "name": tc.get("name", ""),
                 "input": tc.get("input", {}),
             }
@@ -1492,7 +1544,7 @@ class ToolUseLoop(_GuardsMixin):
             self._start_read_run(st, call_index)
         tool_name = tc.get("name", "")
         tool_args = tc.get("input", {})
-        call_id = tc.get("id", "")
+        call_id = tc["id"]
         st.final_agg.tool_calls.append(dict(tc))
         # Wave 2: reset per tool-call so a guard/refusal branch on a
         # later iteration cannot reuse a stale executor result when we

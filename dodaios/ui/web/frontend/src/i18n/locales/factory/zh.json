@@ -1,5 +1,40 @@
 {
   "factory": {
+    "alpine": {
+      "original_workpiece": "原始成果",
+      "receipt_unavailable": "此版本已清除或删除，或者无法再从此项目访问。",
+      "overview": "区域总览",
+      "agent_message": "智能体消息",
+      "agent_response": "智能体回复",
+      "stream_offline": "正在等待本地虚幻引擎应用",
+      "reconnect": "重新连接",
+      "order": "任务",
+      "all_orders": "所有项目任务",
+      "day": "过去24小时 · {n} 项成果",
+      "more": "更多成果",
+      "title": "峡湾工坊",
+      "summit": "山顶",
+      "valley": "山谷",
+      "harbor": "港口",
+      "vacant": "可用地块",
+      "plot": "地块 {n}",
+      "place": "在此建造",
+      "projects": "项目",
+      "choose": "选择项目",
+      "assigned": "关联项目",
+      "storage": "无法在此设备上保存基地。",
+      "camera": "WASD 移动 · Q / E 旋转 · 滚轮缩放",
+      "output": "成果",
+      "recent": "上次更新",
+      "crew": "团队",
+      "open": "查看成果",
+      "workbench": "任务",
+      "offline": "连接中断",
+      "pending": "等待项目数据",
+      "lots": "建筑地块",
+      "previous": "上一块地",
+      "next": "下一块地"
+    },
     "machine": {
       "caster": "浇铸台",
       "press": "压机",
@@ -116,7 +151,10 @@
       "hint": "点击以环顾四周 · W A S D 行走 · 空格跳跃 · Shift 奔跑 · V 切换视角 · Tab 打开手持终端",
       "hint_looking": "W A S D 行走 · 空格跳跃 · Shift 奔跑 · V 切换视角 · Tab 打开手持终端 · Esc 释放指针",
       "view_first": "第一人称",
-      "view_third": "第三人称"
+      "view_third": "第三人称",
+      "sound_on": "声音开启",
+      "sound_off": "声音关闭",
+      "workshops_nav": "工坊"
     },
     "prompt": {
       "alight": "在第 {n} 站下车",
@@ -228,6 +266,24 @@
     "fallback": {
       "title": "工厂需要 3D 图形",
       "body": "这台电脑或这个窗口目前没有 3D 图形。你的订单仍列在手持终端里，你可以在那里回复代理。"
+    },
+    "workshops": {
+      "w01": "01 语法铸造厂",
+      "w02": "02 代码装配厂",
+      "w03": "03 应用界面厂",
+      "w04": "04 玻璃图表厂",
+      "w05": "05 声波轧制厂",
+      "w06": "06 图像印刷厂",
+      "w07": "07 胶片工坊",
+      "w08": "08 3D 模型厂",
+      "w09": "09 游戏世界厂",
+      "w10": "10 总装枢纽"
+    },
+    "camera": {
+      "overview": "总览",
+      "walk": "栈道漫步",
+      "tram": "厂区电车",
+      "follow": "追踪工件"
     }
   }
 }

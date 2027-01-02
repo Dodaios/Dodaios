@@ -21,9 +21,9 @@ def test_export_never_resolves_and_leaves_the_project_out(tmp_path):
     assert "--no-hashes" not in command
 
 
-def test_constraint_export_covers_every_extra_without_hashes(tmp_path):
+def test_constraint_export_covers_every_extra_with_hashes(tmp_path):
     command = install_locked.export_command("py", tmp_path / "c.txt", all_extras=True)
-    assert "--all-extras" in command and "--no-hashes" in command
+    assert "--all-extras" in command and "--no-hashes" not in command
 
 
 def test_locked_set_requires_hashes_and_project_has_no_deps(tmp_path):
@@ -42,7 +42,15 @@ def test_locked_set_requires_hashes_and_project_has_no_deps(tmp_path):
         "--find-links",
         "https://example.invalid/c/",
     ]
-    assert editable[-3:] == ["--no-deps", "-e", str(install_locked.ROOT)]
+    assert editable[-6:] == [
+        "--no-deps",
+        "--build-constraint",
+        str(install_locked.ROOT / "scripts" / "ci" / "requirements-python-build.txt"),
+        "--require-build-hashes",
+        "-e",
+        str(install_locked.ROOT),
+    ]
+    assert editable[3:5] == ["--preview-features", "build-dependency-hashes"]
 
 
 def test_tools_install_against_the_lock_as_constraints(tmp_path):
@@ -51,6 +59,7 @@ def test_tools_install_against_the_lock_as_constraints(tmp_path):
         "py", tmp_path / "locked.txt", tools=["pytest"], constraints=constraints
     )
     assert commands[-1][-3:] == ["-c", str(constraints), "pytest"]
+    assert "--require-hashes" in commands[-1]
     with pytest.raises(ValueError):
         install_locked.install_commands("py", tmp_path / "locked.txt", tools=["pytest"])
 
@@ -63,6 +72,20 @@ def test_a_tool_outside_the_lock_is_refused():
     )
     assert install_locked.unlocked_tools(["pytest", "Pytest_Asyncio"], constraints) == []
     assert install_locked.unlocked_tools(["hypothesis"], constraints) == ["hypothesis"]
+
+
+def test_tools_are_expanded_to_the_locked_version_before_install():
+    constraints = (
+        "pytest==9.1.1 \\\n"
+        "    --hash=sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\n"
+        "pytest-asyncio==1.4.0 ; python_version >= '3.11' \\\n"
+        "    --hash=sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb\n"
+    )
+    requirements, missing = install_locked.pinned_tool_requirements(
+        ["pytest", "Pytest_Asyncio", "hypothesis"], constraints
+    )
+    assert requirements == ["pytest==9.1.1", "Pytest_Asyncio==1.4.0"]
+    assert missing == ["hypothesis"]
 
 
 def test_ci_test_jobs_install_from_the_lock():
@@ -83,8 +106,10 @@ def test_tools_only_leaves_the_locked_set_out(tmp_path):
     )
     assert len(commands) == 2
     assert "--require-hashes" not in commands[0]
-    assert commands[0][-3:] == ["--no-deps", "-e", str(install_locked.ROOT)]
+    assert "--require-build-hashes" in commands[0]
+    assert commands[0][-2:] == ["-e", str(install_locked.ROOT)]
     assert commands[1][-3:] == ["-c", str(constraints), "typer"]
+    assert "--require-hashes" in commands[1]
     with pytest.raises(ValueError):
         install_locked.install_commands("py", tmp_path / "locked.txt", base=False)
 

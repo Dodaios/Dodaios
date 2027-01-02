@@ -143,7 +143,8 @@ their first brief, and the gate decides as for any candidate. Nobody is asked.
 This holds because the sentences are fixed in the code and reviewed like it:
 a policy whose block is made of them only is an ordinary self-change
 (`core_reasons` in `dodaios/self_change/surfaces.py`). A block with any other
-text is still the owner's call. Follow-up orders are only sent in a cell that
+text is refused: it is recorded as blocked and never applied, and nobody is
+asked (`docs/self-change.md`). Follow-up orders are only sent in a cell that
 holds, so the miner only runs there, where fewer follow-up orders can be
 measured. The thread shows the lead's words in its bubble; the block is only
 in what the agent reads.
@@ -181,4 +182,8 @@ a policy change with its measurement, and Take back.
 `tests/unit/rsi/test_mining.py`: the patterns.
 `tests/contract/test_workspace_chat_threads.py`: a block in a real first
 brief. `tests/unit/rsi/test_drift.py`: which cell follows which,
-inheritance and the notes.
+inheritance and the notes. `tests/unit/rsi/test_locks.py` and
+`tests/unit/self_change/test_locks.py`: a round leaves a locked change as it
+is and spends no task on it, a lock on a cell covers its active policy, its
+candidate and the cells of the next CLI versions, and the registry refuses
+every actor but the person.

@@ -124,6 +124,16 @@ export const AgentsIcon = defineIcon(
   </>,
 );
 
+/** An open book with a line of writing: what the assistant learned, in one place. */
+export const LearningBookIcon = defineIcon(
+  "LearningBookIcon",
+  <>
+    <path d="M12 6.5C10.2 5.2 7.6 4.6 4 4.8v13.4c3.6-.2 6.2.4 8 1.7 1.8-1.3 4.4-1.9 8-1.7V4.8c-3.6-.2-6.2.4-8 1.7Z" />
+    <path d="M12 6.5v13.4" />
+    <path d="M15.5 9.2c.9-.3 1.7-.4 2.5-.5" />
+  </>,
+);
+
 /** A block set down beside the one it was built on: something made for you. */
 export const BuiltIcon = defineIcon(
   "BuiltIcon",
@@ -143,13 +153,12 @@ export const MeasureIcon = defineIcon(
   </>,
 );
 
-/** A quill with its nib on the page: the Folio, where work is proposed and signed off. */
+/** A lightbulb for the ideas the assistant researches and builds. */
 export const FolioIcon = defineIcon(
   "FolioIcon",
   <>
-    <path d="M20.5 3.5c-6.5.5-11.5 4-13 10.5l-1 4 4-1c6.5-1.5 9.5-6.5 10-13.5Z" />
-    <path d="M15.5 8.5 4 20" />
-    <path d="M9 20.5h8" />
+    <path d="M9 16c0-2-3.5-3.2-3.5-7a6.5 6.5 0 0 1 13 0c0 3.8-3.5 5-3.5 7z" />
+    <path d="M9.5 19h5M10.5 21.5h3" />
   </>,
 );
 

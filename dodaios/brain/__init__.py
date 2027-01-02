@@ -27,13 +27,17 @@ __all__ = [
     "DroppedItem",
     "HARNESS_NAME",
     "LOCAL_PROVIDERS",
+    "ModelPresentation",
+    "ModelPricingInfo",
     "UNREACHABLE",
     "agent_brand",
     "calculate_cost_usd",
     "classify_provider_error",
+    "enrich_model_dict",
     "get_tier_default_model",
     "is_hidden_alias",
     "resolve_assistant_name",
+    "resolve_model_presentation",
     "resolve_rates",
     "resolve_subscription_brain",
     "same_model",
@@ -72,6 +76,12 @@ if TYPE_CHECKING:
     from dodaios.brain.drop_context import DroppedItem
     from dodaios.brain.local_action_gate import HARNESS_NAME
     from dodaios.brain.manager import get_tier_default_model
+    from dodaios.brain.model_presentation import (
+        ModelPresentation,
+        ModelPricingInfo,
+        enrich_model_dict,
+        resolve_model_presentation,
+    )
     from dodaios.brain.ollama_inventory import is_hidden_alias, same_model
     from dodaios.brain.ollama_pull import server_root
     from dodaios.brain.output_filter import scrub_for_voice
@@ -83,13 +93,17 @@ _LAZY: dict[str, str] = {
     "DroppedItem": "drop_context",
     "HARNESS_NAME": "local_action_gate",
     "LOCAL_PROVIDERS": "app_control",
+    "ModelPresentation": "model_presentation",
+    "ModelPricingInfo": "model_presentation",
     "UNREACHABLE": "provider_test",
     "agent_brand": "assistant_name",
     "calculate_cost_usd": "cost",
     "classify_provider_error": "provider_test",
+    "enrich_model_dict": "model_presentation",
     "get_tier_default_model": "manager",
     "is_hidden_alias": "ollama_inventory",
     "resolve_assistant_name": "assistant_name",
+    "resolve_model_presentation": "model_presentation",
     "resolve_rates": "cost",
     "resolve_subscription_brain": "resolver",
     "same_model": "ollama_inventory",

@@ -707,17 +707,16 @@ describe("PluginsView publishes OAuth success immediately", () => {
       expect(screen.getByRole("button", { name: /^Connect / })).toBeDefined(),
     );
     // A provisioned browser flow opens the provider at once — no intermediate
-    // setup form. (Unprovisioned flows still show the pre-connect dialog.)
+    // setup form and no intermediate waiting modal when the browser opens.
     fireEvent.click(screen.getByRole("button", { name: /^Connect / }));
 
-    await screen.findByText("Gmail connected");
-    expect(
-      screen.getByRole("img", { name: "Connected" }),
-    ).toBeDefined();
+    await screen.findByRole("img", { name: "Connected" });
+    expect(screen.queryByRole("dialog")).toBeNull();
     expect(catalogReads).toBeGreaterThan(1);
   });
 
-  it("names the callback address while waiting so a silent provider is diagnosable", async () => {
+  it("names the callback address in the fallback dialog when the browser cannot be opened", async () => {
+    vi.spyOn(window, "open").mockReturnValue(null);
     const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
       const url = String(input);
       if (url === "/api/marketplace/plugins") {
@@ -763,7 +762,7 @@ describe("PluginsView publishes OAuth success immediately", () => {
         return {
           ok: true,
           status: 200,
-          json: async () => ({ opened: true }),
+          json: async () => ({ opened: false }),
         } as Response;
       }
       if (url.endsWith("/connect/poll/slack-flow")) {
@@ -800,8 +799,8 @@ function installImmediateConnectionFetch(
   plugin: Record<string, unknown>,
   startPayload?: Record<string, unknown>,
 ) {
-  const probe = { catalogReads: 0 };
-  const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
+  const probe = { catalogReads: 0, openedUrls: [] as string[] };
+  const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = String(input);
     if (url === "/api/marketplace/plugins") {
       probe.catalogReads += 1;
@@ -833,6 +832,8 @@ function installImmediateConnectionFetch(
       } as Response;
     }
     if (url === "/api/settings/open-external") {
+      const parsed = JSON.parse(String(init?.body ?? "{}")) as { url?: string };
+      if (parsed.url) probe.openedUrls.push(parsed.url);
       return {
         ok: true,
         status: 200,
@@ -906,8 +907,9 @@ describe("PluginsView publishes every supported connection path immediately", ()
     renderPluginsView();
     fireEvent.click(await screen.findByRole("button", { name: /^Connect / }));
 
-    await screen.findByText("DCR Service connected");
-    expect(screen.getByRole("img", { name: "Connected" })).toBeDefined();
+    await screen.findByRole("img", { name: "Connected" });
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(probe.openedUrls).toEqual(["https://oauth.example.test/authorize"]);
     expect(probe.catalogReads).toBeGreaterThan(1);
   });
 
@@ -941,6 +943,7 @@ describe("PluginsView publishes every supported connection path immediately", ()
 
     await screen.findByText("Device Service connected");
     expect(screen.getByRole("img", { name: "Connected" })).toBeDefined();
+    expect(probe.openedUrls).toEqual(["https://device.example.test/"]);
     expect(probe.catalogReads).toBeGreaterThan(1);
   });
 });

@@ -13,6 +13,7 @@ import { useT, useUiLanguage, type UiLanguage } from "@/i18n";
 import { cn } from "@/lib/utils";
 import { useEventStore } from "@/store/events";
 import { useSetInitiative, type Initiative, type InitiativeLevel } from "@/views/assistant/api";
+import { ProactiveConnectorsPanel } from "@/views/assistant/ProactiveConnectorsPanel";
 import { Section, SpecRow } from "@/views/assistant/Section";
 
 const ORDER: readonly InitiativeLevel[] = ["off", "balanced", "high"];
@@ -105,6 +106,7 @@ export function InitiativeSection({ initiative }: { initiative: Initiative }) {
           </SpecRow>
         </div>
       )}
+      <ProactiveConnectorsPanel />
     </Section>
   );
 }

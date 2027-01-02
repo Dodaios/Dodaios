@@ -267,6 +267,17 @@ def submission_status(service: Any, session_id: str, turn_id: str) -> dict[str, 
     return receipt
 
 
+def _while_running(
+    events: list[dict[str, Any]], update: dict[str, Any]
+) -> dict[str, Any] | None:
+    # A worker may have committed the terminal event just before the loop
+    # marks the turn finished and notifies listeners. Keep its cursor unread
+    # for that notification. A newer turn already under way supersedes it.
+    if events and events[-1]["kind"] == "turn_finished":
+        return None
+    return update
+
+
 def attention_keys(
     events: list[dict[str, Any]],
     *,
@@ -287,6 +298,10 @@ def attention_keys(
     keys: list[str] = []
     if question:
         keys.append(f"question:{question.get('question_id') or ''}")
+        # A deferred question is itself the result of the turn. Its final
+        # commit may land after this report, but it is still the same news.
+        if question.get("deferred") and question.get("turn_id"):
+            keys.append(f"turn:{question['turn_id']}")
     if plan:
         keys.append(f"plan:{plan.get('turn_id') or ''}")
     if approvals:
@@ -1031,7 +1046,9 @@ def _ensure_project(folder: str) -> Any:
     target = Path(folder)
     for project in library.list_projects():
         try:
-            if target == Path(project.path) or target.is_relative_to(Path(project.path)):
+            root = Path(project.path)
+            # The hidden scratch holder is home itself, never a project for its children.
+            if target == root or (not project.scratch and target.is_relative_to(root)):
                 return project
         except (OSError, ValueError):  # an unreadable project path is simply not a match
             continue
@@ -1278,7 +1295,7 @@ class CodingThreads:
             "",
         )
         if running and not question and not approvals:
-            return update  # a finished earlier turn and a new one already running
+            return _while_running(events, update)
         if not (finished_turn or question or plan or approvals):
             return update
         keys = attention_keys(

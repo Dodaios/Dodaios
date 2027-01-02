@@ -11,12 +11,16 @@ from __future__ import annotations
 
 import base64
 import os
+import re
 import shutil
+import socket
 import stat
 import threading
 from dataclasses import dataclass
+from ipaddress import ip_address
 from pathlib import Path
 from typing import Any
+from urllib.parse import urlsplit
 
 from loguru import logger
 
@@ -120,6 +124,75 @@ def _discard(folder: Path) -> None:
         shutil.rmtree(folder, onerror=_writable)
 
 
+def _public_remote(url: str) -> tuple[str, str]:
+    """Accept public HTTPS only and pin Git to the address we checked."""
+    invalid = GitError("Use a public HTTPS repository URL.", code="bad_url")
+    if not re.fullmatch(r"https://[a-zA-Z0-9.-]+/[\w.~/+-]+", url):
+        raise invalid
+    parts = urlsplit(url)
+    host = parts.hostname
+    if not host or any(part in {"", ".", ".."} for part in parts.path[1:].split("/")):
+        raise invalid
+    try:
+        addresses = socket.getaddrinfo(host, 443, type=socket.SOCK_STREAM)
+    except (OSError, UnicodeError) as exc:
+        raise invalid from exc
+    for entry in addresses:
+        ip = ip_address(entry[4][0])
+        if ip.is_global and not ip.is_multicast:
+            address = f"[{ip}]" if ip.version == 6 else str(ip)
+            return parts.path.split("/")[-1].removesuffix(".git"), f"{host}:443:{address}"
+    raise invalid
+
+
+def start_project(value: str, *, remote: bool) -> Path:
+    """Reserve a fresh directory before initializing or cloning into it."""
+    name = value.strip()
+    if remote:
+        url = name.rstrip("/")
+        name, resolve = _public_remote(url)
+    if (
+        not re.fullmatch(r"[\w. +~-]{1,150}", name)
+        or name.endswith((".", " "))
+        or name.lower() == ".git"
+    ):
+        raise GitError("Choose a valid project name.", code="bad_name")
+    target = clone_home() / name
+    try:
+        target.mkdir(parents=True)
+    except FileExistsError as exc:
+        raise GitError("This folder already exists.", code="exists") from exc
+    try:
+        if remote:
+            result = git_ops._run(
+                [
+                    "-c",
+                    f"http.curloptResolve={resolve}",
+                    "-c",
+                    "http.followRedirects=false",
+                    "-c",
+                    "http.proxy=",
+                    "-c",
+                    "credential.helper=",
+                    "clone",
+                    "--",
+                    url,
+                    str(target),
+                ],
+                target.parent,
+                timeout=CLONE_TIMEOUT_S,
+                extra_env={"GIT_ALLOW_PROTOCOL": "https", "GIT_LFS_SKIP_SMUDGE": "1"},
+            )
+            if result.returncode:
+                raise GitError("Could not clone this repository.", code="clone_failed")
+        else:
+            git_ops.init_repository(target)
+    except (GitError, OSError):
+        _discard(target)
+        raise
+    return target
+
+
 def _connected_folder(repo: str) -> Path | None:
     """The connected folder that already is ``repo``, if one exists."""
     folder = linked_folders().get(repo.lower())
@@ -183,7 +256,7 @@ class Linked:
 
 def linked_projects() -> list[Linked]:
     """The connected folders that are a GitHub repository: the one picked for
-    the folder, else what its remote points at."""
+    the folder, else what its remote points at, under its current GitHub name."""
     from dodaios.agentic_ide.library import list_projects
 
     linked: list[Linked] = []
@@ -192,9 +265,7 @@ def linked_projects() -> list[Linked]:
             continue
         if not Path(project.path).is_dir():
             continue
-        repo = github_link.bound_repository(project.path) or github_link.remote_repository(
-            project.path
-        )
+        repo = github_link.folder_repository(project.path)
         if repo:
             opened = float(getattr(project, "last_opened_at", 0.0) or 0.0)
             linked.append(Linked(project.id, str(project.path), repo, opened))

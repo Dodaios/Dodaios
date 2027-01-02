@@ -98,8 +98,7 @@ class CallWarmer:
         return True
 
     async def warm(self, pipeline: Any, config: Any) -> dict[str, bool]:
-        """Run every warm step, each on its own; returns what succeeded."""
-        done: dict[str, bool] = {}
+        """Run every warm step concurrently, each isolated; returns what succeeded."""
         started = time.monotonic()
         steps: list[tuple[str, Callable[[], Any]]] = [
             ("imports", _warm_imports),
@@ -108,14 +107,23 @@ class CallWarmer:
         if pipeline is not None:
             steps.append(("tts", lambda: _warm_tts(pipeline)))
             steps.append(("stt", lambda: _warm_stt(pipeline)))
-        for name, step in steps:
+
+        async def _run_sync(name: str, step: Callable[[], Any]) -> tuple[str, bool]:
             try:
                 result = await asyncio.to_thread(step)
-                done[name] = result is not False
+                return name, result is not False
             except Exception as exc:  # noqa: BLE001 — a warm step must never cost the call
                 log.debug("call warm step %s skipped: %s", name, exc)
-                done[name] = False
-        done["transports"] = await self._warm_transports(config)
+                return name, False
+
+        async def _run_transports() -> tuple[str, bool]:
+            return "transports", await self._warm_transports(config)
+
+        results = await asyncio.gather(
+            *(_run_sync(name, step) for name, step in steps),
+            _run_transports(),
+        )
+        done = dict(results)
         log.info(
             "Voice call warmed in %.0f ms: %s",
             (time.monotonic() - started) * 1000.0,

@@ -61,6 +61,7 @@ def _runtime(tmp_path: Path, svc: TeamChatFake) -> SocietyRuntime:
     rt = SocietyRuntime(tmp_path, chat_service=lambda: svc, cfg=lambda: cfg)
     leads = rt.team_leads
     leads._retry_delay = 0.02  # noqa: SLF001 — tests do not wait fifteen seconds
+    leads._retry_max_delay = 0.02  # noqa: SLF001 — nor for the backoff to grow
     leads._review_delay = 0.0  # noqa: SLF001
     leads._lead_retry = 0.02  # noqa: SLF001
     return rt
@@ -707,8 +708,8 @@ async def test_the_slow_start_drill_loses_the_start_and_the_sweep_recovers_it(
 
     rt, svc = team
     leads = rt.team_leads
-    monkeypatch.setattr(bus, "_HANDLER_TIMEOUT_S", 0.05)
-    (tmp_path / "society_drill.json").write_text('{"slow_start_s": 0.4}', encoding="utf-8")
+    monkeypatch.setattr(bus, "_HANDLER_TIMEOUT_S", 0.25)
+    (tmp_path / "society_drill.json").write_text('{"slow_start_s": 1.0}', encoding="utf-8")
     svc.replies[SCOUT] = "Found: three sources."
     seen: list[str] = []
 
@@ -1221,3 +1222,23 @@ async def test_deleting_a_team_stops_its_goals_and_frees_its_lead(team):
     assert (await rt.roster.get("boss")).tier is Tier.SPECIALIST
     assert rt.team_leads.group_led_by("boss") is None
     assert (LEAD, svc.sent[0][3]) in svc.cancelled
+
+
+@pytest.mark.parametrize(
+    ("goal_text", "expected_lang"),
+    [
+        ("Bonjour, préparez le plan de lancement pour vendredi.", "fr"),  # i18n-allow
+        ("Merhaba, cuma gününe kadar lansman planını hazırlayın.", "tr"),  # i18n-allow
+        ("金曜日までにローンチ計画を準備してください。", "ja"),  # i18n-allow
+    ],
+)
+async def test_team_goal_preserves_non_supported_conversation_languages(
+    team, goal_text: str, expected_lang: str
+):
+    rt, svc = team
+    svc.replies[LEAD] = "Done."
+    goal = await rt.team_leads.start_goal("team", goal_text)
+    assert goal.lang == expected_lang
+    await until(_state_is(rt, goal.goal_id, TeamGoalState.DONE))
+    lead_calls = [c for c in svc.sent if c[0] == LEAD]
+    assert lead_calls and lead_calls[0][2]["output_language"] == expected_lang

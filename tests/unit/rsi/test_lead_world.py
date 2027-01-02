@@ -33,6 +33,7 @@ def signed_in(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(lead_world, "_cooling", lambda: False)
     monkeypatch.setattr(lead_world, "_version", lambda prefix, env: "1.0")
     monkeypatch.setattr(lead_world, "_tool_rows", lambda session, loop: [{"name": "delegate"}])
+    monkeypatch.setattr(lead_world, "plan_usage", lambda account: {})
 
 
 @pytest.mark.usefixtures("signed_in")

@@ -199,6 +199,39 @@ describe("ChatStage (agent chat)", () => {
     vi.unstubAllGlobals();
   });
 
+  it.each([
+    ["openai-live", "gpt-live-1", "idle"],
+    ["gemini-live", "gemini-live-2.5-flash-native-audio", "error"],
+  ] as const)("shows the connected %s model until the call ends", (provider, model, end) => {
+    const { setVoice } = useEventStore.getState();
+    setVoice("connecting");
+    render(<ChatStage />);
+    const brain = within(screen.getByTestId("composer-brain"));
+    const chatLabel = brain.getByTestId("composer-model").textContent;
+    act(() => setVoice("listening", { provider, model }));
+    expect(brain.getByRole("status").textContent).toBe(model);
+    act(() => setVoice("speaking"));
+    expect(brain.getByRole("status").textContent).toBe(model);
+    act(() => setVoice(end));
+    expect(brain.getByTestId("composer-model").textContent).toBe(chatLabel);
+    act(() => setVoice("idle"));
+  });
+
+  it("reads a desktop call's model from its runtime snapshot", async () => {
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue({
+      ok: true, json: async () => ({
+        session_active: true, active_provider: "openai-realtime", active_model: "gpt-realtime",
+        active_session_provider: "gemini-live", active_session_model: "gemini-live-active",
+      }),
+    }));
+    useEventStore.getState().setVoice("listening");
+    render(<ChatStage />);
+    const brain = within(screen.getByTestId("composer-brain"));
+    expect(await brain.findByText("gemini-live-active")).toBeTruthy();
+    act(() => useEventStore.getState().setVoice("idle"));
+    expect(brain.getByTestId("composer-model")).toBeTruthy();
+  });
+
   it("opens on a short greeting over the quiet composer when there is nothing yet", () => {
     render(<ChatStage />);
     expect(screen.getByTestId("chat-stage").getAttribute("data-empty")).toBe("true");
@@ -685,6 +718,19 @@ describe("ChatStage (agent chat)", () => {
     await waitFor(() => expect(setPlan).toHaveBeenCalledWith(false));
   });
 
+  it("leaves Plan only once the seat's ladder has arrived", async () => {
+    // #2103: leaving Plan before the catalog sent a mode the Jarvis ladder
+    // refuses, and that refusal then failed every message.
+    const setPlan = vi.fn(async () => {});
+    const bare = { ...CATALOG, providers: CATALOG.providers.map((p) => ({ ...p, permission_modes: [] })) };
+    useAgentChatStore.setState((s) => ({ setPlan, catalog: bare, draft: { ...s.draft, permissionMode: "plan" } }) as never);
+    render(<ChatStage />);
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(setPlan).not.toHaveBeenCalled();
+    act(() => useAgentChatStore.setState({ catalog: CATALOG }));
+    await waitFor(() => expect(setPlan).toHaveBeenCalledWith(false));
+  });
+
   it("accepts a prompt through the current rich text composer", () => {
     render(<ChatStage />);
     const box = screen.getByRole("textbox");
@@ -927,6 +973,45 @@ describe("ChatStage (agent chat)", () => {
       FakeResizeObserver.fire();
     });
     expect(viewport.scrollTop).toBe(1000);
+  });
+
+  it("waits for measured growth instead of reading layout on every streamed fragment", () => {
+    withResizeObserver();
+    let timeline = runningTurn();
+    useAgentChatStore.setState({ activeSessionId: "s1", timeline });
+    render(<ChatStage />);
+    const viewport = stageViewport();
+    measure(viewport, 950, 1000, 50);
+    act(() => { fireEvent.scroll(viewport); });
+    const readHeight = vi.fn(() => 1100);
+    Object.defineProperty(viewport, "scrollHeight", { configurable: true, get: readHeight });
+    for (const text of [" One", " more", " line."]) {
+      timeline = reduceEvents(timeline, [ev("text_delta", { turn_id: "t1", message_id: "m1", text })]);
+      act(() => useAgentChatStore.setState({ timeline }));
+    }
+    expect(readHeight).not.toHaveBeenCalled();
+    act(() => FakeResizeObserver.fire());
+    expect(viewport.scrollTop).toBe(1100);
+
+    // A new tail still follows synchronously even before the next resize.
+    measure(viewport, 1050, 1200, 50);
+    act(() => useAgentChatStore.setState({
+      timeline: reduceEvents(timeline, [ev("turn_started", { turn_id: "t2" })]),
+    }));
+    expect(viewport.scrollTop).toBe(1200);
+  });
+
+  it("follows streamed growth directly when no observer is available", () => {
+    vi.stubGlobal("ResizeObserver", undefined);
+    const before = runningTurn();
+    useAgentChatStore.setState({ activeSessionId: "s1", timeline: before });
+    render(<ChatStage />);
+    const viewport = stageViewport();
+    measure(viewport, 950, 1100, 50);
+    act(() => useAgentChatStore.setState({
+      timeline: reduceEvents(before, [ev("text_delta", { turn_id: "t1", message_id: "m1", text: " More." })]),
+    }));
+    expect(viewport.scrollTop).toBe(1100);
   });
 
   it("follows an answer that grows past the window while the view is at the end", () => {
@@ -1203,7 +1288,7 @@ describe("ChatStage (agent chat)", () => {
     expect(within(trace).queryByTestId("conversation-work-fold")).toBeNull();
     expect(trace.textContent).not.toContain("Get-Weather");
     // Nothing under the turn opens the step either (maintainer, 2026-11-13).
-    expect(within(trace).queryByRole("button")).toBeNull();
+    expect(within(trace).queryAllByRole("button").map(b => b.getAttribute("aria-label"))).toEqual(["Reply", "More actions", "Reply", "More actions"]);
     expect(within(trace).getByRole("status").className).toBe("sr-only");
   });
 
@@ -1326,7 +1411,7 @@ describe("ChatStage (agent chat)", () => {
     const status = within(trace).getByRole("status");
     expect(status.className).toBe("sr-only");
     expect(status.textContent).toBe("Done");
-    expect(within(trace).queryByRole("button")).toBeNull();
+    expect(within(trace).queryAllByRole("button").map(b => b.getAttribute("aria-label"))).toEqual(["Reply", "More actions"]);
     expect(trace.textContent).not.toMatch(/6s|step|Thought/);
     expect(document.querySelectorAll("[data-trace-entry='reasoning']")).toHaveLength(0);
   });
@@ -1506,7 +1591,14 @@ describe("ChatStage (agent chat)", () => {
       ],
       messages: [
         { id: "m1", role: "user", content: "set a timer", ts: 1 },
-        { id: "m2", role: "assistant", content: "Ten minutes, running.", ts: 2 },
+        {
+          id: "m2",
+          role: "assistant",
+          content: "Ten minutes, running.",
+          ts: 2,
+          displayText: "Dez minutos, contando.",
+          displayLanguage: "pt",
+        },
       ],
       thinkingTraces: {},
     });
@@ -1516,6 +1608,9 @@ describe("ChatStage (agent chat)", () => {
     expect(stage.getAttribute("data-thread")).toBe("v1");
     expect(stage.textContent).toContain("Kitchen timer");
     expect(stage.textContent).toContain("Ten minutes, running.");
+    const subtitle = screen.getByTestId("transcript-subtitle");
+    expect(subtitle.textContent).toBe("Dez minutos, contando.");
+    expect(subtitle.getAttribute("lang")).toBe("pt");
     // A spoken thread has no composer: it is continued by talking.
     expect(screen.queryByTestId("agent-composer")).toBeNull();
     expect(screen.getByTestId("continue-by-voice")).toBeTruthy();

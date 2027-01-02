@@ -224,23 +224,24 @@ _CURSOR: Final[tuple[PermissionMode, ...]] = (
     ),
 )
 
-#: Devin's own ACP session modes. It has none that asks before file edits.
+#: Devin's own session modes, in its ids; one thread mode serves both entries.
 _DEVIN: Final[tuple[PermissionMode, ...]] = (
+    PermissionMode("ask", "Ask", "Answers questions. Nothing is changed."),
+    PermissionMode("plan", "Plan", "Reads and plans, changes nothing."),
     PermissionMode(
         "accept-edits",
-        "Auto-accept edits",
-        "File edits in the working folder run. Commands wait for an approval card "
-        "here in the chat.",
+        "Code",
+        "Writes and edits files. Devin asks here before what it will not do on its own.",
     ),
     PermissionMode(
-        "plan",
-        "Plan",
-        "Reads and plans, changes nothing.",
+        "smart",
+        "Smart",
+        "Also runs what Devin's own safety check judges safe, without asking you.",
     ),
     PermissionMode(
         "bypass",
-        "Bypass permissions",
-        "Nothing asks, except what your organization's Devin rules require.",
+        "Bypass",
+        "Devin approves everything, unless your organization requires approval.",
     ),
 )
 
@@ -316,19 +317,20 @@ JARVIS_LADDER: Final[str] = "jarvis"
 
 # runner (or JARVIS_LADDER) -> (ladder, default)
 _LADDERS: Final[dict[str, tuple[tuple[PermissionMode, ...], str]]] = {
-    "claude-cli": (_CLAUDE, "bypassPermissions"),
-    "codex-cli": (_CODEX, "full-access"),
-    "agy-cli": (_AGY, "skip-permissions"),
-    "grok-cli": (_GROK, "bypassPermissions"),
-    "opencode-cli": (_OPENCODE, "auto"),
+    "claude-cli": (_CLAUDE, "default"),
+    "codex-cli": (_CODEX, "auto"),
+    "agy-cli": (_AGY, "accept-edits"),
+    "grok-cli": (_GROK, "default"),
+    "opencode-cli": (_OPENCODE, "default"),
     "kimi-cli": (_KIMI, "auto"),
-    "glm-cli": (_GLM, "bypassPermissions"),
+    "glm-cli": (_GLM, "default"),
     "dsh-cli": (_DSH, "auto"),
     "custom-cli": (_CUSTOM, "auto"),
-    "cursor-cli": (_CURSOR, "auto"),
-    "devin-cli": (_DEVIN, "bypass"),
-    "api": (_API, "auto"),
-    JARVIS_LADDER: (_JARVIS, "bypass"),
+    "cursor-cli": (_CURSOR, "ask"),
+    "devin-cli": (_DEVIN, "accept-edits"),
+    "devin-cloud-cli": (_DEVIN, "accept-edits"),
+    "api": (_API, "ask"),
+    JARVIS_LADDER: (_JARVIS, "ask"),
     "society": (_SOCIETY, "bypass"),
 }
 
@@ -352,6 +354,7 @@ _STANCE: Final[dict[str, int]] = {
     "skip-permissions": 3,
     "bypass": 3,
     "always_ask": 1,
+    "smart": 2,
 }
 
 
@@ -379,6 +382,26 @@ def stance_of(mode: str) -> int:
     return _STANCE.get((mode or "").strip(), 1)
 
 
+#: Modes whose word promises more restraint than their CLI keeps in a chat: Grok
+#: runs every tool there, and nothing holds Kimi to its plan.
+_UNRESTRAINED: Final[frozenset[tuple[str, str]]] = frozenset(
+    {("grok-cli", "default"), ("kimi-cli", "plan")}
+)
+
+
+def allows_more(runner: str, mode: str, than_runner: str, than_mode: str) -> bool:
+    """Whether ``mode`` lets an agent do more unasked than ``than_mode`` does on its ladder.
+
+    :func:`normalize_permission` cannot always avoid that: a CLI that has no
+    way to ask back in a chat has no mode that asks.
+    """
+
+    def unasked(ladder: str, picked: str) -> int:
+        return 3 if (ladder, picked) in _UNRESTRAINED else _stance(ladder, picked)
+
+    return unasked(runner, mode) > unasked(than_runner, than_mode)
+
+
 def permission_modes(runner: str) -> tuple[PermissionMode, ...]:
     """The ladder the composer offers for ``runner`` (or the Jarvis ladder)."""
     return _LADDERS.get(runner, _LADDERS["api"])[0]
@@ -404,9 +427,10 @@ def safest_mode(ladder: str) -> str:
     """The lowest-stance mode of ``ladder`` that is not Plan: its "ask" rung.
 
     Where an approved plan goes on when the session recorded no mode to go
-    back to. Never the ladder's default, which is its top rung on most
-    coding ladders: a thread nobody set to "Bypass permissions" must not end
-    up there because a field was empty.
+    back to. Never assumes the ladder's default is its lowest rung (Codex
+    defaults to its ``auto`` workspace-write sandbox and Society defaults to
+    ``bypass``): a thread nobody set to a wider mode must not widen because a
+    field was empty.
     """
     ids = [m for m in permission_ids(ladder) if m not in PLAN_MODES]
     if not ids:
@@ -501,6 +525,7 @@ __all__ = [
     "JARVIS_LADDER",
     "PLAN_MODES",
     "PermissionMode",
+    "allows_more",
     "default_permission",
     "is_permission_mode",
     "ladder_key",

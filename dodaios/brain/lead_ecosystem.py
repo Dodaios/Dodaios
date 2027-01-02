@@ -30,6 +30,7 @@ SECTION_READS: Final[dict[str, tuple[str, ...]]] = {
     "chat-workspace": ("agentic-ide-status",),
     "factory": ("GET /api/agent-chat/factory/orders",),
     "chats": ("GET /api/chats",),
+    "work-resume": ("GET /api/work-resume/summary",),
     "sessions": ("session-latest-turn", "GET /api/sessions"),
     "board": ("GET /api/board/personal/summary",),
     "costs": ("costs_summary",),
@@ -68,6 +69,9 @@ SECTION_READS: Final[dict[str, tuple[str, ...]]] = {
     "self-build": ("GET /api/self-build",),
     "self-improvement": ("GET /api/self-improvement",),
     "folio": ("GET /api/folio",),
+    "code-review": ("GET /api/agentic-ide/git/github/review/threads",),
+    "learning-book": ("GET /api/learning-book",),
+    "command-center": ("GET /api/command-center/briefing",),
 }
 
 
@@ -103,7 +107,10 @@ AREAS: Final[tuple[Area, ...]] = (
     ),
     Area(
         "Jobs",
-        "everything you start gets a job id; read what became of it; multi-day work is a project",
+        "everything you start gets a job id; read what became of it; multi-day work is a project; "
+        "work-resume lists the fronts of work waiting to be picked up again; command-center "
+        "has the work briefing; code-review lists the coding threads to review",
+        sections=("work-resume", "command-center", "code-review"),
         reads=("work_board", "job_status", "await_jobs", "project"),
         acts=("delegate", "verify_delegate", "job_stop", "project"),
     ),
@@ -153,9 +160,10 @@ AREAS: Final[tuple[Area, ...]] = (
         "Extensions",
         "skills, plugins, MCP servers, the marketplace, docs, coding-CLI inventory, self-build, "
         "self-improvement (what the assistant learned by itself and the measurement behind it), "
+        "learning-book (what all learning loops learned), "
         "folio (work proposed for the person's coding projects, its runs and reviews)",
         sections=("skills", "plugins", "mcps", "marketplace", "docs", "clis", "cli-test-hub",
-                  "self-build", "self-improvement", "folio"),
+                  "self-build", "self-improvement", "learning-book", "folio"),
         acts=("create-skill", "run-skill", "manage-mcp-server", "marketplace-install"),
     ),
     Area(

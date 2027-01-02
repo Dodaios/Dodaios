@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
@@ -83,25 +84,29 @@ async def send_folder(handle: Any, computer_id: str, folder: Path) -> Any:
     async def progress(step: str, details: dict[str, str]) -> None:
         await emit_step(handle, step, **details)
 
-    async with _lock(computer_id, folder):
+    thread_id = str(getattr(getattr(handle, "session", None), "session_id", "") or "")
+    top = await asyncio.to_thread(remote.git_toplevel, folder)
+    async with _lock(computer_id, top or folder):
         try:
-            left = await remote.pull_unreturned(pool, folder, name)
-        except remote.MoveError as exc:
-            left = None
-            # The copy below sets such work aside on that computer before it
-            # resets the folder (``refs/jarvis/backup``), so it is not gone.
-            await _emit_notice(handle, f"{exc} That computer keeps it as a backup in its copy.")
-        except Exception as exc:  # noqa: BLE001 - the copy below reports a dead connection
-            left = None
-            log.warning(
-                "agent chat %s: reading %s for unreturned work failed: %s",
-                handle.turn_id,
-                name,
-                exc,
-            )
-        if left is not None and left.message:
-            await _emit_notice(handle, left.message)
-        return await remote.push_code(pool, folder, progress=progress)
+            left = await remote.pull_unreturned(pool, folder, name, thread_id=thread_id)
+            if left is not None and left.message:
+                await _emit_notice(handle, left.message)
+            return await remote.push_code(pool, folder, progress=progress, thread_id=thread_id)
+        except remote.MoveError:
+            raise
+        except Exception as exc:  # noqa: BLE001 - never reset a copy after a failed read
+            log.warning("agent chat %s: sync with %s failed: %s", handle.turn_id, name, exc)
+            raise remote.MoveError(
+                f"Could not sync with {name}. Check the connection and retry."
+            ) from exc
+
+
+@dataclass(frozen=True)
+class DetachedCopy:
+    """The host remains the writer until the background worker actually finishes."""
+
+    placement: Any
+    worker: Any
 
 
 async def return_work(handle: Any, computer_id: str, folder: Path, placement: Any) -> None:
@@ -109,6 +114,10 @@ async def return_work(handle: Any, computer_id: str, folder: Path, placement: An
     from dodaios.agentic_ide import remote
     from dodaios.computers.remote_terminal import pool_for
 
+    if isinstance(placement, DetachedCopy):
+        if placement.worker.detached or placement.worker.host_lost:
+            return  # the resumed owner will return this copy after completion
+        placement = placement.placement
     name = _computer_name(computer_id)
     if placement.offload_snapshot is None:
         # A folder without git history goes over as an archive: it has no way
@@ -121,7 +130,8 @@ async def return_work(handle: Any, computer_id: str, folder: Path, placement: An
         )
         return
     try:
-        async with _lock(computer_id, folder):
+        top = await asyncio.to_thread(remote.git_toplevel, folder)
+        async with _lock(computer_id, top or folder):
             outcome = await remote.pull_code(
                 pool_for(computer_id),
                 folder,

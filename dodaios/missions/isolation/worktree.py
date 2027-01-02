@@ -165,7 +165,7 @@ class WorktreeManager:
 
     # Explicit identity: a fresh ``git init`` has none.
     _LEAN_COMMIT_NAME = "Dodaios"
-    _LEAN_COMMIT_EMAIL = "noreply@personal-jarvis.local"
+    _LEAN_COMMIT_EMAIL = "noreply@dodaios.local"
 
     def _create_lean(self, workspace: Path) -> Path:
         """Create a lean workspace: a standalone repo with one empty commit so ``HEAD`` exists."""

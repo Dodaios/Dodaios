@@ -1,0 +1,123 @@
+{
+  "slug": "limit-resume-provider-picker",
+  "tasks": [
+    {
+      "id": "P1",
+      "title": "Rank accounts and build provider rows",
+      "layer": "domain",
+      "deps": [],
+      "acs": [
+        "AC-02",
+        "AC-06",
+        "AC-07",
+        "AC-08",
+        "AC-09"
+      ],
+      "dod": "Pure functions pick the best account and build honest rows; unit tests cover live, cached, unsupported, failed, spent and billed rows.",
+      "files_hint": [
+        "dodaios/agent_chat/limit_resume_picker.py",
+        "tests/unit/agent_chat/test_limit_resume_picker.py"
+      ]
+    },
+    {
+      "id": "P2",
+      "title": "Emit the picker block and extended legacy spec on the card",
+      "layer": "app",
+      "deps": [
+        "P1"
+      ],
+      "acs": [
+        "AC-01",
+        "AC-02b",
+        "AC-11"
+      ],
+      "dod": "The limit card event carries limit_resume.picker plus a legacy one-step spec with wait, no, switches and the other-account switch; tests assert both.",
+      "files_hint": [
+        "dodaios/agent_chat/limit_resume.py",
+        "tests/unit/agent_chat/test_limit_resume.py"
+      ]
+    },
+    {
+      "id": "P3",
+      "title": "Preview a provider with a fresh read and its models",
+      "layer": "app",
+      "deps": [
+        "P1"
+      ],
+      "acs": [
+        "AC-03",
+        "AC-03b",
+        "AC-13"
+      ],
+      "dod": "Preview returns models for the best account after a refresh=True read, or a typed reason; tests cover spent, failed read, empty model list.",
+      "files_hint": [
+        "dodaios/agent_chat/limit_resume_picker.py",
+        "dodaios/ui/web/agent_chat_routes/prompts.py"
+      ]
+    },
+    {
+      "id": "P4",
+      "title": "Apply a final decision with re-validation, first answer wins",
+      "layer": "app",
+      "deps": [
+        "P2",
+        "P3"
+      ],
+      "acs": [
+        "AC-04",
+        "AC-05",
+        "AC-10",
+        "AC-11",
+        "AC-12",
+        "AC-13"
+      ],
+      "dod": "A decision call re-checks the account, re-seats the session on exactly that account and resolves the card once; wait, never and half-answers keep today's behavior.",
+      "files_hint": [
+        "dodaios/agent_chat/limit_resume.py",
+        "dodaios/agent_chat/service_parts/turn_prompts.py",
+        "dodaios/ui/web/agent_chat_routes/prompts.py"
+      ]
+    },
+    {
+      "id": "P5",
+      "title": "Backend phrases for the new card text in four locales",
+      "layer": "docs",
+      "deps": [
+        "P2"
+      ],
+      "acs": [
+        "AC-14"
+      ],
+      "dod": "New limit_resume keys exist in de, en, es, pt with identical placeholders; the parity suite passes.",
+      "files_hint": [
+        "dodaios/i18n/locales/*.json"
+      ]
+    },
+    {
+      "id": "P6",
+      "title": "Two-step LimitResumeCard in the web frontend",
+      "layer": "ui",
+      "deps": [
+        "P3",
+        "P4"
+      ],
+      "acs": [
+        "AC-01",
+        "AC-02",
+        "AC-02b",
+        "AC-03",
+        "AC-03b",
+        "AC-06",
+        "AC-09",
+        "AC-11",
+        "AC-13",
+        "AC-14"
+      ],
+      "dod": "The card renders step 1 and step 2 from the picker block, falls back to the generic card when the block is absent, and the bundle contains it.",
+      "files_hint": [
+        "dodaios/ui/web/frontend/src/components/agentchat/questions/",
+        "dodaios/ui/web/frontend/src/lib/agentChatApi.ts"
+      ]
+    }
+  ]
+}

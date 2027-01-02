@@ -344,7 +344,7 @@ def test_a_seat_lists_its_models_without_the_hidden_ones() -> None:
         "hidden_models": ["b"],
     }
     assert team_thread_routes._model_options(row) == [
-        {"id": "a", "label": "Model A", "efforts": ["low", "high"]},
+        {"id": "a", "label": "Model A", "efforts": ["low", "high"], "default_effort": ""},
     ]
 
 

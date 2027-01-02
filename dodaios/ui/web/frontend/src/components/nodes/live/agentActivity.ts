@@ -21,6 +21,7 @@ import { callOf, type Translate } from "@/components/agentchat/traceEntries";
 import { useT } from "@/i18n";
 import { useAgentChatStore } from "@/store/agentChat";
 import { useNodePeek } from "@/store/nodePeek";
+import type { LiveNode } from "./liveStore";
 
 /** The longest step the tag shows; longer ones end in an ellipsis. */
 const MAX_STEP_CHARS = 64;
@@ -88,4 +89,31 @@ export function useAgentActivity(sessionId: string): string {
     [sessionId, t, lang],
   );
   return chat(pick);
+}
+
+/** Format the live cursor's status line with structured outline progress and starting state. */
+export function buildPresenceStatus(
+  live: Pick<LiveNode, "step" | "progressDone" | "progressTotal" | "remainingGaps" | "nextGap" | "version" | "created" | "changes"> | null,
+  name: string,
+  activity: string,
+  fallbackWorking: string,
+  t: (key: string) => string,
+): string {
+  if (live?.step) return live.step;
+  if (activity) return `${name} · ${activity}`;
+  if (live && live.progressTotal > 0 && live.remainingGaps > 0) {
+    const stepText = live.nextGap
+      ? t("nodes.live.step_next")
+          .replace("{done}", () => String(live.progressDone))
+          .replace("{total}", () => String(live.progressTotal))
+          .replace("{next}", () => live.nextGap)
+      : t("nodes.live.step_progress")
+          .replace("{done}", () => String(live.progressDone))
+          .replace("{total}", () => String(live.progressTotal));
+    return `${name} · ${stepText}`;
+  }
+  if (live && live.version <= 1 && live.created && !live.changes.some((c) => c.action === "update")) {
+    return t("nodes.live.starting").replace("{author}", () => name);
+  }
+  return fallbackWorking;
 }

@@ -44,6 +44,14 @@ vi.mock("@/hooks/useSoundEffects", () => ({
     setEnabled: setSoundEffects,
   }),
 }));
+const setSpeakCalls = vi.fn().mockResolvedValue({ ok: true, enabled: true, persisted: true, applies: "next_call" });
+vi.mock("@/hooks/useSpeakCalls", () => ({
+  useSpeakCalls: () => ({
+    enabled: false,
+    loading: false,
+    setEnabled: setSpeakCalls,
+  }),
+}));
 
 import { OverlayTaskbarGroup } from "@/views/settings/OverlayTaskbarGroup";
 import { NonePreview } from "@/components/overlay/OverlayStylePreviews";
@@ -78,11 +86,13 @@ describe("OverlayTaskbarGroup", () => {
     expect(screen.getByText("settings_view.overlay_style.title")).toBeDefined();
   });
 
-  it("renders the overlay-style panel and all four behavior toggles", () => {
+  it("renders the overlay-style panel and behavior toggles", () => {
     render(<OverlayTaskbarGroup />);
     expect(screen.getByText("settings_view.overlay_style.title")).toBeDefined();
     expect(screen.getByText("taskbar_view.bar_persistent.title")).toBeDefined();
     expect(screen.getByText("taskbar_view.follow_cursor.title")).toBeDefined();
+    expect(screen.getByText("settings_view.orb_only_call.title")).toBeDefined();
+    expect(screen.getByText("settings_view.speak_calls.title")).toBeDefined();
     expect(screen.getByText("taskbar_view.mute_music.title")).toBeDefined();
     expect(screen.getByText("taskbar_view.sound_effects.title")).toBeDefined();
   });

@@ -47,7 +47,7 @@ def sync(
                 "rejecting sync from %s... — disallowed fields: %s",
                 auth.identity.pubkey[:8], forbidden,
             )
-        raise HTTPException(status_code=422, detail=exc.errors()) from exc
+        raise HTTPException(status_code=422, detail=exc.errors(include_input=False)) from exc
 
     received_at = datetime.now(timezone.utc)
 

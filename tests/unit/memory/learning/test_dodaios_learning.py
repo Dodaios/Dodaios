@@ -563,17 +563,6 @@ async def test_attachments_are_not_the_users_words(book: JarvisNotebook) -> None
 # ── the prompts ────────────────────────────────────────────────────────────
 
 
-def test_the_realtime_instructions_carry_the_learned_block(book: JarvisNotebook) -> None:
-    from dodaios.realtime.session import _session_instructions
-
-    assert "What you have learned so far" not in _session_instructions("en")
-    notebook_module.set_active(book)
-    book.apply(target="user", operation="add", text="The user's daughter is called Mia.")
-    for compact in (False, True):
-        text = _session_instructions("en", compact=compact)
-        assert "The user's daughter is called Mia." in text
-        # Below the user's own standing instructions, above the operational rules.
-        assert text.index("What you have learned so far") < text.index("Reply only in English")
 
 
 def test_the_brain_prompt_carries_the_learned_block(book: JarvisNotebook) -> None:

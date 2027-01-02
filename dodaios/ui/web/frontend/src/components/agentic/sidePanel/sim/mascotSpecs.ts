@@ -30,7 +30,7 @@ import zaiSvg from "@/assets/agents/zai.svg?raw";
  */
 export type MascotPaint = "ink" | "flat" | "picture";
 
-/** A rectangle in the file's own units (its 24-unit view box). */
+/** A rectangle in the file's own units. */
 export interface MascotRect {
   x: number;
   y: number;
@@ -41,6 +41,8 @@ export interface MascotRect {
 export interface MascotSpec {
   /** The file's text, as shipped. */
   svg: string;
+  /** Source view box dimensions; omitted for the usual 24-unit square. */
+  view?: { width: number; height: number };
   paint: MascotPaint;
   /** Which paths of the file are the figure's body, by their order in it. */
   body: readonly number[];

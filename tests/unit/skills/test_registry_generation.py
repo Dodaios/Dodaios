@@ -92,3 +92,74 @@ def test_generation_is_monotonic_and_read_only(tmp_path: Path) -> None:
 
     with pytest.raises(AttributeError):
         registry.generation = 99  # type: ignore[misc]
+
+
+async def test_debounced_reload_fires_once_after_burst_of_events(tmp_path: Path) -> None:
+    """Two or more FS events inside the debounce window must trigger one reload, never zero."""
+    import asyncio
+
+    _write_skill(tmp_path, "alpha")
+    registry = SkillRegistry(tmp_path, debounce_ms=40)
+    await registry.reload()
+    assert registry.generation == 1
+
+    reloads = 0
+    real_reload = registry.reload
+
+    async def counting_reload():
+        nonlocal reloads
+        reloads += 1
+        return await real_reload()
+
+    registry.reload = counting_reload  # type: ignore[method-assign]
+    registry._loop = asyncio.get_running_loop()
+
+    _write_skill(tmp_path, "beta")
+    registry._schedule_reload()
+    await asyncio.sleep(0.015)
+    registry._schedule_reload()
+    await asyncio.sleep(0.015)
+    registry._schedule_reload()
+
+    # Wait past the final deadline.
+    for _ in range(40):
+        if reloads >= 1 and registry._pending_reload is None:
+            break
+        await asyncio.sleep(0.01)
+    await asyncio.sleep(0.05)
+
+    assert reloads == 1
+    assert registry.generation == 2
+    assert registry._pending_reload is None
+    assert {s.name for s in registry.list()} == {"alpha", "beta"}
+
+
+async def test_debounced_reload_concurrent_tasks_never_drop_reload(tmp_path: Path) -> None:
+    """Two overlapping _debounced_reload coroutines must coalesce into one reload."""
+    import asyncio
+    import time
+
+    _write_skill(tmp_path, "alpha")
+    registry = SkillRegistry(tmp_path, debounce_ms=30)
+    await registry.reload()
+    reloads = 0
+    real_reload = registry.reload
+
+    async def counting_reload():
+        nonlocal reloads
+        reloads += 1
+        return await real_reload()
+
+    registry.reload = counting_reload  # type: ignore[method-assign]
+    _write_skill(tmp_path, "gamma")
+
+    registry._pending_reload = time.monotonic() + 0.025
+    first = asyncio.create_task(registry._debounced_reload())
+    await asyncio.sleep(0.010)
+    registry._pending_reload = time.monotonic() + 0.025
+    second = asyncio.create_task(registry._debounced_reload())
+    await asyncio.gather(first, second)
+
+    assert reloads == 1
+    assert registry._pending_reload is None
+    assert {s.name for s in registry.list()} == {"alpha", "gamma"}

@@ -231,10 +231,9 @@ class PynputBackend:
         """Gate the named push-to-talk combos behind :class:`SoloHold`.
 
         ``cancels`` maps a registered combo string to its ``SoloHoldHooks`` (or
-        to a bare callback that cancels its recording when another key joins
-        after the press fired). Never
-        raises. Primary clicks are not observed here (no mouse hook is opened
-        for them); keys are.
+        to a bare callback). Never raises. Primary clicks are not observed here
+        (no mouse hook is opened for them); keys are, during the confirmation
+        window only.
         """
         for combo in self._combos:
             combo["solo"] = (

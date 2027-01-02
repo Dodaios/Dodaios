@@ -1,7 +1,7 @@
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { AgentChatStoreProvider } from "@/components/agentchat/AgentChatStoreContext";
-import { readComposerDraft } from "@/components/agentchat/composerDrafts";
+import { COMPOSER_DRAFTS_STORAGE_KEY, readComposerDraft } from "@/components/agentchat/composerDrafts";
 import { createAgentChatStore } from "@/store/agentChat";
 import type { SocietyAgent } from "../data";
 import { Composer } from "./AgentChatPanel";
@@ -13,9 +13,14 @@ vi.mock("../data", async (load) => ({
 vi.mock("./AgentModelPicker", () => ({ AgentModelPicker: () => null }));
 
 beforeEach(() => {
+  window.localStorage.removeItem(COMPOSER_DRAFTS_STORAGE_KEY);
   vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify({ commands: [] }))));
 });
-afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
+afterEach(() => {
+  cleanup();
+  vi.unstubAllGlobals();
+  window.localStorage.removeItem(COMPOSER_DRAFTS_STORAGE_KEY);
+});
 
 function write(text: string) {
   const box = screen.getByRole("textbox");

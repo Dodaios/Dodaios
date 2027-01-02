@@ -314,6 +314,7 @@ class JobLedger:
         summary: str | None = None,
         error: str | None = None,
         cost_usd: float | None = None,
+        meta: dict[str, Any] | None = None,
     ) -> Job | None:
         """Apply evidence. A job that ended for good keeps its ending."""
         with self._lock:
@@ -345,6 +346,7 @@ class JobLedger:
                 "summary": None if summary is None else _clip(summary, _SUMMARY_MAX),
                 "error": None if error is None else _clip(error, _ERROR_MAX),
                 "cost_usd": cost_usd,
+                "meta": None if meta is None else json.dumps(meta, ensure_ascii=False),
             }
             changed = {k: v for k, v in fields.items() if v is not None}
             if not changed:

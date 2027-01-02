@@ -9,7 +9,7 @@
 
 **Date:** 2026-05-29
 **Status:** Design accepted → implementation in progress on branch `feat/jarvis-system-cursor`
-**Builds on:** [`RESEARCH-AND-DESIGN.md`](RESEARCH-AND-DESIGN.md) (the 2026-05-24 lightweight-wake research)
+**Builds on:** [`LIGHTWEIGHT-WAKE-HISTORY.md`](LIGHTWEIGHT-WAKE-HISTORY.md) (the 2026-05-24 lightweight-wake research)
 
 ---
 
@@ -177,7 +177,7 @@ surfaces it.
 `dodaios/plugins/wake/openwakeword_provider.py`, `dodaios/speech/wake_verifier.py`,
 `dodaios/speech/rolling_whisper_wake.py`, `dodaios/speech/pipeline.py`,
 `dodaios/ui/desktop_app.py`, `dodaios/core/config_writer.py`,
-`dodaios/ui/web/settings_routes.py`, `dodaios/ui/web/frontend/src/views/SettingsView.tsx`,
+`dodaios/ui/web/settings_routes/`, `dodaios/ui/web/frontend/src/views/SettingsView.tsx`,
 `dodaios/ui/web/frontend/src/hooks/*`, `dodaios/ui/web/frontend/src/i18n/locales/{de,en,es}.json`,
 `dodaios/setup/wizard.py`.
 

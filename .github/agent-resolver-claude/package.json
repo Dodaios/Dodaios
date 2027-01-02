@@ -1,0 +1,9 @@
+{
+  "name": "agent-resolver-claude",
+  "private": true,
+  "version": "0.0.0",
+  "description": "Hash-pinned Linux x64 Claude resolver CLI for merge-train.yml.",
+  "dependencies": {
+    "@anthropic-ai/claude-code-linux-x64": "2.1.292"
+  }
+}

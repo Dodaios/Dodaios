@@ -1475,4 +1475,34 @@ describe("realtime audio client", () => {
     expect(first).not.toHaveBeenCalled();
     expect(second).toHaveBeenCalledWith("ended");
   });
+
+  it("finishes disconnecting when the server closes without audio_closed", async () => {
+    installVoiceBrowserFakes();
+    const client = new RealtimeAudioClient({}, { browserAudio: true });
+    const connecting = client.connect();
+    await vi.waitFor(() => expect(FakeWebSocket.instances).toHaveLength(1));
+    const socket = FakeWebSocket.instances[0];
+    socket.open();
+    socket.receive({ type: "audio_ready", requires_webrtc_answer: false });
+    await connecting;
+    const disconnecting = client.disconnect();
+    socket.close();
+    await disconnecting;
+  }, 3_000);
+
+  it("drops the input level to zero when the microphone is muted", async () => {
+    installVoiceBrowserFakes();
+    const onInputLevel = vi.fn();
+    const client = new RealtimeAudioClient({ onInputLevel });
+    const connecting = client.connect();
+    await vi.waitFor(() => expect(FakeWebSocket.instances).toHaveLength(1));
+    const socket = FakeWebSocket.instances[0];
+    socket.open();
+    socket.receive({ type: "audio_ready" });
+    await connecting;
+    onInputLevel.mockClear();
+    socket.receive({ type: "input_mute", muted: true });
+    expect(onInputLevel).toHaveBeenCalledWith(0);
+    await client.disconnect();
+  });
 });

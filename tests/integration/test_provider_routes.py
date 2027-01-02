@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import asyncio
 import os
+import sys
 from collections.abc import Iterator
 from pathlib import Path
 from types import SimpleNamespace
@@ -19,6 +20,27 @@ from dodaios.core.bus import EventBus
 from dodaios.core.config import JarvisConfig
 from dodaios.core.events import SecretConfigured
 from dodaios.ui.web.server import WebServer
+
+@pytest.fixture(autouse=True)
+def _loopback_test_clients(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Run every client here as a direct loopback browser request.
+
+    ``/api/secrets`` is an administration surface under ADR-0045: both the
+    peer and the Host must be loopback. Starlette's default ``testserver``
+    host is intentionally not one, while these tests exercise the local UI,
+    not a proxied edge.
+    """
+    original_init = TestClient.__init__
+
+    def loopback_init(client: Any, *args: Any, **kwargs: Any) -> None:
+        kwargs.setdefault("base_url", "http://127.0.0.1")
+        headers = dict(kwargs.get("headers") or {})
+        headers["origin"] = "http://127.0.0.1"
+        kwargs["headers"] = headers
+        original_init(client, *args, **kwargs)
+
+    monkeypatch.setattr(TestClient, "__init__", loopback_init)
+
 
 # ----------------------------------------------------------------------
 # Fakes
@@ -893,6 +915,68 @@ def test_delete_nvidia_credential_clears_fallbacks_and_cached_brain(
     restarted_server = WebServer(web_server.cfg.model_copy(deep=True), bus=EventBus())
     with TestClient(restarted_server.app) as client:
         assert nvidia_row(client)["configured"] is False
+def test_delete_secret_endpoint_removes_env_and_dotenv_copies(
+    server_with_brain: WebServer,
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    """Regression for issue #2050 through the exact ``DELETE /api/secrets`` surface."""
+    import keyring
+
+    from dodaios.core import config as cfg_mod
+    from tests.fakes.fake_platform_keyring import FakePlatformKeyring
+
+    monkeypatch.setattr(sys, "platform", "linux")
+    monkeypatch.setattr(cfg_mod, "DATA_DIR", tmp_path)
+    monkeypatch.setattr(cfg_mod, "PROJECT_ROOT", tmp_path)
+    monkeypatch.setattr(cfg_mod, "_KEYRING_BACKEND_READY", True)
+    monkeypatch.setattr(cfg_mod, "_FILE_BACKEND_ACTIVE", False)
+    monkeypatch.setattr(cfg_mod, "_PLATFORM_KEYRING_BACKEND", None)
+    monkeypatch.setenv("GEMINI_API_KEY", "from-env")
+    (tmp_path / ".env").write_text(
+        "GEMINI_API_KEY=from-dotenv\nUNRELATED=keep\n", encoding="utf-8"
+    )
+
+    original_backend = keyring.get_keyring()
+    platform = FakePlatformKeyring()
+    platform.entries[(cfg_mod.KEYRING_SERVICE, "gemini_api_key")] = "from-keyring"
+    keyring.set_keyring(platform)
+    try:
+        with TestClient(server_with_brain.app) as client:
+            resp = client.delete("/api/secrets/gemini_api_key")
+            assert resp.status_code == 200
+
+            assert cfg_mod.get_secret("gemini_api_key") is None
+            providers = client.get("/api/providers").json()["providers"]
+            gemini = next(provider for provider in providers if provider["id"] == "gemini")
+            assert gemini["secrets_set"]["gemini_api_key"] is False
+    finally:
+        keyring.set_keyring(original_backend)
+
+    assert platform.entries == {}
+    assert (tmp_path / ".env").read_text(encoding="utf-8") == "UNRELATED=keep\n"
+
+
+def test_delete_secret_never_reports_success_when_removal_is_unverified(
+    server_with_brain: WebServer,
+    secret_store: _InMemorySecretStore,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Issue #2050: DELETE must fail closed when any credential copy may remain."""
+    from dodaios.core import config as cfg_mod
+
+    secret_store.set("gemini_api_key", "old")
+    monkeypatch.setattr(
+        cfg_mod,
+        "delete_secret",
+        lambda key, env_fallback=None: False,
+    )
+
+    with TestClient(server_with_brain.app) as client:
+        resp = client.delete("/api/secrets/gemini_api_key")
+        assert resp.status_code == 500
+        assert "could not be verified" in resp.json()["detail"]
+    assert secret_store.data["gemini_api_key"] == "old"
 
 
 # ----------------------------------------------------------------------

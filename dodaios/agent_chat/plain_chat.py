@@ -111,6 +111,47 @@ IMAGES_NOTE = (
 #: Runners whose CLI takes a picture natively (stream-json image block / ``--image``).
 NATIVE_IMAGE_RUNNERS = frozenset({"claude-cli", "glm-cli", "codex-cli"})
 
+#: ACP-backed runners that can receive inline image blocks whenever the agent
+#: advertises ``promptCapabilities.image`` during ``initialize``.
+ACP_IMAGE_RUNNERS = frozenset({"agy-cli", "devin-cli", "hermes-cli", "openclaw-cli"})
+
+#: Runners whose pictures travel inside the prompt itself (base64 image blocks
+#: on stdin), so they reach a CLI on a connected computer too. Codex takes a
+#: local file path (``--image=``), which names nothing on another computer.
+_INLINE_IMAGE_RUNNERS = frozenset({"claude-cli", "glm-cli"})
+
+
+def acp_images_reach(runner: str, computer_id: str = "") -> bool:
+    """Whether an ACP-backed ``runner`` on ``computer_id`` can carry inline image blocks."""
+    if runner not in ACP_IMAGE_RUNNERS:
+        return False
+    target = (computer_id or "").strip()
+    if not target:
+        return True
+    from dodaios.agent_chat.runner_cli.cloud import is_cloud_target
+
+    return not is_cloud_target(target)
+
+
+def native_images_reach(runner: str, computer_id: str = "") -> bool:
+    """Whether ``runner`` on ``computer_id`` gets attached pictures as images.
+
+    Where it does not, the caller keeps each picture's vision description in
+    the prompt instead of dropping it: a provider cloud turn takes text only
+    (``claude --cloud``, a Codex Cloud task), and a Codex CLI on a connected
+    computer cannot open this computer's file path.
+    """
+    if runner not in NATIVE_IMAGE_RUNNERS:
+        return False
+    target = (computer_id or "").strip()
+    if not target:
+        return True
+    from dodaios.agent_chat.runner_cli.cloud import is_cloud_target
+
+    if is_cloud_target(target):
+        return False
+    return runner in _INLINE_IMAGE_RUNNERS
+
 
 def image_paths(
     cwd: str | Path, attachments: list[Any] | None, *, limit: int | None = MAX_IMAGES
@@ -195,17 +236,26 @@ def attach_images(plan: Any, runner: str, paths: list[Path]) -> bool:
         at = len(plan.argv) - 1 - plan.argv[::-1].index("-")
         plan.argv[at:at] = [f"--image={path}" for path in paths]
         return True
+    if plan.shape == "acp" and getattr(plan, "acp", None) is not None:
+        images = [pair for pair in (encoded(path) for path in paths) if pair is not None]
+        if not images:
+            return False
+        plan.acp.image_blocks = images
+        return True
     return False
 
 
 __all__ = [
+    "ACP_IMAGE_RUNNERS",
     "IMAGES_NOTE",
     "NATIVE_IMAGE_RUNNERS",
+    "acp_images_reach",
     "attach_images",
     "claude_message_with_images",
     "cli_prompt",
     "encoded",
     "image_paths",
+    "native_images_reach",
     "opening",
     "permission_mode",
     "transcript",

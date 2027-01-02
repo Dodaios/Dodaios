@@ -10,9 +10,16 @@ Endpoints (mounted by the WebServer in ``_build_app()``):
                                          (built-in + user-created).
     GET    /api/pets/template.png      → the blank sprite-sheet template.
     GET    /api/pets/{id}/sheet.png    → a pet's sprite sheet.
+    GET    /api/pets/{id}/media/{name} → a file the pet's manifest lists (a
+                                         motion pet's poster and clips).
     PUT    /api/pets/active            → pick the active pet; saved to
                                          ``[ui] pet_id``.
+    PUT    /api/pets/app-icon          → show the active pet's face as the
+                                         app icon; saved to ``[ui] pet_app_icon``.
     POST   /api/pets                   → create a pet from an uploaded sheet.
+    POST   /api/pets/motion            → create a motion pet from a poster,
+                                         clips and a state-to-clip table.
+    PUT    /api/pets/{id}/motion       → edit a user-created motion pet.
     DELETE /api/pets/{id}              → delete a user-created pet.
 
 Under the CLI-first contract every action here is also a
@@ -45,7 +52,7 @@ from starlette.types import Message, Receive
 
 from dodaios.core.config import normalize_pet_id
 from dodaios.core.pet_defaults import DEFAULT_PET_ID
-from dodaios.ui.pets.states import NO_PET_ID, PET_STATES
+from dodaios.ui.pets.states import NO_PET_ID
 
 log = logging.getLogger(__name__)
 
@@ -61,6 +68,16 @@ _TOO_LARGE = "The upload is too large (the sprite sheet may be at most 2 MB)."
 
 def _limited_receive(receive: Receive, limit: int) -> Receive:
     """Wrap ``receive`` so a body without ``Content-Length`` stops at ``limit``."""
+    return _limited_receive_with(receive, limit, _TOO_LARGE)
+
+
+#: Ceiling of a motion-pet upload: a poster plus up to one clip per state.
+MAX_MOTION_REQUEST_BYTES = 48 * 1024 * 1024
+
+_MOTION_TOO_LARGE = "The upload is too large (each clip may be at most 8 MB, 48 MB in all)."
+
+
+def _limited_receive_with(receive: Receive, limit: int, detail: str) -> Receive:
     seen = 0
 
     async def counting() -> Message:
@@ -69,7 +86,7 @@ def _limited_receive(receive: Receive, limit: int) -> Receive:
         if message.get("type") == "http.request":
             seen += len(message.get("body", b""))
             if seen > limit:
-                raise HTTPException(status_code=413, detail=_TOO_LARGE)
+                raise HTTPException(status_code=413, detail=detail)
         return message
 
     return counting
@@ -78,20 +95,24 @@ def _limited_receive(receive: Receive, limit: int) -> Receive:
 class _BodyLimitRoute(APIRoute):
     """An ``APIRoute`` that refuses an oversized body before parsing it.
 
-    A declared ``Content-Length`` above :data:`MAX_REQUEST_BYTES` is answered
-    with 413 at once; a chunked body without one is counted while it streams
-    and cut off at the same ceiling.
+    A declared ``Content-Length`` above :attr:`max_bytes` is answered with
+    413 at once; a chunked body without one is counted while it streams and
+    cut off at the same ceiling.
     """
+
+    max_bytes: int = MAX_REQUEST_BYTES
+    too_large: str = _TOO_LARGE
 
     def get_route_handler(self) -> Callable[[Request], Awaitable[Response]]:
         handler = super().get_route_handler()
+        limit, detail = self.max_bytes, self.too_large
 
         async def limited(request: Request) -> Response:
             if request.method in ("POST", "PUT", "PATCH"):
                 declared = request.headers.get("content-length")
                 if declared is None:
                     request = Request(
-                        request.scope, _limited_receive(request.receive, MAX_REQUEST_BYTES)
+                        request.scope, _limited_receive_with(request.receive, limit, detail)
                     )
                 else:
                     try:
@@ -100,11 +121,18 @@ class _BodyLimitRoute(APIRoute):
                         raise HTTPException(
                             status_code=400, detail="Invalid Content-Length header."
                         ) from None
-                    if size > MAX_REQUEST_BYTES:
-                        raise HTTPException(status_code=413, detail=_TOO_LARGE)
+                    if size > limit:
+                        raise HTTPException(status_code=413, detail=detail)
             return await handler(request)
 
         return limited
+
+
+class _MotionBodyLimitRoute(_BodyLimitRoute):
+    """The motion upload's route: clips need a higher ceiling than a sheet."""
+
+    max_bytes = MAX_MOTION_REQUEST_BYTES
+    too_large = _MOTION_TOO_LARGE
 
 
 router = APIRouter(prefix="/api/pets", tags=["pets"], route_class=_BodyLimitRoute)
@@ -121,6 +149,17 @@ class ActiveBody(BaseModel):
     pet_id: str = Field(..., min_length=1, max_length=40)
 
 
+class ExpressivenessBody(BaseModel):
+    level: str = Field(..., min_length=1, max_length=16)
+
+
+class AppIconBody(BaseModel):
+    enabled: bool
+
+
+EXPRESSIVENESS_LEVELS = ("calm", "normal", "lively")
+
+
 # ---------------------------------------------------------------------------
 # helpers
 # ---------------------------------------------------------------------------
@@ -133,6 +172,27 @@ def _ui(request: Request) -> Any | None:
 
 def _configured_pet_id(request: Request) -> str:
     return normalize_pet_id(getattr(_ui(request), "pet_id", None)) or DEFAULT_PET_ID
+
+
+def _expressiveness(request: Request) -> str:
+    level = getattr(_ui(request), "pet_expressiveness", "normal")
+    return level if level in EXPRESSIVENESS_LEVELS else "normal"
+
+
+def _app_icon_on(request: Request) -> bool:
+    return bool(getattr(_ui(request), "pet_app_icon", False))
+
+
+async def _refresh_app_icon(request: Request) -> None:
+    """Put the app icon the current choice asks for on the open windows."""
+    try:
+        from dodaios.ui.app_icon import refresh_app_icon
+
+        await asyncio.to_thread(
+            refresh_app_icon, enabled=_app_icon_on(request), pet_id=_configured_pet_id(request)
+        )
+    except Exception as exc:  # noqa: BLE001  # broad-except: the icon is cosmetic; logged
+        log.warning("App icon refresh failed: %s", exc)
 
 
 def _config_path() -> Any:
@@ -178,36 +238,20 @@ def _pet_exists(pet_id: str) -> bool:
 
 
 def _pet_json(manifest: Any) -> dict[str, Any]:
-    """One pet as the settings page needs it.
+    """One pet as the settings page needs it (shared with ``boot_fastpath``)."""
+    from dodaios.ui.pets import loader
+    from dodaios.ui.pets.boot_fastpath import pet_json as _shared_pet_json
 
-    ``animations`` is resolved for EVERY state (a state the manifest leaves
-    out already carries its fallback's row), so no client has to repeat the
-    fallback table.
-    """
-    animations: dict[str, dict[str, Any]] = {}
-    for state in PET_STATES:
-        _resolved, spec = manifest.spec_for(state)
-        animations[state] = {
-            "row": spec.row,
-            "frames": spec.frames,
-            "fps": spec.fps,
-            "loop": spec.loop,
-            # 0 / 1 when the row has no accent (every cell on every loop).
-            "accent_frames": int(getattr(spec, "accent_frames", 0)),
-            "accent_every": int(getattr(spec, "accent_every", 1)),
-        }
-    return {
-        "id": manifest.id,
-        "name": manifest.name,
-        "description": manifest.description,
-        "builtin": bool(manifest.builtin),
-        "frame_size": manifest.frame_size,
-        "animations": animations,
-        "sheet_url": f"/api/pets/{manifest.id}/sheet.png",
-    }
+    folder: Path | None = None
+    if getattr(manifest, "kind", "sprite") == "motion":
+        found = loader.find_pet_dir(manifest.id)
+        folder = found[0] if found else None
+    return _shared_pet_json(folder, manifest)
 
 
 async def _publish_changed(request: Request, pet_id: str, *, source: str) -> None:
+    if _app_icon_on(request):
+        await _refresh_app_icon(request)
     bus = getattr(request.app.state, "bus", None)
     if bus is None:
         return
@@ -237,7 +281,12 @@ def list_pets(request: Request) -> dict[str, Any]:
     # An id whose folder is gone (a deleted or broken pet) and the old "none"
     # are drawn as the default pet, so the answer says the same.
     active = configured if configured in known else DEFAULT_PET_ID
-    return {"active": active, "pets": [_pet_json(m) for m in manifests]}
+    return {
+        "active": active,
+        "pets": [_pet_json(m) for m in manifests],
+        "expressiveness": _expressiveness(request),
+        "app_icon": _app_icon_on(request),
+    }
 
 
 #: The blank sprite-sheet template "Create pet" offers for download: seven
@@ -279,9 +328,48 @@ def pet_sheet(pet_id: str) -> FileResponse:
     except PetManifestError as exc:
         log.warning("pet %r sheet not served: %s", normalized, exc)
         raise HTTPException(status_code=404, detail="Unknown pet.") from exc
+    from dodaios.ui.pets.motion import MotionManifest
+
+    if isinstance(manifest, MotionManifest):
+        raise HTTPException(status_code=404, detail="This pet has no sprite sheet.")
     return FileResponse(
         str(folder / manifest.sheet),
         media_type="image/png",
+        headers={**_NOSNIFF, **(_REVALIDATE_CACHE if builtin else _IMMUTABLE_CACHE)},
+    )
+
+
+#: Media type of every file a pet may serve, by extension.
+_MEDIA_TYPES = {".png": "image/png", ".mp4": "video/mp4", ".webm": "video/webm"}
+
+
+@router.get("/{pet_id}/media/{name}", response_model=None)
+def pet_media(pet_id: str, name: str) -> FileResponse:
+    """A file of a pet: a motion pet's poster or clip, a sprite pet's sheet.
+
+    Only a name the pet's own manifest lists is served, with a fixed media
+    type and ``nosniff``; the id is shape-checked before any path is built.
+    """
+    from dodaios.ui.pets import loader
+    from dodaios.ui.pets.manifest import PetManifestError
+
+    normalized = normalize_pet_id(pet_id)
+    found = loader.find_pet_dir(normalized) if normalized else None
+    if found is None:
+        raise HTTPException(status_code=404, detail="Unknown pet.")
+    folder, builtin = found
+    try:
+        manifest = loader.read_manifest(folder, builtin=builtin)
+    except PetManifestError as exc:
+        log.warning("pet %r media not served: %s", normalized, exc)
+        raise HTTPException(status_code=404, detail="Unknown pet.") from exc
+    path = loader.media_path(folder, manifest, name)
+    media_type = _MEDIA_TYPES.get(Path(name).suffix.lower())
+    if path is None or media_type is None:
+        raise HTTPException(status_code=404, detail="Unknown file.")
+    return FileResponse(
+        str(path),
+        media_type=media_type,
         headers={**_NOSNIFF, **(_REVALIDATE_CACHE if builtin else _IMMUTABLE_CACHE)},
     )
 
@@ -310,6 +398,65 @@ async def put_active(body: ActiveBody, request: Request) -> dict[str, Any]:
 
     await _publish_changed(request, pet_id, source="settings")
     return {"ok": True, "active": pet_id, "persisted": persisted}
+
+
+@router.put("/expressiveness")
+async def put_expressiveness(body: ExpressivenessBody, request: Request) -> dict[str, Any]:
+    """Set how lively the assistant's face is (``[ui] pet_expressiveness``).
+
+    Every open window hears ``PetExpressivenessChanged`` and updates its
+    presence store live; the write only fixes the boot default.
+    """
+    level = body.level.strip().lower()
+    if level not in EXPRESSIVENESS_LEVELS:
+        raise HTTPException(
+            status_code=400,
+            detail=(
+                f"Unknown expressiveness {body.level!r} "
+                f"(allowed: {list(EXPRESSIVENESS_LEVELS)})"
+            ),
+        )
+
+    _set_ui_value(request, "pet_expressiveness", level)
+    persisted = False
+    try:
+        from dodaios.core import config_writer
+
+        await asyncio.to_thread(config_writer.set_pet_expressiveness, level, path=_config_path())
+        persisted = True
+    except Exception as exc:  # noqa: BLE001  # broad-except: the running app still uses the pick
+        log.warning("pet_expressiveness persist failed (kept for this run): %s", exc)
+
+    bus = getattr(request.app.state, "bus", None)
+    if bus is not None:
+        try:
+            from dodaios.core.events import PetExpressivenessChanged
+
+            await bus.publish(PetExpressivenessChanged(level=level))
+        except Exception as exc:  # noqa: BLE001  # broad-except: a bus hiccup must not fail the write
+            log.warning("PetExpressivenessChanged publish failed: %s", exc)
+    return {"ok": True, "expressiveness": level, "persisted": persisted}
+
+
+@router.put("/app-icon")
+async def put_app_icon(body: AppIconBody, request: Request) -> dict[str, Any]:
+    """Show the active pet's face as the app icon, or the product icon again.
+
+    Saved to ``[ui] pet_app_icon`` and applied to the open windows and the tray
+    at once. The setting is shared by both instances, so a dev instance refuses.
+    """
+    _refuse_on_secondary_instance()
+    _set_ui_value(request, "pet_app_icon", body.enabled)
+    persisted = False
+    try:
+        from dodaios.core import config_writer
+
+        await asyncio.to_thread(config_writer.set_pet_app_icon, body.enabled, path=_config_path())
+        persisted = True
+    except Exception as exc:  # noqa: BLE001  # broad-except: the running app still uses the pick
+        log.warning("pet_app_icon persist failed (kept for this run): %s", exc)
+    await _refresh_app_icon(request)
+    return {"ok": True, "app_icon": body.enabled, "persisted": persisted}
 
 
 @router.post("", status_code=201)
@@ -354,6 +501,101 @@ async def create_pet(
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     log.info("Pet %r created (%s).", created.id, created.name)
     return _pet_json(created)
+
+
+async def create_motion_pet(
+    poster: UploadFile = File(...),  # noqa: B008 — FastAPI dependency default
+    clips: list[UploadFile] = File(...),  # noqa: B008 — FastAPI dependency default
+    motions: str = Form(...),
+    name: str = Form(""),
+    description: str = Form(""),
+) -> dict[str, Any]:
+    """Create a motion pet from a poster, video clips and a state-to-clip table.
+
+    ``motions`` is JSON: ``{"motions": {state: {"clip": index, ...}}, ...}``
+    (``PetStore.add_motion``). Every refusal is a 400 with the store's own
+    user-readable sentence; the log names only the new pet's id.
+    """
+    from dodaios.ui.pets import loader
+    from dodaios.ui.pets.manifest import PetManifestError
+    from dodaios.ui.pets.motion import MAX_CLIP_BYTES, MAX_CLIPS, MAX_POSTER_UPLOAD_BYTES
+    from dodaios.ui.pets.store import PetStore
+
+    if len(clips) > MAX_CLIPS:
+        raise HTTPException(status_code=400, detail=f"A pet can use at most {MAX_CLIPS} clips.")
+    poster_bytes = await poster.read(MAX_POSTER_UPLOAD_BYTES + 1)
+    clip_bytes = [await clip.read(MAX_CLIP_BYTES + 1) for clip in clips]
+    store = PetStore(loader.custom_root())
+    try:
+        created = await asyncio.to_thread(
+            store.add_motion,
+            poster_bytes=poster_bytes,
+            clips=clip_bytes,
+            motions_json=motions,
+            name=name,
+            description=description,
+        )
+    except PetManifestError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    log.info("Motion pet %r created.", created.id)
+    return _pet_json(created)
+
+
+# Registered by hand: the motion upload needs its own, higher body ceiling,
+# and the decorator form cannot choose a route class per route.
+router.add_api_route(
+    "/motion",
+    create_motion_pet,
+    methods=["POST"],
+    status_code=201,
+    route_class_override=_MotionBodyLimitRoute,
+)
+
+
+async def update_motion_pet(
+    pet_id: str,
+    request: Request,
+    poster: UploadFile | None = File(None),  # noqa: B008
+    clips: list[UploadFile] | None = File(None),  # noqa: B008
+    motions: str = Form(...),
+    name: str = Form(""),
+    description: str = Form(""),
+) -> dict[str, Any]:
+    """Edit a user's motion pet, optionally replacing its poster or adding clips."""
+    from dodaios.ui.pets import loader
+    from dodaios.ui.pets.manifest import PetManifestError
+    from dodaios.ui.pets.motion import MAX_CLIP_BYTES, MAX_CLIPS, MAX_POSTER_UPLOAD_BYTES
+    from dodaios.ui.pets.store import PetStore
+
+    uploaded = clips or []
+    if len(uploaded) > MAX_CLIPS:
+        raise HTTPException(status_code=400, detail=f"A pet can use at most {MAX_CLIPS} clips.")
+    poster_bytes = await poster.read(MAX_POSTER_UPLOAD_BYTES + 1) if poster else None
+    clip_bytes = [await clip.read(MAX_CLIP_BYTES + 1) for clip in uploaded]
+    try:
+        updated = await asyncio.to_thread(
+            PetStore(loader.custom_root()).update_motion,
+            pet_id,
+            poster_bytes=poster_bytes,
+            clips=clip_bytes,
+            motions_json=motions,
+            name=name,
+            description=description,
+        )
+    except PetManifestError as exc:
+        status = 404 if str(exc) == "Unknown pet." else 400
+        raise HTTPException(status_code=status, detail=str(exc)) from exc
+    log.info("Motion pet %r updated.", pet_id)
+    await _publish_changed(request, pet_id, source="pet_edited")
+    return _pet_json(updated)
+
+
+router.add_api_route(
+    "/{pet_id}/motion",
+    update_motion_pet,
+    methods=["PUT"],
+    route_class_override=_MotionBodyLimitRoute,
+)
 
 
 @router.delete("/{pet_id}", openapi_extra={"x-jarvis-dangerous": True})

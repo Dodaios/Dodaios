@@ -144,6 +144,36 @@ class BootWarmupMixin(_HostBase):
                 # Phase-B confirmation-audio render is fire-and-forget; cancel it
                 # here so it is never orphaned past pipeline shutdown.
                 await self._cancel_warmup_background()
+                # Close the brain's recorder/store and any leftover RecallStore
+                # connections so non-daemon aiosqlite threads never block exit.
+                await self._close_recall_stores()
+
+    async def _close_recall_stores(self, *, timeout_s: float = 2.0) -> int:
+        """Close the pipeline brain's recall store and any open RecallStores.
+
+        Bounded and best-effort so shutdown never blocks interpreter exit on a
+        lingering non-daemon ``aiosqlite`` worker thread.
+        """
+        closed = 0
+        brain = getattr(self, "_brain", None)
+        aclose = getattr(brain, "aclose", None)
+        if callable(aclose):
+            try:
+                await asyncio.wait_for(aclose(), timeout=timeout_s)
+            except Exception as exc:  # noqa: BLE001  # broad-except: shutdown continues best-effort
+                _pl.log.warning("Pipeline brain recall shutdown failed: %s", exc)
+        try:
+            from dodaios.memory.recall import close_open_recall_stores  # noqa: PLC0415
+
+            closed = await close_open_recall_stores(timeout_s=timeout_s)
+        except Exception as exc:  # noqa: BLE001  # broad-except: shutdown continues best-effort
+            _pl.log.warning("Pipeline recall-store cleanup failed: %s", exc)
+        return closed
+
+    async def aclose(self) -> None:
+        """Cancel background warmup tasks and close open recall stores cleanly."""
+        await self._cancel_warmup_background()
+        await self._close_recall_stores()
 
     async def _emit_boot_status(self, *, ready: bool, detail: str = "") -> None:
         """Publish a VoiceBootStatus on the bus (guarded — never breaks boot).

@@ -118,12 +118,53 @@ RUNTIME_RUNNERS: frozenset[str] = frozenset({"hermes-cli", "openclaw-cli"})
 # Runners whose usage object follows the OpenAI convention: ``input_tokens``
 # INCLUDES the cached share, so the cached count is subtracted before pricing.
 # Anthropic-style runners report the two disjoint and need nothing.
-OPENAI_CONVENTION_RUNNERS: frozenset[str] = frozenset({"codex-cli"})
+# Devin ACP / Cloud also reports ``cached_input_tokens`` inside ``input_tokens``.
+OPENAI_CONVENTION_RUNNERS: frozenset[str] = frozenset(
+    {"codex-cli", "devin-cli", "devin-cloud-cli"}
+)
+
+# Runners whose ``result`` event reports CUMULATIVE session cost in
+# ``total_cost_usd`` rather than the single turn's delta. Summing those values
+# across a multi-turn persistent session produces O(N^2) inflation, so the read
+# model derives per-turn cost from the turn's own token counts instead.
+CUMULATIVE_COST_RUNNERS: frozenset[str] = frozenset({"claude-cli"})
+
+# Runners whose ``result`` event reports CUMULATIVE session token totals across
+# turns; the read model takes per-session deltas when reading ``agent_chat.db``.
+CUMULATIVE_USAGE_RUNNERS: frozenset[str] = frozenset({"agy-cli"})
+
+# Runners whose transcripts are indexed directly from disk by
+# :mod:`dodaios.costs.cli_usage_index`. When a session's ``vendor_session`` is
+# present in ``cli_turns`` for the requested window, the index's per-call rows
+# win over ``agent_chat.db`` so the session is never counted twice.
+CLI_INDEXED_RUNNERS: frozenset[str] = frozenset(
+    {"claude-cli", "codex-cli", "agy-cli", "grok-cli", "opencode-cli", "kimi-cli"}
+)
+
+# Runners whose ``result`` event reports CUMULATIVE session cost in
+# ``total_cost_usd`` rather than the single turn's delta. Summing those values
+# across a multi-turn persistent session produces O(N^2) inflation, so the read
+# model derives per-turn cost from the turn's own token counts instead.
+CUMULATIVE_COST_RUNNERS: frozenset[str] = frozenset({"claude-cli"})
+
+# Runners whose ``result`` event reports CUMULATIVE session token totals across
+# turns; the read model takes per-session deltas when reading ``agent_chat.db``.
+CUMULATIVE_USAGE_RUNNERS: frozenset[str] = frozenset({"agy-cli"})
+
+# Runners whose transcripts are indexed directly from disk by
+# :mod:`dodaios.costs.cli_usage_index`. When a session's ``vendor_session`` is
+# present in ``cli_turns`` for the requested window, the index's per-call rows
+# win over ``agent_chat.db`` so the session is never counted twice.
+CLI_INDEXED_RUNNERS: frozenset[str] = frozenset(
+    {"claude-cli", "codex-cli", "agy-cli", "grok-cli", "opencode-cli", "kimi-cli"}
+)
 
 # Mission workers name their CLI in ``WorkerSpawned`` with the bare vendor
 # word, not the ``-cli`` runner id the chat surface uses. Every one of these
 # runs on a monthly seat; the amount the worker reports is an API-equivalent.
-MISSION_SUBSCRIPTION_CLIS: frozenset[str] = frozenset({"claude", "codex", "agy", "gemini"})
+MISSION_SUBSCRIPTION_CLIS: frozenset[str] = frozenset(
+    {"claude", "codex", "agy", "gemini", "devin"}
+)
 
 PriceSource = Literal["recorded", "derived", "free", "unknown", "subscription"]
 
@@ -152,6 +193,8 @@ SUBSCRIPTION_PROVIDERS: frozenset[str] = frozenset(
         "codex-subscription-realtime",
         "codex-subscription",
         "claude-subscription",
+        "openai-chatgpt-subscription",
+        "openai-live-subscription",
     }
 )
 
@@ -166,6 +209,8 @@ SUBSCRIPTION_RUNNERS: frozenset[str] = frozenset(
         "codex-cli",
         "agy-cli",
         "kimi-cli",
+        "devin-cli",
+        "devin-cloud-cli",
         # NOT grok-cli: Grok Build runs on the user's xAI key and records what
         # it billed per turn (costUsdTicks) — money that moved, not a seat.
     }

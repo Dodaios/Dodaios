@@ -83,6 +83,36 @@ def test_consolidation_ignores_bad_merges(vault):
     assert len(vault.list()) == 3
 
 
+def test_consolidation_does_not_invalidate_siblings_on_refused_or_blocked_merge(vault, clock):
+    a = vault.remember("The user drinks coffee black every morning.", "preference").memory
+    clock.value = "2026-11-09T10:00:00+00:00"
+    b = vault.remember("Every morning the user drinks black coffee.", "preference").memory
+    groups = consolidate.similar_groups(vault)
+    assert [{m.id for m in g} for g in groups] == [{a.id, b.id}]
+
+    # Secret-like merged text is refused by vault.supersede -> siblings stay current.
+    fake_secret = "sk-" + "proj-" + "abcdefghijklmnopqrstuvwxyz0123456789ABCD"
+    assert (
+        consolidate.apply(
+            vault,
+            groups,
+            [{"ids": [a.id, b.id], "text": f"The user coffee token is {fake_secret}"}],
+        )
+        == 0
+    )
+    assert {m.id for m in vault.list(kind="preference")} == {a.id, b.id}
+
+    # Tombstoned merged text is blocked by vault.supersede -> siblings stay current.
+    target_text = "The user drinks black coffee every morning."
+    doomed = vault.remember(target_text, "preference").memory
+    assert vault.forget(doomed.id) == 1
+    assert (
+        consolidate.apply(vault, groups, [{"ids": [a.id, b.id], "text": target_text}])
+        == 0
+    )
+    assert {m.id for m in vault.list(kind="preference")} == {a.id, b.id}
+
+
 def _old_chats(data_dir: Path) -> None:
     now_ms = int(time.time() * 1000)
     db = sqlite3.connect(data_dir / "agent_chat.db")

@@ -131,7 +131,7 @@ def test_event_loop_lag_preserves_sub_millisecond_precision(monkeypatch):
     with TestClient(_app()) as client:
         response = client.get("/api/diagnostics/event-loop-lag")
     assert response.status_code == 200
-    assert response.json() == {"lags_ms": [0.125] * 4, "max_ms": 0.125}
+    assert response.json() == {"lags_ms": [0.125] * 4, "max_ms": 0.125, "recent": None}
 
 
 def test_memory_reports_this_process_and_a_total():

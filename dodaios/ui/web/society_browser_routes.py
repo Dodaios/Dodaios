@@ -29,6 +29,10 @@ OPERATIONS = {
     "tab",
     "click",
     "move",
+    "pointer_down",
+    "pointer_move",
+    "pointer_up",
+    "copy",
     "scroll",
     "text",
     "key",
@@ -68,11 +72,24 @@ class ControlQueue:
         else:
             # Motion recorded before this input is older than it.
             self._hover = None
-            if not self._joins_waiting_scroll(op, args, generation):
+            if not self._joins_waiting_scroll(op, args, generation) and not (
+                self._joins_waiting_pointer_move(op, args, generation)
+            ):
                 if len(self._inputs) >= self._maxsize:
                     raise asyncio.QueueFull
                 self._inputs.append((op, args, generation))
         self._ready.set()
+
+    def _joins_waiting_pointer_move(self, op: str, args: dict, generation: str) -> bool:
+        if op != "pointer_move" or not self._inputs:
+            return False
+        last_op, last, last_generation = self._inputs[-1]
+        if last_op != "pointer_move" or last_generation != generation:
+            return False
+        if last.get("button") != args.get("button"):
+            return False
+        self._inputs[-1] = (op, args, generation)
+        return True
 
     def _joins_waiting_scroll(self, op: str, args: dict, generation: str) -> bool:
         if op != "scroll" or not self._inputs:
@@ -126,6 +143,23 @@ async def _subscribe_with_progress(live: Any, agent: Any, send: Any) -> Any:
         raise
 
 
+def _validate_extended_control(op: str, args: dict) -> None:
+    if op in {"pointer_down", "pointer_move", "pointer_up"} and not all(
+        k in args for k in ("x", "y")
+    ):
+        raise ValueError("Pointer input needs coordinates")
+    if "dpr" in args:
+        dpr = args["dpr"]
+        if (
+            op != "viewport"
+            or isinstance(dpr, bool)
+            or not isinstance(dpr, (int, float))
+            or not math.isfinite(dpr)
+            or not 1.0 <= float(dpr) <= 4.0
+        ):
+            raise ValueError("Invalid browser device pixel ratio")
+
+
 def validate_control(value: Any) -> tuple[str, dict]:
     if not isinstance(value, dict) or value.get("op") not in OPERATIONS:
         raise ValueError("Unsupported browser control")
@@ -170,6 +204,7 @@ def validate_control(value: Any) -> tuple[str, dict]:
     for key in ("text", "key", "url", "target", "generation"):
         if key in args and (not isinstance(args[key], str) or len(args[key]) > 8192):
             raise ValueError("Browser input is too large")
+    _validate_extended_control(op, args)
     return op, args
 
 
@@ -410,9 +445,11 @@ async def _stream_browser(websocket: WebSocket, live: Any, agent: Any) -> None:
         async def controls() -> None:
             while True:
                 op, args, generation = await inputs.get()
-                # A hover and a panel size are not answered: neither is an
+                # A hover, drag motion, and panel size are not answered: none is an
                 # input the viewer waits for, and a new one replaces a failed one.
-                motion = op == "viewport" or (op == "click" and args.get("move_only") is True)
+                motion = op in {"viewport", "pointer_move"} or (
+                    op == "click" and args.get("move_only") is True
+                )
                 try:
                     current = session.state.get("generation", session.generation)
                     if op not in {"takeover", "cancel"} and generation != current:

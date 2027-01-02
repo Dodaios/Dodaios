@@ -11,6 +11,7 @@ import { cn } from "@/lib/utils";
  */
 export function ChatPromptCard({
   testId,
+  cardRef,
   tile,
   title,
   subtitle,
@@ -19,6 +20,7 @@ export function ChatPromptCard({
   className,
 }: {
   testId: string;
+  cardRef?: string;
   tile: ReactNode;
   title: string;
   subtitle?: ReactNode;
@@ -29,6 +31,7 @@ export function ChatPromptCard({
   return (
     <div
       data-testid={testId}
+      data-card-ref={cardRef}
       data-state={settled ? settled.tone : "open"}
       className={cn(
         "my-2 flex w-full max-w-md items-center gap-3 rounded-2xl border border-border bg-card px-3.5 py-3",
@@ -63,11 +66,15 @@ export function ChatPromptCard({
 export function ChatPromptButton({
   children,
   onClick,
+  onPointerEnter,
+  onFocus,
   disabled,
   testId,
 }: {
   children: ReactNode;
   onClick: () => void;
+  onPointerEnter?: () => void;
+  onFocus?: () => void;
   disabled?: boolean;
   testId?: string;
 }) {
@@ -75,6 +82,8 @@ export function ChatPromptButton({
     <button
       type="button"
       onClick={onClick}
+      onPointerEnter={onPointerEnter}
+      onFocus={onFocus}
       disabled={disabled}
       data-testid={testId}
       className="shrink-0 rounded-full bg-foreground px-4 py-1.5 text-sm font-medium text-background transition-colors hover:bg-foreground/85 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-60"

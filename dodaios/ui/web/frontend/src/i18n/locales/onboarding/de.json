@@ -17,10 +17,11 @@
     },
     "connect": {
       "pill": "Verbinden",
-      "title": "Verbinde deine KI",
-      "lede": "Melde dich mit einem Abo an, das du schon bezahlst, oder füge einen API-Schlüssel ein. Eins davon reicht, damit {name} denken und sprechen kann.",
-      "sign_in": "Anmelden",
-      "api_key": "API-Schlüssel",
+      "title": "Bereit zum Coden mit {name}",
+      "lede": "Dein Assistent heißt standardmäßig Dodaios (jederzeit in den Einstellungen änderbar). Nutze bereits installierte Coding-CLIs, verbinde ein Abo oder einen API-Schlüssel oder starte ein kostenloses lokales Modell.",
+      "sign_in": "Mit Abo anmelden",
+      "api_key": "API-Schlüssel hinzufügen",
+      "manage_key": "API-Schlüssel verwalten",
       "ready": "Bereit",
       "checking": "Wird geprüft…",
       "waiting": "Warte…",
@@ -30,7 +31,7 @@
       "plans_or_key": "{plans} oder ein API-Schlüssel",
       "key_only": "API-Schlüssel",
       "more": "Weitere Anbieter",
-      "finish_in_browser": "Schließ die Anmeldung in deinem Browser ab.",
+      "finish_in_browser": "Schließe die Anmeldung im geöffneten Fenster ab.",
       "install_first": "Installiere es zuerst: Führe das in einem Terminal aus und prüfe dann erneut.",
       "check_again": "Erneut prüfen",
       "copy": "Befehl kopieren",
@@ -38,15 +39,26 @@
       "key_connected": "Verbunden: {provider}.",
       "key_partial": "Einige Teile wurden nicht umgestellt ({parts}). Du kannst das später auf der Seite API-Schlüssel beheben.",
       "live_ready": "Live-Sprache ist an: Sprich, und {name} antwortet sofort.",
-      "live_missing": "Der Chat funktioniert. Sprachanrufe brauchen einen Live-Sprachanbieter: einen OpenAI-, Gemini- oder xAI-Schlüssel.",
+      "live_missing": "Wähle in den optionalen Spracheinstellungen einen Anbieter für Anrufe.",
       "key_security": "Abos kosten einen festen Monatspreis. Schlüssel landen im Schlüsselbund deines Systems und gehen nur an den Anbieter, den du gewählt hast.",
-      "nothing_yet": "Noch nichts verbunden. Ohne Abo oder Schlüssel bleiben Chat und Sprache aus. Du kannst später auf der Seite API-Schlüssel etwas verbinden.",
-      "later": "Erst mal überspringen"
+      "nothing_yet": "Noch nichts verbunden. Verbinde eine Coding-CLI, einen API-Schlüssel oder ein lokales Ollama-Modell – oder überspringe diesen Schritt und richte später auf der Seite API-Schlüssel etwas ein.",
+      "later": "Erst mal überspringen",
+      "detected_banner": "Auf diesem Computer erkannt: {items}",
+      "detected_sub": "Sofort startklar zum Coden – oder verbinde unten weitere Anbieter.",
+      "group_installed_signin": "Installiert — 1-Klick-Anmeldung",
+      "cli_detected": "Auf diesem Computer erkannt",
+      "cli_custom": "Eigene CLI erkannt",
+      "cli_not_installed": "Noch nicht installiert",
+      "install_helper": "Installationsbefehl",
+      "start_coding": "Loslegen",
+      "configure_voice": "Stimme & Weckwort einrichten",
+      "take_tour": "30-Sek.-Rundgang starten",
+      "more_with_local": "Weitere Anbieter & lokales Modell (Ollama)"
     },
     "voice": {
       "pill": "Stimme",
-      "title": "So sprichst du mit {name}",
-      "lede": "Schreib im Chat oder sprich einfach: Sag dein Weckwort oder drück dein Anruf-Tastenkürzel.",
+      "title": "Live-Sprachmodell auswählen",
+      "lede": "Wähle deinen Zugang. Unterstützt der Anbieter dein vorhandenes Konto, kannst du es hier verwenden.",
       "wake_title": "Weckwort: {phrase}",
       "call_title": "Anruf-Tastenkürzel",
       "call_detail": "Drück es irgendwo, um loszusprechen. Klick auf die Tasten, um dein eigenes festzulegen.",
@@ -64,8 +76,9 @@
       "login_title": "Beim Anmelden starten",
       "login_detail": "Öffnet {name}, wenn dein Computer startet, damit es dich gleich hören kann.",
       "preview_note": "Das ist eine Wiederholung, es wird nichts neu gestartet.",
-      "restart_note": "Als Nächstes zeigt dir ein kurzer Rundgang die App. Am Ende startet die App einmal neu (etwa zehn Sekunden), um alles einzuschalten.",
-      "start": "Zeig mir alles"
+      "restart_note": "Die App startet einmal neu (etwa zehn Sekunden), um deine Sprach- oder Weckwort-Änderungen zu übernehmen.",
+      "start": "Loslegen",
+      "no_restart_note": "Kein Neustart nötig – du landest direkt in deinem Arbeitsbereich."
     },
     "tour": {
       "title": "Ein Rundgang durch {name}",
@@ -147,12 +160,13 @@
       "model_later": "Später, ich verbinde einen Anbieter in den Einstellungen",
       "done": "Alles bereit. Frag mich, was du willst: schreib unten oder starte einen Anruf.",
       "done_named": "Alles bereit, {user}. Frag mich, was du willst: schreib unten oder starte einen Anruf.",
-      "start": "Los geht's"
+      "start": "Los geht's",
+      "open_ide": "Agentic IDE öffnen"
     }
   },
   "app_tour": {
     "replay_title": "Einführung wiederholen",
-    "replay_body": "Öffnet das Einrichtungsfenster erneut (Name, KI-Verbindungen, Stimme) und danach den Rundgang durch die App. Es wird nichts neu gestartet.",
+    "replay_body": "Öffnet das Einrichtungsfenster erneut (KI-Verbindungen, optionale Stimme, optionaler Rundgang). Es wird nichts neu gestartet.",
     "replay": "Wiederholen"
   }
 }

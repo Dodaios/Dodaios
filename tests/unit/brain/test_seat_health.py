@@ -38,6 +38,19 @@ def make(path: Path | None = None) -> tuple[sh.SeatHealth, Clock]:
         ("You've hit your limit - resets 3pm", 3 * 3600),
         ("limit reached, resets at 15:30", 3.5 * 3600),
         ("resets 9am", 21 * 3600),  # already past today: tomorrow 09:00
+        (
+            "You've hit your usage limit. Visit https://chatgpt.com/codex/settings/usage "
+            "or try again at Nov 17th, 2026 9:57 AM.",
+            (datetime(2026, 11, 17, 9, 57, 0).timestamp() - NOW),
+        ),
+        (
+            "You've hit your limit · resets Nov 15 at 12am (UTC)",
+            (datetime.fromisoformat("2026-11-15T00:00:00+00:00").timestamp() - NOW),
+        ),
+        (
+            "The usage limit for this model is used up. It resets at 2026-11-12T15:30:00Z.",
+            (datetime.fromisoformat("2026-11-12T15:30:00+00:00").timestamp() - NOW),
+        ),
     ],
 )
 def test_reset_time_is_read_from_the_message(message: str, seconds: float) -> None:

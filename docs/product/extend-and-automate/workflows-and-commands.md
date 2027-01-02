@@ -8,7 +8,7 @@ order: 7
 diataxis: explanation
 status: active
 owner: maintainers
-last_reviewed: 2026-07-21
+last_reviewed: 2026-12-28
 phase: "-"
 audience: end-user
 tags: [workflows, app-commands, automation, voice, cli, safety]
@@ -16,7 +16,7 @@ related: [tasks-and-reminders, skills, cli-reference, app-command-reference]
 ---
 
 Use an **app command** when you want Dodaios to perform one known action now,
-such as showing your tasks, testing a provider, or changing the voice volume.
+such as listing your tasks, testing a provider, or changing the voice volume.
 Each command points to an existing app route with a defined input schema and
 safety level.
 
@@ -29,9 +29,10 @@ currently contain a run-workflow command, so voice and chat cannot reliably
 start a saved workflow by name.
 
 > [!info]
-> Workflows are experimental. The desktop view can inspect, run, enable,
-> disable, and delete existing custom workflows. Creating or changing a
-> definition still requires the CLI or Control API.
+> Workflows are experimental and have no page in the app. Use the CLI or the
+> Control API to create, inspect, run, enable, and delete them. They run in the
+> desktop app; a headless server does not start the workflow engine. For
+> recurring work, a routine of your assistant is usually the better choice.
 
 ## Choose the Right Building Block
 
@@ -39,7 +40,7 @@ start a saved workflow by name.
 |---|---|---|
 | **App command** | One curated action with known inputs and one app endpoint | You want a predictable action now from chat, voice, the desktop, or CLI |
 | **Workflow** | A named sequence that runs step by step and keeps run history | The order is fixed and you want to reuse or schedule it |
-| **Task** | One saved action that starts at a time, interval, or mission event | You need a reminder or one background turn, not a multi-step sequence |
+| **Routine or reminder** | One saved request that starts at a time, interval, or event | You need a reminder or one background turn, not a fixed multi-step sequence |
 | **Skill** | Reusable instructions that guide how Dodaios handles a request | The method and quality rules matter more than a fixed sequence |
 | **Dodaios-Agent** | Isolated, reviewed work with progress and output files | The work is longer, exploratory, or needs several substantial decisions |
 | **Connection** | Access to tools from a plugin, MCP server, or command-line app | Dodaios needs a capability; the connection does not define the workflow |
@@ -60,9 +61,11 @@ Current command families include these examples:
 | Area | Requests you can make |
 |---|---|
 | Providers | List or test providers, or switch a supported Brain, voice, speech, Realtime, Computer Use, or Dodaios-Agent provider |
-| Voice and settings | Show or change the wake phrase, choose the reply language, set volume, list audio devices, or restart Dodaios |
-| Work and history | List tasks or missions, read a mission result or recent voice turn, and cancel a task or mission |
-| Knowledge and tools | Store a self-contained fact in the Wiki or list the tools currently available to Dodaios |
+| Voice and settings | Show or switch wake listening, choose the reply language, set volume, list audio devices, change the app design, or restart Dodaios |
+| Work and history | List tasks or missions, read a mission result or recent voice turn, correct or cancel a mission, and cancel a task |
+| Routines and rituals | Create, change, pause, or run a routine or a ritual |
+| Skills and marketplace | List, enable, disable, or delete a skill, and browse, install, or remove marketplace entries |
+| Coding workspace | Check, prompt, open, move, or resume terminals in the Agentic IDE |
 
 The registry is curated, so it does not contain every app control. Browse the
 [App Command Reference](app-command-reference) to understand the fields, or
@@ -86,34 +89,33 @@ Each registry entry maps the action across four surfaces:
 
 A conversational action is complete only after Dodaios receives success from
 the app. A spoken intention or ordinary prose answer is not proof that a
-setting changed. Commands marked **Requires confirmation** wait for a separate
-approval turn, and policy can still block an action. Dangerous CLI operations
+setting changed. Commands marked **Requires confirmation** ask first unless the
+permission mode in use lets them run, and policy can still block an action. Dangerous CLI operations
 require `--yes`; use `--dry-run` to preview a supported request without
 sending it. A direct REST client does not receive an interactive confirmation
 dialog from registry metadata.
 
 ## Use a Workflow
 
-1. **Open Workflows.** Each card shows its name, Manual or cron trigger, step
-   count, active switch, last-run indicator, and next run when one is planned.
+1. **List the workflows.** Run `dodaios workflows list`. Each entry shows its
+   name, trigger, step count, enabled state, and last run.
 
-2. **Expand the card before running it.** Review its description, step labels,
-   and **Recent runs**. Labels are previews. Use
-   `dodaios workflows show <workflow-id>` to inspect the complete saved
-   definition and recent run records.
+2. **Inspect a definition before running it.** Use
+   `dodaios workflows show <workflow-id>` to see the complete saved definition
+   and recent run records.
 
 3. **Check its requirements.** A Brain prompt needs a reachable Brain
    provider. A local command needs the named program and suitable files. An
    external message needs its connection. Keep the workflow off when any
    requirement is missing.
 
-4. **Select Run now.** A manual run starts immediately and the card refreshes
-   as it moves through **pending**, **running**, and then **completed** or
-   **failed**. The desktop asks for a URL only when the workflow name contains
-   `URL`; it does not provide a general input form for other custom workflows.
+4. **Run it.** `dodaios workflows run <workflow-id>` starts a manual run
+   immediately. It moves through `pending`, `running`, and then `completed` or
+   `failed`.
 
-5. **Open Recent runs.** Expand a run to see the saved output or error for each
-   step. A failure ends the sequence; later steps do not run.
+5. **Check the result.** `dodaios workflows run-history` lists the runs, and
+   `dodaios workflows show <workflow-id>` includes the recent ones. A failure
+   ends the sequence; later steps do not run.
 
 6. **Control future runs.** Nothing Dodaios ships runs on a schedule by
    itself: the scheduled examples arrive switched off, and a schedule starts
@@ -122,30 +124,29 @@ dialog from registry metadata.
    cron workflow to let the local scheduler
    start it while Dodaios is running. Schedules currently use the Dodaios host's
    local time, and the next-run value can take up to one minute to appear.
-   Disable it to clear the next automatic run. **Run now** still works for a
+   Disable it to clear the next automatic run. A manual run still works for a
    disabled workflow.
 
-The switch does not stop a run that already started, and there is no active-run
-cancel control. Custom workflows have a confirmed **Delete** action. Deleting
-one also deletes its saved run history. Seed workflows cannot be deleted in
-the desktop; deleting one through the CLI or API only removes it until the next
-startup seeds it again.
+Disabling a workflow does not stop a run that already started, and there is no
+active-run cancel control. Deleting a custom workflow also deletes its saved run
+history. Deleting a seed workflow only removes it until the next startup seeds
+it again.
 
 ### Manage Definitions from the CLI or API
 
 | Action | Current supported path | Important limit |
 |---|---|---|
-| List or inspect | `dodaios workflows list` and `dodaios workflows show <workflow-id>` | The desktop shows only step previews and its most recent runs |
-| Create | `dodaios workflows create --def <json>` or `POST /api/workflows` | The desktop has no definition editor |
-| Edit | Submit a complete definition with the same ID through the create route | `PATCH /api/workflows/{workflow_id}` changes only `enabled` |
-| Run | **Run now**, `dodaios workflows run <workflow-id>`, or `POST /api/workflows/{workflow_id}/run` | The curated CLI sends an empty input object |
+| List or inspect | `dodaios workflows list` and `dodaios workflows show <workflow-id>` | `show` includes only the most recent runs |
+| Create | `dodaios workflows create --def <json>` or `POST /api/workflows` | There is no definition editor in the app |
+| Edit | Submit a complete definition with the same ID through the create route | The whole definition is replaced |
+| Enable or disable | `PATCH /api/workflows/{workflow_id}`, also under `dodaios api workflows` | It changes only `enabled` |
+| Run | `dodaios workflows run <workflow-id>` or `POST /api/workflows/{workflow_id}/run` | The curated CLI sends an empty input object |
 | Schedule | Save a five-field cron trigger, then enable the workflow | Only manual and cron triggers are supported |
-| Delete | Desktop **Delete**, `dodaios workflows delete <workflow-id> --yes`, or the REST delete route | Deletion removes the definition and its run history |
+| Delete | `dodaios workflows delete <workflow-id> --yes` or the REST delete route | Deletion removes the definition and its run history |
 
 Every workflow route also appears under `dodaios api workflows`. The dynamic
 run operation accepts an input object through `--json-body`, as does the REST
-run route. The desktop asks for a `url` input only when the workflow name
-contains `URL`; it has no general input form.
+run route.
 
 ### Know Which Steps Work
 
@@ -155,8 +156,8 @@ contains `URL`; it has no general input form.
 | Speak | Publishes text to the voice output path | The step records success even when no text-to-speech output is available |
 | Local command | Starts one local executable and saves standard output | The program, working directory, and files must exist on the Dodaios host; shell pipes are not interpreted automatically |
 | Telegram message | Sends text through the Telegram Bot API | A configured bot credential and chat ID are required |
-| Tool call | Requests a named registered tool through the safety executor | The current app bootstrap does not attach the required executor, so this step fails when reached |
-| Harness dispatch | Sends a prompt to a named harness, including Dodaios-Agent definitions | The current app bootstrap does not attach a harness manager, so this step fails when reached |
+| Tool call | Requests a named registered tool through the safety executor | The tool must be connected and allowed by the safety policy |
+| Harness dispatch | Sends a prompt to a named harness, including Dodaios-Agent definitions | The named harness must be available on this computer |
 
 Text fields can use `{{prev.output}}`, `{{step_N.output}}`, and
 `{{input.key}}`. String values in tool arguments support the same substitution.
@@ -175,14 +176,14 @@ from the URL text and does not download or read the page.
 ## How It Fits Together
 
 1. **A request, button, or schedule starts the path.** Chat and voice can start
-   a curated app command. The desktop, CLI, or REST API can start a workflow.
+   a curated app command. The CLI or REST API can start a workflow.
    A cron schedule can start an enabled workflow while Dodaios is running.
 2. **Dodaios chooses one action or one definition.** The command registry maps
    one command to one existing app route and its accepted inputs. A workflow
    instead loads its saved steps and processes them in order.
 3. **Adjacent features supply context or capability.** A Skill supplies
    repeatable instructions; a plugin, MCP connection, or CLI connection
-   supplies a tool; a Task supplies a time or event trigger; a Dodaios-Agent
+   supplies a tool; a routine supplies a time or event trigger; a Dodaios-Agent
    supplies isolated work and review. None of them silently grants another
    feature access.
 4. **Safety applies at the action boundary.** Conversational commands run
@@ -198,7 +199,7 @@ from the URL text and does not download or read the page.
    answer, the step fails. A workflow records the failing step and stops.
 6. **The result returns to the starting surface.** A command reports the
    server-confirmed outcome in the conversation, desktop, or CLI. A workflow
-   stores the overall state and step results under Recent runs.
+   stores the overall state and step results in its run history.
 
 ## Check That It Works
 
@@ -210,11 +211,19 @@ Check a read-only app command first:
 
 Then check the workflow path:
 
-1. Open **Workflows**, expand **URL Summary**, and select **Run now**.
-2. Enter `https://example.com`, which is a reserved example address.
-3. Expand the newest run. Success is a **completed** state with output on its
-   first step. The result should describe what can be inferred from the URL;
-   it is not evidence that Dodaios read the web page.
+1. Run `dodaios workflows list` with the desktop app open and copy the ID of
+   **URL Summary**.
+2. Start it through the dynamic layer, which accepts an input object. The
+   address below is reserved for examples:
+
+   ```bash
+   dodaios api workflows run-workflow --workflow_id WORKFLOW_ID \
+     --json-body '{"url": "https://example.com"}'
+   ```
+
+3. Run `dodaios workflows run-history --workflow-id WORKFLOW_ID`. Success is a
+   `completed` state on the newest run. The result describes what can be
+   inferred from the URL; it is not evidence that Dodaios read the web page.
 
 This verifies the registry read path, manual workflow trigger, Brain step, and
 saved run timeline without changing an external account.
@@ -223,19 +232,19 @@ saved run timeline without changing an external account.
 
 | What you see | What it usually means | What to do |
 |---|---|---|
-| Workflows is empty or shows a load error | The local workflow store is still starting or could not open | Wait for app startup, reopen **Workflows**, and restart normally if the view remains unavailable |
-| A run shows **failed** | The first unsuccessful step lacked its Brain, local program, input, file, connection, or runtime dependency | Expand **Recent runs**, read the exact failed step, fix that requirement, and run a supervised test |
-| A schedule never starts | The workflow is disabled, Dodaios was not running, the cron expression is invalid, or the host time differs from what you expected | Enable it, wait up to one minute for **Next run**, and verify the Dodaios host's local clock |
-| A custom workflow needs input but no form appears | The desktop supports only the workflow-name-based URL shortcut | Use the dynamic CLI or REST run route with an input object, then inspect the saved run input and result |
-| Dodaios describes an app action or workflow run but nothing changes | The conversational tool path was unavailable, no app command returned success, or workflows are not exposed as conversational commands | Check the target state in the desktop, then use the documented CLI or desktop control |
+| A workflow command answers `WorkflowStore not available` | The desktop app is still starting, or you are talking to a headless server | Wait for app startup, or use the desktop app; headless servers do not run workflows |
+| A run is `failed` | The first unsuccessful step lacked its Brain, local program, input, file, connection, or runtime dependency | Inspect the run with `dodaios workflows show`, fix the failed step's requirement, and run a supervised test |
+| A schedule never starts | The workflow is disabled, Dodaios was not running, the cron expression is invalid, or the host time differs from what you expected | Enable it, wait up to one minute for the next-run value, and verify the Dodaios host's local clock |
+| A custom workflow needs input | `dodaios workflows run` sends an empty input object | Use the dynamic CLI or REST run route with an input object, then inspect the saved run input and result |
+| Dodaios describes an app action or workflow run but nothing changes | The conversational tool path was unavailable, no app command returned success, or workflows are not exposed as conversational commands | Check the target state in the app, then use the documented CLI or app control |
 
 For repeated provider, connection, or startup failures, follow the main
 [Troubleshooting](troubleshooting) guide.
 
 ## Next Steps
 
-- Read [Tasks and Reminders](tasks-and-reminders) when an agent should run a
-  saved job at a time, an interval, or an event.
+- Read [Tasks and Reminders](tasks-and-reminders) when your assistant should run
+  a saved job at a time, an interval, or an event.
 - Read [Skills](skills) when you want repeatable instructions that can choose
   from currently connected capabilities.
 - Use the [CLI Reference](cli-reference) to browse safe workflow and feature

@@ -1,9 +1,10 @@
 """Shared Dodaios MCP hub wiring across every local coding-agent runner.
 
 Verifies that coding threads and identity turns mount Dodaios' single
-``/api/control/mcp/`` hub across OpenCode, Kimi, Cursor, Antigravity, Grok,
-and Devin without leaking the control key into argv or leaving temporary files
-behind in a user's workspace.
+``/api/control/assistant-tools/`` hub across OpenCode, Kimi, Cursor, Antigravity,
+and Grok without leaking the control key into argv or leaving temporary files
+behind in a user's workspace. (Devin ACP no longer injects MCP servers in
+``runner_cli/devin.py`` as of v7.4.0.)
 """
 
 from __future__ import annotations
@@ -68,7 +69,7 @@ def test_opencode_mounts_dodaios_hub_in_env_and_merges_existing(
     assert "own" in cfg["mcp"]
     dodaios_entry = cfg["mcp"]["dodaios"]
     assert dodaios_entry["type"] == "remote"
-    assert dodaios_entry["url"] == f"{_URL}/api/control/mcp/"
+    assert dodaios_entry["url"] == f"{_URL}/api/control/assistant-tools/"
     assert dodaios_entry["headers"]["Authorization"] == f"Bearer {_SECRET}"
     assert cfg["permission"]["dodaios_*"] == "allow"
 
@@ -94,7 +95,7 @@ def test_kimi_writes_private_mcp_file_and_cleans_it_up(tmp_path: Path) -> None:
     cfg_path = Path(plan.argv[plan.argv.index("--mcp-config-file") + 1])
     assert cfg_path.is_file()
     doc = json.loads(cfg_path.read_text(encoding="utf-8"))
-    assert doc["mcpServers"]["dodaios"]["url"] == f"{_URL}/api/control/mcp/"
+    assert doc["mcpServers"]["dodaios"]["url"] == f"{_URL}/api/control/assistant-tools/"
     assert doc["mcpServers"]["dodaios"]["headers"]["Authorization"] == f"Bearer {_SECRET}"
     assert plan.after_turn is not None
     plan.after_turn()
@@ -119,7 +120,7 @@ def test_cursor_mounts_and_restores_project_mcp_json(tmp_path: Path) -> None:
     cfg = fresh / ".cursor" / "mcp.json"
     assert cfg.is_file()
     assert json.loads(cfg.read_text(encoding="utf-8"))["mcpServers"]["dodaios"]["url"] == (
-        f"{_URL}/api/control/mcp/"
+        f"{_URL}/api/control/assistant-tools/"
     )
     assert plan.after_turn is not None
     plan.after_turn()
@@ -134,6 +135,7 @@ def test_cursor_mounts_and_restores_project_mcp_json(tmp_path: Path) -> None:
     plan2 = rc.plan_cursor(
         prompt="hello", cwd=existing, model="", effort="", permission_mode="auto", resume=None
     )
+    assert "--approve-mcps" not in plan2.argv
     during = json.loads((existing / ".cursor" / "mcp.json").read_text(encoding="utf-8"))
     assert "custom" in during["mcpServers"] and "dodaios" in during["mcpServers"]
     assert plan2.after_turn is not None
@@ -162,7 +164,7 @@ def test_agy_and_grok_coding_threads_mount_hub_and_clean_workspace(tmp_path: Pat
     plugins = list((agy_dir / ".agents" / "plugins").glob("jarvis-hands-*"))
     assert len(plugins) == 1
     mcp_doc = json.loads((plugins[0] / "mcp_config.json").read_text(encoding="utf-8"))
-    assert mcp_doc["mcpServers"]["dodaios"]["serverUrl"] == f"{_URL}/api/control/mcp/"
+    assert mcp_doc["mcpServers"]["dodaios"]["serverUrl"] == f"{_URL}/api/control/assistant-tools/"
     assert agy_plan.after_turn is not None
     agy_plan.after_turn()
     assert not (agy_dir / ".agents").exists()
@@ -228,9 +230,6 @@ def test_without_control_key_no_runner_mounts_mcp(
     assert "--approve-mcps" not in rc.plan_cursor(
         prompt="hi", cwd=tmp_path, model="", effort="", permission_mode="auto", resume=None
     ).argv
-    assert rc.plan_devin(
-        prompt="hi", cwd=tmp_path, model="", effort="", permission_mode="auto", resume=None
-    ).acp.mcp_servers == []
     assert not (tmp_path / ".cursor").exists()
     assert not (tmp_path / ".agents").exists()
     assert not (tmp_path / ".grok").exists()

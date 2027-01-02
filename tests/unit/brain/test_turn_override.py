@@ -57,11 +57,37 @@ class _Tool:
         self.schema: dict[str, Any] = {}
 
 
+class _FailingBrain(FakeBrain):
+    """A brain whose failure carries the provider-shaped message under test."""
+
+    def __init__(self, message: str) -> None:
+        super().__init__()
+        self.message = message
+
+    async def complete(self, req: Any):  # type: ignore[no-untyped-def]
+        self.calls.append(req)
+        raise RuntimeError(self.message)
+        yield  # pragma: no cover — makes this an async generator
+
+
 # ------------------------------------------------------------------ chain
 
 
-def test_override_chain_is_exactly_the_pick() -> None:
+def test_override_chain_starts_with_the_pick_then_walks_spare_providers(monkeypatch) -> None:
+    """A quota-refused pick is recovered, never immediately turned into a user error."""
+    _no_stored_keys(monkeypatch)
+    monkeypatch.setattr(
+        "dodaios.brain.app_control.is_credential_present",
+        lambda spec: spec.id in {"openai", "gemini"},
+    )
     mgr = _manager()
+    mgr._config.brain.providers[PICK] = BrainProviderConfig(
+        model=PICK_MODEL, deep_model="gpt-deep"
+    )
+    mgr._config.brain.providers["gemini"] = BrainProviderConfig(
+        model="gemini-flash", deep_model="gemini-pro"
+    )
+    mgr._registry._classes = {"openai": object, "gemini": object}  # type: ignore[attr-defined]
     _seed(mgr, scoped_text="x")
     mgr._turn_substantive = True
     token = _TURN_OVERRIDE.set(TurnOverride(provider=PICK, model=PICK_MODEL))
@@ -69,11 +95,117 @@ def test_override_chain_is_exactly_the_pick() -> None:
         chain = mgr._build_fallback_chain("deep")
     finally:
         _TURN_OVERRIDE.reset(token)
-    assert chain == [(PICK, PICK_MODEL)], "no cross-provider stand-in for a picked model"
+    assert chain == [
+        (PICK, PICK_MODEL),
+        (PICK, "gpt-deep"),
+        ("gemini", "gemini-pro"),
+    ]
     assert mgr._router_lead_key is None
 
 
-def test_override_on_a_tool_incapable_pick_never_bills_another_provider() -> None:
+
+def _no_stored_keys(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr("dodaios.core.config.get_provider_secret", lambda _provider: None)
+    monkeypatch.setattr("dodaios.core.config.get_jarvis_agent_secret", lambda _provider: None)
+
+
+def test_override_chain_keeps_spares_lazy_until_the_pick_fails(monkeypatch) -> None:
+    """Chain construction does not pay keyring or CLI probes before they are needed."""
+    _no_stored_keys(monkeypatch)
+    monkeypatch.setattr(
+        "dodaios.brain.app_control.is_credential_present",
+        lambda spec: spec.id == "gemini",
+    )
+    mgr = _manager()
+    mgr._config.brain.providers[PICK] = BrainProviderConfig(model=PICK_MODEL)
+    mgr._config.brain.providers["gemini"] = BrainProviderConfig(model="gemini-flash")
+    mgr._config.brain.providers["openrouter"] = BrainProviderConfig(model="openrouter-fast")
+    mgr._registry._classes = {  # type: ignore[attr-defined]
+        "openai": object,
+        "gemini": object,
+        "openrouter": object,
+    }
+    token = _TURN_OVERRIDE.set(TurnOverride(provider=PICK, model=PICK_MODEL))
+    try:
+        chain = mgr._build_fallback_chain("fast")
+    finally:
+        _TURN_OVERRIDE.reset(token)
+    assert (PICK, PICK_MODEL) in chain
+    assert ("gemini", "gemini-flash") in chain
+    # The unconfigured spare stays in the static plan; the lazy chain-entry
+    # probe skips it only if the walk actually reaches it.
+    assert ("openrouter", "openrouter-fast") in chain
+
+
+@pytest.mark.asyncio
+async def test_an_uncredentialled_spare_is_never_instantiated(monkeypatch) -> None:
+    """The lazy skip is behavior, not just ordering: Vertex costs no client build."""
+    _no_stored_keys(monkeypatch)
+    monkeypatch.setattr(
+        "dodaios.brain.app_control.is_credential_present",
+        lambda spec: spec.id == "gemini",
+    )
+    mgr = _manager()
+    mgr._config.brain.providers[PICK] = BrainProviderConfig(model=PICK_MODEL)
+    mgr._config.brain.providers["vertex"] = BrainProviderConfig(model="vertex-flash")
+    mgr._config.brain.providers["gemini"] = BrainProviderConfig(model="gemini-flash")
+    mgr._registry._classes = {  # type: ignore[attr-defined]
+        "openai": object,
+        "vertex": object,
+        "gemini": object,
+    }
+    refused = _FailingBrain("429 insufficient quota: usage limit reached")
+    spare = FakeBrain(text_response="SPARE_ANSWER")
+    mgr._brain_cache[(f"{PICK}@agent", PICK_MODEL)] = refused
+    mgr._brain_cache[("gemini@agent", "gemini-flash")] = spare
+    original_get = mgr._get_brain
+    requested: list[str] = []
+
+    def tracking_get(name: str, model: str | None = None, *, scope: str | None = None) -> Any:
+        requested.append(name)
+        return original_get(name, model, scope=scope)
+
+    mgr._get_brain = tracking_get  # type: ignore[assignment]
+
+    reply = await mgr.generate(
+        "Erzähl mir bitte etwas über die Geschichte von Rom",  # i18n-allow: a substantive turn
+        use_history=False,
+        turn_override=TurnOverride(provider=PICK, model=PICK_MODEL),
+    )
+
+    assert "SPARE_ANSWER" in reply
+    assert requested == [PICK, "gemini"]
+    assert "vertex" not in requested
+
+
+def test_a_subscription_pick_walks_other_subscriptions_before_metered_keys(monkeypatch) -> None:
+    """A quota-exhausted plan is first replaced by another plan, not silent metered billing."""
+    _no_stored_keys(monkeypatch)
+    monkeypatch.setattr(
+        "dodaios.brain.app_control.is_credential_present",
+        lambda spec: spec.id in {"claude-cli", "codex", "openrouter"},
+    )
+    mgr = _manager()
+    mgr._config.brain.providers["claude-cli"] = BrainProviderConfig(model="claude-plan")
+    mgr._config.brain.providers["codex"] = BrainProviderConfig(model="codex-plan")
+    mgr._config.brain.providers["openrouter"] = BrainProviderConfig(model="metered")
+    mgr._registry._classes = {  # type: ignore[attr-defined]
+        "claude-cli": object,
+        "codex": object,
+        "openrouter": object,
+    }
+    token = _TURN_OVERRIDE.set(TurnOverride(provider="claude-cli", model="claude-plan"))
+    try:
+        chain = mgr._build_fallback_chain("fast")
+    finally:
+        _TURN_OVERRIDE.reset(token)
+    assert chain == [
+        ("claude-cli", "claude-plan"),
+        ("codex", "codex-plan"),
+        ("openrouter", "metered"),
+    ]
+
+def test_override_on_a_tool_incapable_pick_adds_no_router_lead() -> None:
     mgr = _manager()
     scoped, unscoped = _seed(mgr, scoped_text="x")
     unscoped.supports_tools = False  # the capability probe reads the unscoped instance
@@ -92,7 +224,7 @@ def test_override_on_a_tool_incapable_pick_never_bills_another_provider() -> Non
         _TURN_OVERRIDE.reset(token)
     assert chain == [(PICK, PICK_MODEL)]
     assert mgr._router_lead_key is None
-    assert seen == {}, "an explicit pick does not authorize helper providers"
+    assert seen == {}, "fallbacks answer only after the pick itself fails"
 
 
 def test_without_an_override_the_chain_is_the_classic_one() -> None:
@@ -133,6 +265,63 @@ async def test_override_never_moves_the_live_brain() -> None:
     assert _TURN_OVERRIDE.get() is None, "the override is reset after the turn"
     assert override.receipt.provider == PICK and override.receipt.model == PICK_MODEL
     assert override.receipt.finish_reason
+
+
+
+@pytest.mark.asyncio
+async def test_a_quota_refused_pick_is_answered_by_the_next_spare_provider(monkeypatch) -> None:
+    _no_stored_keys(monkeypatch)
+    monkeypatch.setattr(
+        "dodaios.brain.app_control.is_credential_present",
+        lambda spec: spec.id in {"openai", "gemini"},
+    )
+    mgr = _manager()
+    mgr._config.brain.providers[PICK] = BrainProviderConfig(model=PICK_MODEL)
+    mgr._config.brain.providers["gemini"] = BrainProviderConfig(model="gemini-flash")
+    mgr._registry._classes = {"openai": object, "gemini": object}  # type: ignore[attr-defined]
+    refused = _FailingBrain("429 insufficient quota: usage limit reached")
+    spare = FakeBrain(text_response="SPARE_ANSWER")
+    mgr._brain_cache[(f"{PICK}@agent", PICK_MODEL)] = refused
+    mgr._brain_cache[("gemini@agent", "gemini-flash")] = spare
+    override = TurnOverride(provider=PICK, model=PICK_MODEL)
+
+    reply = await mgr.generate(
+        "Erzähl mir bitte etwas über die Geschichte von Rom",  # i18n-allow: a substantive turn
+        use_history=False,
+        turn_override=override,
+    )
+
+    assert "SPARE_ANSWER" in reply
+    assert refused.calls and spare.calls
+    assert override.receipt.provider == "gemini"
+    assert override.receipt.model == "gemini-flash"
+    assert not override.receipt.provider_down
+
+@pytest.mark.asyncio
+async def test_a_schema_fault_in_the_pick_does_not_walk_to_another_provider(monkeypatch) -> None:
+    """Deterministic prompt/schema faults stay honest; fallback is for seat exhaustion."""
+    _no_stored_keys(monkeypatch)
+    monkeypatch.setattr(
+        "dodaios.brain.app_control.is_credential_present",
+        lambda spec: spec.id in {"openai", "gemini"},
+    )
+    mgr = _manager()
+    mgr._config.brain.providers[PICK] = BrainProviderConfig(model=PICK_MODEL)
+    mgr._config.brain.providers["gemini"] = BrainProviderConfig(model="gemini-flash")
+    mgr._registry._classes = {"openai": object, "gemini": object}  # type: ignore[attr-defined]
+    refused = _FailingBrain("Provider returned malformed structured output")
+    spare = FakeBrain(text_response="SPARE_ANSWER")
+    mgr._brain_cache[(f"{PICK}@agent", PICK_MODEL)] = refused
+    mgr._brain_cache[("gemini@agent", "gemini-flash")] = spare
+
+    reply = await mgr.generate(
+        "Erzähl mir bitte etwas über die Geschichte von Rom",  # i18n-allow: a substantive turn
+        use_history=False,
+        turn_override=TurnOverride(provider=PICK, model=PICK_MODEL),
+    )
+
+    assert "SPARE_ANSWER" not in reply
+    assert refused.calls and not spare.calls
 
 
 @pytest.mark.asyncio

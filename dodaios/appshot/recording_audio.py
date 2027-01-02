@@ -55,7 +55,10 @@ class SystemAudioCapture:
     def _run(self) -> None:
         try:
             import numpy as np
-            import soundcard as sc
+
+            from dodaios.platform.soundcard_loader import import_soundcard
+
+            sc = import_soundcard()
 
             speaker = sc.default_speaker()
             if speaker is None:

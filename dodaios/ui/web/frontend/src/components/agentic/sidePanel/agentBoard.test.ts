@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { SessionGitHubStatus } from "../useSessionGitHub";
-import { BOARD_COLUMNS, MIN_COLUMN_PX, REST_MS, boardFit, boardVerdict, gitHubSettled, sortBoardItems, type BoardActivity } from "./agentBoard";
+import { pullRequestsOf } from "../threads/ThreadPullRequests";
+import { BOARD_COLUMNS, MIN_COLUMN_PX, REST_MS, boardFit, boardVerdict, gitHubSettled, pullRequestStand, sortBoardItems, type BoardActivity } from "./agentBoard";
 
 function github(overrides: Partial<SessionGitHubStatus> = {}): SessionGitHubStatus {
   return {
@@ -107,6 +108,28 @@ describe("boardVerdict", () => {
   it("puts a failure away after a day, but never a question", () => {
     expect(verdict(null, "failed", { restedMs: REST_MS })).toMatchObject({ place: "finished", label: "status.failed", tone: "danger" });
     expect(verdict(null, "attention", { restedMs: 5 * REST_MS }).place).toBe("needs");
+  });
+});
+
+describe("pullRequestStand", () => {
+  const stand = (status: SessionGitHubStatus, at = 0) => pullRequestStand(pullRequestsOf(status)[at], status);
+
+  it("says how an open pull request stands by its checks, its review and its merge", () => {
+    expect(stand(github({ ci: ci("failure") }))).toEqual({ label: "status.checks_failed", tone: "danger" });
+    expect(stand(github({ ci: ci("running") }))).toEqual({ label: "status.checks_running", tone: "waiting" });
+    expect(stand(github({ merge_status: "clean" }))).toEqual({ label: "status.mergeable", tone: "ready" });
+    expect(stand(github({ state: "queued" }))).toEqual({ label: "status.queued", tone: "waiting" });
+  });
+
+  it("says how a settled one ended, whatever its last checks were", () => {
+    expect(stand(github({ state: "merged", ci: ci("failure") }))).toEqual({ label: "status.merged", tone: "merged" });
+    expect(stand(github({ state: "closed" }))).toEqual({ label: "status.closed", tone: "quiet" });
+  });
+
+  it("reads each pull request of a thread by its own row", () => {
+    const status = github({ ci: ci("success"), merge_status: "clean", others: [github({ number: 8, url: "https://github.com/owner/repo/pull/8", ci: ci("failure") })] });
+    const requests = pullRequestsOf(status);
+    expect(requests.map((request) => pullRequestStand(request, status).label).sort()).toEqual(["status.checks_failed", "status.mergeable"]);
   });
 });
 

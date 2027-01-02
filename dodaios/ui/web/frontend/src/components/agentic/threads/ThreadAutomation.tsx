@@ -1,0 +1,178 @@
+import { useEffect, useState } from "react";
+import { ChevronRight, GitCommitHorizontal, Repeat2 } from "lucide-react";
+import { useLocaleChunk, useT, useUiLanguage } from "@/i18n";
+import { Button } from "@/components/ui/button";
+import { LoopInterval, intervalParts, intervalMinutes, intervalLabel } from "./LoopInterval";
+import { cn } from "@/lib/utils";
+import { folderViewId } from "@/store/panelWorkspace";
+import { CommitReview } from "./CommitReview";
+import { onHistoryChange, scmApi, type GraphCommit } from "../sidePanel/git/scm/scmApi";
+import "../sidePanel/git/scm/scm.css";
+
+const key = (name: string) => "thread_overview." + name;
+const button = "rounded-md bg-secondary px-2.5 py-1.5 text-xs hover:bg-secondary/70 disabled:opacity-50";
+const field = "min-w-0 rounded-md border border-border bg-background px-2 py-1.5 text-sm focus:ring-1 focus:ring-ring";
+const inset = "mx-2 mb-1.5 flex flex-col gap-2 rounded-lg border border-border p-2 text-xs text-muted-foreground";
+type Props = { visible: boolean; row: string };
+
+export function ThreadCommits({ sessionId, folder, revision, visible, row }: Props & { sessionId: string; folder: string; revision: number }) {
+  const ready = useLocaleChunk("thread_overview");
+  const t = useT();
+  const locale = useUiLanguage();
+  const [open, setOpen] = useState(false);
+  const [history, setHistory] = useState<GraphCommit[]>();
+  const [refresh, reload] = useState(0);
+  const [failed, fail] = useState(false);
+  const id = folder ? folderViewId(folder) : "";
+
+  useEffect(() => {
+    if (!visible || !id) return;
+    const update = () => reload(n => n + 1);
+    const unsubscribe = onHistoryChange(update);
+    window.addEventListener("focus", update);
+    return () => { unsubscribe(); window.removeEventListener("focus", update); };
+  }, [visible, id]);
+
+  useEffect(() => {
+    if (!visible || !id) return;
+    const controller = new AbortController();
+    const { signal } = controller;
+    fail(false);
+    void scmApi.threadCommits(sessionId, signal).then(commits => {
+      if (signal.aborted) return;
+      setHistory(commits);
+    }).catch(() => {
+      if (signal.aborted) return;
+      setHistory(undefined);
+      fail(true);
+    });
+    return () => controller.abort();
+  }, [visible, id, sessionId, revision, refresh]);
+
+  if (!ready) return null;
+  return <>
+    <button type="button" className={row} data-testid="overview-commits" disabled={!id} aria-haspopup="dialog" aria-expanded={open}
+      onClick={() => setOpen(!open)}>
+      <GitCommitHorizontal className="size-4 text-muted-foreground" />
+      {t(key("commits"))}
+      <span className="ml-auto truncate text-xs tabular-nums text-muted-foreground" title={t(key("recent"))}>
+        {history?.length.toLocaleString(locale)}
+      </span>
+      <ChevronRight className={cn("size-3.5 text-muted-foreground", open && "rotate-90")} />
+    </button>
+    {open && visible && <CommitReview workspace={id} history={history} failed={failed}
+      refresh={() => reload(n => n + 1)} close={() => setOpen(false)} />}
+  </>;
+}
+
+type Loop = { state: string; prompt: string; minutes: number; next: number };
+type Operation = "save" | "pause" | "resume" | "remove";
+
+export function ThreadLoop({ sessionId, visible, row }: Props & { sessionId: string }) {
+  const ready = useLocaleChunk("thread_overview");
+  const t = useT();
+  const locale = useUiLanguage();
+  const url = "/api/agent-chat/sessions/" + encodeURIComponent(sessionId) + "/loop";
+  const [open, setOpen] = useState(false);
+  const [loop, setLoop] = useState<Loop | null>();
+  const [editing, edit] = useState(false);
+  const [prompt, setPrompt] = useState("");
+  const [interval, setIntervalParts] = useState(() => intervalParts(60));
+  const minutes = intervalMinutes(interval);
+  const [pending, setPending] = useState(false);
+  const [error, setError] = useState(false);
+  const [retry, refresh] = useState(0);
+  const [unsupported, setUnsupported] = useState(false);
+  useEffect(() => {
+    if (!visible || !sessionId || pending) return;
+    const controller = new AbortController();
+    const { signal } = controller;
+    const load = async () => {
+      try {
+        const response = await fetch(url, { signal, cache: "no-store" });
+        if (signal.aborted) return;
+        setUnsupported(response.status === 404);
+        if (response.status === 404) window.clearInterval(timer);
+        if (!response.ok) throw Error();
+        const data = await response.json();
+        if (!signal.aborted) { setLoop(data.loop); setError(false); }
+      } catch {
+        if (!signal.aborted) setError(true);
+      }
+    };
+    const timer = window.setInterval(load, 30000);
+    void load();
+    return () => { controller.abort(); window.clearInterval(timer); };
+  }, [url, pending, visible, sessionId, retry]);
+
+  const [saveError, setSaveError] = useState(false);
+  const change = async (operation: Operation) => {
+    if (pending || (operation === "save" && (!minutes || !prompt.trim()))) return;
+    setPending(true);
+    setSaveError(false);
+    try {
+      const response = await fetch(url, { method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ operation, ...(operation === "save" && { prompt, minutes }) }) });
+      if (!response.ok) throw Error();
+      setLoop((await response.json()).loop);
+      edit(false);
+      if (operation === "remove") { setIntervalParts(intervalParts(60)); setPrompt(""); setOpen(false); }
+    } catch { setSaveError(true); }
+    finally { setPending(false); }
+  };
+  const paused = loop?.state === "paused";
+  const active = loop?.state === "scheduled" || loop?.state === "running";
+  const label = (value: number) => intervalLabel(value, t);
+  if (!ready) return null;
+  return <>
+    <button type="button" data-testid="overview-loop" className={row} aria-expanded={open} disabled={!sessionId}
+      onClick={() => setOpen(!open)}>
+      <Repeat2 className={cn("size-4", active ? "text-accent" : "text-muted-foreground")} />
+      {t(key("loop"))}
+      <span className="ml-auto truncate text-xs text-muted-foreground">{loop && (active ? label(loop.minutes) : t(key(paused ? "paused" : "stopped")))}</span>
+      <ChevronRight className={cn("size-3.5 text-muted-foreground", open && "rotate-90")} />
+    </button>
+    {open && <div className={inset}>
+      {unsupported && <p>{t(key("loop_server"))}</p>}
+      {error ? <button type="button" className={button} onClick={() => refresh(retry + 1)}>{t(key("retry"))}</button>
+      : loop === undefined ? t(key("loading"))
+      : !loop || editing ? <form className="flex flex-col gap-3 text-sm text-foreground"
+        onSubmit={event => { event.preventDefault(); void change("save"); }}>
+        <textarea required maxLength={16384} rows={3}
+          className={cn(field, "resize-y border-border-strong bg-input p-2 placeholder:text-foreground-faint focus:border-accent focus:outline-none")}
+          aria-label={t(key("prompt"))} placeholder={t(key("prompt"))} value={prompt} onChange={event => setPrompt(event.target.value)} />
+        <LoopInterval parts={interval} onChange={setIntervalParts} paused={paused} />
+        <div className="flex gap-2">
+          {editing && <Button type="button" size="sm" variant="secondary" disabled={pending}
+            className="min-w-0 px-2" onClick={() => edit(false)}>{t(key("cancel"))}</Button>}
+          <Button type="submit" size="sm" className="min-w-0 flex-1 px-2"
+            disabled={!prompt.trim() || !minutes || pending}>{t(key(loop ? "save" : "start"))}</Button>
+        </div>
+      </form> : <>
+        <p className="whitespace-pre-wrap break-words text-sm text-foreground">{loop.prompt}</p>
+        <div className="flex flex-col gap-1 text-sm text-foreground-secondary">
+          <div className="flex flex-wrap justify-between gap-x-1">
+            {t(key("interval"))}<span className="tabular-nums text-accent">{label(loop.minutes)}</span>
+          </div>
+          {active && loop.next > 0 && <div className="flex flex-wrap justify-between gap-x-1">
+            {t(key("next"))}<time className="tabular-nums">{new Date(loop.next).toLocaleString(locale,
+              { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" })}</time>
+          </div>}
+        </div>
+        <div className="flex flex-wrap gap-1.5">
+          {(paused || active) && <>
+            <Button type="button" size="sm" variant="secondary" disabled={pending} className="flex-1 px-2"
+              onClick={() => void change(paused ? "resume" : "pause")}>
+              {t(key(paused ? "resume" : "pause"))}</Button>
+            <Button type="button" size="sm" variant="secondary" disabled={pending} className="flex-1 px-2" onClick={() => {
+              setPrompt(loop.prompt); setIntervalParts(intervalParts(loop.minutes)); edit(true);
+            }}>{t(key("edit"))}</Button>
+          </>}
+          <Button type="button" size="sm" variant="ghost" disabled={pending} className="px-2 text-muted-foreground"
+            onClick={() => void change("remove")}>{t(key("remove"))}</Button>
+        </div>
+      </>}
+      {saveError && <p role="alert">{t(key("save_error"))}</p>}
+    </div>}
+  </>;
+}

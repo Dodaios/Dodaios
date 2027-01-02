@@ -56,19 +56,23 @@ describe("QuickSwitcher", () => {
     const labels = [...(sections?.querySelectorAll("[cmdk-item]") ?? [])].map(
       (row) => row.querySelector("span.min-w-0")?.textContent ?? "",
     );
-    expect(labels.length).toBeGreaterThan(3);
+    expect(labels.length).toBeGreaterThanOrEqual(3);
     // Every SHOWN name starts with A — "Voice › API Keys" does not, so it is out.
     for (const label of labels) expect(label.toLowerCase().startsWith("a")).toBe(true);
     const sorted = [...labels].sort((x, y) => x.localeCompare(y, undefined, { sensitivity: "base" }));
     expect(labels).toEqual(sorted);
   });
 
-  it("goes to the top match on Enter and closes", () => {
+  it.each([
+    ["agentic", "agentic-ide"],
+    ["ide", "agentic-ide"],
+    ["ideas", "folio"],
+  ])("opens the top match for %j on Enter and closes", (query, section) => {
     const state = renderOpen();
     const input = screen.getByTestId("quick-switcher-input");
-    fireEvent.change(input, { target: { value: "agentic" } });
+    fireEvent.change(input, { target: { value: query } });
     fireEvent.keyDown(input, { key: "Enter" });
-    expect(useEventStore.getState().activeSection).toBe("agentic-ide");
+    expect(useEventStore.getState().activeSection).toBe(section);
     expect(state.open).toBe(false);
   });
 

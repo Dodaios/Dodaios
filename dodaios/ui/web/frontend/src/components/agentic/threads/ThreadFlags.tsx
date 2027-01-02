@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { memo, useState } from "react";
 import { Check, Flag, Tags } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { fill, useT } from "@/i18n";
@@ -21,7 +21,7 @@ function FlagIcon({ kind, className }: { kind: ThreadFlagKind; className?: strin
  * The flag on a thread's row, if it has one. Its name shows when the pointer
  * rests on it, and stays in sight while the row's actions show.
  */
-export function ThreadFlagMark({ sessionId }: { sessionId: string }) {
+export const ThreadFlagMark = memo(function ThreadFlagMark({ sessionId }: { sessionId: string }) {
   const t = useT();
   const kind = useThreadFlagsStore((state) => state.flags[sessionId]);
   const nameOf = useFlagName();
@@ -31,7 +31,7 @@ export function ThreadFlagMark({ sessionId }: { sessionId: string }) {
     className="flex shrink-0 items-center">
     <FlagIcon kind={kind} />
   </span>;
-}
+});
 
 /**
  * The flag rows of a thread's menu: one per kind with its name, a check on

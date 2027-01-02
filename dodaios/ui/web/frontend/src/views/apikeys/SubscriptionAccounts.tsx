@@ -22,19 +22,21 @@ import {
   type AgentAccountsResponse,
   type LoginFlowState,
 } from "@/lib/agentAccountsApi";
-import type { SubscriptionKind } from "@/lib/providerFamilies";
+import { SUBSCRIPTION_CHANGED, type SubscriptionKind } from "@/lib/providerFamilies";
 import { cn } from "@/lib/utils";
 import { useEventStore } from "@/store/events";
+import { useAgentSessionStore } from "@/store/agentChat";
 import { SettingsGroup } from "./settingsUi";
 
 /**
  * Which account registry holds a CLI's subscriptions. A CLI without an entry
  * (Antigravity) has one login only, and the section stays away.
  */
-const ACCOUNT_PLATFORM: Partial<Record<SubscriptionKind, string>> = {
+const ACCOUNT_PLATFORM: Partial<Record<SubscriptionKind | "devin", string>> = {
   claude_cli: "claude",
   codex: "codex",
   grok_build: "grok-build",
+  devin: "devin",
 };
 
 /** The highest share of any plan limit — the one that stops the seat first. */
@@ -52,7 +54,7 @@ function usedPercent(usage: AccountUsage | undefined): { percent: number; critic
  * actions (switch, sign in, rename, remove); adding a seat names it and goes
  * straight into the in-app sign-in.
  */
-export function SubscriptionAccounts({ kind }: { kind: SubscriptionKind }) {
+export function SubscriptionAccounts({ kind }: { kind: SubscriptionKind | "devin" }) {
   const t = useT();
   const pushToast = useEventStore((s) => s.pushToast);
   const platform = ACCOUNT_PLATFORM[kind];
@@ -101,12 +103,21 @@ export function SubscriptionAccounts({ kind }: { kind: SubscriptionKind }) {
   const group = groupFor(data, platform);
   const accounts = group?.accounts ?? [];
 
-  async function run(key: string, action: () => Promise<AgentAccountsResponse | void>) {
+  const announceSubscriptionChange = useCallback(() => {
+    window.dispatchEvent(new CustomEvent(SUBSCRIPTION_CHANGED, { detail: { kind } }));
+  }, [kind]);
+
+  async function run(
+    key: string,
+    action: () => Promise<AgentAccountsResponse | void>,
+    options?: { announce?: boolean },
+  ) {
     setBusy(key);
     try {
       const next = await action();
       if (next) setData(next);
       else await reload();
+      if (options?.announce) announceSubscriptionChange();
     } catch (cause) {
       pushToast("error", (cause as Error).message);
     } finally {
@@ -143,7 +154,7 @@ export function SubscriptionAccounts({ kind }: { kind: SubscriptionKind }) {
           {t("providers_page.accounts_section")}
           {accounts.length > 0 ? <span className="text-xs text-muted-foreground">{accounts.length}</span> : null}
         </h2>
-        {!adding ? (
+        {kind !== "devin" && !adding ? (
           <Button size="sm" variant="ghost" className="h-7 text-xs" data-testid="subscription-account-add" onClick={() => setAdding(true)}>
             <Plus />
             {t("agent_accounts.add")}
@@ -163,6 +174,7 @@ export function SubscriptionAccounts({ kind }: { kind: SubscriptionKind }) {
             busy={busy}
             run={run}
             autoSignIn={signInFor === account.id}
+            shared={kind === "devin"}
             onAutoSignInStarted={() => setSignInFor(null)}
           />
         ))}
@@ -207,6 +219,7 @@ function AccountLine({
   busy,
   run,
   autoSignIn,
+  shared,
   onAutoSignInStarted,
 }: {
   account: AgentAccount;
@@ -216,13 +229,19 @@ function AccountLine({
   open: boolean;
   onToggle: () => void;
   busy: string | null;
-  run: (key: string, action: () => Promise<AgentAccountsResponse | void>) => Promise<void>;
+  run: (
+    key: string,
+    action: () => Promise<AgentAccountsResponse | void>,
+    options?: { announce?: boolean },
+  ) => Promise<void>;
   autoSignIn: boolean;
+  shared: boolean;
   onAutoSignInStarted: () => void;
 }) {
   const t = useT();
   const pushToast = useEventStore((s) => s.pushToast);
   const [flow, setFlow] = useState<LoginFlowState | null>(null);
+  const [confirmSignIn, setConfirmSignIn] = useState(false);
   const [renaming, setRenaming] = useState(false);
   const [draft, setDraft] = useState(account.label);
   const pending = busy?.endsWith(account.id) ?? false;
@@ -258,7 +277,11 @@ function AccountLine({
           } else if (next.status === "success") {
             pushToast("success", `${account.label}: ${t("agent_accounts.flow.success")}`);
             setFlow(null);
-            await runRef.current(`flow:${account.id}`, async () => {});
+            await runRef.current(`flow:${account.id}`, async () => {}, { announce: true });
+            if (account.platform === "devin") {
+              void useAgentSessionStore.getState().loadCatalog();
+              window.dispatchEvent(new Event("jarvis:devin-account-changed"));
+            }
           } else {
             setFlow(next);
           }
@@ -328,17 +351,28 @@ function AccountLine({
                 size="sm"
                 variant="outline"
                 disabled={pending}
-                onClick={() => void run(`active:${account.id}`, () => setActiveAgentAccount(account.platform, account.id))}
+                onClick={() => void run(
+                  `active:${account.id}`,
+                  () => setActiveAgentAccount(account.platform, account.id),
+                  { announce: true },
+                )}
               >
                 {t("providers_page.account_use")}
               </Button>
             ) : null}
-            {!account.connected && !flow ? (
-              <Button size="sm" disabled={pending} onClick={() => void signIn()}>
+            {(!account.connected || shared) && !flow ? (
+              <Button size="sm" disabled={pending} onClick={() => shared ? setConfirmSignIn(true) : void signIn()}>
                 <LogIn />
-                {t("agent_accounts.sign_in")}
+                {t(account.connected ? "devin.account_change" : "agent_accounts.sign_in")}
               </Button>
             ) : null}
+            {confirmSignIn && <div role="dialog" aria-label={t("devin.account_shared")} className="w-full space-y-2 rounded-md border border-border p-3 text-sm">
+              <p>{t("devin.account_shared")}</p>
+              <div className="flex gap-2">
+                <Button size="sm" variant="outline" onClick={() => setConfirmSignIn(false)}>{t("agent_accounts.cancel")}</Button>
+                <Button size="sm" onClick={() => { setConfirmSignIn(false); void signIn(); }}>{t("devin.account_continue")}</Button>
+              </div>
+            </div>}
             {!account.builtin ? (
               renaming ? (
                 <Input
@@ -364,7 +398,11 @@ function AccountLine({
                     variant="ghost"
                     className="text-muted-foreground hover:text-destructive"
                     disabled={pending}
-                    onClick={() => void run(`delete:${account.id}`, () => deleteAgentAccount(account.id))}
+                    onClick={() => void run(
+                      `delete:${account.id}`,
+                      () => deleteAgentAccount(account.id),
+                      { announce: true },
+                    )}
                   >
                     <Trash2 />
                     {t("agent_accounts.remove")}

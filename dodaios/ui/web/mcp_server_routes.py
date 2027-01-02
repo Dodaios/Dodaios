@@ -275,13 +275,63 @@ def _agent_identity(scope: dict[str, Any]) -> tuple[str, str]:
     return token.scope, token.name
 
 
-def build_mcp_asgi_app() -> Any:
-    """The ASGI app to mount at ``/api/control/mcp`` — both surfaces.
+#: Maximum wait when a reattaching lead turn hits ``/api/control/mcp/`` right
+#: as the restarted app binds HTTP, before ``_reattach_hosted`` finishes arming
+#: ``tool_context`` and ``ChatApprovalBridge``.
+_REATTACH_WAIT_S = 10.0
+
+
+async def _ensure_hosted_turn_reattached(scope: dict[str, Any], chat_session: str | None) -> None:
+    """Wait for a hosted lead turn's context and approval bridge to reattach first."""
+    if not chat_session:
+        return
+    app_obj = scope.get("app")
+    state = getattr(app_obj, "state", None) if app_obj is not None else None
+    if state is None:
+        return
+    svc = getattr(state, "agent_chat", None)
+    if svc is None:
+        from dodaios.agent_chat import turn_host_client
+
+        if not turn_host_client.may_hold_turns():
+            return
+        try:
+            from dodaios.agent_chat.app_service import service_from_state
+            from dodaios.agent_chat.service import remember_app_loop
+
+            remember_app_loop(asyncio.get_running_loop())
+            svc = await asyncio.to_thread(service_from_state, state)
+        except (ImportError, OSError, RuntimeError, ValueError):
+            log.debug("jarvis MCP: could not build chat service for reattach", exc_info=True)
+            return
+    if svc is None:
+        return
+    held = getattr(svc, "_held_for_reattach", None)
+    reattach_task = getattr(svc, "_reattach_task", None)
+    waiter = getattr(svc, "wait_reattached", None)
+    if not callable(waiter):
+        return
+    if (isinstance(held, set) and chat_session in held) or (
+        reattach_task is not None and not reattach_task.done()
+    ):
+        try:
+            await asyncio.wait_for(waiter(), timeout=_REATTACH_WAIT_S)
+        except TimeoutError:
+            log.warning(
+                "jarvis MCP: timed out waiting for hosted turn reattach (%s)", chat_session
+            )
+        except (RuntimeError, OSError, ValueError):
+            log.debug("jarvis MCP: wait_reattached failed for %s", chat_session, exc_info=True)
+
+
+def build_mcp_asgi_app(*, tools_only: bool = False) -> Any:
+    """Build the original two-surface mount or its tools-only alias.
 
     * ``/api/control/mcp``         — Jarvis' own tools, for a session it spawned.
     * ``/api/control/mcp/agents``  — the agent ecosystem, for any client holding
       the control key: roster, board, rooms, assignments, approvals.
 
+    ``tools_only`` keeps the alias from exposing another agent-ecosystem URL.
     Authentication is the Control API's for both, and loopback does NOT bypass
     it: anything on the machine could otherwise open a socket and start driving
     the person's team.
@@ -294,6 +344,8 @@ def build_mcp_asgi_app() -> Any:
         # credentials are accepted depends on it: scoped MCP tokens open the
         # agent surface, the control key opens both.
         surface = _surface_for(scope)
+        if tools_only and surface is not _TOOLS_SURFACE:
+            surface = None
         if surface is None:
             await _reject(send, 404, _NOT_A_SURFACE_BODY)
             return
@@ -331,7 +383,9 @@ def build_mcp_asgi_app() -> Any:
         from dodaios.core.chat_turn import mcp_span_ref
         from dodaios.mcp.dodaios_tools_server import CHAT_SESSION_REF
 
-        token = CHAT_SESSION_REF.set(session_ref(scope))
+        chat_session = session_ref(scope)
+        await _ensure_hosted_turn_reattached(scope, chat_session)
+        token = CHAT_SESSION_REF.set(chat_session)
         span_token = mcp_span_ref.set(span_ref(scope))
         try:
             await manager.handle_request(scope, receive, send)

@@ -184,6 +184,48 @@ async def test_warm_never_raises() -> None:
     assert await warm(ROOT, "qwen3.5:9b", "5m", transport=httpx.MockTransport(_dead)) is False
 
 
+async def test_a_server_that_does_not_answer_is_not_asked_again_for_a_while() -> None:
+    probes: list[str] = []
+
+    def _dead(request: httpx.Request) -> httpx.Response:
+        probes.append(request.url.path)
+        raise httpx.ConnectError("refused")
+
+    dead = httpx.MockTransport(_dead)
+    opts = OllamaModelOptions(num_ctx=4096)
+    with pytest.raises(RuntimeError, match="did not answer /api/tags"):
+        await ensure_profile(ROOT, "qwen3.5:9b", opts, transport=dead)
+    with pytest.raises(RuntimeError, match="did not answer a moment ago"):
+        await ensure_profile(ROOT, "qwen3.5:9b", opts, transport=dead)
+    assert await warm(ROOT, "qwen3.5:9b", "5m", transport=dead) is False
+    assert probes == ["/api/tags"]  # one probe, then nothing for the cooldown
+
+
+async def test_a_server_that_says_no_is_still_asked_again() -> None:
+    server = FakeOllamaServer(["qwen3.5:9b"])
+    server.fail_create = True
+    opts = OllamaModelOptions(num_ctx=4096)
+    for _ in range(2):
+        with pytest.raises(RuntimeError, match="could not create the Ollama profile"):
+            await ensure_profile(ROOT, "qwen3.5:9b", opts, transport=server.transport)
+    assert server.paths().count("/api/tags") == 2
+
+
+async def test_the_cooldown_ends_and_a_reply_clears_it(monkeypatch: pytest.MonkeyPatch) -> None:
+    def _dead(request: httpx.Request) -> httpx.Response:
+        raise httpx.ConnectError("refused")
+
+    opts = OllamaModelOptions(num_ctx=4096)
+    with pytest.raises(RuntimeError):
+        await ensure_profile(ROOT, "qwen3.5:9b", opts, transport=httpx.MockTransport(_dead))
+    profiles._down_since[ROOT] -= profiles._DOWN_TTL_S + 1  # the cooldown has run out
+    server = FakeOllamaServer(["qwen3.5:9b"])
+    assert (await ensure_profile(ROOT, "qwen3.5:9b", opts, transport=server.transport)).endswith(
+        "-jarvis-" + profiles.profile_name("qwen3.5:9b", opts)[-8:]
+    )
+    assert ROOT not in profiles._down_since
+
+
 # ── to_v1_kwargs ─────────────────────────────────────────────────────────
 
 

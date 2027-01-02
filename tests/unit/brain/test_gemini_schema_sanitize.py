@@ -211,3 +211,49 @@ def test_tuple_array_without_items_gets_typed_items():
 def test_typed_array_items_are_left_alone():
     schema = {"type": "array", "items": {"type": "integer", "minimum": 0}}
     assert _sanitize_for_gemini(schema)["items"] == {"type": "integer", "minimum": 0}
+
+
+def test_an_integer_enum_moves_into_the_description():
+    """#2103: the clip tool's ``fps`` enum (24, 30, 60) failed the WHOLE
+    GenerateContentConfig with ``string_type`` errors. Gemini takes an enum
+    only on a string type, so a number keeps its type and names its values."""
+    clean = _sanitize_for_gemini(
+        {
+            "type": "object",
+            "properties": {
+                "fps": {"type": "integer", "enum": [24, 30, 60], "description": "export."},
+                "mode": {"type": "string", "enum": ["fast", "slow"]},
+            },
+        }
+    )
+    assert clean["properties"]["fps"] == {
+        "type": "integer",
+        "description": "export. One of: 24, 30, 60.",
+    }
+    assert clean["properties"]["mode"] == {"type": "string", "enum": ["fast", "slow"]}
+
+
+def test_an_untyped_enum_takes_the_type_its_members_imply():
+    assert _sanitize_for_gemini({"enum": [1, 2]}) == {
+        "type": "integer",
+        "description": "One of: 1, 2.",
+    }
+    assert _sanitize_for_gemini({"enum": ["a", None]}) == {
+        "type": "string",
+        "enum": ["a"],
+        "nullable": True,
+    }
+
+
+def test_the_clip_tool_declaration_passes_googles_validator():
+    """The clip tool's own declaration, as the brain sends it, validates."""
+    types = pytest.importorskip("google.genai.types")
+    from pydantic import ValidationError
+
+    from dodaios.plugins.tool.clip import ClipTool
+
+    with pytest.raises(ValidationError, match="string_type"):
+        types.Schema.model_validate(ClipTool.schema)
+    clean = _sanitize_for_gemini(ClipTool.schema)
+    types.Schema.model_validate(clean)  # must not raise
+    assert "enum" not in clean["properties"]["fps"]

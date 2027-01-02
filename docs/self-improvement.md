@@ -355,7 +355,8 @@ clone, or whose request showed a picture is void with the reason, before
 anything is spent.
 
 **What the lead is given.** The input of one recorded lead turn, pinned in
-`bench.db` while that row exists and the lead stays on the same CLI and model:
+`bench.db` while that row exists and the replays stay on the same CLI and model
+(the lead's own, or the stand-in's below):
 its system prompt, and its message with the person's words replaced by the
 request and one fixed line, *"(Have a coding agent do this, in the repository
 <id>, local folder <folder>.)"*. The standing lines are applied as the run's
@@ -453,11 +454,25 @@ The runner (`dodaios/rsi/bench/lead_replay.py`) gives the lead's CLI what a turn
 gave it, with the change under test applied. `lead_cli.py` starts Claude Code,
 as described here; what differs on Codex follows below.
 
-**A lead on a CLI without a replay.** Replays exist for Claude Code and Codex.
-When the lead runs on another CLI, the round replays on a stand-in: the CLI,
-model and effort of the newest recorded turn on a CLI that has a replay
-(`lead_world._replayed_turn`). The stand-in must pass every check the lead's own
-CLI would (signed in to its plan, no key, its switches working). Both arms of a
+**The shell in a brief replay.** The lead often reaches for the app's shell
+(`run_shell`) before it briefs: half of the recorded Claude Code turns began with
+it. A brief replay never runs it. It answers with a fixed text
+(`replay_tools.NO_SHELL`): the shell is not available here, read the repository
+with Read, Ls, Glob and Grep. The answer counts as one of the replay's look-ups and
+is paid for like one. Before 2026-12-07 a shell call ended the replay as void, so
+the first real brief replay measured nothing; with the answer, the same task gave
+the first counted brief score. Both arms of a comparison get the same answer, so a
+pair stays fair; what the lead would have done with a real shell is not measured.
+
+**A lead on a CLI without a replay, or with a full plan.** Replays exist for
+Claude Code and Codex. When the lead runs on another CLI, or its own cannot be
+used tonight (it fails a check, or a usage window of its plan is 80 % full), the
+round replays on a stand-in: the CLI, model and effort of the newest recorded
+turn on another CLI that has a replay, passes every check the lead's own would
+(signed in to its plan, no key, its switches working) and has room in its plan
+(`lead_world._candidates`, `_ready`). On 2026-12-07 the lead ran on Antigravity
+and the Codex plan's week was 98 % used, so the round would have replayed
+nothing until it reset; it now replays on Claude Code. Both arms of a
 comparison run on it, so each pair stays on one model, and its results are kept
 apart from those of other platforms (the platform is part of the arm). What is
 learned this way applies to the lead on any CLI; that a change that helps on the
@@ -498,8 +513,10 @@ record names it, it is not part of the input), so a replay starts a fresh
 conversation with the recorded system prompt and message.
 
 Claude Code and Codex have a replay (`lead_world.CLIS`). On another lead CLI the
-domain's tasks wait. A task from a recorded turn runs only while the lead is on
-the CLI it was recorded on.
+round replays on a stand-in (above); the domain's tasks wait only when none of
+the newest 500 recorded turns ran on a CLI that has a replay. A task from a
+recorded turn runs only on the CLI it was recorded on, which must be the one
+the replays run on: the lead's own, or the stand-in.
 
 #### On Codex
 
@@ -582,6 +599,37 @@ Both arms of a comparison have the same limits, and a task whose right first
 move is one of Codex's own tools cannot score. Codex's stream names no model, so
 the check that the right model answered does nothing there.
 
+### The jury for answers
+
+Some answers have no test. For those the `answer` domain will ask a jury
+(`dodaios/rsi/bench/jury.py`): it shows two answers to one request, the one a
+replay wrote now and the one the person let stand, and asks which serves the
+person better. The module is built and tested; no round calls it yet, and the
+`answer` domain has no runner.
+
+- **Who judges.** Two seats signed in on a subscription, from two different
+  model companies (`COMPANIES`), neither of them the company of the lead being
+  measured. A router or a local model is not a juror. The choice is
+  deterministic (`pick`).
+- **Both orders.** A juror reads each pair twice, with the answers swapped. It
+  counts for one answer only when it names the same one both times; "same" or
+  a contradiction counts 0. A missing or unreadable reply means the pair was
+  not measured, never a tie. The pair's score is 0.5 + 0.5 × the mean of the
+  verdicts.
+- **Traps.** Before it is used, each juror takes an exam of up to 8 pairs with
+  a known better answer, built without a model from the person's own accepted
+  answers (`build_traps`): the bad answer is an accepted answer to another
+  request, or a plain refusal. An exam needs at least 4 traps and an answer to
+  every one; a full exam of 8 allows one miss, a shorter one none
+  (`reliable`). An exam counts for one seat and one week.
+- **What it cannot see.** The jury compares only against an answer the person
+  let stand, so it can say "not worse than what you accepted", never "what you
+  would have chosen". The traps show that a juror tells good from bad, not
+  that it judges fine differences well.
+
+The module imports no provider: the caller passes the function that asks a
+seat. `ask_seat` in `dodaios/self_build/brain.py` asks exactly one seat.
+
 ### What a round may spend
 
 A round makes as many model calls as its work needs: task building goes on
@@ -593,9 +641,10 @@ a finished comparison asks nothing). What it may make is fixed in
 first_move and brief replays):
 
 - only on a subscription or a local model, never a key billed per token. For
-  the replays that means the lead's plan: its CLI signed in to the plan, no API
-  key in its environment (it would bill that key per token), not cooling down
-  after a limit. Without that, no replay is built and the tasks wait;
+  the replays that means the plan of the CLI they run on (the lead's own, or
+  the stand-in's when the lead's CLI has no replay): that CLI signed in to its
+  plan, no API key in its environment (it would bill that key per token), not
+  cooling down after a limit. Without that, no replay is built and the tasks wait;
 - only while the person is away; a call is not started once they are back,
   nor once the backend lets go of the round (the app opens over the
   background service, or the backend stops);
@@ -957,10 +1006,12 @@ Before all of this a round copies the memory and builds new tasks from the
 person's own memory and messages (see above), and erases tasks about memories
 that are gone.
 
-Nothing is announced: no notice, no sound, no voice. The backend looks two
-minutes after it starts and then every ten minutes whether a round is due: the
-person must have been away for 15 minutes, and there is at most one round in 20
-hours, at any time of day. One exception: a round whose replays were stopped
+Nothing is announced: no notice, no sound, no voice. The backend looks once a
+minute whether a round is due: the person must have been away for 15 minutes,
+and there is at most one round in 20 hours, at any time of day. A look reads a
+few small values; only when a round is due does it ask how long the person has been
+away. With ten minutes between looks, as before 2026-12-07, a pause had to last
+25 minutes to be sure of a round. One exception: a round whose replays were stopped
 because they kept failing comes back after two hours, at most three times in a
 row (`night.RETRY_S`, `night.MAX_RETRIES`). Such a round measured nothing, and
 its cause may be gone by then (a CLI that was updating, a network that was
@@ -1323,7 +1374,7 @@ There is no other control on purpose: the person stops, undoes or locks
 | Coding policy changes in `GET /api/self-improvement`, with the measurement that let them in | built |
 | The first_move domain's check, shared with the routing eval; its 226 seed tasks packaged and pinned to the YAML | built |
 | first_move tasks from the person's lead turns: corrected-then-accepted (can show a gain), accepted (guards) | built; taken in every round |
-| The replay of a lead turn on Claude Code or Codex: tools offered, none run, stopped at the first move; results reused per arm | built; in the two live rounds so far (Codex) every replay ended on a relative path of the tool list, fixed 2026-12-01; no replay has finished in a live round yet; other lead CLIs wait |
+| The replay of a lead turn on Claude Code or Codex: tools offered, none run, stopped at the first move; results reused per arm | built; in the two live rounds so far (Codex) every replay ended on a relative path of the tool list, fixed 2026-12-01; no replay has finished in a live round yet; a lead on another CLI is replayed on a stand-in (next row) |
 | A lead on a CLI without a replay is replayed on the newest CLI that has one, with that turn's model and effort; the report names it | built 2026-12-02; transfer to the lead's own CLI not shown |
 | The budget of a round: as many calls as the work needs, 20 % of a usage window, never above 80 %, the old caps (8/24 to build, 40 replays) without a usage reading, a ceiling of 200 calls of one kind, only on the plan, only while away | built |
 | The line learner, and `FIRST_LINE` as the one learnable standing line | built |
@@ -1336,4 +1387,5 @@ There is no other control on purpose: the person stops, undoes or locks
 | A learned note's track in the person's requests: shown in how many, how many went through, beside the requests without it; a share from 30 on | built; observed, decides nothing |
 | The track on the page: a phrase in the note's row, the sentence and its caveat in the note's sheet | built |
 | Whether a brief said what the person had to add afterwards (a judge) | later |
-| Always-on recording of work, the other domains, lessons, the jury | later |
+| The jury for answers: two subscription seats of two other model companies, each pair read in both orders, traps that test each juror (`bench/jury.py`) | kernel module built 2026-12-01; no round calls it and the `answer` domain has no runner yet |
+| Always-on recording of work, the other domains, lessons | later |

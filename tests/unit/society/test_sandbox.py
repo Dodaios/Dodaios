@@ -152,3 +152,33 @@ async def test_tool_unavailable_never_uses_host(rt, tmp_path, monkeypatch):
     )
     assert not result.success and "Docker" in result.error
     assert not (tmp_path / "escaped.txt").exists()
+
+
+async def test_sandbox_briefing_includes_read_only_user_preferences(rt, tmp_path):
+    from dodaios.memory.vault import runtime as vault_runtime
+    from dodaios.memory.vault.store import MemoryVault
+
+    vault = MemoryVault(tmp_path / "vault.db")
+    vault_runtime.set_active(vault)
+    try:
+        vault.remember("Always write deterministic unit tests.", "procedural", pinned=True)
+        priv = vault.remember("Prefers weekend calls.", "preference").memory
+        assert priv is not None
+        vault.set_scope(priv.id, "private")
+        vault.remember("Lives in Lisbon.", "profile")
+
+        agent, _ = await rt.roster.create(
+            name="BoxPrefs", provider="openai", execution_environment="sandbox"
+        )
+        session = SimpleNamespace(
+            session_id=agent.session_id, permission_mode="bypass", cwd=str(tmp_path)
+        )
+        _live_chat(rt, session)
+        briefing = await society_system_extra(None, None, session)
+        assert "No host tools" in briefing
+        assert "## How the user wants things done" in briefing
+        assert "Always write deterministic unit tests." in briefing
+        assert "weekend calls" not in briefing
+        assert "Lives in Lisbon." not in briefing
+    finally:
+        vault_runtime.set_active(None)

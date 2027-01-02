@@ -17,10 +17,11 @@
     },
     "connect": {
       "pill": "Ligar",
-      "title": "Liga a tua IA",
-      "lede": "Inicia sessão com uma subscrição que já pagas ou cola uma chave de API. Basta uma delas para {name} pensar e falar.",
-      "sign_in": "Iniciar sessão",
-      "api_key": "Chave de API",
+      "title": "Pronto para programar com {name}",
+      "lede": "O teu assistente chama-se Dodaios por defeito (editável nas Definições). Usa qualquer CLI de programação já instalada, liga uma assinatura ou chave de API, ou usa um modelo local gratuito.",
+      "sign_in": "Usar assinatura",
+      "api_key": "Adicionar chave de API",
+      "manage_key": "Gerenciar chave de API",
       "ready": "Pronto",
       "checking": "A verificar…",
       "waiting": "A aguardar…",
@@ -30,7 +31,7 @@
       "plans_or_key": "{plans} ou uma chave de API",
       "key_only": "Chave de API",
       "more": "Mais fornecedores",
-      "finish_in_browser": "Conclui o início de sessão no teu navegador.",
+      "finish_in_browser": "Conclua o login na janela que foi aberta.",
       "install_first": "Instala-o primeiro: executa isto num terminal e depois verifica novamente.",
       "check_again": "Verificar novamente",
       "copy": "Copiar comando",
@@ -38,15 +39,26 @@
       "key_connected": "Ligado: {provider}.",
       "key_partial": "Algumas partes não foram ativadas ({parts}). Podes corrigi-las mais tarde na página Chaves de API.",
       "live_ready": "A voz em direto está ativa: fala e {name} responde de imediato.",
-      "live_missing": "O chat funciona. As chamadas de voz precisam de um fornecedor de voz em direto: uma chave OpenAI, Gemini ou xAI.",
+      "live_missing": "Escolha um provedor para chamadas nas definições opcionais de voz.",
       "key_security": "As subscrições são cobradas a um preço mensal fixo. As chaves ficam no porta-chaves do teu sistema e só são enviadas ao fornecedor que escolheste.",
-      "nothing_yet": "Ainda nada ligado. Sem uma subscrição ou uma chave, o chat e a voz ficam desligados. Podes ligar uma mais tarde na página Chaves de API.",
-      "later": "Saltar por agora"
+      "nothing_yet": "Ainda nada ligado. Liga uma CLI de programação, uma chave de API ou um modelo local do Ollama — ou salta por agora e configura mais tarde na página Chaves de API.",
+      "later": "Saltar por agora",
+      "detected_banner": "Detetado neste computador: {items}",
+      "detected_sub": "Pronto para começar a programar agora mesmo, ou liga mais fornecedores abaixo.",
+      "group_installed_signin": "Instalados — início de sessão com 1 clique",
+      "cli_detected": "Detetado neste computador",
+      "cli_custom": "CLI personalizada detetada",
+      "cli_not_installed": "Ainda não instalado",
+      "install_helper": "Comando de instalação",
+      "start_coding": "Começar a programar",
+      "configure_voice": "Configurar voz e palavra de ativação",
+      "take_tour": "Fazer visita de 30 s",
+      "more_with_local": "Mais fornecedores e modelo local (Ollama)"
     },
     "voice": {
       "pill": "Voz",
-      "title": "Como vais falar com {name}",
-      "lede": "Escreve no chat ou simplesmente fala: diz a tua palavra de ativação ou prime o teu atalho de Chamada.",
+      "title": "Escolha um modelo de voz ao vivo",
+      "lede": "Escolha o acesso. Você pode usar uma conta existente se o provedor oferecer essa opção.",
       "wake_title": "Palavra de ativação: {phrase}",
       "call_title": "Atalho de Chamada",
       "call_detail": "Prime-o em qualquer lado para começar a falar. Clica nas teclas para escolheres as tuas.",
@@ -64,8 +76,9 @@
       "login_title": "Iniciar com a sessão",
       "login_detail": "Abre {name} quando o computador arranca, para estar pronto a ouvir-te.",
       "preview_note": "Isto é uma repetição, por isso nada é reiniciado.",
-      "restart_note": "A seguir, uma pequena visita mostra-te a aplicação. No final, a aplicação reinicia uma vez (cerca de dez segundos) para ativar tudo.",
-      "start": "Mostra-me a aplicação"
+      "restart_note": "A aplicação vai reiniciar uma vez (cerca de dez segundos) para aplicar as alterações de voz ou idioma.",
+      "start": "Começar a programar",
+      "no_restart_note": "Sem reinício necessário — vais diretamente para o teu espaço de trabalho."
     },
     "tour": {
       "title": "Uma visita a {name}",
@@ -147,12 +160,13 @@
       "model_later": "Depois, vou conectar um provedor nas Configurações",
       "done": "Tudo pronto. Pergunte o que quiser: digite abaixo ou inicie uma chamada.",
       "done_named": "Tudo pronto, {user}. Pergunte o que quiser: digite abaixo ou inicie uma chamada.",
-      "start": "Começar"
+      "start": "Começar",
+      "open_ide": "Abrir IDE agêntico"
     }
   },
   "app_tour": {
     "replay_title": "Repetir a introdução",
-    "replay_body": "Abre novamente a janela de configuração (nome, ligações de IA, voz) e depois a visita à aplicação. Nada é reiniciado.",
+    "replay_body": "Abre novamente a janela de configuração (ligações de IA, voz opcional e visita opcional). Nada é reiniciado.",
     "replay": "Repetir"
   }
 }

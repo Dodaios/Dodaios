@@ -80,6 +80,12 @@ class ReleaseBody(BaseModel):
     close: bool = True
 
 
+class EnsureSurfaceBody(BaseModel):
+    surface_id: str = Field(min_length=1, max_length=128)
+    partition: str = Field(default="", max_length=128)
+    url: str = Field(default="", max_length=4096)
+
+
 def _host(request: Request, view: str | None) -> int | None:
     desktop = getattr(request.app.state, "desktop_app", None)
     lookup = getattr(desktop, "browser_panel_host", None)
@@ -239,3 +245,64 @@ async def ide_browser_frame_check(body: FrameCheckBody) -> dict[str, Any]:
         )
         return {"ok": True, "frameable": False, "reason": "unreachable"}
     return {"ok": True, "frameable": not refused, "reason": "refused" if refused else ""}
+
+
+@router.get("/shell", operation_id="shell_status")
+async def ide_browser_shell_status(request: Request) -> dict[str, Any]:
+    """Report the active desktop shell (electron/pywebview/headless) and runtime status."""
+    from dodaios.core.config import DATA_DIR
+    from dodaios.ui.electron_host import active_electron_host, electron_cdp_url
+    from dodaios.ui.electron_runtime import install_snapshot
+
+    desktop = getattr(request.app.state, "desktop_app", None)
+    electron = active_electron_host(desktop)
+    if electron is not None:
+        active_shell = "electron"
+        surfaces = await asyncio.to_thread(electron.list_browser_surfaces)
+        cdp_url = electron_cdp_url(desktop)
+    elif getattr(desktop, "_window", None) is not None:
+        active_shell = "pywebview"
+        surfaces = []
+        cdp_url = ""
+    else:
+        active_shell = "headless"
+        surfaces = []
+        cdp_url = ""
+    runtime = await asyncio.to_thread(install_snapshot, DATA_DIR)
+    return {
+        "ok": True,
+        "active_shell": active_shell,
+        "native_webcontents": active_shell == "electron",
+        "cdp_url": cdp_url,
+        "surfaces": surfaces,
+        "runtime": runtime,
+    }
+
+
+@router.post(
+    "/shell/install",
+    operation_id="shell_install",
+    openapi_extra={"x-jarvis-dangerous": True},
+)
+async def ide_browser_shell_install() -> dict[str, Any]:
+    """Start installing the managed Electron desktop shell runtime in the background."""
+    from dodaios.core.config import DATA_DIR
+    from dodaios.ui.electron_runtime import start_electron_install
+
+    snapshot = await asyncio.to_thread(start_electron_install, DATA_DIR)
+    return {"ok": True, "runtime": snapshot}
+
+
+@router.post("/surface", operation_id="ensure_surface")
+async def ide_browser_ensure_surface(body: EnsureSurfaceBody, request: Request) -> dict[str, Any]:
+    """Ensure a native Chromium WebContentsView surface in the active Electron shell."""
+    from dodaios.ui.electron_host import ensure_electron_browser_surface
+
+    desktop = getattr(request.app.state, "desktop_app", None)
+    return await asyncio.to_thread(
+        ensure_electron_browser_surface,
+        desktop,
+        body.surface_id,
+        partition=body.partition,
+        url=body.url,
+    )

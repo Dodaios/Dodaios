@@ -33,8 +33,30 @@ MAX_FAILED_ATTEMPTS = 20
 #: Codes are typeable: no 0/O or 1/I, upper case only.
 _CODE_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
 _CODE_LENGTH = 10
+#: A phone that called within this window counts as open: the app is polling,
+#: so a lock-screen push would only repeat what the screen already shows.
+PRESENCE_TTL_S = 45.0
 #: Marks a phone token apart from the control key and session tokens (not a secret).
 _TOKEN_PREFIX = "mdt_"  # noqa: S105 — a format marker, not a credential
+#: The only grant version this build enforces. Anything else has no decision
+#: authority (AC-13): legacy records keep self-service, unknown versions deny.
+POLICY_VERSION = "mobile_decisions_v1"
+#: What a V1 grant may do. Fixed at redeem time; a phone cannot widen it.
+DECISION_CAPABILITIES = ("decisions.read", "decisions.respond", "operations.read")
+#: The companion-chat grant: lead timeline, messages, voice notes, card
+#: approvals and read-aloud. New pairings carry it; records paired before it
+#: existed keep decisions only until they pair again.
+LEAD_CAPABILITIES = ("lead.chat",)
+GRANTED_CAPABILITIES = DECISION_CAPABILITIES + LEAD_CAPABILITIES
+#: Extended capabilities denied by default; the owner enables them per device at
+#: the desktop (off-edge). Legacy pre-V1 records can never hold them.
+OPT_IN_CAPABILITIES: tuple[str, ...] = ("files.transfer", "brain.switch")
+#: Seven days absolute, one day idle (spec A-02 / NFR-04).
+GRANT_TTL_S = 7 * 24 * 3600.0
+GRANT_IDLE_S = 24 * 3600.0
+#: Enrollment bounds (data-model: 100 sessions per device).
+MAX_SESSION_IDS = 100
+_MAX_SESSION_ID_LEN = 128
 
 
 class PairingError(Exception):
@@ -59,6 +81,31 @@ class PairedDevice(BaseModel):
     last_seen_at: float = 0.0
     user_agent: str = Field(default="", max_length=300)
     push: PushSubscription | None = None
+    # V1 restricted grant. Defaults keep pre-V1 records readable: an empty
+    # policy_version is a legacy credential with self-service only.
+    policy_version: str = Field(default="", max_length=64)
+    capabilities: list[str] = Field(default_factory=list)
+    session_ids: list[str] = Field(default_factory=list)
+    credential_epoch: int = 0
+    issued_at: float = 0.0
+    expires_at: float = 0.0
+    last_activity_at: float = 0.0
+
+    def is_restricted(self) -> bool:
+        """Whether this record carries the V1 decision grant."""
+        return self.policy_version == POLICY_VERSION
+
+    def has_decision_grant(self) -> bool:
+        """Whether decision routes may trust this credential at all."""
+        return self.is_restricted()
+
+    def has_lead_chat(self) -> bool:
+        """Whether this phone may open the companion chat (its own grant)."""
+        return "lead.chat" in (self.capabilities or [])
+
+    def has_capability(self, capability: str) -> bool:
+        """Whether this restricted V1 device explicitly holds *capability*."""
+        return self.is_restricted() and capability in (self.capabilities or [])
 
     def public(self) -> dict[str, Any]:
         """What the settings page shows: never the digest, never the endpoint."""
@@ -68,6 +115,10 @@ class PairedDevice(BaseModel):
             "created_at": self.created_at,
             "last_seen_at": self.last_seen_at,
             "push": self.push is not None,
+            "policy": self.policy_version if self.is_restricted() else "legacy",
+            "capabilities": list(self.capabilities),
+            "session_count": len(self.session_ids),
+            "expires_at": self.expires_at or None,
         }
 
 
@@ -94,8 +145,11 @@ class MobileDevices:
     def __init__(self, path: Path | None = None) -> None:
         self.path = path or user_data_dir() / "mobile" / "devices.json"
         self._lock = threading.RLock()
-        self._codes: dict[str, float] = {}
+        # code -> (monotonic expiry, enrolled session snapshot)
+        self._codes: dict[str, tuple[float, tuple[str, ...]]] = {}
         self._failed = 0
+        # device id -> monotonic time of the last authenticated call
+        self._presence: dict[str, float] = {}
 
     # ------------------------------------------------------------ storage
 
@@ -124,18 +178,43 @@ class MobileDevices:
     # ------------------------------------------------------------- codes
 
     def _sweep_codes(self, now: float) -> None:
-        for code, expires in list(self._codes.items()):
+        for code, (expires, _sessions) in list(self._codes.items()):
             if expires <= now:
                 self._codes.pop(code, None)
 
-    def issue_code(self) -> dict[str, Any]:
-        """A fresh five-minute code; older open codes stay valid until they expire."""
+    @staticmethod
+    def _clean_session_ids(value: Any) -> tuple[str, ...]:
+        """The enrollment snapshot a code carries into the grant, or 422."""
+        if value is None:
+            return ()
+        if not isinstance(value, (list, tuple)):
+            raise PairingError("session_ids must be a list of session ids.", 422)
+        out: list[str] = []
+        for item in value:
+            if not isinstance(item, str):
+                raise PairingError("session_ids must be a list of session ids.", 422)
+            session_id = item.strip()
+            if not session_id or len(session_id) > _MAX_SESSION_ID_LEN:
+                raise PairingError("A session id is empty or too long.", 422)
+            if session_id not in out:
+                out.append(session_id)
+        if len(out) > MAX_SESSION_IDS:
+            raise PairingError("Too many sessions for one phone.", 422)
+        return tuple(out)
+
+    def issue_code(self, session_ids: Any = None) -> dict[str, Any]:
+        """A fresh five-minute code bound to ``session_ids``; older codes stay valid."""
+        sessions = self._clean_session_ids(session_ids)
         with self._lock:
             now = time.monotonic()
             self._sweep_codes(now)
             code = _new_code()
-            self._codes[code] = now + CODE_TTL_S
-            return {"code": code, "expires_in": int(CODE_TTL_S)}
+            self._codes[code] = (now + CODE_TTL_S, sessions)
+            return {
+                "code": code,
+                "expires_in": int(CODE_TTL_S),
+                "session_ids": list(sessions),
+            }
 
     def open_codes(self) -> int:
         with self._lock:
@@ -154,16 +233,24 @@ class MobileDevices:
                     self._codes.clear()
                     self._failed = 0
                 raise PairingError("This pairing code is wrong or has expired.", 401)
-            self._codes.pop(wanted, None)
+            _expires, sessions = self._codes.pop(wanted)
             self._failed = 0
             token = _TOKEN_PREFIX + secrets.token_urlsafe(32)
+            issued_at = time.time()
             device = PairedDevice(
                 id=secrets.token_hex(8),
                 name=(name or "Phone").strip()[:120] or "Phone",
                 digest=_digest(token),
-                created_at=time.time(),
-                last_seen_at=time.time(),
+                created_at=issued_at,
+                last_seen_at=issued_at,
                 user_agent=(user_agent or "")[:300],
+                policy_version=POLICY_VERSION,
+                capabilities=list(GRANTED_CAPABILITIES),
+                session_ids=list(sessions),
+                credential_epoch=1,
+                issued_at=issued_at,
+                expires_at=issued_at + GRANT_TTL_S,
+                last_activity_at=issued_at,
             )
             state = self._read()
             state.devices.append(device)
@@ -173,25 +260,50 @@ class MobileDevices:
     # ------------------------------------------------------------ tokens
 
     def authenticate(self, token: str | None) -> PairedDevice | None:
-        """The device a token belongs to, or ``None``. Constant-time per digest."""
+        """The device a token belongs to, or ``None``. Constant-time per digest.
+
+        A V1 grant is rechecked here on every call: past ``expires_at`` or idle
+        longer than ``GRANT_IDLE_S`` answers ``None`` — the record stays so the
+        desktop can still list and revoke it (AC-10). Legacy records carry no
+        grant fields and skip the check entirely.
+        """
         if not token or not token.startswith(_TOKEN_PREFIX) or len(token) > 128:
             return None
         wanted = _digest(token)
+        now = time.time()
         with self._lock:
-            for device in self._read().devices:
-                if hmac.compare_digest(device.digest, wanted):
-                    return device
+            state = self._read()
+            for device in state.devices:
+                if not hmac.compare_digest(device.digest, wanted):
+                    continue
+                if device.is_restricted() and self._grant_expired(device, now):
+                    return None
+                return device
         return None
 
+    @staticmethod
+    def _grant_expired(device: PairedDevice, now: float) -> bool:
+        if device.expires_at and now >= device.expires_at:
+            return True
+        return bool(
+            device.last_activity_at and now - device.last_activity_at > GRANT_IDLE_S
+        )
+
     def touch(self, device_id: str) -> None:
-        """Remember when a phone last called (shown in settings; coarse)."""
+        """Remember when a phone last called (shown in settings; coarse).
+
+        Also the idle clock for a V1 grant: any authenticated call is activity.
+        """
         with self._lock:
             state = self._read()
             for device in state.devices:
                 if device.id == device_id:
-                    if time.time() - device.last_seen_at < 60:
+                    now = time.time()
+                    if now - device.last_seen_at < 60:
                         return
-                    device.last_seen_at = time.time()
+                    device.last_seen_at = now
+                    if device.is_restricted():
+                        device.last_activity_at = now
                     self._write(state)
                     return
 
@@ -203,6 +315,39 @@ class MobileDevices:
                     device.name = name.strip()[:120] or device.name
                     self._write(state)
                     return device
+        raise PairingError("No such phone.", 404)
+
+    def set_opt_in_capabilities(
+        self, device_id: str, updates: dict[str, bool]
+    ) -> PairedDevice:
+        """Grant or revoke opt-in capabilities on a restricted V1 device."""
+        if not updates:
+            raise PairingError("No capability updates supplied.", 422)
+        for key in updates:
+            if key not in OPT_IN_CAPABILITIES:
+                raise PairingError("Unknown or non-configurable capability.", 422)
+        with self._lock:
+            state = self._read()
+            for device in state.devices:
+                if device.id != device_id:
+                    continue
+                if not device.is_restricted():
+                    raise PairingError(
+                        "Re-pair this phone to grant extended capabilities.", 409
+                    )
+                base = [c for c in device.capabilities if c not in OPT_IN_CAPABILITIES]
+                active_opt_in = {
+                    c for c in device.capabilities if c in OPT_IN_CAPABILITIES
+                }
+                for cap, enabled in updates.items():
+                    if enabled:
+                        active_opt_in.add(cap)
+                    else:
+                        active_opt_in.discard(cap)
+                ordered = [c for c in OPT_IN_CAPABILITIES if c in active_opt_in]
+                device.capabilities = base + ordered
+                self._write(state)
+                return device
         raise PairingError("No such phone.", 404)
 
     def revoke(self, device_id: str) -> bool:
@@ -238,6 +383,30 @@ class MobileDevices:
     def push_targets(self) -> list[PairedDevice]:
         return [d for d in self.devices() if d.push is not None]
 
+    # ---------------------------------------------------------- presence
+
+    def note_presence(self, device_id: str) -> None:
+        """Mark a phone as open. Every authenticated call counts: the app polls.
+
+        Process-local on purpose — presence is a hint for "don't buzz the
+        pocket of someone already looking", never authority, so it does not
+        survive a restart (and a restart means every app reloads anyway).
+        """
+        with self._lock:
+            now = time.monotonic()
+            self._presence[device_id] = now
+            if len(self._presence) > 64:
+                cutoff = now - PRESENCE_TTL_S
+                for key, seen in list(self._presence.items()):
+                    if seen < cutoff:
+                        self._presence.pop(key, None)
+
+    def is_present(self, device_id: str) -> bool:
+        """Whether the phone called within ``PRESENCE_TTL_S`` (still open)."""
+        with self._lock:
+            seen = self._presence.get(device_id)
+            return seen is not None and time.monotonic() - seen < PRESENCE_TTL_S
+
 
 _DEVICES: MobileDevices | None = None
 _DEVICES_LOCK = threading.Lock()
@@ -269,7 +438,16 @@ def device_token_valid(token: str | None) -> bool:
 
 __all__ = [
     "CODE_TTL_S",
+    "DECISION_CAPABILITIES",
+    "GRANTED_CAPABILITIES",
+    "GRANT_IDLE_S",
+    "GRANT_TTL_S",
+    "MAX_SESSION_IDS",
+    "LEAD_CAPABILITIES",
+    "OPT_IN_CAPABILITIES",
+    "PRESENCE_TTL_S",
     "MobileDevices",
+    "POLICY_VERSION",
     "PairedDevice",
     "PairingError",
     "PushSubscription",

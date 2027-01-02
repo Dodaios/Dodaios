@@ -1,178 +1,144 @@
-<div align="center">
-
-<a href="https://dodaios.ai">
-  <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/Dodaios/Dodaios/main/assets/brand/dodaios-logo-on-dark.svg" />
-    <img src="https://raw.githubusercontent.com/Dodaios/Dodaios/main/assets/brand/dodaios-logo-on-light.svg" alt="Dodaios" width="112" />
-  </picture>
-</a>
-
-<h1>Dodaios</h1>
-
-<!-- the promise: word for word everywhere (docs/positioning.md) -->
-<p><b>すべてのコーディングエージェントを、ひとつのチャットで。</b></p>
-
-<p>
-  <a href="https://github.com/Dodaios/Dodaios/releases/latest"><img src="https://img.shields.io/github/v/release/Dodaios/Dodaios?label=release&amp;labelColor=0A0A0A&amp;color=FAFAFA" alt="最新リリース" /></a>
-  <a href="https://github.com/Dodaios/Dodaios/blob/main/LICENSE"><img src="https://img.shields.io/badge/license-Apache%202.0-FAFAFA?labelColor=0A0A0A" alt="ライセンス：Apache 2.0" /></a>
-  <a href="https://github.com/Dodaios/Dodaios/stargazers"><img src="https://img.shields.io/github/stars/Dodaios/Dodaios?labelColor=0A0A0A&amp;color=FAFAFA&amp;logo=github" alt="GitHub スター" /></a>
-  <a href="https://discord.gg/x7USduHxbc"><img src="https://img.shields.io/badge/discord-join-FAFAFA?labelColor=0A0A0A&amp;logo=discord&amp;logoColor=white" alt="Discord" /></a>
+<p align="center">
+  <a href="https://dodaios.ai/">
+    <picture>
+      <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/Dodaios/Dodaios/main/assets/brand/dodaios-logo-on-dark.svg">
+      <img src="https://raw.githubusercontent.com/Dodaios/Dodaios/main/assets/brand/dodaios-logo-on-light.svg" width="72" height="72" alt="Dodaios ロゴ">
+    </picture>
+  </a>
 </p>
 
-<p>
-  <a href="https://trendshift.io/repositories/91076?utm_source=repository-badge&amp;utm_medium=badge&amp;utm_campaign=badge-repository-91076" target="_blank" rel="noopener noreferrer"><img src="https://trendshift.io/api/badge/repositories/91076" alt="Dodaios%2FDodaios | Trendshift" width="250" height="55"/></a>
-</p>
+<h1 align="center">Dodaios</h1>
 
-<p>
-  <a href="#インストール">インストール</a> ·
-  <a href="#プランとキー">プラン</a> ·
-  <a href="#ドキュメント">ドキュメント</a> ·
-  <a href="https://dodaios.ai">Web サイト</a> ·
-  <a href="https://discord.gg/x7USduHxbc">Discord</a> ·
-  <a href="https://github.com/Dodaios/Dodaios/blob/main/README.md">English</a> ·
-  <a href="https://github.com/Dodaios/Dodaios/blob/main/docs/i18n/README.zh-CN.md">简体中文</a> ·
-  <a href="https://github.com/Dodaios/Dodaios/blob/main/docs/i18n/README.es.md">Español</a> ·
-  <a href="https://github.com/Dodaios/Dodaios/blob/main/docs/i18n/README.hi.md">हिन्दी</a> ·
-  <a href="https://github.com/Dodaios/Dodaios/blob/main/docs/i18n/README.ar.md">العربية</a> ·
-  <a href="https://github.com/Dodaios/Dodaios/blob/main/docs/i18n/README.fr.md">Français</a> ·
-  <a href="https://github.com/Dodaios/Dodaios/blob/main/docs/i18n/README.bn.md">বাংলা</a> ·
-  <a href="https://github.com/Dodaios/Dodaios/blob/main/docs/i18n/README.pt-BR.md">Português (Brasil)</a> ·
-  <a href="https://github.com/Dodaios/Dodaios/blob/main/docs/i18n/README.ru.md">Русский</a> ·
-  <a href="https://github.com/Dodaios/Dodaios/blob/main/docs/i18n/README.id.md">Bahasa Indonesia</a>
-</p>
-
-</div>
-
-ある端末では Claude Code、別の端末では Codex、そしてチャットのタブでは計画を行ったり来たりコピーしている。Dodaios はそれを終わらせます。Dodaios はすべてのコーディングエージェントの上に立つレイヤーです。やりたいことを音声かチャットで伝えれば、あとは 1 つのアシスタントが引き受けます。指示書を書き、内蔵の Agentic IDE で適切なエージェントを起動し、作業を見守り、終わったときやあなたの判断が必要なときに知らせます。5 つのエージェントを同時に動かしても、それぞれが何をしたかを正確に把握できます。
-
-オープンソースで、あなたのコンピューター上で動きます。Claude や ChatGPT のサブスクリプション、Claude・OpenAI・Gemini の API キー、またはローカルの Ollama モデルで使えます。
-
-https://github.com/user-attachments/assets/37cdc5a5-30d6-49c8-92ff-3454a075569f
+<h3 align="center">コーディングエージェントの手動管理をやめよう。</h3>
 
 <p align="center">
-  <sub>毎秒 60 フレームで撮影した実際の録画を、撮影時と同じ速度で再生しています。モデルの待ち時間はカットしています。Claude Code を通じて Claude Fable 5.2 と Claude Opus 5.5 で録画しました。コードの変更、テストの実行、コミットは本物です。<a href="https://github.com/Dodaios/Dodaios/blob/main/assets/demo/readme/dodaios-demo.mp4"><b>動画を見る</b></a>（MP4、42 秒、2.5 MB）</sub>
+  <strong>Dodaios</strong> は、ソフトウェア開発のためのオープンソースなパーソナル AI エージェントです。<br>
+  テキストや音声でやりたいことを伝えるだけ。過去のプロジェクト判断を引き出し、あなたのプラン・API キー・ローカルモデルを使って Claude Code、Codex、Cursor CLI、OpenCode 向けにリポジトリに根ざした指示書を作成し、並列で実行して結果をひとつのチャットにまとめます。
+</p>
+
+<p align="center">
+  <a href="#インストール"><strong>インストール</strong></a> ·
+  <a href="https://github.com/Dodaios/Dodaios/releases/latest">ダウンロード</a> ·
+  <a href="#dodaios-を選ぶ理由">Dodaios を選ぶ理由</a> ·
+  <a href="#ドキュメント">ドキュメント</a> ·
+  <a href="https://discord.gg/x7USduHxbc">Discord</a> ·
+  <a href="https://dodaios.ai/">Web サイト</a>
+</p>
+
+![Dodaios デスクトップデモ：アシスタントが Codex に 10 個のランナーの速度設定チェックを、Antigravity にインライン返信引用の追加を指示し、両方の結果を同じチャットに持ち帰る様子。](https://raw.githubusercontent.com/Dodaios/Dodaios/main/assets/demo/readme/hero.webp)
+
+<p align="center">
+  <sub>Dodaios デスクトップアプリでのスクリプトデモ：1 人のアシスタントが 2 つのコーディングツールに別々のタスク（10 個のランナーにわたる速度モード確認とインライン返信引用の実装）を指示し、両方の結果を同じチャットに集約します。</sub>
 </p>
 
 ## インストール
 
-macOS と Linux：
+**macOS / Linux**
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/Dodaios/Dodaios/main/install/install.sh | bash
 ```
 
-Windows（PowerShell で）：
+**Windows (PowerShell)**
 
 ```powershell
 irm https://raw.githubusercontent.com/Dodaios/Dodaios/main/install/install.ps1 | iex
 ```
 
-インストーラーは独自の Python 環境をセットアップし、ランチャーを追加して
-アプリを開きます。初回起動時には、アシスタントに名前を付け（これはウェイク
-ワードにもなります）、モデルを 1 つ接続し、どのように話しかけるかを選びます。
-コーディング作業をするには、Claude Code や Codex などのコーディングエージェントを
-少なくとも 1 つインストールし、サインインしてください。
+**直接インストーラー：** [Windows x64](https://github.com/Dodaios/Dodaios/releases/latest/download/Dodaios-Setup-x64.exe) · [macOS Apple Silicon](https://github.com/Dodaios/Dodaios/releases/latest/download/Dodaios-macOS-arm64.dmg) · [macOS Intel](https://github.com/Dodaios/Dodaios/releases/latest/download/Dodaios-macOS-x64.dmg) · [Linux AppImage](https://github.com/Dodaios/Dodaios/releases/latest/download/Dodaios-Linux-x86_64.AppImage)
 
-```bash
-dodaios            # start the desktop app
-dodaios update     # install the newest release
+[インストーラーのソース](https://github.com/Dodaios/Dodaios/tree/main/install) · [手動セットアップ](https://github.com/Dodaios/Dodaios/blob/main/docs/product/start-here/install-dodaios.md) · [ヘッドレス Linux](https://github.com/Dodaios/Dodaios/blob/main/docs/headless-vps-deployment.md)
+
+アプリケーションメニューから Dodaios を開くか、ターミナルからデスクトップアプリを起動します。
+
+```sh
+dodaios
 ```
 
-<details>
-<summary>デスクトップインストーラー、pipx、サーバー</summary>
+64 ビットの [Windows、macOS（Xcode Command Line Tools が必要）、または glibc ベースの Linux](https://github.com/Dodaios/Dodaios/blob/main/docs/product/reference/platform-support.md)、Python 3.11–3.14、Git が必要です。Windows インストーラーはまだコード署名されていません（[コード署名ポリシー](https://github.com/Dodaios/Dodaios/blob/main/docs/code-signing-policy.md)）。
 
-<br />
+## Dodaios を選ぶ理由
 
-最新リリースから、お使いのシステム用のインストーラーをダウンロードします：
+コーディングエージェントのタブを 5 つ並べて動かしていても、結局あなたが専任のプロジェクトマネージャーになってしまいます。昨日の決定を繰り返し伝え、手作業でプロンプトを書き、ウィンドウを切り替え、各ツールが変更箇所を本当にテストしたか確認し続けることになります。
 
-| Windows | macOS | Linux |
-| --- | --- | --- |
-| [Dodaios-Setup-x64.exe](https://github.com/Dodaios/Dodaios/releases/latest/download/Dodaios-Setup-x64.exe) | [Apple シリコン](https://github.com/Dodaios/Dodaios/releases/latest/download/Dodaios-macOS-arm64.dmg) · [Intel](https://github.com/Dodaios/Dodaios/releases/latest/download/Dodaios-macOS-x64.dmg) | [AppImage、x86_64](https://github.com/Dodaios/Dodaios/releases/latest/download/Dodaios-Linux-x86_64.AppImage) |
+Dodaios はコーディングツールのひとつ上の層に立ち、完全な Agentic IDE をチャットのすぐ隣に備えています。
 
-各リリースのチェックサムは `installers-SHA256SUMS.txt` に記載されています。
-インストーラーにはまだ署名がありません。Windows では警告が表示され、macOS では
-「システム設定」の「プライバシーとセキュリティ」で、アプリを一度許可するよう求められます。
-現状については
-[コード署名ポリシー](https://github.com/Dodaios/Dodaios/blob/main/docs/code-signing-policy.md)
-に記載されています。
+- **記憶し、確認し、委任するひとつのアシスタント。** 変更内容をテキストや音声で伝えます。アシスタントは[会話ログ](https://github.com/Dodaios/Dodaios/blob/main/docs/lead-recall.md)から過去のプロジェクト判断を参照し、要件が曖昧なときは的確に質問し、実在するファイルパスとテストコマンドを含む[リポジトリに根ざした指示書](https://github.com/Dodaios/Dodaios/blob/main/docs/agent-briefs.md)を作成してコーディングツールに実行を任せ、同じスレッドに結果を報告します。
+- **同じウィンドウに統合された Agentic IDE。** 委任したタスクをクリックするだけでライブの[コーディングスレッド](https://github.com/Dodaios/Dodaios/blob/main/docs/agentic-ide-threads.md)を確認でき、最大 4 つのスレッドを並べて比較したり、差分を読んだり、ターミナルグリッドでテストを実行したり、Git worktree で編集を分離したり、[Code Review](https://github.com/Dodaios/Dodaios/blob/main/docs/code-review.md) でプルリクエストをレビューしたりできます。画面を切り替えても実行中のツールは止まりません。
+- **マルチモデルの Team Threads。** [Team Thread](https://github.com/Dodaios/Dodaios/blob/main/docs/agentic-ide-team-threads.md) で、異なるモデルファミリーの 2–8 体のコーディングエージェントにひとつのプロンプトを渡せます。アプリ層のコーディネーターが独立した計画立案、相互批評、共通マスタープラン、実装、そして全レビュアーが明示的に承認するまでのクロスモデルレビューを自動進行するため、モデル間で手動コピー＆ペーストする必要はありません。
+- **自分のサブスクリプション、API キー、ローカルモデルをそのまま活用。** Dodaios は各コーディング CLI の公式バイナリを直接駆動するため、ネイティブのツール、スキル、MCP サーバー、ログイン状態がそのまま維持されます。スレッドの途中でコンテキストを自動引き継ぎしながらプロバイダーを切り替えたり（レート制限時のオプションフェイルオーバーにも対応）、ローカルとクラウドが明確に区別された [Ollama](https://github.com/Dodaios/Dodaios/blob/main/docs/product/personalize-and-connect/local-ai-providers.md) モデルでローカル実行したりできます。
+- **「全テスト通過」だけで終わらせない差分検証。** アシスタントが委任した実行では、[コーディング実行検証](https://github.com/Dodaios/Dodaios/blob/main/docs/coding-run-verification.md)がコミット、CLI バージョン、差分を記録し、弱体化または削除されたチェックがないかをスキャンし、マージ前にそのコミットの GitHub チェック状況を取得します。
+- **音声、スマートフォン、リモートマシンに対応。** オプションのオフラインローカル音声認識（NVIDIA Parakeet）で[音声入力](https://github.com/Dodaios/Dodaios/blob/main/docs/product/everyday-use/dictation.md)ができ、QR コードでスマートフォンを[モバイル Web アプリ](https://github.com/Dodaios/Dodaios/blob/main/docs/mobile-companion.md)にペアリングして外出先からコマンド承認や進捗確認ができ、[セッション引き継ぎ](https://github.com/Dodaios/Dodaios/blob/main/docs/session-handoff.md)により未コミットの作業を SSH 経由で別マシンに引き渡せます。
 
-pipx では、デスクトップランチャーのない、より小さなサーバーパッケージが入ります。
-画面のない Linux サーバーでは、インストーラーに `--headless` を指定でき、
-`dodaios serve` はブラウザーインターフェースだけを起動します：
+## 対応ツールとプロバイダー
 
-```bash
-pipx install dodaios
-curl -fsSL https://raw.githubusercontent.com/Dodaios/Dodaios/main/install/install.sh | bash -s -- --headless
-dodaios serve      # browser interface only, for a server without a screen
-```
+| カテゴリ | 標準対応 |
+| --- | --- |
+| **コーディング CLI（10）** | Claude Code, OpenAI Codex, Cursor CLI, OpenCode, Kimi Code, GLM Coding Plan *（Claude Code を実行）*, Grok Build, Antigravity, DeepSeek Harness, Devin |
+| **モデルプロバイダー（11）** | OpenAI, Anthropic, Google Gemini, Vertex AI, xAI, DeepSeek, OpenRouter, NVIDIA NIM, LiteLLM, [Ollama](https://github.com/Dodaios/Dodaios/blob/main/docs/product/personalize-and-connect/local-ai-providers.md) *（ローカル＆クラウド）*, ローカルの OpenAI 互換サーバー |
 
-Dodaios は 64 ビットの Windows、macOS、glibc ベースの Linux で動作します。ターミナル
-インストーラーは x86-64 と Arm64 で動作し、Python 3.11〜3.14 と Git が必要です。
-不足している Python は取得し、不足している Git はインストールを提案します。
-グラフィックカードは必須ではありません。現時点で実機での承認が記録されているのは Windows 11 だけです。
-[インストールガイド](https://github.com/Dodaios/Dodaios/blob/main/docs/product/start-here/install-dodaios.md) ·
-[プラットフォームのサポート](https://github.com/Dodaios/Dodaios/blob/main/docs/product/reference/platform-support.md) ·
-[サーバーでの実行](https://github.com/Dodaios/Dodaios/blob/main/docs/headless-vps-deployment.md)
+同じワークスペースには、ドキュメント・スライド・スプレッドシート・ホワイトボード（[ノード / nodes](https://github.com/Dodaios/Dodaios/blob/main/docs/nodes.md)）、ブラウザ自動化、そして計測に基づくプロンプトおよびルーティングの調整（[学習](https://github.com/Dodaios/Dodaios/blob/main/docs/dodaios-learning.md)）も含まれています。詳しくは[機能ツアー](https://github.com/Dodaios/Dodaios/blob/main/docs/feature-tour.md)をご覧ください。
 
-</details>
+## クイックスタート
 
-## プランとキー
-
-Dodaios は無料です。Dodaios のアカウントも有料プランもありません。モデルへの
-アクセスを販売することはなく、あなたの代わりにサインインすることもありません。
-各コーディングエージェントの公式のコマンドラインツールを起動し、それぞれには
-あなた自身がサインインするため、エージェントはすでにお持ちのプランとキーで動作します。
-たとえば Claude Code には、有料の Claude プランが必要です。各サービスの利用は、
-そのサービス自身の規約に従います。
-[プロバイダーと API キー](https://github.com/Dodaios/Dodaios/blob/main/docs/product/personalize-and-connect/providers-and-api-keys.md)
+1. アプリケーションメニューから **Dodaios を起動**するか、ターミナルで `dodaios` を実行します。
+2. [初回セットアップ](https://github.com/Dodaios/Dodaios/blob/main/docs/product/start-here/first-run-setup.md)で**モデルとコーディング CLI を接続**します。API キーを追加するか、既存の CLI（`claude`、`codex` など）にサインインするか、ローカルの Ollama モデルを選択してください。
+3. **信頼できるリポジトリを開き、実際のタスクを渡します。** 最初は読み取り専用で試したい場合、**Plan** モードを選び、ファイルを編集せずにバグの原因追跡やオープンブランチのレビューをアシスタントに依頼できます。
 
 ## 知っておきたいこと
 
-- **あなたのデータ。** チャット、メモリー、ドキュメント、設定は、Dodaios を実行している
-  コンピューター上のファイルです。モデルや接続されたサービスには、リクエストのうち
-  その担当部分に必要なものだけが渡されます。Google、Slack、Figma の
-  プラグインへのサインインは、プロジェクトが運営する小さなトークンサービスを経由します。
-  [プライバシーとローカルデータ](https://github.com/Dodaios/Dodaios/blob/main/docs/product/privacy-safety-and-support/privacy-and-local-data.md)
-- **先に確認する。** 新しいチャットは、何も確認されない Bypass permissions で始まります。
-  確認するモードを選ぶと、上記の 4 つの厳格な上限は常にあなたの承認を待ちます。
-  [安全性と承認](https://github.com/Dodaios/Dodaios/blob/main/docs/product/privacy-safety-and-support/safety-and-approvals.md)
-- **未完成の部分。** 電話には自分の Twilio 番号が必要で、早期プレビューの段階です。
-  ほとんどのプラグインには、まだ Preview バッジが付いています。スマートフォンアプリは、
-  あなたのコンピューターが配信する Web アプリです。
+**トークンの転売やアカウント登録はありますか？**  
+ありません。Dodaios は Apache 2.0 ライセンスの無料オープンソースソフトウェアで、Dodaios アカウントも有料プランもありません。すでにお持ちのプラン、API キー、またはローカルモデルを使い、各コーディング CLI の公式バイナリを実行します。各プロバイダーの利用はそのプロバイダーの利用規約に従います。
+
+**ローカルに残るものと、PC の外に出るものは何ですか？**  
+チャット、メモリ、ドキュメント／スライド／スプレッドシート／ホワイトボード（ノード）、実行記録、設定はすべてあなたの PC 上にファイルとして保存されます（[ローカルデータとプライバシー](https://github.com/Dodaios/Dodaios/blob/main/docs/product/privacy-safety-and-support/privacy-and-local-data.md)）。クラウドモデル、リモート音声文字起こし、接続された CLI には、それぞれの処理に必要なコンテキストのみが送信されます。オプションの Google・Slack・Figma サインインには本プロジェクトの OAuth トークンサービスを使用します。ダウンロード済みの Ollama モデルとローカル音声認識を使えば、完全オフライン推論も可能です。
+
+**アシスタントやコーディング CLI による破壊的な操作はどう防ぎますか？**  
+新しいチャットは [Ask before acting](https://github.com/Dodaios/Dodaios/blob/main/docs/product/privacy-safety-and-support/safety-and-approvals.md) で開始されます。編集、シェルコマンド、高リスク操作（金銭、認証情報、完全削除、初回連絡）は、あなたの承認を待ちます。7.4.0 以前は **Bypass permissions** で開始されていました。音声とバックグラウンド作業は現在もこのモードを使います。このモードではほとんど一時停止しませんが、支払い、管理者操作、ファイルを消去したり保存済みパスワードを読み取ったりするコマンド、新しい相手への最初のメッセージなどでは確認を求めます。ブロック対象の操作はどのモードでも拒否されます。アシスタントがあなたの代わりに開くコーディングスレッドはフルアクセスで動作し、確認を求めません。権限はスレッド内で下げられます。各コーディング CLI は独自の[権限設定](https://github.com/Dodaios/Dodaios/blob/main/docs/product/privacy-safety-and-support/permissions.md)を保持します。
+
+**まだ荒削りな部分はどこですか？**  
+Dodaios は活発なベータ版です。Windows インストーラーは未署名のため初回起動時に SmartScreen の警告が表示され、macOS と Linux は実機確認の記録が Windows 11 より少なく、長い会話の記憶呼び出しは要約に依存するため古い言い回しを見落とすことがあり、差分検証の対象はアシスタントが委任した実行のみです。
 
 ## ドキュメント
 
-[機能ツアー](https://github.com/Dodaios/Dodaios/blob/main/docs/feature-tour.md)
-では、すべての部分を 1 ページで、画像付きで紹介しています。同じガイドはアプリ内の
-**Docs** にもあり、検索できます。
-[初回セットアップ](https://github.com/Dodaios/Dodaios/blob/main/docs/product/start-here/first-run-setup.md) ·
-[トラブルシューティング](https://github.com/Dodaios/Dodaios/blob/main/docs/product/privacy-safety-and-support/troubleshooting.md) ·
-[アーキテクチャ](https://github.com/Dodaios/Dodaios/blob/main/docs/architecture-overview.md)
+| やりたいこと | ガイド |
+| --- | --- |
+| サブスクリプション、キー、Ollama を接続する | [プロバイダーと API キー](https://github.com/Dodaios/Dodaios/blob/main/docs/product/personalize-and-connect/providers-and-api-keys.md) · [ローカルモデル](https://github.com/Dodaios/Dodaios/blob/main/docs/product/personalize-and-connect/local-ai-providers.md) |
+| 並列またはマルチモデルのコーディングスレッドを実行する | [スレッドとワークスペース](https://github.com/Dodaios/Dodaios/blob/main/docs/agentic-ide-threads.md) · [Team Threads](https://github.com/Dodaios/Dodaios/blob/main/docs/agentic-ide-team-threads.md) |
+| 指示書、会話リコール、検証を確認する | [エージェント指示書](https://github.com/Dodaios/Dodaios/blob/main/docs/agent-briefs.md) · [会話リコール](https://github.com/Dodaios/Dodaios/blob/main/docs/lead-recall.md) · [実行検証](https://github.com/Dodaios/Dodaios/blob/main/docs/coding-run-verification.md) |
+| 音声、スマートフォン、SSH 引き継ぎを使う | [音声](https://github.com/Dodaios/Dodaios/blob/main/docs/product/start-here/start-your-first-voice-conversation.md) · [モバイルコンパニオン](https://github.com/Dodaios/Dodaios/blob/main/docs/mobile-companion.md) · [セッション引き継ぎ](https://github.com/Dodaios/Dodaios/blob/main/docs/session-handoff.md) |
+| CLI コマンド、セキュリティ、トラブル解決を見る | [CLI リファレンス](https://github.com/Dodaios/Dodaios/blob/main/docs/product/reference/cli-reference.md) · [トラブルシューティング](https://github.com/Dodaios/Dodaios/blob/main/docs/product/privacy-safety-and-support/troubleshooting.md) · [セキュリティ](https://github.com/Dodaios/Dodaios/blob/main/.github/SECURITY.md) |
 
-## コントリビュート
+<details>
+<summary>他の言語</summary>
 
-修正、テスト、プラットフォームのレポート、ドキュメントを歓迎します。
-[コントリビュートガイド](https://github.com/Dodaios/Dodaios/blob/main/CONTRIBUTING.md#your-first-contribution-in-10-minutes)
-に従えば、フォークからチェックの合格まで約 10 分で進められます。質問や
-アイデアは [Discord](https://discord.gg/x7USduHxbc) へどうぞ。
+[English](https://github.com/Dodaios/Dodaios/blob/main/README.md) · [简体中文](https://github.com/Dodaios/Dodaios/blob/main/docs/i18n/README.zh-CN.md) · [Español](https://github.com/Dodaios/Dodaios/blob/main/docs/i18n/README.es.md) · [हिन्दी](https://github.com/Dodaios/Dodaios/blob/main/docs/i18n/README.hi.md) · [العربية](https://github.com/Dodaios/Dodaios/blob/main/docs/i18n/README.ar.md) · [Français](https://github.com/Dodaios/Dodaios/blob/main/docs/i18n/README.fr.md) · [বাংলা](https://github.com/Dodaios/Dodaios/blob/main/docs/i18n/README.bn.md) · [Português (Brasil)](https://github.com/Dodaios/Dodaios/blob/main/docs/i18n/README.pt-BR.md) · [Русский](https://github.com/Dodaios/Dodaios/blob/main/docs/i18n/README.ru.md) · [Bahasa Indonesia](https://github.com/Dodaios/Dodaios/blob/main/docs/i18n/README.id.md)
 
-ここで何かを届けてくれたすべての方に感謝します：
+</details>
+
+## 開発
+
+ソースからテストスイートを実行するには、Git、Python 3.11–3.14、[uv](https://docs.astral.sh/uv/) をインストールしてください。
+
+```bash
+git clone https://github.com/Dodaios/Dodaios.git
+cd Dodaios
+uv sync --frozen --extra dev --no-editable
+uv run --no-sync python -m pytest tests/contract/test_workspace_chat_threads.py
+```
+
+[コントリビューションガイド](https://github.com/Dodaios/Dodaios/blob/main/.github/CONTRIBUTING.md) · [バグを報告](https://github.com/Dodaios/Dodaios/issues/new/choose) · [ディスカッション](https://github.com/Dodaios/Dodaios/discussions) · [Discord](https://discord.gg/x7USduHxbc)
+
+## コントリビューター
 
 <!-- contributors:start -->
 
-<a href="https://github.com/rubenluetke"><img src="https://avatars.githubusercontent.com/u/226271791?v=4&s=96" width="48" height="48" alt="rubenluetke" title="rubenluetke"></a> <a href="https://github.com/dannyward630"><img src="https://avatars.githubusercontent.com/u/71604164?v=4&s=96" width="48" height="48" alt="dannyward630" title="dannyward630"></a> <a href="https://github.com/dennisheidederamirez-coder"><img src="https://avatars.githubusercontent.com/u/338621144?v=4&s=96" width="48" height="48" alt="dennisheidederamirez-coder" title="dennisheidederamirez-coder"></a> <a href="https://github.com/ANO3457"><img src="https://avatars.githubusercontent.com/u/187025195?v=4&s=96" width="48" height="48" alt="ANO3457" title="ANO3457"></a> <a href="https://github.com/PilarJ"><img src="https://avatars.githubusercontent.com/u/2921746?v=4&s=96" width="48" height="48" alt="PilarJ" title="PilarJ"></a> <a href="https://github.com/Idee-Wird-App"><img src="https://avatars.githubusercontent.com/u/330157118?v=4&s=96" width="48" height="48" alt="Idee-Wird-App" title="Idee-Wird-App"></a> <a href="https://github.com/CodeByPeace"><img src="https://avatars.githubusercontent.com/u/228503734?v=4&s=96" width="48" height="48" alt="CodeByPeace" title="CodeByPeace"></a> <a href="https://github.com/jaydenhawkes123"><img src="https://avatars.githubusercontent.com/u/7899343?v=4&s=96" width="48" height="48" alt="jaydenhawkes123" title="jaydenhawkes123"></a> <a href="https://github.com/alibaba080290"><img src="https://avatars.githubusercontent.com/u/59247334?v=4&s=96" width="48" height="48" alt="alibaba080290" title="alibaba080290"></a> <a href="https://github.com/dovellx"><img src="https://avatars.githubusercontent.com/u/109219673?u=fdc67e8b78b3aa9cd5fb58f3c5a55c3445585c9e&v=4&s=96" width="48" height="48" alt="dovellx" title="dovellx"></a> <!-- i18n-allow -->
-<a href="https://github.com/eljeffeg"><img src="https://avatars.githubusercontent.com/u/161904?u=38ce201214d8460536ec43ebb967955704d51345&v=4&s=96" width="48" height="48" alt="eljeffeg" title="eljeffeg"></a> <a href="https://github.com/martiroca06"><img src="https://avatars.githubusercontent.com/u/229811558?v=4&s=96" width="48" height="48" alt="martiroca06" title="martiroca06"></a> <a href="https://github.com/morfeus48235-glitch"><img src="https://avatars.githubusercontent.com/u/297425892?v=4&s=96" width="48" height="48" alt="morfeus48235-glitch" title="morfeus48235-glitch"></a> <a href="https://github.com/Oscar-Williams"><img src="https://avatars.githubusercontent.com/u/319719771?u=43c7bbf42a4f99b44a66bae0c1972b7ed72c44f2&v=4&s=96" width="48" height="48" alt="Oscar-Williams" title="Oscar-Williams"></a> <a href="https://github.com/Sgangalossa"><img src="https://avatars.githubusercontent.com/u/336517156?u=0a255499355232fbf86ae8f56c11ec59c43f76b9&v=4&s=96" width="48" height="48" alt="Sgangalossa" title="Sgangalossa"></a> <a href="https://github.com/tianxingjian2406"><img src="https://avatars.githubusercontent.com/u/247943876?v=4&s=96" width="48" height="48" alt="tianxingjian2406" title="tianxingjian2406"></a> <a href="https://github.com/Uddoo"><img src="https://avatars.githubusercontent.com/u/19704816?v=4&s=96" width="48" height="48" alt="Uddoo" title="Uddoo"></a> <a href="https://github.com/Virtuluso-azores"><img src="https://avatars.githubusercontent.com/u/263487091?v=4&s=96" width="48" height="48" alt="Virtuluso-azores" title="Virtuluso-azores"></a> <a href="https://github.com/xiangnuans"><img src="https://avatars.githubusercontent.com/u/24558814?v=4&s=96" width="48" height="48" alt="xiangnuans" title="xiangnuans"></a> <a href="https://github.com/YannisG23"><img src="https://avatars.githubusercontent.com/u/132681092?u=f7c0391b17c8490513e6bf5571256291527c12ff&v=4&s=96" width="48" height="48" alt="YannisG23" title="YannisG23"></a> <!-- i18n-allow -->
+<a href="https://github.com/rubenluetke"><img src="https://avatars.githubusercontent.com/u/226271791?v=4&s=96" width="48" height="48" alt="rubenluetke" title="rubenluetke"></a> <a href="https://github.com/dannyward630"><img src="https://avatars.githubusercontent.com/u/71604164?v=4&s=96" width="48" height="48" alt="dannyward630" title="dannyward630"></a> <a href="https://github.com/dennisheidederamirez-coder"><img src="https://avatars.githubusercontent.com/u/338621144?v=4&s=96" width="48" height="48" alt="dennisheidederamirez-coder" title="dennisheidederamirez-coder"></a> <a href="https://github.com/ANO3457"><img src="https://avatars.githubusercontent.com/u/187025195?v=4&s=96" width="48" height="48" alt="ANO3457" title="ANO3457"></a> <a href="https://github.com/PilarJ"><img src="https://avatars.githubusercontent.com/u/2921746?v=4&s=96" width="48" height="48" alt="PilarJ" title="PilarJ"></a> <a href="https://github.com/Idee-Wird-App"><img src="https://avatars.githubusercontent.com/u/330157118?v=4&s=96" width="48" height="48" alt="Idee-Wird-App" title="Idee-Wird-App"></a> <a href="https://github.com/CodeByPeace"><img src="https://avatars.githubusercontent.com/u/228503734?v=4&s=96" width="48" height="48" alt="CodeByPeace" title="CodeByPeace"></a> <a href="https://github.com/jaydenhawkes123"><img src="https://avatars.githubusercontent.com/u/7899343?v=4&s=96" width="48" height="48" alt="jaydenhawkes123" title="jaydenhawkes123"></a> <a href="https://github.com/alibaba080290"><img src="https://avatars.githubusercontent.com/u/59247334?v=4&s=96" width="48" height="48" alt="alibaba080290" title="alibaba080290"></a> <a href="https://github.com/DevDominic1"><img src="https://avatars.githubusercontent.com/u/216425531?v=4&s=96" width="48" height="48" alt="DevDominic1" title="DevDominic1"></a> <!-- i18n-allow -->
+<a href="https://github.com/dovellx"><img src="https://avatars.githubusercontent.com/u/109219673?u=fdc67e8b78b3aa9cd5fb58f3c5a55c3445585c9e&v=4&s=96" width="48" height="48" alt="dovellx" title="dovellx"></a> <a href="https://github.com/eljeffeg"><img src="https://avatars.githubusercontent.com/u/161904?u=38ce201214d8460536ec43ebb967955704d51345&v=4&s=96" width="48" height="48" alt="eljeffeg" title="eljeffeg"></a> <a href="https://github.com/eltociear"><img src="https://avatars.githubusercontent.com/u/22633385?v=4&s=96" width="48" height="48" alt="eltociear" title="eltociear"></a> <a href="https://github.com/martiroca06"><img src="https://avatars.githubusercontent.com/u/229811558?v=4&s=96" width="48" height="48" alt="martiroca06" title="martiroca06"></a> <a href="https://github.com/morfeus48235-glitch"><img src="https://avatars.githubusercontent.com/u/297425892?v=4&s=96" width="48" height="48" alt="morfeus48235-glitch" title="morfeus48235-glitch"></a> <a href="https://github.com/Oscar-Williams"><img src="https://avatars.githubusercontent.com/u/319719771?u=43c7bbf42a4f99b44a66bae0c1972b7ed72c44f2&v=4&s=96" width="48" height="48" alt="Oscar-Williams" title="Oscar-Williams"></a> <a href="https://github.com/Sgangalossa"><img src="https://avatars.githubusercontent.com/u/336517156?u=0a255499355232fbf86ae8f56c11ec59c43f76b9&v=4&s=96" width="48" height="48" alt="Sgangalossa" title="Sgangalossa"></a> <a href="https://github.com/tianxingjian2406"><img src="https://avatars.githubusercontent.com/u/247943876?v=4&s=96" width="48" height="48" alt="tianxingjian2406" title="tianxingjian2406"></a> <a href="https://github.com/Uddoo"><img src="https://avatars.githubusercontent.com/u/19704816?v=4&s=96" width="48" height="48" alt="Uddoo" title="Uddoo"></a> <a href="https://github.com/Virtuluso-azores"><img src="https://avatars.githubusercontent.com/u/263487091?v=4&s=96" width="48" height="48" alt="Virtuluso-azores" title="Virtuluso-azores"></a> <!-- i18n-allow -->
+<a href="https://github.com/xiangnuans"><img src="https://avatars.githubusercontent.com/u/24558814?v=4&s=96" width="48" height="48" alt="xiangnuans" title="xiangnuans"></a> <a href="https://github.com/YannisG23"><img src="https://avatars.githubusercontent.com/u/132681092?u=f7c0391b17c8490513e6bf5571256291527c12ff&v=4&s=96" width="48" height="48" alt="YannisG23" title="YannisG23"></a> <!-- i18n-allow -->
 
 <!-- contributors:end -->
 
 ## ライセンス
 
-[MIT License](https://github.com/Dodaios/Dodaios/blob/main/LICENSE) で、
-[NOTICE](https://github.com/Dodaios/Dodaios/blob/main/NOTICE) の帰属表示が付きます。
-名前とロゴは
-[商標ポリシー](https://github.com/Dodaios/Dodaios/blob/main/docs/legal/TRADEMARK.md) の対象です。
-Dodaios は独立したプロジェクトです。連携する製品はそれぞれの製作者に帰属し、
-あるツールに対応していることは、その製作者が Dodaios を承認していることを意味しません。
-2026 年 10 月までは Personal Jarvis という名前でした
-（[名前を変えた理由](https://dodaios.ai/blog/personal-jarvis-is-now-dodaios/)）。
-スポンサーは [SPONSORS.md](https://github.com/Dodaios/Dodaios/blob/main/docs/legal/SPONSORS.md) に掲載しています。
+[Apache License 2.0](https://github.com/Dodaios/Dodaios/blob/main/LICENSE) · 旧称 *Personal Jarvis*（[改名について](https://dodaios.ai/renamed/)）。

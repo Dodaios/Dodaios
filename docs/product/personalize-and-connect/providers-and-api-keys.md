@@ -8,7 +8,7 @@ order: 1
 diataxis: howto
 status: active
 owner: maintainers
-last_reviewed: 2026-11-24
+last_reviewed: 2026-12-28
 phase: "-"
 audience: end-user
 tags: [providers, api-keys, models, capabilities, fallback, connections]
@@ -19,14 +19,14 @@ Use **API Keys & Providers** to decide what powers chat, speech, Computer Use,
 Realtime voice, and background Agents. Each capability has its own selection,
 so one provider does not have to run everything.
 
-The cards in the live app are the current provider catalog. Providers, models,
+The lists in the live app are the current provider catalog. Providers, models,
 voices, prices, and account rules change; use this guide to understand the
 choices rather than as a permanent list of every available service.
 
 ## Before You Start
 
-- Get credentials only from the provider's official dashboard, linked from its
-  card. A consumer subscription and API billing may be separate products.
+- Get credentials only from the provider's official dashboard, linked beside its
+  key field. A consumer subscription and API billing may be separate products.
 - Check pricing, regional availability, model access, and usage limits. A live
   **Test** makes a small real request and may be billable.
 - Decide which data may leave the computer. Hosted speech recognition receives
@@ -35,63 +35,80 @@ choices rather than as a permanent list of every available service.
 
 > [!warning] Never put a key, token, password, service-account file, or recovery
 > code in chat, voice input, a task, a screenshot, documentation, or
-> `jarvis.toml`. Enter it only in the matching credential field.
+> `dodaios.toml`. Enter it only in the matching credential field.
 
 ## Understand the Provider Areas
 
-| Area | What it powers | Important distinction |
+Open **Settings > API Keys**. The page is titled **API Keys & Providers** and has
+two tabs. Speech recognition has its own page, because Dictation uses it.
+
+| Area | Where | What it powers |
 |---|---|---|
-| **Brain** | Chat answers | Choose a provider and a model. |
-| **Computer Use** | Planning actions from screenshots | This is a separate global choice and needs an image-capable model. |
-| **Realtime** | Every voice call: one live model that listens and speaks | Model and voice are selected together. |
-| **Read-aloud voice** | Answers read aloud and notices outside calls | Choose a voice where offered. |
-| **Voice input** | Dictation | Cloud and on-device cards. |
-| **Dictation** | Optional punctuation and wording cleanup after recognition | It improves text; it does not transcribe audio. |
-| **Agents** | Longer background work | API-key providers and supported coding-CLI subscriptions (Codex, Claude, Antigravity, Grok Build) appear separately. |
-| **Advanced** | Optional team proxy, telephony, and classic Wiki model | These do not have to be configured for normal chat. |
+| **Agents** | **Settings > API Keys > Agents** | Every company your agents may run on, with its key or subscription, its models, and a switch. Any number can be on at once. |
+| **Live calls** | **Settings > API Keys > Live calls** | Every voice call: one live model that listens and speaks. Model and voice are selected together. |
+| Chat model | The model picker in the message box | Answers in the conversation with your assistant. |
+| **Speech to text** and **Wording** | **Voice > API Keys** | Dictation: recognition, and the optional cleanup of its text. |
+| Computer Use and read-aloud voice | No page; ask your assistant, for example "switch the computer use provider to Gemini" | Planning actions from screenshots needs an image-capable model. The read-aloud voice speaks answers and notices outside calls. |
+
+The **Control Key** is below the provider list on the **Agents** tab.
 
 Every call runs on the realtime provider picked under **Live calls**, such as
 GPT-Live, Gemini Live, or **xAI Grok Live** (the xAI key, billed per minute).
 Without a ready one, a call ends and says so.
 
-Card labels describe state, not a guarantee:
+The line under a provider's name on the **Agents** tab describes its state, not a
+guarantee:
 
 | Label | Meaning |
 |---|---|
-| **open** | No usable credential or login was found. |
-| **ready** | Access was found, but it has not necessarily passed a live request. |
-| **active** | This is the selected card for that capability. |
-| **Setup needed** | The active capability lacks a usable selection or access method. |
-| **Not working** | A live health check found a problem. |
+| **API key** | A key is saved. It has not necessarily passed a live request. |
+| **Subscription** with an account | The provider's sign-in was found. |
+| **Google Cloud project** | Access comes from your signed-in Google Cloud project. |
+| **Not signed in** or **Not installed** | The subscription's command-line tool has no login, or is missing. |
+| **No key** | No usable credential was found. |
+| Red dot | A live check found a problem. Open the provider to read it. |
 
 ## Connect a Cloud Provider
 
-1. Open **API Keys & Providers**, choose the capability, and read the card's
-   access and billing note.
-2. Select **Get your key here** and create a key in the official provider
-   account. When a card offers two credential types, choose deliberately. For
-   example, an AI Studio key and a Vertex AI credential use different Google
-   projects and billing. Google keys need no manual endpoint choice: paste
-   either an AI Studio key or a Vertex AI express-mode key (both may start
-   with `AQ.`) into the same field — the app detects which service issued it
-   and routes every capability (brain, tool model, realtime, speech) through
-   the matching endpoint automatically.
+1. Open **Settings > API Keys** and select the provider in the list. If it can be
+   reached both ways, choose **Subscription** or **API key** beside **Access**.
+2. For a key, select **Get a key** and create one in the official provider
+   account. For example, an AI Studio key and a Vertex AI credential use
+   different Google projects and billing. A key saved under **Google Gemini** may
+   be either an AI Studio key or a Vertex AI express-mode key (both may start
+   with `AQ.`): the app detects which service issued it and routes every
+   capability through the matching endpoint automatically.
+3. Paste the value into the key field and select **Save**. It is then masked, and
+   the page is told only that a credential exists, never its value.
+4. Turn on the switch beside the provider's name so that agents may use it.
+   **Make default** beside **Default for new tasks** sends the tasks your
+   assistant hands off on its own to this provider.
+5. Under **Models**, switch off the models your agents should not be offered.
+6. Select **Test** beside **Check the key**. **Works** means the minimal request
+   succeeded; it does not prove every tool, language, model, or long-running
+   workflow.
+
+On the **Live calls** tab, pick the provider in the **Realtime model** list. Its
+key field, model, and voice appear below. Saving a key there tests it right away.
+A provider may say it is already covered by your shared key. That is a working
+setup, and a dedicated key is optional.
+
+DeepSeek accepts `DEEPSEEK_API_KEY` and supports text and tools in non-thinking mode.
 
 ### Google Cloud Vertex AI
 
 Google serves the same Gemini models twice: through an AI Studio account, and
-through Google Cloud Vertex AI. There are separate **Vertex AI** cards for the
-brain, voice input, voice output, and realtime, plus Vertex as a subagent, so
-one Vertex setup covers the whole stack — and so an install can hold an AI
-Studio key and a Vertex credential side by side and point each capability at
-the one it should bill.
+through Google Cloud Vertex AI. Vertex has its own entry for agents, for live
+calls, and for speech to text, so an install can hold an AI Studio key and a
+Vertex credential side by side and point each capability at the one it should
+bill.
 
 Two ways to authenticate, and which one applies depends on your account:
 
 - **A Vertex AI express-mode key** (starts with `AQ.`). Paste it into any Vertex
-  card; the cards share one credential.
+  entry; they share one credential.
 - **A Google Cloud project, with no key at all.** Set `[google]` in
-  `jarvis.toml`: `vertex_project` to the project ID that owns the Vertex AI
+  `dodaios.toml`: `vertex_project` to the project ID that owns the Vertex AI
   API, `vertex_location` to a region, and `service_account_path` only if this
   machine is not already signed in with `gcloud`. Run
   `gcloud auth application-default login` once. Requests are then signed with
@@ -103,7 +120,7 @@ one created restricted to `aiplatform.googleapis.com`. Vertex answers every
 such request with "API keys are not supported by this API. Expected OAuth2
 access token or other authentication credentials that assert a principal", and
 the realtime socket closes with the same message. The identical key works fine
-on the AI Studio cards, which is what makes the mistake easy to make.
+on the Google Gemini entries, which is what makes the mistake easy to make.
 
 Three more things that bite on a real project:
 
@@ -121,123 +138,94 @@ Three more things that bite on a real project:
   still gets a 404 for. Regions also differ a lot from one another. If a model
   404s, pick another one in the picker.
 
-Two reasons to prefer Vertex over the AI Studio cards: billing lands in your
+Two reasons to prefer Vertex over AI Studio: billing lands in your
 Cloud project, and the text-to-speech preview model has no daily cap there. AI
 Studio caps it at 100 requests a day however you are billed, which is what used
 to make the voice go quiet mid-day.
 
-A Vertex key and an AI Studio key can look identical, so the endpoint follows
-the card you save it under, never the key's shape.
-3. Paste the value into the password field and select **Save**. It is then
-   masked, and the page is told only that a credential exists, never its value.
-4. Select **Set active** or **Use this provider**. Saving the first usable key
-   in an empty area may activate it automatically.
-5. Choose the model or voice shown on the active card. The picker is the
-   authoritative catalog and may also allow a custom model ID.
-6. Select **Test**. **Works** means the minimal request succeeded; it does not
-   prove every tool, language, model, or long-running workflow.
-
-A card may say it is covered by a shared family key. That is a working setup,
-and a dedicated key is optional.
-
-DeepSeek accepts `DEEPSEEK_API_KEY` and supports text and tools in non-thinking mode.
+A Vertex key and an AI Studio key can look identical. A key saved under **Google
+Vertex AI** always uses Vertex; a key saved under **Google Gemini** goes to the
+service that issued it.
 
 ### One key per provider
 
-You enter a provider's key once, on whichever card you happen to be on. The
+You enter a provider's key once, on whichever page you happen to be on. The
 first key saved for a provider family becomes that family's key and serves
-every area that uses the provider — Brain, Tool Model, Dodaios-Agents, voice
-output, voice input and Realtime. Saving the same key again on another card
-changes nothing.
+every area that uses the provider: agents, live calls, speech, and dictation.
+Saving the same key again elsewhere changes nothing.
 
-Only a genuinely different second key raises a question:
+A genuinely different second key is handled by where you save it:
 
-- On a Realtime, Dodaios-Agents or Codex card while the provider already has a
-  key: **Only here** keeps the new key for that area; **Everywhere** replaces
-  the provider's key in every area and drops old copies of the replaced key.
-- On the main provider card while some areas hold their own different key:
-  **Keep their own keys** leaves those areas alone; **Everywhere** makes every
-  area follow the new key.
+- On the **Agents** tab, the new key replaces the provider's key everywhere.
+- On the **Live calls** tab, the app asks first. **Only here** keeps the new key
+  for that area; **Everywhere** replaces the provider's key in every area.
+- Under **Voice > API Keys**, the same choice is called **Only here** and
+  **Replace everywhere**.
 
-Nothing is written until you answer. An area with its own key reads **Key
-saved**; one on the shared key shows the covered note.
+If a feature still holds an older key of its own, the provider's page on the
+**Agents** tab lists it under **Separate keys**, and **Use the main key** removes
+it.
 
 ### Starter plans (first run)
 
-The first-run guide's key step switches a starter plan on by itself: a starter
-plan is live voice plus the thinking model it needs, all on one key.
+The setup window switches a starter plan on by itself: a
+starter plan is live voice plus the thinking model it needs, all on one key.
 
 | Plan | Key | What it sets |
 |---|---|---|
 | **OpenAI GPT-Live** (recommended) | OpenAI | Brain, tool model, live voice |
 | Gemini Live | Gemini | Brain, tool model, live voice |
 
-The moment a plan's key is saved, the guide points each part at that key.
+The moment a plan's key is saved, setup points each part at that key.
 Any other Brain key becomes the Brain; calls then need a realtime provider.
-Parts that could not be applied are listed and can be fixed later here. The
-**Recommended** badge
-on the Brain cards marks the same provider as the recommended plan.
+Parts that could not be applied are named and can be fixed later here.
 
-### Every saved key is checked
-
-Saving a key runs the card's live test right away, the same probe as the
-**Test** button, so a wrong or empty key is caught when it is pasted rather
-than on the first spoken turn.
-
-### The "all lights green" note
-
-Once every part the setup needs answers (live voice, tool model, agents) a
-one-time note appears. It shows once per install; **Let's go** dismisses it for
-good.
-
-Brain and Computer Use changes apply to the next request. Voice input applies
-to the next transcription. Activating a realtime provider reconnects an active
-call.
+A changed chat model applies to the next message. Speech to text applies to the
+next dictation. Activating a realtime provider reconnects an active call.
 
 ## Use Local Providers
 
-Local cards avoid cloud API billing, but they still need a running engine,
+Local providers avoid cloud API billing, but they still need a running engine,
 downloaded model, enough storage, and suitable hardware.
 
-- **Ollama** powers the Brain through an Ollama server. Install Ollama and pull
-  a tool-capable model outside the app, then check the server URL on the card.
-  The default points to this computer; another address sends data to that
-  machine instead.
-- **Local server (OpenAI-compatible)** connects to a self-hosted server such as
-  llama.cpp, LM Studio, vLLM, or another compatible endpoint. Enter its server
-  URL. A key is optional unless that server requires one.
-- **Whisper** and **Nemotron** provide on-device Voice input.
-  Whisper favors multilingual accuracy with a download of roughly 3 GB;
-  Nemotron is the smaller, faster CPU-oriented choice at roughly 690 MB.
-- **Piper** is an on-device read-aloud voice of roughly 200 MB.
+- **Ollama** and **Local server (OpenAI-compatible)** share the entry **On this
+  computer** at the end of the **Agents** list. The app can install Ollama and
+  download models; a compatible server such as llama.cpp, LM Studio, or vLLM
+  needs its **Server URL**. Another address sends data to that machine instead.
+  A key is optional unless that server requires one.
+- **Whisper**, **Nemotron**, and **Parakeet** provide on-device speech to text
+  under **Voice > API Keys**. Whisper favors multilingual accuracy with a
+  download of roughly 3 GB; Nemotron needs roughly 690 MB and Parakeet roughly
+  490 MB.
 
-The speech cards include an in-app **Install** action. Installation runs in the
-background while the card reports progress. A card becomes ready only after
-the app verifies both the engine and model files on disk. Read
+The speech rows include an in-app **Install** action. Installation runs in the
+background while the row reports progress. A row becomes ready only after the
+app verifies both the engine and model files on disk. Read
 [Local AI Providers](local-ai-providers) for hardware, endpoint, and privacy
 tradeoffs.
 
-## Configure Dictation, Agents, and Wiki Providers
+## Configure Dictation and Agents
 
-**Dictation wording** is optional. Recognition works without it. Choose a
-wording provider only if you want punctuation, sentence cleanup, or translation
-after transcription. A compatible Brain key may cover the card. Automatic
-wording does not silently select an unavailable local server; failure leaves
-the safer unpolished text. See [Dictation](dictation).
+**Wording** under **Voice > API Keys** is optional. Recognition works without it.
+Choose a wording provider only if you want punctuation, sentence cleanup, or
+translation after transcription. A key you already saved for that company
+covers it. Automatic wording does not silently select an unavailable local
+server; failure leaves the safer unpolished text. See [Dictation](dictation).
 
-**Background Agents** have their own provider and model. API cards use normal
-provider billing. Subscription cards use installed coding CLIs, currently
-including supported OpenAI, Google, and Anthropic login paths. Install the CLI,
-select **Connect**, finish the provider's browser or terminal sign-in, then use
-the card's **Test**. The selected worker applies to the next mission.
+Agents run on every provider that is switched on under **Agents**. API keys use
+normal provider billing. Subscriptions use installed coding CLIs, currently
+including supported OpenAI, Google, Anthropic, and xAI login paths. Install the
+CLI, select **Connect**, finish the provider's browser or terminal sign-in, then
+select **Test** beside **Check**. A changed default applies to the next task.
 
-The account panel can keep multiple subscription seats for a supported coding
-CLI. Give each account a recognizable label and choose the active one. These
-external logins are separate from API keys and may also be selected inside an
-Agentic IDE workspace.
+**Accounts** on the same page can keep multiple subscription seats for a
+supported coding CLI. Give each account a recognizable label and choose the
+active one with **Use for new terminals**. These external logins are separate
+from API keys and may also be selected inside an Agentic IDE workspace.
 
-**Advanced > Wiki provider** chooses the model used for classic Wiki
-maintenance. Leaving it blank follows the normal Brain choice.
+**Continue on API keys when subscriptions run out** below the list lets missions
+move to your own API key, with a limit per mission and per day. It is off until
+you turn it on.
 
 ## Replace or Remove Access
 
@@ -245,11 +233,13 @@ Select **Replace**, save the new value, and test again. Replacing a key in the
 app does not revoke the old key at the provider; revoke it in the provider
 dashboard when rotation requires that.
 
-The delete button removes the saved credential slot. If other cards use the
-same slot, the app names them and asks for confirmation. Deleting a slot does
-not remove a value supplied by the host environment or `.env`, and it does not
-sign out an external CLI. Remove an environment value at its source; use
-**Disconnect** for a subscription login.
+**Remove key** removes the saved credential slot after you confirm; every feature
+that uses it stops. Deleting a slot also
+removes that key's line from the project `.env` file and clears it from the
+running app's environment. It cannot change a variable that the host sets,
+which comes back at the next start, and it does not sign out an external CLI.
+Remove a host variable at its source; use **Disconnect** for a subscription
+login.
 
 In-app credentials normally go to the operating system's credential store. If
 that is unavailable, the app can use its protected local credential file. Read
@@ -277,32 +267,32 @@ to your network, not necessarily to this device.
 
 ## How It Fits Together
 
-The active card supplies the provider, the model or voice, and the access
+The selected entry supplies the provider, the model or voice, and the access
 method; the resolution above picks an eligible runtime from that. Safety and
 permission checks still govern what happens after a provider answers.
 
-Changing the Brain does not silently change Computer Use, speech, Realtime,
-or Agents. Configure and verify each capability you plan to rely on.
+Changing the chat model does not silently change Computer Use, speech, live
+calls, or agents. Configure and verify each capability you plan to rely on.
 
 ## Check That It Works
 
-Open **API Keys & Providers > Brain**, select **Test** on the active card, and
+Open **Settings > API Keys > Agents**, select your provider and **Test**, and
 confirm **Works**. Then send a short, non-sensitive chat message and confirm an
 answer appears.
 
-Test Voice input, the read-aloud voice, Realtime, Computer Use, and Agent
-subscriptions separately: they use different capabilities even on one key.
+Test speech to text, live calls, Computer Use, and agent subscriptions
+separately: they use different capabilities even on one key.
 
 ## Troubleshooting
 
 | What you see | What it usually means | What to do |
 |---|---|---|
-| **ready**, but **Test** fails | Access exists, but the account, model, network, or quota rejected the request | Read the result, check the provider account, and try another eligible family. |
-| A local card stays unready | Its engine, model files, or server is unavailable | Use **Install** for local speech, or start the configured Ollama/compatible server and refresh. |
-| A deleted card still looks ready | A shared key, environment value, or CLI login still covers it | Read the shared-access note and remove or disconnect the real source. |
-| A speech change seems ignored | The current turn began before the switch | Finish the turn, start a new call, and check the active card. |
+| A key is saved, but **Test** fails | Access exists, but the account, model, network, or quota rejected the request | Read the result, check the provider account, and try another eligible family. |
+| A local provider stays unready | Its engine, model files, or server is unavailable | Use **Install** for local speech, or start the configured Ollama/compatible server and refresh. |
+| A provider still looks ready after you removed its key | A shared key, environment value, or CLI login still covers it | Read its status line and remove or disconnect the real source. |
+| A speech change seems ignored | The current turn began before the switch | Finish the turn, start a new call, and check the selected provider. |
 | A call ends: no realtime voice provider is ready | No realtime provider has a usable key | Test or set one up under **Live calls**. |
-| A subscription card will not connect | The coding CLI is missing, outdated, or signed out | Install the CLI shown on the card, reconnect, then run its **Test**. |
+| A subscription will not connect | The coding CLI is missing, outdated, or signed out | Install the CLI the page names, reconnect, then run its **Test**. |
 
 ## Next Steps
 

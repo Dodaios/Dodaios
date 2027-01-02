@@ -282,7 +282,12 @@ async def test_a_restarted_app_carries_on_the_thread_turn_the_host_kept(
     monkeypatch.setattr(turn_host_client, "spool_dir", lambda: tmp_path / "spool")
     monkeypatch.setattr(turn_host_client, "_host_alive", lambda state: False)
 
+    # A worker can schedule reattachment before run_sync returns to the
+    # caller. Observe the reservation while the host lookup is still pending.
+    host_reply = asyncio.Event()
+
     async def no_live_host(*, start: bool = True) -> None:
+        await host_reply.wait()
         return None
 
     monkeypatch.setattr(turn_host_client, "get_client", no_live_host)
@@ -309,7 +314,10 @@ async def test_a_restarted_app_carries_on_the_thread_turn_the_host_kept(
 
         svc = await anyio.to_thread.run_sync(lambda: AgentChatService(AgentChatStore(db)))
     # Held as running until the host was asked: no second CLI on the conversation.
-    assert svc.is_running(kept.session_id) and svc.is_running(lost.session_id)
+    try:
+        assert svc.is_running(kept.session_id) and svc.is_running(lost.session_id)
+    finally:
+        host_reply.set()
     await svc.wait_reattached()
     run = svc._running.get(kept.session_id)
     if run is not None and run.task is not None:
@@ -1570,6 +1578,105 @@ async def test_a_restarted_app_closes_the_question_cards_only_the_old_process_wa
     assert events[-1]["payload"]["status"] == "done"
 
 
+async def test_clock_sync_during_restart_keeps_parallel_threads_and_their_progress(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, app_host_mode: Any
+) -> None:
+    import psutil
+
+    from dodaios.terminal import pty_host_client
+
+    host, task, port = await _start_host(tmp_path)
+    state = tmp_path / "state.json"
+    monkeypatch.setattr(turn_host_client, "_state_path", lambda: state)
+    monkeypatch.setattr(turn_host_client, "spool_dir", lambda: tmp_path / "spool")
+    monkeypatch.setattr(turn_host_client, "_client", None)
+    # This test's process serves the real host protocol.
+    argv = ["python", "-m", turn_host_client.MODULE]
+    monkeypatch.setattr(psutil.Process, "cmdline", lambda self: argv)
+    recorded = json.loads(state.read_text(encoding="utf-8"))
+    assert recorded["create_time"] == psutil.Process().create_time()
+    shifted = recorded["boot_time"] - 6.516
+    monkeypatch.setattr(pty_host_client, "_current_boot_time", lambda: shifted)
+    store = AgentChatStore(tmp_path / "threads.db")
+    first = await _client(port)
+    threads = {}
+    child = (
+        "import json, sys\n"
+        "def item(kind, text):\n"
+        " print(json.dumps({'type':'item.completed','item':"
+        "{'id':text,'type':kind,'text':text}}), flush=True)\n"
+        "item('reasoning', 'missed')\n"
+        "sys.stdin.readline()\n"
+        "item('reasoning', 'live')\n"
+        "item('agent_message', 'finished')\n"
+        "print(json.dumps({'type':'turn.completed','usage':{}}), flush=True)\n"
+    )
+    try:
+        for i in range(2):
+            session = store.create_session(
+                provider="openai-codex", model="m", effort="", cwd=str(tmp_path), surface="agent"
+            )
+            sid = session.session_id
+            meta = {
+                "turn_id": f"t{i}",
+                "session_id": sid,
+                "runner": "codex-cli",
+                "shape": "codex",
+                "keep_stdin": True,
+                "started_at": time.time(),
+            }
+            store.append_event(sid, {"kind": "turn_started", "ts_ms": 1000, "payload": meta})
+            cli = await first.spawn(
+                [sys.executable, "-c", child],
+                cwd=str(tmp_path),
+                env=None,
+                stdin="",
+                keep_stdin=True,
+                meta=meta,
+            )
+            threads[sid] = cli.pid
+            # The old app read this line but detached before acknowledging it.
+            assert b"missed" in await asyncio.wait_for(cli.stdout.readline(), 10)
+        first.detach()
+        svc = AgentChatService(store)
+        streams = {sid: svc.subscribe(sid) for sid in threads}
+        assert all(svc.reports_running(sid) for sid in threads)
+        await asyncio.wait_for(svc.wait_reattached(), 10)
+
+        async def next_progress(sid: str) -> str:
+            async with asyncio.timeout(10):
+                while True:
+                    event = await streams[sid].get()
+                    assert event["kind"] != "turn_finished"
+                    if event["kind"] == "reasoning":
+                        return str(event["payload"]["text"])
+
+        for sid in threads:
+            assert await next_progress(sid) == "missed"
+        assert all(svc.reports_running(sid) for sid in threads)
+        assert svc.turns_a_restart_would_end() == []
+        client = await turn_host_client.get_client(start=False)
+        assert client is not None
+        assert {c.meta["session_id"]: c.pid for c in client.live()} == threads
+        for proc in client.live():
+            assert proc.stdin is not None
+            proc.stdin.write(b"go\n")
+        for sid in threads:
+            assert await next_progress(sid) == "live"
+            await _carried_on(svc, sid)
+            events = store.list_events(sid)
+            progress = [e["payload"]["text"] for e in events if e["kind"] == "reasoning"]
+            finishes = [e["payload"]["status"] for e in events if e["kind"] == "turn_finished"]
+            assert progress == ["missed", "live"]
+            assert finishes == ["done"]
+            assert not svc.reports_running(sid)
+    finally:
+        first.detach()
+        turn_host_client.detach_all()
+        await _stop(host, task)
+        store.close()
+
+
 async def test_a_transient_socket_drop_reconnects_and_keeps_the_turn_alive(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -1617,6 +1724,35 @@ async def test_a_transient_socket_drop_reconnects_and_keeps_the_turn_alive(
         turn_host_client.detach_all()
     finally:
         turn_host_client.detach_all()
+        await _stop(host, task)
+
+
+async def test_stop_during_session_cleanup_prevents_host_spawn(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    host, task, port = await _start_host(tmp_path)
+    cancel = asyncio.Event()
+    try:
+        client = await _client(port)
+
+        async def stop_during_cleanup(session_id: str) -> None:
+            cancel.set()
+
+        monkeypatch.setattr(client, "_kill_unattached_session_turns", stop_during_cleanup)
+        with pytest.raises(turn_host_client._SpawnCancelled):
+            await client.spawn(
+                [sys.executable, "-c", "pass"],
+                cwd=str(tmp_path),
+                env=None,
+                stdin=None,
+                keep_stdin=False,
+                meta={"session_id": "stopped"},
+                cancel=cancel,
+            )
+        assert not host._turns
+        assert client.holds_nothing()
+        client.detach()
+    finally:
         await _stop(host, task)
 
 
@@ -1723,7 +1859,7 @@ def test_non_host_process_does_not_seal_turns_owned_by_live_app(
 def test_non_host_process_preserves_agent_turns_when_recorded_turn_host_is_alive(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """After an app crash while turn_host still runs, a non-host process leaves agent turns open."""
+    """After a crash while turn_host still runs, a non-host process leaves hosted turns open."""
     from dodaios.agent_chat.service_parts import restore as restore_mod
 
     db = tmp_path / "agent_chat.db"
@@ -1735,16 +1871,35 @@ def test_non_host_process_preserves_agent_turns_when_recorded_turn_host_is_alive
         cwd=str(tmp_path),
         surface="agent",
     )
-    jarvis_chat = store.create_session(
-        provider="claude-api", model="m", effort="medium", cwd=str(tmp_path), surface="jarvis"
+    jarvis_cli_chat = store.create_session(
+        provider="antigravity",
+        model="gemini-4-neon",
+        effort="medium",
+        cwd=str(tmp_path),
+        surface="jarvis",
+    )
+    jarvis_brain_chat = store.create_session(
+        provider="openai", model="gpt-4o", effort="medium", cwd=str(tmp_path), surface="jarvis"
     )
     store.append_event(
         agent_chat.session_id,
         {"kind": "turn_started", "ts_ms": 1_000, "payload": {"turn_id": "t-agent"}},
     )
     store.append_event(
-        jarvis_chat.session_id,
-        {"kind": "turn_started", "ts_ms": 1_000, "payload": {"turn_id": "t-jarvis"}},
+        jarvis_cli_chat.session_id,
+        {
+            "kind": "turn_started",
+            "ts_ms": 1_000,
+            "payload": {"turn_id": "t-jarvis-cli", "runner": "agy-cli"},
+        },
+    )
+    store.append_event(
+        jarvis_brain_chat.session_id,
+        {
+            "kind": "turn_started",
+            "ts_ms": 1_000,
+            "payload": {"turn_id": "t-jarvis-brain", "runner": "brain"},
+        },
     )
     state_file = tmp_path / "turn_host.json"
     state_file.write_text(json.dumps({"pid": 4242, "port": 55555}), encoding="utf-8")
@@ -1768,11 +1923,12 @@ def test_non_host_process_preserves_agent_turns_when_recorded_turn_host_is_alive
     svc = AgentChatService(AgentChatStore(db))
     try:
         open_ids = {turn_id for _sid, turn_id, _s, _l in store.open_turns()}
-        # Hosted agent turn stays open for the next real app start; jarvis turn is sealed.
-        assert open_ids == {"t-agent"}
-        jarvis_end = store.list_events(jarvis_chat.session_id)[-1]
-        assert jarvis_end["kind"] == "turn_finished"
-        assert jarvis_end["payload"]["status"] == "error"
+        # Hosted agent and lead-CLI turns stay open for the next real app start;
+        # an in-process brain lead turn cannot be hosted and is sealed.
+        assert open_ids == {"t-agent", "t-jarvis-cli"}
+        brain_end = store.list_events(jarvis_brain_chat.session_id)[-1]
+        assert brain_end["kind"] == "turn_finished"
+        assert brain_end["payload"]["status"] == "error"
     finally:
         svc.store.close()
         store.close()
@@ -1845,3 +2001,154 @@ def test_host_mode_service_records_db_owner_file(
         assert data["turn_host_spool"] == str(spool)
     finally:
         svc.store.close()
+
+
+async def test_hosted_codex_turn_fails_over_to_next_seat_on_usage_limit(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A reattached/spooled hosted turn that hits a usage limit fails over to the next seat."""
+    from dodaios.agent_chat import runner_cli as rc
+    from dodaios.agent_chat.runner_cli.drive import _Outcome
+    from dodaios.agentic_ide import seat_switch
+
+    store = AgentChatStore(":memory:")
+    try:
+        session = store.create_session(
+            provider="openai-codex",
+            model="gpt-6.2-sol",
+            effort="medium",
+            cwd=str(tmp_path),
+            surface="agent",
+        )
+        events: list[dict[str, Any]] = []
+
+        async def emit(event: dict[str, Any]) -> None:
+            events.append(event)
+
+        async def no_approval(*_args: Any) -> str:
+            return "deny"
+
+        handle = runner_api.TurnHandle(
+            session=session,
+            turn_id="t-hosted-limit",
+            emit=emit,
+            request_approval=no_approval,
+            cancel=asyncio.Event(),
+            history=[{"kind": "user_message", "payload": {"text": "Finish PR"}}],
+        )
+        limit_lines = [
+            json.dumps({"type": "thread.started", "thread_id": "codex-thread-1"}),
+            json.dumps(
+                {
+                    "type": "turn.failed",
+                    "error": {
+                        "codex_error_info": "usage_limit_exceeded",
+                        "message": (
+                            "You've hit your usage limit. Try again at Dec 9th, 2026 9:57 AM."
+                        ),
+                    },
+                }
+            ),
+        ]
+        spool_path = tmp_path / "spool" / "host-limit.json"
+        spool_path.parent.mkdir(parents=True, exist_ok=True)
+        record = {
+            "id": "host-limit",
+            "pid": 1,
+            "meta": {
+                "session_id": session.session_id,
+                "turn_id": "t-hosted-limit",
+                "runner": "codex-cli",
+                "shape": "codex",
+                "keep_stdin": False,
+                "control": False,
+                "vendor_session": "codex-thread-1",
+                "discover": False,
+                "codex_home": "",
+                "seats": {"codex": "seat-a"},
+                "cwd": str(tmp_path),
+                "started_at": time.time() - 5,
+            },
+            "alive": False,
+            "code": 1,
+            "acked": 0,
+            "stdout": limit_lines,
+            "stderr": [],
+            "truncated": False,
+            "spool_path": str(spool_path),
+        }
+        spool_path.write_text(json.dumps(record), encoding="utf-8")
+        proc = turn_host_client.spooled_cli(record)
+
+        failover_calls: list[tuple[str, str, str]] = []
+
+        async def fake_fail_over(platform: str, account_id: str, *, error: str = "") -> str:
+            failover_calls.append((platform, account_id, error))
+            return "seat-b"
+
+        retried: list[tuple[str, str | None]] = []
+
+        async def fake_run_once(
+            _h: Any, prompt: str, _runner: str, conversation: str | None, **_kw: Any
+        ) -> _Outcome:
+            retried.append((prompt, conversation))
+            return _Outcome("done", None, {"output_tokens": 12}, None, conversation)
+
+        monkeypatch.setattr(seat_switch, "fail_over", fake_fail_over)
+        monkeypatch.setattr(seat_switch, "_label", lambda sid: sid)
+        monkeypatch.setattr(rc, "_run_cli_once", fake_run_once)
+
+        vendor = await resume_hosted_cli_turn(handle, proc)
+        assert vendor == "codex-thread-1"
+        assert failover_calls and failover_calls[0][:2] == ("codex", "seat-a")
+        assert retried == [("Finish PR", "codex-thread-1")]
+        assert any(
+            ev["kind"] == "notice" and ev["payload"].get("kind") == "seat_switched"
+            for ev in events
+        )
+        finished = [ev for ev in events if ev["kind"] == "turn_finished"][-1]
+        assert finished["payload"]["status"] == "done"
+        assert finished["payload"]["error"] is None
+    finally:
+        store.close()
+
+
+async def test_spawn_child_reports_missing_workdir_instead_of_raw_os_error(tmp_path: Path) -> None:
+    """A deleted worktree returns MISSING_WORKDIR instead of WinError 267 / ENOENT."""
+    from dodaios.agent_chat.runner_cli.base import CliPlan
+    from dodaios.agent_chat.runner_cli.drive import _spawn_child
+    from dodaios.agent_chat.turn_errors import MISSING_WORKDIR
+
+    missing = tmp_path / "removed-worktree"
+    plan = CliPlan(
+        argv=[sys.executable, "-c", "pass"],
+        env={},
+        stdin_text=None,
+        shape="codex",
+        vendor_session=None,
+    )
+    outcome = await _spawn_child(plan, missing, None, "codex-cli")
+    assert not isinstance(outcome, asyncio.subprocess.Process)
+    assert outcome.status == "error"
+    assert outcome.error == MISSING_WORKDIR
+
+
+def test_codex_turn_completed_clears_stale_retryable_error() -> None:
+    """A transient error seen earlier in a Codex run must not poison a completed turn."""
+    from dodaios.agent_chat.runner_cli.codex import _CodexState, translate_codex_line
+
+    st = _CodexState(turn_id="t-1")
+    translate_codex_line(
+        {
+            "type": "error",
+            "codex_error_info": "usage_limit_exceeded",
+            "message": "You've hit your usage limit. Try again at Dec 9th, 2026 9:57 AM.",
+        },
+        st,
+    )
+    assert st.last_error is not None and st.limit.usage_limit is True
+    translate_codex_line({"type": "turn.completed", "usage": {"output_tokens": 5}}, st)
+    assert st.status == "done"
+    assert st.error is None
+    assert st.last_error is None
+    assert st.limit.hit is False

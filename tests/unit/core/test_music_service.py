@@ -20,7 +20,10 @@ def test_named_service_wins_over_everything():
     assert ms.explicit_music_service("spiel karma police auf spotify") == "spotify"
     assert ms.explicit_music_service("play it on youtube music") == "youtube_music"
     assert ms.explicit_music_service("spiel das auf yt music") == "youtube_music"  # i18n-allow
-    assert ms.explicit_music_service("spiel das auf youtube") == "youtube_music"  # i18n-allow
+    assert ms.explicit_music_service("spiel das auf youtube") is None  # i18n-allow
+    assert ms.is_ordinary_youtube_request("spiel das auf youtube") is True  # i18n-allow
+    assert ms.is_ordinary_youtube_request("play it on youtube music") is False
+    assert ms.is_ordinary_youtube_request("spiel das auf yt music") is False  # i18n-allow
     assert ms.explicit_music_service("spiel musik") is None
     # naming both is not naming one
     assert ms.explicit_music_service("spotify oder youtube music?") is None

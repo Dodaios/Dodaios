@@ -140,7 +140,20 @@ button, input, textarea { font: inherit; color: inherit; }
 .card-name { color: var(--fg-2); text-transform: none; letter-spacing: 0; }
 .card-text { margin: 0; white-space: pre-wrap; word-break: break-word; }
 .card-hint, .card-decided { margin: 8px 0 0; font-size: 0.85rem; color: var(--muted); }
-.card-actions { display: flex; gap: 8px; margin-top: 12px; }
+.card-actions { display: flex; gap: 8px; margin-top: 12px; flex-wrap: wrap; }
+.card-actions-always { margin-top: 6px; }
+.card-actions-always .btn { padding: 6px 10px; font-size: 0.8rem; }
+.speak-btn {
+  align-self: flex-start;
+  margin: 2px 0 0 4px;
+  padding: 2px 8px;
+  border: none;
+  background: transparent;
+  color: var(--muted);
+  font-size: 0.75rem;
+  cursor: pointer;
+}
+.speak-btn:active { color: var(--accent); }
 
 /* Composer */
 .composer {
@@ -193,3 +206,80 @@ button, input, textarea { font: inherit; color: inherit; }
   .dot.is-live { animation: pulse 1.6s ease-in-out infinite; }
   @keyframes pulse { 50% { box-shadow: 0 0 0 7px rgb(212 167 58 / 0.08); } }
 }
+
+/* Inbox + decision review (SCR-02..05) */
+.inbox-foot {
+  display: flex;
+  gap: 8px;
+  padding: 8px 16px calc(12px + env(safe-area-inset-bottom));
+}
+.decision-card {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 4px;
+  width: 100%;
+  text-align: left;
+  min-height: 44px;
+}
+.decision-card.is-locked { opacity: 0.6; }
+.decision-kind {
+  font-size: 0.72rem;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--muted);
+}
+.decision-title { font-weight: 600; }
+.decision-state { font-size: 0.82rem; color: var(--muted); }
+.decision-body { display: flex; flex-direction: column; gap: 12px; padding-bottom: 24px; }
+.question-card .card-title, .card .card-title { font-weight: 600; margin: 0 0 8px; }
+.req { color: var(--danger); }
+.options { display: flex; flex-direction: column; gap: 8px; }
+.option {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 44px;
+  padding: 10px 12px;
+  border: 1px solid var(--border-strong);
+  border-radius: 12px;
+  cursor: pointer;
+}
+.option:has(input:checked) { border-color: var(--accent); }
+.option.is-locked { opacity: 0.7; cursor: default; }
+.option input { width: 20px; height: 20px; flex: none; }
+.rec { font-style: normal; font-size: 0.75rem; color: var(--muted); }
+.option-text {
+  width: 100%;
+  margin-top: 8px;
+  min-height: 44px;
+  padding: 10px 12px;
+  border-radius: 12px;
+  border: 1px solid var(--border-strong);
+  background: var(--card);
+}
+.accepted { font-size: 0.85rem; color: var(--muted); margin: 0 0 8px; }
+.field-error { font-size: 0.85rem; color: var(--danger); margin: 6px 0 0; }
+.field { margin: 0 0 6px; }
+.field-label {
+  display: inline-block;
+  min-width: 7rem;
+  font-size: 0.78rem;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--muted);
+}
+.safe-params {
+  margin: 8px 0 0;
+  padding: 10px 12px;
+  border-radius: 12px;
+  background: var(--bg);
+  font-size: 0.8rem;
+  overflow-x: auto;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+.approval-foot { display: flex; gap: 8px; }
+.approval-foot .btn { flex: 1; min-height: 44px; }
+.composer .btn-primary, .inbox-foot .btn, .approval-foot .btn { min-height: 44px; }
+.muted { color: var(--muted); font-size: 0.85rem; margin: 0; }

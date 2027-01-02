@@ -17,9 +17,10 @@ RUN apt-get update \
 
 COPY pyproject.toml ./
 COPY board_backend ./board_backend
+COPY requirements-build.lock ./
 
-RUN python -m pip install --upgrade pip wheel \
- && python -m pip wheel --wheel-dir /wheels .
+RUN python -m pip install --require-hashes --only-binary=:all: -r requirements-build.lock \
+ && python -m pip wheel --no-deps --no-build-isolation --wheel-dir /wheels .
 
 
 # --- Runtime-Stage ------------------------------------------------------
@@ -42,8 +43,11 @@ RUN useradd --system --uid 1000 --shell /usr/sbin/nologin board \
 
 WORKDIR /app
 
+COPY requirements.lock ./
+RUN python -m pip install --require-hashes --only-binary=:all: -r requirements.lock
+
 COPY --from=builder /wheels /wheels
-RUN python -m pip install --no-index --find-links=/wheels jarvis-board-backend \
+RUN python -m pip install --no-index --no-deps --find-links=/wheels /wheels/*.whl \
  && rm -rf /wheels
 
 USER board

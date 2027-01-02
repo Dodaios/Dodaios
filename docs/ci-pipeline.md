@@ -24,7 +24,7 @@ to prove (`scripts/ci/plan_run.py` emits the tier and every job matrix):
 
 | Tier | When | What runs | Target |
 | --- | --- | --- | --- |
-| `pr` | pull request, branch run dispatched by the merge train | Static gates, the whole Linux suite, the Windows tests the change can reach (the whole Windows suite when it reaches everything), every affected lane on Linux and Windows. No macOS. | ~10 min |
+| `pr` | pull request including drafts (`opened`, `synchronize`, `reopened`), branch run dispatched by the merge train | Static gates, the whole Linux suite, the Windows tests the change can reach (the whole Windows suite when it reaches everything), every affected lane on Linux and Windows. No macOS. Drafts use the same checks. Marking ready does not repeat the run. | ~10 min |
 | `queue` | merge-queue group; a push that reached main without the queue | Everything `pr` runs, the whole Windows suite, plus at most two macOS jobs: the macOS tests the change can reach, filled up to about five minutes with the tests that name macOS (one runner), and the Apple Silicon desktop bundle when the macOS lane is affected. The blocking proof of the exact tree main gets. | ~10-13 min |
 | `full` | nightly, release tag, manual full dispatch | The wide matrix: Intel macOS, the ARM runners, every interpreter, the macOS test shards, all three macOS desktop rows, and the Hermes install on Windows. A red nightly opens the issue "Nightly CI is red" (`nightly-alert.yml`). | ~40 min |
 | proven | push to main of a commit the merge queue already passed | `detect` and `CI gate` only. | under 1 min |
@@ -98,8 +98,8 @@ request, merge queue, and again on the push of the same commit).
 
 | Stage | What it does | Script |
 | --- | --- | --- |
-| `detect` | Picks the tier and the matrices, then classifies the diff into lanes. Fails open: an empty diff, a pipeline change, the nightly run and a manual run turn every lane on. A merge-queue group is classified against the queue base. Only a push the merge queue already proved turns every lane off. | `scripts/ci/plan_run.py`, `scripts/ci/classify_changes.py` |
-| `static gates` | ~20 repository gates (keys, bundle, AGENTS.md, privacy, docs, CLI coverage, ratchets, bash 3.2, no new German) in one job. Every gate reports. | `scripts/ci/run_gates.py` |
+| `detect` | Picks the tier and the matrices, then classifies the diff into lanes. Fails open: an empty diff, a pipeline change, the nightly run and a full manual run turn every lane on. A merge-queue group is classified against the queue base. Only a push the merge queue already proved turns every lane off. | `scripts/ci/plan_run.py`, `scripts/ci/classify_changes.py` |
+| `static gates` | About 30 repository gates (keys, bundle, AGENTS.md, privacy, docs, CLI coverage, count ratchets, layers, package interfaces, bash 3.2; on a pull request also no new German and unrelated history, and the Folio mutation check `folio-mutants` when Folio or its harness changed, about 3 minutes) in one job. Every gate reports. On a pull request the job summary also carries the repo health report (section 6), which cannot fail the job. | `scripts/ci/run_gates.py` |
 | `zizmor` / `dependency review` | Workflow security audit on every event (merge queue included, exceptions in `.github/zizmor.yml`); dependency review on pull requests only, failing on an added dependency with a high or critical advisory. `security.yml` keeps the Security-tab uploads. | — |
 | `live third-party sites` | Nightly only and non-blocking: the opt-in live checks of pages the app parses (`DODAIOS_LIVE_NETWORK_TESTS=1`, ollama.com's library). A site redesign shows as a failed step and a run warning, never as a red gate. | — |
 | `python contracts (fast)` | Import cleanliness on the bare install, the named contract guards, skill-routing precision and recall, plugin auth. Blocking, no baseline. | — |
@@ -187,6 +187,10 @@ Five gates in `scripts/ci/` grandfather today's debt and block new debt:
 `source-text-tests` (tests that read product source text). Each has a
 `*-baseline.json` listing every current violation with its current value. The gate
 fails when a violation is new or grew; the failure text says how to fix the code.
+A gate never skips a Python file it cannot read or parse: a ratchet stops with exit
+code 2 and the line `<gate> ratchet cannot run: <file> cannot be parsed`, and `layers`
+and `package-interfaces` fail the same way. There is no baseline for that; fix or
+remove the file.
 In a pull request or the merge queue (`run_gates.py --base`) it judges only the files
 the change touches, because main moves while a PR waits and a whole-tree comparison
 would be stale by merge time; `--all`, `--update` and a run without a base judge the
@@ -216,6 +220,34 @@ public name from the package instead; the packages with a declared interface lis
 `__all__` (lazy names in `_LAZY`, resolved by `dodaios.lazy_attr`, so importing the package
 loads nothing more). The same gate checks that every name in those `__all__` lists
 resolves, without starting the app. `--survey` prints which packages import which.
+
+`layers` (`check_layers.py`) keeps the packages of `dodaios/` in order.
+`scripts/ci/layers.json` names the layers, lowest first: `platform`, `i18n` and
+`assets`; then `core`; then every other package; then `ui`. A lower layer must not
+import a higher one, `dodaios/plugins/` may import only `core`, `platform`, `i18n` and
+itself, and the largest import cycle between top-level packages may not grow (10
+packages on 2026-12-03). Module-level and function-level imports are counted apart,
+and `TYPE_CHECKING` imports are left out. The violations that exist today are listed
+in `layers-baseline.json`, which only shrinks: `--report` lists them, and `--update`
+lowers the baseline by hand, because `ratchet-baselines.yml` does not run this gate.
+`dodaios.core` has no entry left, and
+`tests/unit/ci/test_core_imports_nothing_higher.py` fails on any import of a higher
+package from core. To fix a violation, move the shared name down into the lower
+layer, or let the lower layer publish an event that the higher one subscribes to.
+
+### Code split out of a file
+
+Lanes, the agent-runtime suite and the test selection find code by file name. A
+module that was split out of `a.py` is therefore judged as `a.py` too: it turns on
+every lane and selects every test of the file it came from
+(`scripts/ci/_split_origins.py`, read by `classify_changes.py`,
+`agent_runtime_suite.py` and `select_tests.py`). A route package
+`dodaios/ui/web/<area>_routes/` is recognised by its name. Every other split gets a
+line in `ORIGINS` in that file, in the commit that makes the split.
+`tests/unit/ci/test_split_origins.py` fails when a listed path or its origin no
+longer exists. The gates that scan route code (`cli-coverage`, `danger-metadata`,
+`async-routes`) read a route area as one module or as a package through
+`scripts/ci/_route_sources.py`.
 
 ### Model-text snapshots
 
@@ -297,8 +329,8 @@ and manual runs have their own slots.
 squash, `CI gate` required). A pull request's own CI is its admission ticket;
 the queue then builds each entry on top of the newest main plus every entry
 ahead of it, runs `ci.yml` on that exact tree (`merge_group` event: the
-`queue` tier, whole Linux + Windows suite plus one short macOS leg per
-affected lane), and squash-merges only when `CI gate` is green there.
+`queue` tier, whole Linux + Windows suite plus the macOS impact tests and,
+when affected, the Apple Silicon desktop bundle), and squash-merges only when `CI gate` is green there.
 Changes that pass alone and break together stop in the queue instead of on
 main. A failed entry leaves the queue; the entries behind it are rebuilt
 without it.
@@ -313,10 +345,10 @@ queue merge, only on a 404 for the branch). On 2026-11-09 such runs took a
 third of the queue's runner minutes while the live groups waited 8 to 20
 minutes for one of the 60 runners.
 
-Agents push branches named `codex/…`, `claude/…`, `agent/…`, `gemini/…`,
-`cursor/…` or `bot/…`, or add the `auto-merge` label to any pull request. The
-merge train runs on every push to main, after every CI run (pull request or
-merge queue), and hourly as a safety net:
+A pull request rides the merge train only after explicit opt-in with the
+`auto-merge` label (branch prefixes alone do not auto-enqueue while a PR awaits
+human review). The merge train runs on every push to main, after every CI run
+(pull request or merge queue), and hourly as a safety net:
 
 1. A pull request that **conflicts** with main (or whose CI, or merge-queue
    run, failed while it was behind) gets main merged into it
@@ -383,13 +415,13 @@ an entry `GITHUB_TOKEN` added (the entry would wait until the queue's
 timeout). With no queue on main it merges directly. The merge queue's own
 merges fire the normal push to main.
 
-**Without the app: auto-merge.** A green pull request the train cannot
+**Without the app: auto-merge.** A green approved pull request the train cannot
 enqueue would wait for a person. The repository therefore allows GitHub's
-auto-merge, and `scripts/agent_land.py` requests it with the agent's own
-login (`gh pr merge <branch> --auto --squash`): once `CI gate` is green,
-GitHub adds the pull request to the merge queue itself and the `merge_group`
-run starts normally. A pull request opened another way gets the same with
-that one command. Drafts and the opt-out labels are left alone.
+auto-merge, and `scripts/agent_land.py --approve` requests it with the user's
+login (`gh pr merge <branch> --auto --squash`) after explicit approval: once
+`CI gate` is green, GitHub adds the pull request to the merge queue itself and
+the `merge_group` run starts normally. Drafts and the opt-out labels are left
+alone.
 
 **Watchdog.** A coding agent's session can end before its pull request
 lands. Every tick the train also looks for pull requests that stopped moving
@@ -430,24 +462,65 @@ would make and makes none.
 repos/<owner>/<repo>/rulesets/<id> -f enforcement=disabled`). The train sees
 no queue on its next tick and merges directly again.
 
+### Catching up after an offline period
+
+The desktop's opt-in Follow main service checks origin on startup and every
+minute. It treats cloud merges and contributor merges alike. A divergent
+checkout stays untouched. An optional out-of-process helper,
+`scripts/follow_main_once.py`, can perform a single check while the application
+is closed. It requires the absolute primary checkout, a pinned origin and an
+external state directory. A Windows user-session watch mode checks every five
+minutes. It is not automatically installed. It skips an active desktop,
+local-only mode, staged work and in-progress Git operations. Fast-forwarding
+refuses colliding files. A failed rebuild retains a marker for the next run.
+
 ### Locally: `scripts/agent_land.py`
 
-An agent in its own worktree runs one command when its work is done:
+An agent in its own worktree runs one command after each prompt:
 
 ```bash
-python scripts/agent_land.py            # feature branch -> PR labelled auto-merge
-python scripts/agent_land.py --direct   # admin only: fast-forward main itself
+python scripts/agent_land.py              # push a draft and wait for CI
+python scripts/agent_land.py --resume     # verify the same head without pushing
+python scripts/dev_preview.py <PR>        # register only, no automatic window
+python scripts/agent_done_gate.py --wait  # verify current PR and checks
+python scripts/agent_land.py --approve    # explicit permission only
+python scripts/agent_land.py --sync-main  # clean fast-forward only
 ```
 
-Local `main` is a mirror of `origin/main`. The commit hook
-(`scripts/ci/check_commit_branch.py`) refuses a commit on it, the
-`reference-transaction` hook refuses every other move of it (`git update-ref`,
-a cherry-pick, a rebase, `--no-verify`) to a commit no remote `main` contains,
-and the script refuses to land from it. Work starts on a branch cut from
-`origin/main` (`git worktree add -b <agent>/<topic> <path> origin/main`) and
-the main checkout follows with `git pull --ff-only` once the pull request has
-merged. Hooks come from the checkout a command runs in, so a worktree cut
-before a hook existed does not have it until it is rebased.
+Start an isolated worktree at `origin/main`. The first push rebases, subsequent
+pushes preserve history. The author diagnoses failed jobs and pushes fixes to
+the same PR. For UI changes, exercise the flow in a browser or requested Dev app and record
+`Dev-UI: <full head SHA> <steps and observed result>` in the description.
+The local gate checks this declaration for changes under `dodaios/ui/`.
+Approval and queue validation are separate from draft CI. Discard closes the PR.
+A direct instruction to merge the current PR in chat authorizes
+`python scripts/agent_land.py --approve`. No personal preview or additional
+button click is required. The review center remains an alternative. The CLI
+records merge intent separately from test evidence. It never claims the
+person ran a test. A request to fix something alone grants no merge authority.
+
+If the reviewed behavior stays the same, use
+`python scripts/agent_land.py --repair "what failed and why the fix preserves behavior"`.
+This covers a test repair, a correction to the implementation of the agreed
+feature, or a mechanical fix in another file. Verify the full diff and keep
+assertions meaningful. Follow the same PR until the queue and main CI finish.
+After a transient interruption use `--resume`. Each new revision must pass
+fresh checks including CodeQL. Refresh UI evidence when applicable.
+
+Merge instructions live in the common Git directory, scoped to the origin,
+PR number, branch, original revision and explicitly declared repair commits.
+Worktrees sharing that directory can resume them. Another clone cannot infer
+approval from a label or the PR body. The agent must assess functional impact.
+The CLI also checks ancestry and the cumulative diff. History rewrites,
+deletions, protected pipeline or security files and migrations require review.
+For a new feature, a changed public contract, different user-visible behavior
+or another material change, use `--new-review` to revoke approval and return
+the PR to draft. When uncertain, explain the difference and ask about it.
+Review feedback withdraws consent. GitHub opt-outs and required reviews stand.
+
+Existing preview commits require separate reconciliation. Preserve the old tip
+and working files, account for each outstanding branch and squash merge before
+any migration. Never reset a shared checkout as part of landing.
 
 A checkout that several sessions share, the one the desktop app runs from, is
 marked with `git config dodaios.sharedCheckout true`. Its primary worktree
@@ -455,10 +528,8 @@ stays on `main`: the `post-checkout` hook warns the moment it is switched to
 another branch, and the commit hook refuses a commit there on any branch.
 Linked worktrees and clones without the setting are not affected.
 
-It rebases onto the latest main with the same conflict engine, runs the
-static gates, runs the tests the diff can reach, pushes, and asks GitHub to
-queue the pull request once it is green. It refuses a dirty worktree and
-never stashes or force-pushes.
+Before pushing, `agent_land.py` runs the static gates and the tests the diff
+can reach. It refuses a dirty worktree and never stashes or force-pushes.
 
 The test step shares the computer with the person and with other agents.
 Outside CI, `run_tests_parallel.py` therefore starts half as many processes as
@@ -798,7 +869,7 @@ signing proof still requires hosted runners; local syntax checks cannot prove it
 ## 5. Security scans — `security.yml`, `scorecard.yml`
 
 All free for public repositories, all report into the Security tab beside
-CodeQL's default setup, and none is part of the required `CI gate`:
+the CodeQL workflow, and none is part of the required `CI gate`:
 
 * **zizmor** audits the workflow files on every pull request and push to
   main. Accepted exceptions live in `.github/zizmor.yml`, each with its reason;
@@ -858,7 +929,22 @@ cycle in the package import graph, broad `except` and `type: ignore` counts,
 comment share, legacy-name leftovers, files over 1 MB, and tests that read
 source text. It takes about 20 seconds.
 
+The import graph is read the way the `layers` gate reads it: the nodes are the
+top-level packages and single-file modules of `dodaios/`, and imports under
+`if TYPE_CHECKING` are left out of the headline numbers. The report gives the
+cycle size at module level and with function-level imports added, and both
+again with the `TYPE_CHECKING` imports counted.
+
+Every pull request gets the report in the job summary of `static gates`. The
+step only reports: it cannot fail the job, and `check_workflow_policy.py`
+keeps it that way. A tracked Python file the report cannot read or parse stops
+it with exit code 1 and the file's name; in CI that shows as a note in the
+summary.
+
 `python scripts/health_report.py --json PATH` also writes the numbers as JSON.
 `scripts/ci/health-baseline.json` is the first recorded run; regenerate it
-into a scratch file and compare to see which way a number moves. Nothing gates
-on these numbers.
+into a scratch file and compare to see which way a number moves. Its two cycle
+numbers (56 and 79) were counted before the method changed, so compare them
+with `largest_scc_module_level_incl_type_checking` and
+`largest_scc_all_imports_incl_type_checking` of a new run, and only roughly.
+Nothing gates on these numbers.

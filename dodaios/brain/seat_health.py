@@ -55,6 +55,7 @@ __all__ = [
     "SeatFailure",
     "SeatHealth",
     "SeatVerdict",
+    "allows_fallback_transition",
     "classify_seat_failure",
     "get_seat_health",
     "parse_reset_time",
@@ -116,6 +117,40 @@ _RELATIVE_RE = re.compile(
     re.I,
 )
 _RETRY_AFTER_RE = re.compile(r"retry[- _]after\"?\s*[:=]?\s*\"?(\d+(?:\.\d+)?)\b", re.I)
+_ISO_RESET_RE = re.compile(
+    r"(?:resets?|try again|available again)\s+(?:at\s+)?"
+    r"(\d{4}-\d\d-\d\dT\d\d:\d\d(?::\d\d)?(?:Z|[+-]\d\d:\d\d))",
+    re.I,
+)
+_MONTHS: Final[dict[str, int]] = {
+    name: index
+    for index, names in enumerate(
+        (
+            ("jan", "january"),
+            ("feb", "february"),
+            ("mar", "march"),
+            ("apr", "april"),
+            ("may",),
+            ("jun", "june"),
+            ("jul", "july"),
+            ("aug", "august"),
+            ("sep", "sept", "september"),
+            ("oct", "october"),
+            ("nov", "november"),
+            ("dec", "december"),
+        ),
+        start=1,
+    )
+    for name in names
+}
+_DATED_RESET_RE = re.compile(
+    r"(?:resets?|try again at|available again at)\s+(?:on\s+)?"
+    r"(?P<month>[A-Z][a-z]{2,8})\.?\s+(?P<day>\d{1,2})(?:st|nd|rd|th)?,?\s+"
+    r"(?:(?P<year>\d{4}),?\s+)?(?:at\s+)?"
+    r"(?P<hour>\d{1,2})(?::(?P<minute>\d\d))?\s*(?P<meridiem>[ap]\.?m\.?)?"
+    r"(?:\s*\((?P<tz>[A-Za-z_]+(?:/[A-Za-z_+-]+)*)\))?",
+    re.I,
+)
 _ABSOLUTE_RE = re.compile(
     r"resets?\s+(?:at\s+|around\s+|about\s+)?(\d{1,2})(?::(\d{2}))?\s*(am|pm|a\.m\.|p\.m\.)?",
     re.I,
@@ -129,28 +164,102 @@ def _duration_seconds(text: str) -> float:
     return total
 
 
+def _seconds_until_iso(match: re.Match[str], base: float) -> float | None:
+    raw = match.group(1)
+    try:
+        target = datetime.fromisoformat(raw.replace("Z", "+00:00").replace("z", "+00:00"))
+    except ValueError:
+        log.debug("seat_health: ignoring unparseable ISO reset timestamp %r", raw)
+        return None
+    return target.timestamp() - base
+
+
+def _parse_hour24(raw_hour: str, raw_meridiem: str | None) -> int | None:
+    hour = int(raw_hour)
+    meridiem = (raw_meridiem or "").lower().replace(".", "")
+    if meridiem:
+        if not 1 <= hour <= 12:
+            return None
+        if meridiem == "pm" and hour != 12:
+            return hour + 12
+        return 0 if meridiem == "am" and hour == 12 else hour
+    return hour if 0 <= hour <= 23 else None
+
+
+def _load_zone(tz_name: str | None) -> Any:
+    if not tz_name:
+        return None
+    from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
+
+    try:
+        return ZoneInfo(tz_name)
+    except (ZoneInfoNotFoundError, ValueError, KeyError):
+        log.debug("seat_health: unknown reset timezone %r; using local time", tz_name)
+        return None
+
+
+def parse_dated_reset(
+    text: str, *, now: float | None = None, max_reset_s: float = _MAX_RESET_S
+) -> float | None:
+    """Parse a dated vendor reset ("try again at Dec 9th, 2026 9:57 AM") into epoch seconds."""
+    match = _DATED_RESET_RE.search(text)
+    if not match:
+        return None
+    month = _MONTHS.get(match.group("month").lower().rstrip("."))
+    hour = _parse_hour24(match.group("hour"), match.group("meridiem"))
+    minute = int(match.group("minute") or 0)
+    if month is None or hour is None or minute > 59:
+        return None
+    base = time.time() if now is None else now
+    zone = _load_zone(match.group("tz"))
+    here = datetime.fromtimestamp(base, tz=zone) if zone else datetime.fromtimestamp(base)
+    year = int(match.group("year") or here.year)
+    try:
+        target = here.replace(
+            year=year,
+            month=month,
+            day=int(match.group("day")),
+            hour=hour,
+            minute=minute,
+            second=0,
+            microsecond=0,
+        )
+    except ValueError:
+        log.debug("seat_health: invalid dated reset in %r", text[:80])
+        return None
+    if not match.group("year") and target.timestamp() < base - 86400:
+        try:
+            target = target.replace(year=year + 1)
+        except ValueError:
+            log.debug("seat_health: leap-day rollover failed for %r", text[:80])
+            return None
+    stamp = target.timestamp()
+    return stamp if 0 < stamp - base <= max_reset_s else None
+
+
 def parse_reset_time(message: str | None, *, now: float | None = None) -> float | None:
     """The epoch second a limit message says the seat is usable again, or ``None``.
 
-    Reads "try again in 2h 30m", "resets in 45 minutes", "retry-after: 120" and
-    "resets 3pm" / "resets at 15:30" (the next such wall-clock time, local).
+    Reads ISO UTC timestamps ("resets at 2026-12-09T08:57:00Z"), dated vendor
+    timestamps ("try again at Dec 9th, 2026 9:57 AM", "resets Nov 17 at 12am"),
+    relative durations ("try again in 2h 30m", "resets in 45 minutes"),
+    "retry-after: 120", and "resets 3pm" / "resets at 15:30" (local).
     """
     if not message:
         return None
     text = str(message)
     base = time.time() if now is None else now
     seconds: float | None = None
-    match = _RELATIVE_RE.search(text)
-    if match:
+    if match := _ISO_RESET_RE.search(text):
+        seconds = _seconds_until_iso(match, base)
+    elif (dated := parse_dated_reset(text, now=base, max_reset_s=_MAX_RESET_S)) is not None:
+        seconds = dated - base
+    elif match := _RELATIVE_RE.search(text):
         seconds = _duration_seconds(match.group(1))
-    else:
-        match = _RETRY_AFTER_RE.search(text)
-        if match:
-            seconds = float(match.group(1))
-        else:
-            match = _ABSOLUTE_RE.search(text)
-            if match:
-                seconds = _seconds_until_clock(match, base)
+    elif match := _RETRY_AFTER_RE.search(text):
+        seconds = float(match.group(1))
+    elif match := _ABSOLUTE_RE.search(text):
+        seconds = _seconds_until_clock(match, base)
     if seconds is None or seconds <= 0:
         return None
     seconds = max(_MIN_RESET_S, seconds)
@@ -317,6 +426,22 @@ class SeatHealth:
         self._lock = threading.RLock()
         self._seats: dict[tuple[str, str], _Seat] = {}
         self._loaded = path is None
+        self._failure_listeners: list[Callable[[str, str, SeatFailure], None]] = []
+
+    def add_failure_listener(
+        self, listener: Callable[[str, str, SeatFailure], None]
+    ) -> None:
+        """Register an in-memory observer notified after ``record_failure``."""
+        with self._lock:
+            if listener not in self._failure_listeners:
+                self._failure_listeners.append(listener)
+
+    def remove_failure_listener(
+        self, listener: Callable[[str, str, SeatFailure], None]
+    ) -> None:
+        with self._lock:
+            if listener in self._failure_listeners:
+                self._failure_listeners.remove(listener)
 
     # ------------------------------------------------------------ writes
 
@@ -366,7 +491,15 @@ class SeatHealth:
             if notify:
                 seat.notified = True
             self._save_locked()
-            return SeatFailure(cls, until, seat.streak, notify)
+            failure = SeatFailure(cls, until, seat.streak, notify)
+            listeners = list(self._failure_listeners)
+            prov_key, acct_key = seat.provider, seat.account
+        for listener in listeners:
+            try:
+                listener(prov_key, acct_key, failure)
+            except Exception:  # noqa: BLE001  # broad-except: observers never break failure recording
+                log.debug("seat health: failure listener raised", exc_info=True)
+        return failure
 
     def record_success(
         self, provider: str | None, account: str | None, *, model: str = ""
@@ -591,3 +724,68 @@ def wait_out_cooling_seats(
         code="seat_cooldown",
         provider=first.provider,
     )
+
+
+_SUBSCRIPTION_SEAT_PROVIDERS: Final[frozenset[str]] = frozenset(
+    {
+        "claude-cli",
+        "codex",
+        "openai-codex",
+        "codex-subscription",
+        "claude-subscription",
+        "antigravity",
+        "grok-build",
+        "devin",
+        "devin-cloud",
+        "kimi",
+        "glm",
+        "cursor",
+    }
+)
+_SUBSCRIPTION_SEAT_RUNNERS: Final[frozenset[str]] = frozenset(
+    {
+        "claude-cli",
+        "codex-cli",
+        "agy-cli",
+        "grok-cli",
+        "kimi-cli",
+        "glm-cli",
+        "cursor-cli",
+        "devin-cli",
+        "devin-cloud-cli",
+    }
+)
+_LOCAL_SEAT_PROVIDERS: Final[frozenset[str]] = frozenset(
+    {"ollama", "local-openai", "local", "llamacpp", "llama-cpp", "lmstudio", "vllm"}
+)
+
+
+def allows_fallback_transition(
+    origin_provider: str | None,
+    target_provider: str | None,
+    *,
+    origin_runner: str = "",
+    target_runner: str = "",
+    allow_paid_fallback: bool = False,
+) -> bool:
+    """Whether fallback from ``origin`` to ``target`` respects the no-paid-API guard.
+
+    Turns originating on a subscription-backed runner/seat never silently fall
+    back to a meter-billed API provider unless ``allow_paid_fallback=True``.
+    """
+    if allow_paid_fallback:
+        return True
+    orig_prov = str(origin_provider or "").strip().casefold()
+    tgt_prov = str(target_provider or "").strip().casefold()
+    orig_run = str(origin_runner or "").strip().casefold()
+    tgt_run = str(target_runner or "").strip().casefold()
+    from_subscription = (
+        orig_run in _SUBSCRIPTION_SEAT_RUNNERS or orig_prov in _SUBSCRIPTION_SEAT_PROVIDERS
+    )
+    if not from_subscription:
+        return True
+    if tgt_prov in _LOCAL_SEAT_PROVIDERS or tgt_run in _SUBSCRIPTION_SEAT_RUNNERS:
+        return True
+    if tgt_run in {"api", "brain"}:
+        return False
+    return tgt_prov in _SUBSCRIPTION_SEAT_PROVIDERS or not tgt_prov

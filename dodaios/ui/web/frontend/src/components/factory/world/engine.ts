@@ -1,78 +1,91 @@
 import {
-  ACESFilmicToneMapping, AmbientLight, BackSide, BufferAttribute, Color, DirectionalLight, FogExp2, HalfFloatType, HemisphereLight, Mesh, MeshBasicMaterial, PerspectiveCamera,
-  PMREMGenerator, PointLight, Scene, SphereGeometry, SRGBColorSpace, Vector2, Vector3, WebGLRenderer, WebGLRenderTarget, type Texture,
+  ACESFilmicToneMapping,
+  HalfFloatType,
+  PCFSoftShadowMap,
+  PerspectiveCamera,
+  Scene,
+  SRGBColorSpace,
+  Vector2,
+  WebGLRenderer,
+  WebGLRenderTarget,
 } from "three";
 import { EffectComposer } from "three/examples/jsm/postprocessing/EffectComposer.js";
+import { GTAOPass } from "three/examples/jsm/postprocessing/GTAOPass.js";
 import { OutputPass } from "three/examples/jsm/postprocessing/OutputPass.js";
 import { RenderPass } from "three/examples/jsm/postprocessing/RenderPass.js";
 import { UnrealBloomPass } from "three/examples/jsm/postprocessing/UnrealBloomPass.js";
 
 import { releaseWebglContext } from "@/hooks/useWebglSurface";
 
-import { assignLines } from "../data/assign";
 import { recall, remember } from "../data/memory";
-import { evidenceOf, type FactoryOrder } from "../data/orders";
-import { LEVEL_1, LEVEL_2, NODE_X } from "../line/geometry";
-import { ProductionLine } from "../line/line";
+import { isWindowPaused, subscribeWindowActivity } from "@/lib/windowActivity";
+import type { FactoryOrder } from "../data/orders";
 import type { Say } from "../line/plateArt";
-import { buildCavern, type Cavern } from "./cavern";
-import { Controls } from "./controls";
-import { lineFrame, planShaft, stopFrame, PLAZA_INSET, type ShaftPlan } from "./layout";
-import { createMaterials, type FactoryMaterials } from "./materials";
-import { Player, type ViewMode } from "./player";
-import { buildTram, type Tram } from "./tram";
-import { Walk, toWorld, type Frame } from "./walk";
+import { CollisionWorld, type SpatialAuditReport } from "../physics/collisionWorld";
+import { buildDirectorAvatar, type DirectorAvatarHandle } from "../render/avatar";
+import { buildGigafactoryHall, type GigafactoryHall } from "../render/hallBuilder";
+import { buildBayMachines, buildOverheadCrane, type BayMachineHandles, type HallCraneHandle } from "../render/machinesBuilder";
+import { createFactoryPbrMaterials, type FactoryPbrMaterials } from "../render/pbrMaterials";
+import { buildRobotFleet, type RobotFleetHandle } from "../render/robotsBuilder";
+import { installStudioLighting, type StudioLightingRig } from "../render/studioEnv";
+import { FactoryWorkpieceRenderer } from "../render/tokenSlabs";
+import { FactoryVfxSystem } from "../render/vfx";
+import { FactorySimulation } from "../sim/factorySim";
+import { BAY_COUNT, BAY_ZS, LINE_X, SUBAGENT_BAY_COUNT } from "../sim/hallLayout";
+import type { LiveFactoryEvent, StationId, Vec3 } from "../sim/types";
+import { FactoryCameraRig, type CameraMode } from "./cameraRig";
+import { FactoryPicker, type PickHit } from "./picking";
+import { FactorySoundscape } from "./soundscape";
 
 /**
- * The Factory's world: one renderer, one loop, and everything in the shaft.
+ * Dodaios Precision Gigafactory 3D Engine.
  *
- * React mounts it into a host element and hands it the orders; the engine
- * owns the scene, the person, the tram and the lines, and tells React only
- * what the heads-up display needs (where the person is, what they can do).
+ * Wires the pure deterministic 60 Hz `FactorySimulation` and exact solid
+ * `CollisionWorld` into a real-time soft-shadowed PBR WebGL2/ACES rendering
+ * pipeline with GTAO ambient occlusion, selective bloom, physics sparks,
+ * articulated 6-axis IK robots, live printed 3D code slabs, and 4 camera modes.
  */
 
 export type Quality = "high" | "balanced" | "reduced";
+export type ViewMode = "first" | "third";
 
 interface QualitySpec {
-  lines: number;
-  pixelRatio: number;
-  bloom: boolean;
-  lights: number;
-  textures: number;
-  detail: 0 | 1 | 2;
-  antialias: boolean;
+  readonly pixelRatio: number;
+  readonly shadowMap: 0 | 1024 | 2048;
+  readonly gtao: boolean;
+  readonly bloom: boolean;
+  readonly workLights: number;
+  readonly texSize: 256 | 512;
+  readonly detail: 0 | 1 | 2;
+  readonly antialias: boolean;
 }
 
 export const QUALITY: Record<Quality, QualitySpec> = {
-  high: { lines: 6, pixelRatio: 1.5, bloom: true, lights: 10, textures: 512, detail: 2, antialias: true },
-  balanced: { lines: 4, pixelRatio: 1.25, bloom: true, lights: 6, textures: 512, detail: 1, antialias: true },
-  reduced: { lines: 2, pixelRatio: 1, bloom: false, lights: 3, textures: 256, detail: 0, antialias: false },
+  high: { pixelRatio: 1.5, shadowMap: 2048, gtao: true, bloom: true, workLights: 6, texSize: 512, detail: 2, antialias: true },
+  balanced: { pixelRatio: 1.25, shadowMap: 1024, gtao: false, bloom: true, workLights: 4, texSize: 512, detail: 1, antialias: true },
+  reduced: { pixelRatio: 1.0, shadowMap: 0, gtao: false, bloom: false, workLights: 2, texSize: 256, detail: 0, antialias: false },
 };
 
 export type PromptAction = "board" | "alight" | "alightNext" | "rideOn" | "call" | "open" | "talk" | "replay";
-
-export interface Prompt {
-  action: PromptAction;
-  key: "E" | "R" | "F";
-  /** The stop or thread the action is about. */
-  stop?: number;
-  sessionId?: string;
-}
+export interface Prompt { action: PromptAction; key: "E" | "R" | "F"; stop?: number; sessionId?: string }
 
 export interface HudState {
   aboard: boolean;
   view: ViewMode;
-  /** The stop whose platform or line the person is on, or null on the tram between stops. */
+  cameraMode: CameraMode;
+  activeStation: StationId;
+  activeBay: number;
+  tokensPrinted: number;
+  timeScale: number;
+  paused: boolean;
+  soundEnabled: boolean;
+  ready: boolean;
   stop: number | null;
-  /** The level of the line: 0 platform and first machines, 1 inspection, 2 bench. */
   level: 0 | 1 | 2;
-  /** The thread of the line the person is at. */
   sessionId: string | null;
   prompts: Prompt[];
-  /** On the tram, the person asked to get off: it happens at the next stop. */
   gettingOff: boolean;
   tram: { atStop: number | null; next: number; down: boolean; leavesIn: number | null };
-  /** The pointer is captured for looking around. */
   looking: boolean;
 }
 
@@ -80,13 +93,13 @@ export interface EngineCallbacks {
   onHud: (state: HudState) => void;
   onOpen: (sessionId: string) => void;
   onTalk: (sessionId: string) => void;
+  onAnswer?: (sessionId: string) => void;
   onHandheld: () => void;
 }
 
 export interface EngineOptions {
   quality: Quality;
   say: Say;
-  /** Reduced motion: no staged swaying, no head bob, the tram starts at the first stop. */
   still: boolean;
   callbacks: EngineCallbacks;
 }
@@ -106,564 +119,308 @@ export interface PerfReport {
   renderer: string;
 }
 
-const FOG = 0x180906;
-/** Frames are drawn no faster than this: a shell without vertical sync would otherwise draw hundreds a second. */
 const MAX_FPS = 60;
-
-/** What the metal reflects: a dark cavern with a hot floor and a few lamps. */
-function buildEnvironment(renderer: WebGLRenderer): Texture {
-  const scene = new Scene();
-  const shell = new Mesh(new SphereGeometry(50, 24, 16), new MeshBasicMaterial({ side: BackSide, vertexColors: true }));
-  const position = shell.geometry.getAttribute("position");
-  const colours = new Float32Array(position.count * 3);
-  const top = new Color(0.02, 0.012, 0.01);
-  const middle = new Color(0.16, 0.06, 0.03);
-  const bottom = new Color(1.1, 0.36, 0.1);
-  const colour = new Color();
-  for (let index = 0; index < position.count; index += 1) {
-    const height = position.getY(index) / 50;
-    if (height > 0) colour.copy(middle).lerp(top, Math.min(1, height * 1.6));
-    else colour.copy(middle).lerp(bottom, Math.min(1, -height * 1.25) ** 1.6);
-    colours.set([colour.r, colour.g, colour.b], index * 3);
-  }
-  shell.geometry.setAttribute("color", new BufferAttribute(colours, 3));
-  scene.add(shell);
-  for (const [x, y, z] of [[20, 14, 8], [-16, 18, -20], [4, 22, 24]] as const) {
-    const lamp = new Mesh(new SphereGeometry(2.4, 8, 6), new MeshBasicMaterial({ color: new Color(2.6, 1.8, 1) }));
-    lamp.position.set(x, y, z);
-    scene.add(lamp);
-  }
-  const generator = new PMREMGenerator(renderer);
-  const target = generator.fromScene(scene, 0.04);
-  generator.dispose();
-  scene.traverse((node) => {
-    const mesh = node as Mesh;
-    if (mesh.geometry) mesh.geometry.dispose();
-    if (mesh.material) (mesh.material as MeshBasicMaterial).dispose();
-  });
-  return target.texture;
-}
+const CAMERA_CYCLE: readonly CameraMode[] = ["walk", "overview", "follow", "tram"];
 
 export class FactoryEngine {
   private readonly renderer: WebGLRenderer;
   private readonly composer: EffectComposer | null;
+  private readonly gtaoPass: GTAOPass | null;
+  private readonly bloomPass: UnrealBloomPass | null;
   private readonly scene = new Scene();
-  private readonly camera = new PerspectiveCamera(66, 1, 0.08, 900);
-  private readonly materials: FactoryMaterials;
-  private readonly environment: Texture;
-  private readonly walk = new Walk();
-  private readonly plan: ShaftPlan;
-  private readonly lines: ProductionLine[] = [];
-  private readonly stops: Frame[] = [];
-  private readonly cavern: Cavern;
-  private readonly tram: Tram;
-  private readonly player: Player;
-  private readonly controls: Controls;
-  private readonly lights: PointLight[] = [];
-  private readonly lampSpots: Vector3[] = [];
+  private readonly camera = new PerspectiveCamera(50, 1, 0.2, 160);
+  private readonly lighting: StudioLightingRig;
+  private readonly materials: FactoryPbrMaterials;
+  private readonly collision = new CollisionWorld();
+  private readonly sim = new FactorySimulation();
+  private readonly hall: GigafactoryHall;
+  private readonly bayMachines: BayMachineHandles[] = [];
+  private readonly crane: HallCraneHandle;
+  private readonly robots: RobotFleetHandle;
+  private readonly workpieces: FactoryWorkpieceRenderer;
+  private readonly avatar: DirectorAvatarHandle;
+  private readonly vfx: FactoryVfxSystem;
+  private readonly cameraRig: FactoryCameraRig;
+  private readonly picker: FactoryPicker;
+  private readonly sound = new FactorySoundscape();
   private readonly spec: QualitySpec;
   private readonly callbacks: EngineCallbacks;
   private readonly resize: ResizeObserver | null = null;
-  private readonly marker: HTMLDivElement;
   private readonly frameTimes: number[] = [];
-  private readonly scratch = new Vector3();
-  private readonly projected = new Vector3();
-  private orders: FactoryOrder[] = [];
-  private assignment: (string | null)[];
+  private readonly keyHandler: (e: KeyboardEvent) => void;
+
   private followed: string | null;
-  private readonly shown: Set<string>;
+  private activeStation: StationId = "printer";
+  private activeBay = 0;
   private frame = 0;
   private last = 0;
   private time = 0;
   private awake = true;
+  private readonly unsubscribeWindowActivity: () => void;
+  private lastActivityAt = performance.now();
+  private readonly noteActivity = () => { this.lastActivityAt = performance.now(); };
   private disposed = false;
   private still: boolean;
+  private inputEnabled = true;
   private hudKey = "";
   private hudAt = 0;
-  private lightsAt = 0;
-  private savedAt = 0;
-  private prompts: Prompt[] = [];
-  /** On the tram: the person asked to get off at the next stop. */
-  private gettingOff = false;
-  /** On the tram: the walking keys were let go since boarding, so a held key is no request to get off. */
-  private keysFree = false;
-  private bound = false;
   private discard = false;
-  /** How fast the lines run; above 1 only for checks that cannot wait out a full run. */
-  rate = 1;
-  /** Frames per second at most. Raised only to measure what one frame really costs. */
+  private prevTokensPrinted = 0;
+  private prevQuestions = 0;
+  private renderedOnce = false;
   frameCap = MAX_FPS;
 
   constructor(private readonly host: HTMLElement, options: EngineOptions) {
     this.spec = QUALITY[options.quality];
     this.callbacks = options.callbacks;
     this.still = options.still;
+
     this.renderer = new WebGLRenderer({ antialias: this.spec.antialias, powerPreference: "high-performance" });
-    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, this.spec.pixelRatio));
+    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, this.spec.pixelRatio, 1.5));
     this.renderer.outputColorSpace = SRGBColorSpace;
     this.renderer.toneMapping = ACESFilmicToneMapping;
-    this.renderer.toneMappingExposure = 1.38;
-    // Counted per frame by hand: the glow passes would otherwise leave only their own last draw.
+    this.renderer.toneMappingExposure = 1.04;
+    this.renderer.shadowMap.enabled = this.spec.shadowMap > 0;
+    this.renderer.shadowMap.type = PCFSoftShadowMap;
     this.renderer.info.autoReset = false;
-    this.renderer.domElement.style.display = "block";
-    this.renderer.domElement.style.width = "100%";
-    this.renderer.domElement.style.height = "100%";
+    Object.assign(this.renderer.domElement.style, { display: "block", width: "100%", height: "100%" });
     host.appendChild(this.renderer.domElement);
 
-    this.scene.background = new Color(FOG);
-    this.scene.fog = new FogExp2(FOG, 0.0056);
-    this.environment = buildEnvironment(this.renderer);
-    this.scene.environment = this.environment;
-    this.scene.add(new HemisphereLight(0x3a3240, 0xe05d22, 0.92));
-    this.scene.add(new AmbientLight(0x443532, 0.28));
-    // The furnace lights the shaft from below; a crisp cool fill from above shapes walkways and steel.
-    const furnace = new DirectionalLight(0xff7b33, 1.55);
-    furnace.position.set(30, -220, 40);
-    this.scene.add(furnace);
-    const roof = new DirectionalLight(0x9db8dc, 0.72);
-    roof.position.set(-40, 200, -30);
-    this.scene.add(roof);
+    this.lighting = installStudioLighting(this.scene, this.renderer, this.spec.shadowMap);
+    this.materials = createFactoryPbrMaterials(this.spec.texSize);
 
-    this.materials = createMaterials(this.spec.textures);
-    this.plan = planShaft(this.spec.lines);
-    const memory = recall();
-    this.assignment = Array.from({ length: this.plan.lines }, (_, index) => memory.lines[index] ?? null);
-    this.followed = memory.followed;
-    this.shown = new Set(memory.shown);
+    // Build architectural hall, 3 CAD-aligned production bays, crane, robots, code slabs & avatar
+    this.hall = buildGigafactoryHall(this.materials, this.spec.detail);
+    this.scene.add(this.hall.group);
 
-    const lineFrames: Frame[] = [];
-    for (let index = 0; index < this.plan.lines; index += 1) {
-      const stop = stopFrame(this.plan, index);
-      const frame = lineFrame(this.plan, index);
-      this.stops.push(stop);
-      lineFrames.push(frame);
-      const line = new ProductionLine(index, frame, stop, this.materials, this.walk, options.say);
-      this.lines.push(line);
-      this.scene.add(line.group, line.stopGroup);
-      this.lampSpots.push(...line.lamps);
-    }
-    this.cavern = buildCavern({ materials: this.materials, lineFrames, detail: this.spec.detail });
-    this.scene.add(this.cavern.group);
-    this.tram = buildTram(this.plan, this.materials);
-    this.scene.add(this.tram.group);
-    this.player = new Player(this.materials);
-    this.scene.add(this.player.figure);
-
-    for (let index = 0; index < this.spec.lights; index += 1) {
-      const light = new PointLight(0xffca94, 0, 28, 1.7);
-      this.lights.push(light);
-      this.scene.add(light);
+    for (let bay = 0; bay < BAY_COUNT; bay += 1) {
+      const m = buildBayMachines(bay, this.materials);
+      this.bayMachines.push(m);
+      this.scene.add(m.group);
     }
 
-    if (this.spec.bloom) {
-      // The scene is drawn into a multisampled target, so thin railings and grating stay calm in motion.
+    this.crane = buildOverheadCrane(this.materials);
+    this.robots = buildRobotFleet(this.materials);
+    this.workpieces = new FactoryWorkpieceRenderer(this.materials);
+    this.avatar = buildDirectorAvatar(this.materials);
+    this.vfx = new FactoryVfxSystem(this.spec.workLights);
+    this.scene.add(
+      this.crane.group,
+      this.robots.group,
+      this.workpieces.group,
+      this.avatar.root,
+      this.vfx.group,
+    );
+
+    // Post-processing pipeline (MSAA HalfFloat target + GTAO on High + selective HDR Bloom + ACES)
+    if (this.spec.bloom || this.spec.gtao) {
       const size = this.renderer.getDrawingBufferSize(new Vector2());
-      const target = new WebGLRenderTarget(Math.max(1, size.x), Math.max(1, size.y), { type: HalfFloatType, samples: this.spec.antialias ? 4 : 0 });
+      const w = Math.max(1, size.x);
+      const h = Math.max(1, size.y);
+      const target = new WebGLRenderTarget(w, h, {
+        type: HalfFloatType,
+        samples: this.spec.antialias ? 4 : 0,
+      });
       this.composer = new EffectComposer(this.renderer, target);
       this.composer.addPass(new RenderPass(this.scene, this.camera));
-      this.composer.addPass(new UnrealBloomPass(new Vector2(256, 256), 0.32, 0.45, 1.25));
+
+      if (this.spec.gtao) {
+        const gtao = new GTAOPass(this.scene, this.camera, w, h);
+        gtao.output = GTAOPass.OUTPUT.Default;
+        gtao.updateGtaoMaterial({ radius: 0.42, distanceExponent: 1.5, thickness: 1.2, samples: 12, scale: 1.0 });
+        this.gtaoPass = gtao;
+        this.composer.addPass(gtao);
+      } else {
+        this.gtaoPass = null;
+      }
+
+      if (this.spec.bloom) {
+        this.bloomPass = new UnrealBloomPass(
+          new Vector2(Math.max(1, Math.floor(w / 2)), Math.max(1, Math.floor(h / 2))),
+          0.14,
+          0.28,
+          1.65,
+        );
+        this.composer.addPass(this.bloomPass);
+      } else {
+        this.bloomPass = null;
+      }
       this.composer.addPass(new OutputPass());
     } else {
       this.composer = null;
+      this.gtaoPass = null;
+      this.bloomPass = null;
     }
 
-    this.marker = document.createElement("div");
-    this.marker.setAttribute("data-testid", "factory-marker");
-    this.marker.className = "factory-marker";
-    this.marker.style.display = "none";
-    host.appendChild(this.marker);
-
-    this.controls = new Controls(host, this.renderer.domElement, {
-      interact: () => this.act("E"),
-      rideOn: () => this.act("R"),
-      replay: () => this.act("F"),
-      toggleView: () => { this.player.view = this.player.view === "first" ? "third" : "first"; this.emitHud(true); },
-      handheld: () => this.callbacks.onHandheld(),
-      lookChanged: () => this.emitHud(true),
+    this.cameraRig = new FactoryCameraRig({
+      camera: this.camera,
+      host: this.host,
+      canvas: this.renderer.domElement,
+      collision: this.collision,
+      initialMode: "walk",
+      onModeChange: () => this.emitHud(true),
     });
 
-    this.startPerson(memory.person, memory.tram);
+    this.picker = new FactoryPicker({
+      canvas: this.renderer.domElement,
+      camera: this.camera,
+      onPick: (hit) => this.handlePick(hit),
+    });
+    this.refreshPickTargets();
+
+    this.followed = recall().followed;
+    this.keyHandler = (e: KeyboardEvent) => this.onKeyDown(e);
+    window.addEventListener("keydown", this.keyHandler);
     if (typeof ResizeObserver !== "undefined") {
       this.resize = new ResizeObserver(() => this.fit());
       this.resize.observe(host);
     }
+
     this.fit();
-    this.last = performance.now();
-    this.frame = requestAnimationFrame(this.loop);
+    this.stepAll(0.016);
+    this.emitHud(true);
+    this.unsubscribeWindowActivity = subscribeWindowActivity(() => this.syncLoop());
+    host.addEventListener("pointermove", this.noteActivity);
+    host.addEventListener("pointerdown", this.noteActivity);
+    host.addEventListener("wheel", this.noteActivity);
+    window.addEventListener("keydown", this.noteActivity);
+    this.syncLoop();
   }
 
-  /** Where the person starts: where they left, or in the tram coming out of the portal. */
-  private startPerson(saved: ReturnType<typeof recall>["person"], tram: ReturnType<typeof recall>["tram"]): void {
-    if (tram) this.tram.restore(tram);
-    else if (this.still) this.tram.placeAtStop(0);
-    if (saved && !saved.aboard && this.walk.footing(saved.x, saved.y, saved.z)) {
-      this.player.place(saved.x, saved.y, saved.z, saved.yaw);
-      this.player.pitch = saved.pitch;
-      this.player.view = saved.view;
-      return;
-    }
-    this.player.board(this.tram);
-    this.tram.setPassenger(true);
-    this.keysFree = false;
-    if (saved) {
-      this.player.view = saved.view;
-      this.player.yaw = saved.yaw;
-      this.player.pitch = saved.pitch;
-      return;
-    }
-    // A first arrival: look out of the open side, ahead and a little down into the shaft.
-    this.player.yaw = this.tram.heading() - Math.PI / 2 - 0.85;
-    this.player.pitch = -0.12;
+  // -------------------------------------------------------------- public API
+
+  setOrders(orders: FactoryOrder[]): void {
+    this.sim.setOrders(orders);
+    if (!this.followed && orders[0]) this.followed = orders[0].session_id;
+    const questions = orders.filter((o) => o.question !== null).length;
+    if (questions > this.prevQuestions) this.sound.playApprovalPulse();
+    this.prevQuestions = questions;
+    this.emitHud(true);
+  }
+
+  ingestLiveEvent(event: LiveFactoryEvent): void {
+    this.sim.ingestLiveEvent(event);
   }
 
   setAwake(awake: boolean): void {
     this.awake = awake;
-    if (awake) this.last = performance.now();
+    this.syncLoop();
+  }
+
+  private syncLoop(): void {
+    if (this.disposed || !this.awake || isWindowPaused()) {
+      cancelAnimationFrame(this.frame);
+      this.frame = 0;
+    } else if (!this.frame) {
+      this.last = performance.now();
+      this.noteActivity();
+      this.frame = requestAnimationFrame(this.loop);
+    }
   }
 
   setStill(still: boolean): void {
     this.still = still;
+    if (still && this.sound.enabled) this.sound.setEnabled(false);
+  }
+
+  setSay(_say: Say): void {
+    // Diegetic console badges use universal engineering tokens; HUD strings update reactively.
   }
 
   setInputEnabled(enabled: boolean): void {
-    this.controls.setEnabled(enabled);
+    this.inputEnabled = enabled;
+    this.cameraRig.setEnabled(enabled);
+    this.picker.setEnabled(enabled);
   }
 
-  setSay(say: Say): void {
-    for (const line of this.lines) line.setSay(say);
-  }
+  followedId(): string | null { return this.followed; }
+  getCameraMode(): CameraMode { return this.cameraRig.getMode(); }
+  isSoundEnabled(): boolean { return this.sound.enabled; }
+  abandon(): void { this.discard = true; }
 
   setFollowed(sessionId: string | null): void {
     this.followed = sessionId;
-  }
-
-  followedId(): string | null {
-    return this.followed;
-  }
-
-  /** The stop of a thread's line, for "where is it" on the handheld; null when it has no line. */
-  stopOf(sessionId: string): number | null {
-    const index = this.assignment.indexOf(sessionId);
-    return index < 0 ? null : index;
-  }
-
-  callTram(stop: number): void {
-    this.tram.callTo(stop);
-  }
-
-  replay(sessionId: string): void {
-    const index = this.assignment.indexOf(sessionId);
-    if (index >= 0) this.lines[index].replay();
-  }
-
-  /** New readings of the orders: keep each line's thread, place new ones, drop gone ones. */
-  setOrders(orders: FactoryOrder[]): void {
-    this.orders = orders;
-    const pinned = new Set<number>();
-    const here = this.hereStop();
-    if (here !== null) pinned.add(here);
-    if (this.followed) {
-      const followed = this.assignment.indexOf(this.followed);
-      if (followed >= 0) pinned.add(followed);
-    }
-    this.assignment = assignLines(this.assignment, orders, this.lines.length, pinned);
-    const byId = new Map(orders.map((order) => [order.session_id, order]));
-    const memory = recall();
-    const now = Date.now();
-    this.lines.forEach((line, index) => {
-      const sessionId = this.assignment[index];
-      const order = sessionId ? byId.get(sessionId) ?? null : null;
-      const evidence = order ? evidenceOf(order) : null;
-      const remembered = evidence ? memory.carriers[evidence.orderId] ?? null : null;
-      // An order placed moments ago starts at the first machine; an older one is put where its evidence has it.
-      const fresh = this.bound && order?.order !== null && order?.order !== undefined && now - order.order.started_ms < 45_000;
-      line.bind(order, fresh ? "fresh" : "settle", remembered);
-    });
-    this.bound = true;
-  }
-
-  private hereStop(): number | null {
-    const tag = this.player.footing?.tag ?? "";
-    const match = /^(?:line|stop):(\d+)/.exec(tag);
-    return match ? Number(match[1]) : null;
-  }
-
-  private fit(): void {
-    const width = Math.max(1, this.host.clientWidth);
-    const height = Math.max(1, this.host.clientHeight);
-    this.renderer.setSize(width, height, false);
-    this.composer?.setSize(width, height);
-    this.camera.aspect = width / height;
-    this.camera.updateProjectionMatrix();
-  }
-
-  private readonly loop = (now: number): void => {
-    if (this.disposed) return;
-    this.frame = requestAnimationFrame(this.loop);
-    if (!this.awake) {
-      this.last = now;
-      return;
-    }
-    const elapsed = now - this.last;
-    if (elapsed < 1000 / this.frameCap - 1.5) return;
-    this.last = now;
-    const dt = Math.min(0.05, elapsed / 1000);
-    this.time += dt;
-    this.frameTimes.push(elapsed);
-    if (this.frameTimes.length > 1800) this.frameTimes.shift();
-    this.update(dt, now);
-    this.renderer.info.reset();
-    if (this.composer) this.composer.render(dt);
-    else this.renderer.render(this.scene, this.camera);
-  };
-
-  private update(dt: number, now: number): void {
-    const input = this.controls.read();
-    // On the tram a walking key means "let me off": at once at a stop, else at the next one.
-    const walking = input.forward !== 0 || input.strafe !== 0;
-    if (this.player.aboard && walking && this.keysFree) this.gettingOff = true;
-    if (!walking) this.keysFree = true;
-    this.tram.update(dt);
-    if (this.player.aboard && this.gettingOff && this.tram.atStop() !== null) this.getOff(this.tram.atStop() ?? 0);
-    this.player.update(dt, input, this.walk, this.tram, this.still);
-    this.player.applyCamera(this.camera, this.still, (x, y, z) => this.walk.footing(x, y, z, 6)?.y ?? null);
-    this.cavern.update(this.time, this.still);
-
-    const feet = this.player.position;
-    const wall = Date.now();
-    for (const line of this.lines) {
-      const local = this.localIn(line.frame, feet);
-      const near = Math.abs(local.x - 34) < 70 && Math.abs(local.z) < 40 && Math.abs(local.y - 6) < 22;
-      line.update({ dt: dt * this.rate, time: this.time, now: wall, still: this.still, person: near ? { ...local } : null });
-    }
-    this.findPrompts();
-    this.placeLights(now);
-    this.placeMarker();
-    this.emitHud(false);
-    if (!this.discard && now - this.savedAt > 2500) {
-      this.savedAt = now;
-      this.save();
-    }
-  }
-
-  private readonly local = { x: 0, y: 0, z: 0 };
-
-  private localIn(frame: Frame, point: Vector3): { x: number; y: number; z: number } {
-    const dx = point.x - frame.x;
-    const dz = point.z - frame.z;
-    const cos = Math.cos(frame.yaw);
-    const sin = Math.sin(frame.yaw);
-    this.local.x = dx * cos - dz * sin;
-    this.local.z = dx * sin + dz * cos;
-    this.local.y = point.y - frame.y;
-    return this.local;
-  }
-
-  /** What the person can do from where they stand. */
-  private findPrompts(): void {
-    const prompts: Prompt[] = [];
-    const docked = this.tram.atStop();
-    if (this.player.aboard) {
-      if (docked !== null) prompts.push({ action: "alight", key: "E", stop: docked }, { action: "rideOn", key: "R", stop: docked });
-      else if (!this.gettingOff) prompts.push({ action: "alightNext", key: "E", stop: this.tram.nextStop() });
-      this.prompts = prompts;
-      return;
-    }
-    const feet = this.player.position;
-    for (let index = 0; index < this.lines.length; index += 1) {
-      const line = this.lines[index];
-      const order = line.currentOrder();
-      const atStop = this.localIn(this.stops[index], feet);
-      if (Math.abs(atStop.y) < 0.8 && atStop.x < -(PLAZA_INSET - 4.2) && Math.abs(atStop.z) < 3.4) {
-        prompts.push(docked === index ? { action: "board", key: "E", stop: index } : { action: "call", key: "E", stop: index });
-        break;
-      }
-      const at = this.localIn(line.frame, feet);
-      if (Math.abs(at.z) > 9 || at.x < 0 || at.x > 75) continue;
-      if (order && line.benchDocked() && Math.abs(at.y - LEVEL_2) < 0.8 && Math.abs(at.x - 60.7) < 2.4) {
-        prompts.push({ action: "open", key: "E", sessionId: order.session_id });
-      }
-      const operator = line.operatorWorld(this.scratch);
-      if (order && operator && operator.distanceTo(feet) < 2.8 && !prompts.some((prompt) => prompt.key === "E")) {
-        prompts.push({ action: "talk", key: "E", sessionId: order.session_id });
-      }
-      if (order && Math.abs(at.y) < 0.8 && Math.abs(at.x - (NODE_X.cast + 1.4)) < 2.2) {
-        prompts.push({ action: "replay", key: "F", sessionId: order.session_id });
-      }
-      break;
-    }
-    this.prompts = prompts;
-  }
-
-  /** Step off the tram onto the platform of a stop. */
-  private getOff(stop: number): void {
-    this.gettingOff = false;
-    const at = toWorld(this.stops[stop], -(PLAZA_INSET - 3.4), 0, 0.4);
-    this.player.alight(at.x, at.y, at.z);
-    this.player.yaw = this.stops[stop].yaw - Math.PI / 2;
-    this.player.pitch = 0;
-    this.tram.setPassenger(false);
-    this.arriveAt(stop);
-  }
-
-  /** Do what a key stands for right now. */
-  act(key: "E" | "R" | "F"): void {
-    const prompt = this.prompts.find((entry) => entry.key === key);
-    if (!prompt) return;
-    switch (prompt.action) {
-      case "alight":
-        this.getOff(prompt.stop ?? 0);
-        break;
-      case "alightNext":
-        this.gettingOff = true;
-        break;
-      case "board":
-        this.player.board(this.tram);
-        this.tram.setPassenger(true);
-        this.keysFree = false;
-        break;
-      case "rideOn":
-        this.tram.rideOn();
-        break;
-      case "call":
-        this.tram.callTo(prompt.stop ?? 0);
-        break;
-      case "open":
-        if (prompt.sessionId) {
-          this.controls.release();
-          this.callbacks.onOpen(prompt.sessionId);
-        }
-        break;
-      case "talk":
-        if (prompt.sessionId) {
-          this.controls.release();
-          this.callbacks.onTalk(prompt.sessionId);
-        }
-        break;
-      default:
-        if (prompt.sessionId) this.replay(prompt.sessionId);
+    if (sessionId) {
+      const bay = this.sim.getBayOfSession(sessionId);
+      if (bay !== null) this.activeBay = bay;
     }
     this.emitHud(true);
   }
 
-  /** Stepping off at a stop: follow its order, and show its recorded run once. */
-  private arriveAt(stop: number): void {
-    const line = this.lines[stop];
-    const order = line.currentOrder();
-    const evidence = order ? evidenceOf(order) : null;
-    if (!order || !evidence) return;
-    this.followed = order.session_id;
-    if (this.shown.has(evidence.orderId)) return;
-    this.shown.add(evidence.orderId);
-    line.replay();
+  setCameraMode(mode: CameraMode): void {
+    this.cameraRig.setMode(mode);
+    this.emitHud(true);
   }
 
-  private placeLights(now: number): void {
-    if (now - this.lightsAt < 350) return;
-    this.lightsAt = now;
-    const eye = this.camera.position;
-    const nearest = [...this.lampSpots].sort((a, b) => a.distanceToSquared(eye) - b.distanceToSquared(eye));
-    this.lights.forEach((light, index) => {
-      const spot = nearest[index];
-      if (!spot) {
-        light.intensity = 0;
-        return;
-      }
-      light.position.copy(spot);
-      light.intensity = 105;
-    });
+  focusStation(station: StationId, bayIndex = this.activeBay): void {
+    this.activeStation = station;
+    this.activeBay = Math.max(0, Math.min(BAY_COUNT - 1, bayIndex));
+    this.cameraRig.focusStation(this.activeBay, station);
+    this.emitHud(true);
   }
 
-  /** A marker over the followed order's sled, pinned to the screen's edge when it is out of view. */
-  private placeMarker(): void {
-    const index = this.followed ? this.assignment.indexOf(this.followed) : -1;
-    const at = index >= 0 ? this.lines[index].sledWorld(this.scratch) : null;
-    if (!at) {
-      this.marker.style.display = "none";
-      return;
+  setTimeScale(scale: number): void {
+    this.sim.setTimeScale(scale);
+    this.emitHud(true);
+  }
+
+  togglePause(): void {
+    const snap = this.sim.snapshot();
+    this.sim.setPaused(!snap.paused);
+    this.emitHud(true);
+  }
+
+  setSoundEnabled(on: boolean): void {
+    this.sound.setEnabled(on && !this.still);
+    this.emitHud(true);
+  }
+
+  stopOf(sessionId: string): number | null {
+    return this.sim.getBayOfSession(sessionId);
+  }
+
+  callTram(stop: number): void {
+    this.focusStation("printer", stop);
+  }
+
+  replay(sessionId: string): void {
+    if (this.sim.replayOrder(sessionId)) {
+      const bay = this.sim.getBayOfSession(sessionId);
+      if (bay !== null) this.focusStation("printer", bay);
     }
-    const distance = at.distanceTo(this.camera.position);
-    this.projected.copy(at).project(this.camera);
-    const behind = this.projected.z > 1;
-    let x = this.projected.x * (behind ? -1 : 1);
-    let y = this.projected.y * (behind ? -1 : 1);
-    const edge = behind || Math.abs(x) > 0.94 || Math.abs(y) > 0.9;
-    if (edge) {
-      const scale = 0.92 / Math.max(Math.abs(x), Math.abs(y), 0.001);
-      x *= scale;
-      y *= scale;
+  }
+
+  // ------------------------------------------------ visual & spatial audit API
+
+  auditReady(): boolean { return this.renderedOnce; }
+  auditSpatialReport(): SpatialAuditReport { return this.collision.auditSpatialIntegrity(); }
+  auditSetPreset(presetId: string): boolean {
+    const ok = this.cameraRig.setAuditPreset(presetId);
+    if (ok) {
+      this.stepAll(0);
+      this.renderFrame(0);
     }
-    // Close by, the sled itself is in view: the marker would only cover its plate.
-    this.marker.style.display = distance < 7 ? "none" : "block";
-    this.marker.style.left = `${(x * 0.5 + 0.5) * 100}%`;
-    this.marker.style.top = `${(-y * 0.5 + 0.5) * 100}%`;
-    this.marker.dataset.edge = edge ? "1" : "0";
-    this.marker.textContent = `${Math.round(distance)} m`;
-    const order = this.lines[index].currentOrder();
-    if (order) this.marker.style.setProperty("--factory-hue", String(Math.round(this.lines[index].hueOf(order) * 360)));
+    return ok;
+  }
+  auditStepSeconds(seconds: number): void {
+    const steps = Math.max(1, Math.round(seconds * 30));
+    for (let i = 0; i < steps; i += 1) this.stepAll(1 / 30);
+    this.renderFrame(0);
   }
 
-  private emitHud(force: boolean): void {
-    const now = performance.now();
-    if (!force && now - this.hudAt < 180) return;
-    this.hudAt = now;
-    const stop = this.player.aboard ? this.tram.atStop() : this.hereStop();
-    const order = stop !== null ? this.lines[stop]?.currentOrder() ?? null : null;
-    const height = stop !== null && !this.player.aboard ? this.player.position.y - this.stops[stop].y : 0;
-    const level: 0 | 1 | 2 = height > (LEVEL_1 + LEVEL_2) / 2 ? 2 : height > LEVEL_1 / 2 ? 1 : 0;
-    const leaves = this.tram.leavesIn();
-    const state: HudState = {
-      aboard: this.player.aboard,
-      view: this.player.view,
-      stop,
-      level,
-      sessionId: order?.session_id ?? null,
-      prompts: this.prompts,
-      gettingOff: this.player.aboard && this.gettingOff,
-      tram: { atStop: this.tram.atStop(), next: this.tram.nextStop(), down: this.tram.headingDown(), leavesIn: leaves === null ? null : Math.ceil(leaves) },
-      looking: this.controls.looking(),
-    };
-    const key = JSON.stringify(state);
-    if (key === this.hudKey) return;
-    this.hudKey = key;
-    this.callbacks.onHud(state);
-  }
-
-  private save(): void {
-    const memory = recall();
-    const carriers = { ...memory.carriers };
-    for (const line of this.lines) {
-      const carrier = line.currentCarrier();
-      if (carrier) carriers[carrier.orderId] = { ...carrier };
-    }
-    const feet = this.player.position;
-    const person = this.player.grounded || this.player.aboard
-      ? {
-          x: feet.x, y: feet.y, z: feet.z, yaw: this.player.yaw, pitch: this.player.pitch, view: this.player.view,
-          aboard: this.player.aboard,
-        }
-      : memory.person;
-    remember({
-      lines: [...this.assignment],
-      carriers,
-      shown: [...this.shown],
-      followed: this.followed,
-      person,
-      tram: this.tram.snapshot(),
-    });
-  }
-
-  /** Frame times since the world started (or since the last call with `reset`). */
   perf(reset = false): PerfReport {
     const sorted = [...this.frameTimes].sort((a, b) => a - b);
     const at = (share: number) => sorted[Math.min(sorted.length - 1, Math.floor(sorted.length * share))] ?? 0;
-    const sum = sorted.reduce((total, value) => total + value, 0);
+    const sum = sorted.reduce((acc, v) => acc + v, 0);
     const gl = this.renderer.getContext();
     const info = gl.getExtension("WEBGL_debug_renderer_info");
     const report: PerfReport = {
       frames: sorted.length,
       averageMs: sorted.length ? sum / sorted.length : 0,
-      p50Ms: at(0.5), p95Ms: at(0.95), p99Ms: at(0.99), maxMs: sorted[sorted.length - 1] ?? 0,
+      p50Ms: at(0.5),
+      p95Ms: at(0.95),
+      p99Ms: at(0.99),
+      maxMs: sorted[sorted.length - 1] ?? 0,
       drawCalls: this.renderer.info.render.calls,
       triangles: this.renderer.info.render.triangles,
       pixelRatio: this.renderer.getPixelRatio(),
@@ -675,43 +432,229 @@ export class FactoryEngine {
     return report;
   }
 
-  /** The orders as the lines hold them now, for checks from outside. */
-  describe(): { stop: number; sessionId: string | null; node: string | null; operation: string | null }[] {
-    return this.lines.map((line, index) => ({
-      stop: index,
-      sessionId: line.currentOrder()?.session_id ?? null,
-      node: line.currentCarrier()?.node ?? null,
-      operation: line.currentCarrier()?.operation ?? null,
-    }));
+  // --------------------------------------------------------------- internals
+
+  private handlePick(hit: PickHit): void {
+    if (hit.kind === "approval" && hit.sessionId) {
+      if (this.callbacks.onAnswer) this.callbacks.onAnswer(hit.sessionId);
+      else this.callbacks.onHandheld();
+      return;
+    }
+    if (hit.kind === "order" && hit.sessionId) {
+      this.setFollowed(hit.sessionId);
+      this.callbacks.onOpen(hit.sessionId);
+      return;
+    }
+    if (hit.station) {
+      this.focusStation(hit.station, hit.bayIndex ?? this.activeBay);
+    }
   }
 
-  ordersNow(): FactoryOrder[] {
-    return this.orders;
+  private onKeyDown(e: KeyboardEvent): void {
+    if (!this.inputEnabled || this.disposed) return;
+    const el = e.target as HTMLElement | null;
+    if (el && typeof el.closest === "function" && el.closest("input, textarea, select, [contenteditable]")) return;
+    if (e.code === "Tab") {
+      e.preventDefault();
+      this.callbacks.onHandheld();
+      return;
+    }
+    if (e.code === "KeyV" && !e.repeat) {
+      e.preventDefault();
+      const idx = CAMERA_CYCLE.indexOf(this.cameraRig.getMode());
+      this.setCameraMode(CAMERA_CYCLE[(idx + 1) % CAMERA_CYCLE.length]);
+      return;
+    }
+    if (e.code === "KeyP" && !e.repeat) {
+      e.preventDefault();
+      this.togglePause();
+      return;
+    }
+    if (e.code === "KeyM" && !e.repeat) {
+      this.setSoundEnabled(!this.sound.enabled);
+    }
   }
 
-  /** Leave without remembering anything: the person asked to start over. */
-  abandon(): void {
-    this.discard = true;
+  private refreshPickTargets(): void {
+    const roots = [
+      ...this.bayMachines.flatMap((m) => m.pickables),
+      ...this.robots.pickables,
+      ...this.workpieces.getPickables(),
+    ];
+    this.picker.setTargets(roots);
+  }
+
+  private fit(): void {
+    const w = Math.max(1, this.host.clientWidth);
+    const h = Math.max(1, this.host.clientHeight);
+    this.renderer.setSize(w, h, false);
+    this.composer?.setSize(w, h);
+    this.gtaoPass?.setSize(w, h);
+    if (this.bloomPass) {
+      const buf = this.renderer.getDrawingBufferSize(new Vector2());
+      this.bloomPass.setSize(Math.max(1, Math.floor(buf.x / 2)), Math.max(1, Math.floor(buf.y / 2)));
+    }
+    this.camera.aspect = w / h;
+    this.camera.updateProjectionMatrix();
+  }
+
+  private readonly loop = (now: number): void => {
+    this.frame = 0;
+    if (this.disposed || !this.awake || isWindowPaused()) return;
+    this.frame = requestAnimationFrame(this.loop);
+    const elapsed = now - this.last;
+    const cap = now - this.lastActivityAt > 3000 ? Math.min(this.frameCap, 20) : this.frameCap;
+    if (elapsed < 1000 / cap - 1.5) return;
+    this.last = now;
+    const dt = Math.min(0.05, elapsed / 1000);
+    this.frameTimes.push(elapsed);
+    if (this.frameTimes.length > 1800) this.frameTimes.shift();
+
+    this.stepAll(dt);
+    this.renderFrame(dt);
+  };
+
+  private stepAll(dt: number): void {
+    this.time += dt;
+
+    // 1. Feed player position into sim (so AGVs yield!) & dynamic robot obstacles into collision
+    const p = this.cameraRig.getPlayerPosition();
+    this.sim.setPlayerPosition(p.x, p.y, p.z);
+    if (!this.still && dt > 0) this.sim.step(dt);
+    this.collision.setDynamicObstacles(this.sim.getDynamicObstacles());
+
+    const snap = this.sim.snapshot();
+
+    // 2. Sync follow-target (tracks newest live token slab or active assembly chassis!)
+    const followedLine =
+      snap.lines.find((l) => l.sessionId === this.followed) ??
+      snap.lines.find((l) => l.sessionId !== null) ??
+      null;
+    let followTarget: Vec3 | null = null;
+    if (followedLine) {
+      const leadSlab = followedLine.activeSlabs.find((s) => s.stage === "picked") ?? followedLine.activeSlabs[0];
+      const movingCh = followedLine.chassis.find((c) => c.stage !== "assembly");
+      followTarget = leadSlab?.pos ?? movingCh?.pos ?? { x: LINE_X.printerCenter + 3, y: 1.1, z: BAY_ZS[followedLine.bayIndex] };
+    }
+
+    // 3. Step camera rig & sync articulated third-person Director Avatar
+    this.cameraRig.update(dt, this.still, followTarget);
+    const dir = this.cameraRig.getDirectorState();
+    this.avatar.root.visible = dir.showAvatar;
+    if (dir.showAvatar) {
+      this.avatar.update(dir.x, dir.y, dir.z, dir.yaw, dir.stride, dir.moving01, dir.grounded, this.still);
+    }
+
+    // 4. Sync Hall Sub-Agent Doors, Bay Machines, Crane, Articulated Robots, and 3D Code Slabs
+    for (let slot = 0; slot < SUBAGENT_BAY_COUNT; slot += 1) {
+      const sub = snap.subAgents.find((s) => s.baySlot === slot);
+      this.hall.setSubAgentDoor(slot, sub?.doorOpen ?? 0);
+    }
+    for (let i = 0; i < BAY_COUNT; i += 1) {
+      this.bayMachines[i].update(snap.lines[i], snap.time);
+    }
+    this.crane.update(snap.crane);
+    this.robots.sync(snap.lines, snap.subAgents, snap.time);
+    this.workpieces.sync(snap.lines, snap.time);
+
+    // 5. Emit real physics welding & laser sparks + position dynamic station PointLights
+    const dynamicLights: { pos: Vec3; color: string; intensity: number; distance: number }[] = [];
+    for (const line of snap.lines) {
+      const z0 = BAY_ZS[line.bayIndex];
+      if (line.arm.welding) {
+        if (!this.still) this.vfx.emitBurst(line.arm.target, 3, false);
+        dynamicLights.push({ pos: { x: line.arm.target.x, y: line.arm.target.y + 0.2, z: line.arm.target.z }, color: "#ff9d3b", intensity: 7.5, distance: 7.5 });
+      }
+      if (line.printer.laserActive && line.sessionId) {
+        const lx = LINE_X.printerCenter + line.printer.x;
+        const lz = z0 + line.printer.z;
+        if (!this.still && Math.sin(this.time * 40 + line.bayIndex) > 0.4) {
+          this.vfx.emitBurst({ x: lx, y: 1.08, z: lz }, 2, true);
+        }
+        dynamicLights.push({ pos: { x: lx, y: 1.35, z: lz }, color: "#22d3ee", intensity: 5.5, distance: 7.0 });
+      }
+      if (line.delivered) {
+        dynamicLights.push({ pos: { x: LINE_X.showcaseCenter, y: 2.8, z: z0 }, color: "#38bdf8", intensity: 4.2, distance: 8.0 });
+      }
+    }
+    this.vfx.setDynamicLights(dynamicLights);
+    this.vfx.update(dt, this.still);
+
+    // Subtle token-print audio feedback when sound is enabled
+    if (snap.totalTokensPrinted > this.prevTokensPrinted) {
+      this.prevTokensPrinted = snap.totalTokensPrinted;
+      this.sound.playForgePour();
+    }
+
+    this.refreshPickTargets();
+    this.emitHud(false);
+  }
+
+  private renderFrame(dt: number): void {
+    this.renderer.info.reset();
+    if (this.composer) this.composer.render(dt);
+    else this.renderer.render(this.scene, this.camera);
+    this.renderedOnce = true;
+  }
+
+  private emitHud(force: boolean): void {
+    const now = performance.now();
+    if (!force && now - this.hudAt < 180) return;
+    this.hudAt = now;
+    const snap = this.sim.snapshot();
+    const dir = this.cameraRig.getDirectorState();
+    const state: HudState = {
+      aboard: this.cameraRig.getMode() === "tram",
+      view: dir.showAvatar ? "third" : "first",
+      cameraMode: this.cameraRig.getMode(),
+      activeStation: this.activeStation,
+      activeBay: this.activeBay,
+      tokensPrinted: snap.totalTokensPrinted,
+      timeScale: snap.timeScale,
+      paused: snap.paused,
+      soundEnabled: this.sound.enabled,
+      ready: true,
+      stop: this.activeBay,
+      level: 0,
+      sessionId: this.followed,
+      prompts: [],
+      gettingOff: false,
+      tram: { atStop: this.activeBay, next: (this.activeBay + 1) % BAY_COUNT, down: false, leavesIn: null },
+      looking: false,
+    };
+    const key = JSON.stringify(state);
+    if (key === this.hudKey) return;
+    this.hudKey = key;
+    this.callbacks.onHud(state);
   }
 
   dispose(): void {
     if (this.disposed) return;
-    if (!this.discard) this.save();
+    if (!this.discard) remember({ ...recall(), followed: this.followed });
     this.disposed = true;
     cancelAnimationFrame(this.frame);
+    this.unsubscribeWindowActivity();
+    this.host.removeEventListener("pointermove", this.noteActivity);
+    this.host.removeEventListener("pointerdown", this.noteActivity);
+    this.host.removeEventListener("wheel", this.noteActivity);
+    window.removeEventListener("keydown", this.noteActivity);
+    window.removeEventListener("keydown", this.keyHandler);
     this.resize?.disconnect();
-    this.controls.dispose();
-    for (const line of this.lines) line.dispose();
-    this.cavern.dispose();
-    this.tram.dispose();
-    this.player.dispose();
+    this.picker.dispose();
+    this.cameraRig.dispose();
+    this.sound.dispose();
+    this.vfx.dispose();
+    this.avatar.dispose();
+    this.workpieces.dispose();
+    this.robots.dispose();
+    this.crane.dispose();
+    for (const m of this.bayMachines) m.dispose();
+    this.hall.dispose();
     this.materials.dispose();
-    this.environment.dispose();
+    this.lighting.dispose();
     this.composer?.dispose();
     this.renderer.dispose();
-    // Hand the context back: a page has few, and the canvas leaves with this world.
     releaseWebglContext(this.renderer.domElement);
-    this.marker.remove();
     this.renderer.domElement.remove();
   }
 }

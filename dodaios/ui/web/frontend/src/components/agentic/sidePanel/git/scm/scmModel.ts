@@ -174,9 +174,21 @@ export type PrimaryAction =
   | { kind: "publish" }
   | { kind: "sync"; ahead: number; behind: number };
 
+/** Untracked files currently present in the working tree. */
+export function untrackedFilesOf(status: ScmStatus): ScmFile[] {
+  return status.changes.filter((file) => file.letter === "U" || file.status === "untracked");
+}
+
+/** True only when staged, unstaged, conflicted and untracked files are all empty. */
+export function isWorkingTreeClean(status: ScmStatus): boolean {
+  if (status.working_tree_clean === false) return false;
+  if (status.has_untracked || (status.untracked_count ?? 0) > 0) return false;
+  return status.staged.length === 0 && status.changes.length === 0 && status.merge.length === 0;
+}
+
 /** What the big button under the message box does right now. */
 export function primaryAction(status: ScmStatus): PrimaryAction {
-  const hasChanges = status.staged.length + status.changes.length + status.merge.length > 0;
+  const hasChanges = !isWorkingTreeClean(status);
   if (status.operation && status.operation !== "bisect" && status.merge.length === 0 && status.operation !== "merge") {
     return { kind: "continue", operation: status.operation };
   }

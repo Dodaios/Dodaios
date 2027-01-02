@@ -14,10 +14,11 @@ branch is readable once fetched.
 from __future__ import annotations
 
 from dataclasses import asdict, dataclass, field
-from pathlib import Path, PurePosixPath
+from pathlib import Path
 from typing import Any
 
 from dodaios.agentic_ide.git_changes import FileDiff, _git, _parse_unified
+from dodaios.core.path_guards import validate_repo_relative_path
 
 #: Most commits listed for one branch; ``commits_truncated`` says when more exist.
 MAX_COMMITS = 30
@@ -195,10 +196,7 @@ def branch_file_diff(
 ) -> FileDiff:
     """How ``branch`` changed one file since it split from the default branch."""
     root = Path(folder).expanduser()
-    rel = path.strip().replace("\\", "/")
-    posix = PurePosixPath(rel)
-    if not rel or posix.is_absolute() or ".." in posix.parts or rel.startswith("-"):
-        raise ValueError("That path is not a file in this repository.")
+    rel = validate_repo_relative_path(path)
     ref = _branch_ref(root, branch, remote)
     base = _base_ref(root, default_branch)
     if ref is None or base is None:

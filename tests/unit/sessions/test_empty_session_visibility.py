@@ -191,6 +191,74 @@ def test_realtime_transcript_only_call_is_listed_and_can_be_reopened(tmp_path, r
         store.close()
 
 
+def test_reopened_realtime_transcript_keeps_its_display_translation(tmp_path) -> None:
+    store = SessionStore(tmp_path / "sessions.db")
+    store.open()
+    try:
+        _finalize_session(store, session_id="translated", started_ms=1_000)
+        revisions = [
+            (1, "Good morning!", None, None),
+            (2, "Good morning!", "Bom dia!", "pt"),
+        ]
+        for revision, text, display_text, display_language in revisions:
+            payload = {"segment_id": "a1", "role": "assistant", "text": text,
+                       "revision": revision, "start_ms": 100}
+            if display_text is not None:
+                payload["display_text"] = display_text
+                payload["display_language"] = display_language
+            store.append_event(
+                session_id="translated", turn_id=None, ts_ms=1_100 + revision,
+                kind="VoiceTranscriptUpdated", payload=payload,
+            )
+        app = FastAPI()
+        app.include_router(chats_routes.router)
+        app.state.session_store = store
+        app.state.chat_store = ChatStore(bus=EventBus())
+        with TestClient(app) as client:
+            detail = client.get("/api/chats/voice/translated")
+        assert detail.status_code == 200
+        (message,) = detail.json()["messages"]
+        assert message["text"] == "Good morning!"
+        assert message["display_text"] == "Bom dia!"
+        assert message["display_language"] == "pt"
+    finally:
+        store.close()
+
+
+def test_reopened_realtime_transcript_drops_a_translation_revised_away(tmp_path) -> None:
+    store = SessionStore(tmp_path / "sessions.db")
+    store.open()
+    try:
+        _finalize_session(store, session_id="revised", started_ms=1_000)
+        rows = [
+            (1, "Good morning!", "Bom dia!"),
+            (2, "Good morning! How are you?", None),
+        ]
+        for revision, text, display_text in rows:
+            payload = {"segment_id": "a1", "role": "assistant", "text": text,
+                       "revision": revision, "start_ms": 100}
+            if display_text is not None:
+                payload["display_text"] = display_text
+                payload["display_language"] = "pt"
+            store.append_event(
+                session_id="revised", turn_id=None, ts_ms=1_100 + revision,
+                kind="VoiceTranscriptUpdated", payload=payload,
+            )
+        app = FastAPI()
+        app.include_router(chats_routes.router)
+        app.state.session_store = store
+        app.state.chat_store = ChatStore(bus=EventBus())
+        with TestClient(app) as client:
+            detail = client.get("/api/chats/voice/revised")
+        assert detail.status_code == 200
+        (message,) = detail.json()["messages"]
+        assert message["text"] == "Good morning! How are you?"
+        assert message["display_text"] is None
+        assert message["display_language"] is None
+    finally:
+        store.close()
+
+
 def test_realtime_preview_prefers_the_users_words(tmp_path) -> None:
     store = SessionStore(tmp_path / "sessions.db")
     store.open()

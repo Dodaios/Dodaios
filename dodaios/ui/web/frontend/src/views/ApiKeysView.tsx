@@ -1,23 +1,20 @@
 import { useEffect, useState } from "react";
+import { useQueryClient } from "@tanstack/react-query";
 import { Loader2, RefreshCw } from "lucide-react";
 import { PageHeader } from "@/components/layout/PageHeader";
-import { LiveProfile } from "@/components/providers/LiveProfile";
-import { useTierHealth } from "@/components/providers/ProviderTierSection";
 import { Button } from "@/components/ui/button";
+import { LOCAL_MODELS_KEY } from "@/views/apikeys/LocalAgentProvider";
 import { AgentsTab } from "@/views/apikeys/AgentsTab";
-import { KeyField } from "@/views/apikeys/KeyField";
-import { ProviderCard } from "@/components/providers/tier/ProviderCard";
-import { BrandedSelect } from "@/components/ui/select";
-import { SettingsGroup, SettingsRow } from "@/views/apikeys/settingsUi";
+import { VoiceProviderSetup } from "./apikeys/VoiceProviderSetup";
 import { VoiceCallStatus } from "@/views/apikeys/VoiceCallStatus";
-import { AntigravityVoiceHandoff } from "@/views/apikeys/AntigravityVoiceHandoff";
-import { PROVIDER_BACKEND_UNREACHABLE, sectionHealthForSubject, useProviders, useSectionHealth } from "@/hooks/useProviders";
+import { useProviders, useSectionHealth } from "@/hooks/useProviders";
 import { APIKEYS_TAB_EVENT, takeRequestedApiKeysTab } from "@/lib/apiKeysTab";
 import { useProviderFamilies } from "@/lib/providerFamilies";
 import { useLocaleChunk, useT } from "@/i18n";
 import { cn } from "@/lib/utils";
 import { useEventStore } from "@/store/events";
 import { DodaiosApiGroup } from "@/views/settings/DodaiosApiGroup";
+import { useNavState } from "@/store/viewHistory";
 
 // Agents first: the providers are set up there; live calls reuse the OpenAI login.
 const TABS = ["agents", "voice"] as const;
@@ -63,13 +60,14 @@ function initialTab(): Tab {
  *   them on at once, each reached by its subscription or its API key.
  */
 export function ApiKeysView() {
+  const client = useQueryClient();
   const t = useT();
   // The page's own strings load with it; nothing paints raw keys meanwhile.
   const stringsReady = useLocaleChunk("providers");
   const { providers, refetch } = useProviders();
   const families = useProviderFamilies();
   const { health } = useSectionHealth();
-  const [tab, setTab] = useState<Tab>(initialTab);
+  const [tab, setTab] = useNavState<Tab>("settings", "apikeys-tab", initialTab);
   const choose = (next: Tab) => {
     setTab(next);
     rememberTab(next);
@@ -111,6 +109,7 @@ export function ApiKeysView() {
               onClick={() => {
                 refetch();
                 void families.reload();
+                void client.invalidateQueries({ queryKey: LOCAL_MODELS_KEY });
               }}
             >
               {families.loading ? <Loader2 className="animate-spin" /> : <RefreshCw />}
@@ -125,10 +124,10 @@ export function ApiKeysView() {
 
       <div
         data-testid="api-keys-provider-scroll"
-        className="min-h-0 flex-1 overflow-y-auto scrollbar-jarvis px-8 pb-10 pt-6"
+        className="min-h-0 flex-1 overflow-y-auto scrollbar-jarvis px-4 pb-10 pt-6 sm:px-8 [container-type:size]"
       >
         <div key={tab} role="tabpanel" id="apikeys-panel" aria-labelledby={`apikeys-tab-${tab}`} className="profile-rise w-full">
-          {tab === "voice" && <VoiceTab data={families} onSaved={refetch} />}
+          {tab === "voice" && <><VoiceCallStatus /><VoiceProviderSetup data={families} /></>}
           {tab === "agents" &&
             (families.error === "restart_required" ? (
               <RestartNeeded />
@@ -175,80 +174,6 @@ function TabSwitch({ value, onChange }: { value: Tab; onChange: (tab: Tab) => vo
           {t(`providers_page.tab_${tab}`)}
         </button>
       ))}
-    </div>
-  );
-}
-
-function VoiceTab({
-  data,
-  onSaved,
-}: {
-  data: ReturnType<typeof useProviderFamilies>;
-  onSaved: () => void;
-}) {
-  const t = useT();
-  const openai = data.families?.find((family) => family.id === "openai");
-  const { providers, loading, error, refetch, setActiveOptimistic } = useProviders();
-  const health = useTierHealth(providers);
-  const [picked, setPicked] = useState("");
-  const models = providers.filter((p) =>
-    p.tier === "realtime" && p.brain_switchable !== false && !p.voice_engine &&
-    p.id !== "local-voice" && p.id !== "openai-live-subscription"
-  );
-  const active = models.find((p) => p.active);
-  const selected = models.find((p) => p.id === picked) ?? active ?? models[0];
-  return (
-    <div data-testid="apikeys-voice" className="mx-auto flex w-full max-w-3xl flex-col gap-group">
-      <VoiceCallStatus />
-      <AntigravityVoiceHandoff />
-      {error ? (
-        <div role="alert" className="text-sm text-destructive">
-          {t(error === PROVIDER_BACKEND_UNREACHABLE ? "apikeys_view.backend_unavailable" : "apikeys_view.load_error")}
-          <Button variant="ghost" onClick={refetch}>{t("apikeys_view.retry")}</Button>
-        </div>
-      ) : selected ? (
-        <div data-testid="voice-realtime" className="space-y-4">
-          <SettingsGroup>
-            <SettingsRow title={t("apikeys_view.realtime_model_label")} control={
-              <BrandedSelect
-                testId="live-model-picker"
-                className="w-full sm:w-60"
-                ariaLabel={t("apikeys_view.realtime_model_label")}
-                value={selected.id}
-                onValueChange={setPicked}
-                options={models.map((p) => ({ value: p.id, label: p.label }))}
-              />
-            } />
-          </SettingsGroup>
-          {selected.configuration_surface === "live" ? (
-            <SettingsGroup divided={false} className="p-4">
-              <LiveProfile
-                onSaved={onSaved}
-                keyField={
-                  <KeyField
-                    slot={openai?.key_slot ?? "openai_api_key"}
-                    present={openai?.key_present ?? false}
-                    providerLabel="OpenAI"
-                    dashboardUrl={openai?.dashboard_url}
-                    onChanged={() => void data.reload()}
-                    testId="voice-key"
-                  />
-                }
-              />
-            </SettingsGroup>
-          ) : (
-            <SettingsGroup divided={false}>
-              <ProviderCard key={selected.id} descriptor={selected}
-                onChanged={refetch} onActivateOptimistic={setActiveOptimistic}
-                autoActivateOnSave={!providers.some((p) => p.tier === "realtime" && p.active)}
-                health={selected.active ? sectionHealthForSubject(health.realtime, selected.id) : undefined}
-              />
-            </SettingsGroup>
-          )}
-        </div>
-      ) : (
-        <p role="status">{t(loading ? "apikeys_view.loading_providers" : "apikeys_view.no_providers_in_tier")}</p>
-      )}
     </div>
   );
 }

@@ -235,13 +235,14 @@ ROUTER_TOOLS = frozenset({
     # no YouTube Music API and no MCP server, so it must be router-visible
     # directly; otherwise a connected YouTube Music is not callable by voice.
     # risk_tier "monitor": audible and instantly undone. Never a spawn (AP-5/AP-14).
-    "youtube_music",
+    "youtube_music", "media_control",
     # Slack Marketplace plugin (2026-10-05): native REST tool over the Slack Web
     # API. Slack's hosted MCP server admits only Marketplace-listed or internal
     # apps, so the plugin carries no MCP server block and must be router-visible
     # directly. Reads are "safe"; post_message keeps "ask" (echo-confirm).
     # Never a spawn (AP-5/AP-14).
     "slack",
+    "backtest",  # offline backtesting engine: safe, deterministic compute, never a spawn
     # Computer-Use (Wave 1, 2026-05-29): first-class, clearly-described tool to
     # drive the user's LIVE desktop (open apps, click, type, scroll, operate
     # any GUI). The router previously had no honest desktop path — spawn-worker
@@ -287,10 +288,9 @@ ROUTER_TOOLS = frozenset({
     # deterministic write) saves a contact by voice ("merk dir Christophs
     # Nummer …"); call-contact (ask, echo-confirm before dialing a real person)
     # places a real outbound call via the telephony engine. All three are
-    # direct safe/monitor/ask-gated actions, NEVER a spawn — so they never enter
-    # a worker tool-set (AP-5/AP-14). The contact tools degrade gracefully when
-    # Chunk A's ContactStore / Chunk C's telephony engine is absent (cloud-first
-    # no-op). See ADR-0011 amendment "Contacts Tools".
+    # direct safe/monitor/ask-gated actions, NEVER a spawn (AP-5/AP-14), and
+    # degrade gracefully when Chunk A's ContactStore / Chunk C's telephony
+    # engine is absent. See ADR-0011 amendment "Contacts Tools".
     "contact-lookup",
     "contact-upsert",
     "call-contact",
@@ -382,6 +382,11 @@ def _needs_vision_engine(*, per_turn_vision: bool, cu_enabled: bool) -> bool:
     return per_turn_vision or cu_enabled
 
 
+def _log_tool_collisions(count: int) -> None:
+    if count:
+        log.info("Resolved %d tool name collisions (native over virtual)", count)
+
+
 def _load_tools_for_tier(
     tier: str,
     *,
@@ -409,7 +414,7 @@ def _load_tools_for_tier(
         mission_manager: MissionManager instance for ``spawn_worker``.
             When None, the tool is removed from the set.
     """
-    from dodaios.core.entry_points import entry_points
+    from dodaios.core.entry_points import entry_points_for
 
     if tier != "router":
         raise ValueError(
@@ -419,16 +424,12 @@ def _load_tools_for_tier(
 
     allow = ROUTER_TOOLS
     tools: dict[str, Any] = {}
-    # ``app-command`` and the other virtual loaders can expand to a name that
-    # is also provided by a purpose-built native entry point.  Entry-point
-    # iteration order is not a contract, so plain ``tools[name] = tool`` made
-    # the winner environment-dependent (notably Command Registry
-    # ``wiki-ingest`` versus the native lazy-curator WikiIngestTool).  Track
-    # provenance and make the precedence explicit: native > virtual; ties are
-    # resolved by stable source name.
+    # Native entry points outrank virtual loaders; ties break by source name.
     tool_sources: dict[str, tuple[bool, str]] = {}
+    collision_count = 0
 
     def register_tool(tool: Any, *, source: str, virtual: bool) -> None:
+        nonlocal collision_count
         name = str(getattr(tool, "name", "") or "").strip()
         if not name:
             log.warning("Tool from %s has no name and was skipped", source)
@@ -436,31 +437,26 @@ def _load_tools_for_tier(
         candidate = (not virtual, source)
         existing = tool_sources.get(name)
         if existing is not None:
+            collision_count += 1
             candidate_wins = candidate[0] and not existing[0]
             if candidate[0] == existing[0]:
                 candidate_wins = candidate[1] < existing[1]
             if not candidate_wins:
-                log.info(
+                log.debug(
                     "Tool name collision for %r: keeping %s %r over %s %r",
-                    name,
-                    "native" if existing[0] else "virtual",
-                    existing[1],
-                    "native" if candidate[0] else "virtual",
-                    candidate[1],
+                    name, "native" if existing[0] else "virtual", existing[1],
+                    "native" if candidate[0] else "virtual", candidate[1],
                 )
                 return
-            log.info(
+            log.debug(
                 "Tool name collision for %r: replacing %s %r with %s %r",
-                name,
-                "native" if existing[0] else "virtual",
-                existing[1],
-                "native" if candidate[0] else "virtual",
-                candidate[1],
+                name, "native" if existing[0] else "virtual", existing[1],
+                "native" if candidate[0] else "virtual", candidate[1],
             )
         tools[name] = tool
         tool_sources[name] = candidate
 
-    for ep in entry_points(group="jarvis.tool"):
+    for ep in entry_points_for("jarvis.tool"):
         if ep.name not in allow:
             continue
         try:
@@ -592,6 +588,7 @@ def _load_tools_for_tier(
         except Exception as exc:  # noqa: BLE001 — broad-except: module boundary — tool plugin
             log.warning("Tool %s not loadable: %s", ep.name, exc)
             module_health.report_failure(f"plugin:tool:{ep.name}", exc)
+    _log_tool_collisions(collision_count)
 
     # Phase 7.3 — self-mod tools are not discoverable via entry_points
     # (they require a shared state writer + PendingMutationStore). Plan-§AD-2:
@@ -621,13 +618,9 @@ def _load_tools_for_tier(
     return tools
 
 
-def _load_local_action_tools(
-    *,
-    bus: Any,
-    harness_manager: Any,
-    config: Any,
-) -> dict[str, Any]:
+def _load_local_action_tools(*, bus: Any, harness_manager: Any, config: Any) -> dict[str, Any]:
     """Load hidden tools for the deterministic local-action fast path."""
+    from dodaios.brain.workspace_status import WorkspaceStatusTool
     from dodaios.plugins.tool.dispatch_to_harness import DispatchToHarnessTool
     from dodaios.plugins.tool.hotkey import HotkeyTool
     from dodaios.plugins.tool.open_app import OpenAppTool
@@ -648,6 +641,8 @@ def _load_local_action_tools(
         # "wo bist du" / "reset orb"). Publishes OrbResetRequested
         # on the bus; the orb-side bridge handles the Tk-thread dispatch.
         "reset_orb_position": ResetOrbPositionTool(bus=bus),
+        # Lote 13.3a: "git status" / "which workspaces" — read-only, no LLM.
+        "workspace_status": WorkspaceStatusTool(),
     }
 
 
@@ -912,11 +907,9 @@ def _phase2_full_brain(
         CORE_MEMORY_FILENAME,
         CoreMemory,
         MessageRecorder,
-        PersonStore,
         RecallStore,
-        Soul,
-        UserProfile,
         Workspace,
+        load_workspace_profile,
     )
     from dodaios.memory.curator import Curator
     from dodaios.safety import ApprovalWorkflow, RiskTierEvaluator, ToolExecutor
@@ -932,18 +925,7 @@ def _phase2_full_brain(
     recorder.attach(bus)
 
     workspace = Workspace.ensure(cfg.DATA_DIR / "workspace")
-    user_profile: UserProfile | None
-    soul: Soul | None
-    people: PersonStore | None
-    try:
-        user_profile = UserProfile.load(workspace.user_path)
-        soul = Soul.load(workspace.soul_path)
-        people = PersonStore(workspace)
-    except Exception as exc:  # noqa: BLE001
-        log.warning("Workspace load failed: %s — continuing without profile", exc)
-        user_profile = None
-        soul = None
-        people = None
+    user_profile, soul, people = load_workspace_profile(cfg.DATA_DIR, workspace)
 
     from dodaios.clis.risk_integration import make_cli_patterns_fn
     evaluator = RiskTierEvaluator(
@@ -1359,16 +1341,14 @@ def _legacy_full_brain(bus: Any | None = None) -> Any:
     from dodaios.brain.manager import BrainManager
     from dodaios.core import config as cfg
     from dodaios.core.bus import EventBus
-    from dodaios.core.entry_points import entry_points
+    from dodaios.core.entry_points import entry_points_for
     from dodaios.memory import (
         CORE_MEMORY_FILENAME,
         CoreMemory,
         MessageRecorder,
-        PersonStore,
         RecallStore,
-        Soul,
-        UserProfile,
         Workspace,
+        load_workspace_profile,
     )
     from dodaios.memory.curator import Curator
     from dodaios.safety import ApprovalWorkflow, RiskTierEvaluator, ToolExecutor
@@ -1384,18 +1364,7 @@ def _legacy_full_brain(bus: Any | None = None) -> Any:
     recorder.attach(bus)
 
     workspace = Workspace.ensure(cfg.DATA_DIR / "workspace")
-    user_profile: UserProfile | None
-    soul: Soul | None
-    people: PersonStore | None
-    try:
-        user_profile = UserProfile.load(workspace.user_path)
-        soul = Soul.load(workspace.soul_path)
-        people = PersonStore(workspace)
-    except Exception as exc:  # noqa: BLE001
-        log.warning("Workspace load failed: %s", exc)
-        user_profile = None
-        soul = None
-        people = None
+    user_profile, soul, people = load_workspace_profile(cfg.DATA_DIR, workspace)
 
     from dodaios.clis.risk_integration import make_cli_patterns_fn
     evaluator = RiskTierEvaluator(
@@ -1421,7 +1390,7 @@ def _legacy_full_brain(bus: Any | None = None) -> Any:
     from dodaios.harness.manager import HarnessManager
     harness_manager = HarnessManager(bus=bus)
 
-    for ep in entry_points(group="jarvis.tool"):
+    for ep in entry_points_for("jarvis.tool"):
         if ep.name not in active_tools:
             continue
         try:

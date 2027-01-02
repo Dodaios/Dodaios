@@ -14,6 +14,8 @@ from typing import TYPE_CHECKING
 import numpy as np
 
 from dodaios.speech import pipeline as _pl
+from dodaios.speech.echo_guard import compute_post_speech_suppression_s
+from dodaios.voice.sentence_stream import stream_sentences
 
 if TYPE_CHECKING:
     import asyncio
@@ -75,13 +77,26 @@ class SpeakPlaybackMixin(_HostBase):
         return False
 
     def _suppress_session_input_after_tts(self, reason: str) -> None:
-        seconds = max(0.0, float(getattr(self, "_post_tts_listen_suppression_s", 0.0)))
-        if seconds <= 0.0:
+        base_s = max(0.0, float(getattr(self, "_post_tts_listen_suppression_s", 0.0)))
+        total_s, latency_s = compute_post_speech_suppression_s(
+            base_s,
+            player=getattr(self, "_player", None),
+        )
+        if total_s <= 0.0:
             return
-        until_ns = time.time_ns() + int(seconds * 1_000_000_000)
+        until_ns = time.time_ns() + int(total_s * 1_000_000_000)
         previous = getattr(self, "_input_suppressed_until_ns", 0)
         self._input_suppressed_until_ns = max(previous, until_ns)
-        _pl.log.info("TTS echo lock armed: %.1fs (%s).", seconds, reason)
+        if latency_s > 0.0:
+            _pl.log.info(
+                "TTS echo lock armed: %.2fs (base %.2fs + output latency %.2fs, %s).",
+                total_s,
+                base_s,
+                latency_s,
+                reason,
+            )
+        else:
+            _pl.log.info("TTS echo lock armed: %.1fs (%s).", total_s, reason)
 
     # --- Self-echo TEXT guard (BUG-084) --------------------------------- #
     # The logic lives in dodaios.speech.echo_guard.SelfEchoGuard so the
@@ -638,6 +653,36 @@ class SpeakPlaybackMixin(_HostBase):
         if not barged:
             self._suppress_session_input_after_tts("response")
         return barged
+
+    async def _speak_stream(
+        self,
+        text_deltas: AsyncIterator[str],
+        language: str | None = None,
+        *,
+        kind: str = "reply",
+        min_chars: int = 1,
+        max_chars: int = 0,
+    ) -> tuple[str, bool]:
+        """Speak streamed text sentence-by-sentence as soon as each finishes.
+
+        Returns ``(spoken_text, barged)``. Playback starts on the first
+        complete sentence instead of waiting for the entire LLM stream to
+        finish, and halts immediately on barge-in or hangup.
+        """
+        spoken_parts: list[str] = []
+        barged = False
+        hangup_event = getattr(self, "_hangup_event", None)
+        async for sentence in stream_sentences(
+            text_deltas, min_chars=min_chars, max_chars=max_chars
+        ):
+            if hangup_event is not None and hangup_event.is_set():
+                barged = True
+                break
+            spoken_parts.append(sentence)
+            barged = await self._speak(sentence, language=language, kind=kind)
+            if barged:
+                break
+        return " ".join(spoken_parts), barged
 
     async def _barge_monitor(
         self, *, grace_s: float | None = None, respect_input_suppression: bool = False

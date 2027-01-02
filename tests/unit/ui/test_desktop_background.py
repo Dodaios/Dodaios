@@ -35,8 +35,9 @@ class Event:
 
 
 class Window:
-    def __init__(self, renderer="edgechromium", *, ready=True):
+    def __init__(self, renderer="edgechromium", *, ready=True, frameless=False):
         self.gui = SimpleNamespace(renderer=renderer)
+        self.frameless = frameless
         self.events = SimpleNamespace(
             shown=Event(ready), closed=Event(), closing=Event(), loaded=Event(),
         )
@@ -100,7 +101,7 @@ def rig(monkeypatch):
     app.realtime_transport_broker_token = "test-broker"  # noqa: S105 - inert token-replay fixture
 
     def create_window(title, url=None, **kwargs):
-        window = Window()
+        window = Window(frameless=kwargs.get("frameless", False))
         app._background_created.append((window, title, url, kwargs))
         return window
 
@@ -240,7 +241,7 @@ async def test_explicit_quit_destroys_keeper_even_with_no_visible_window(rig, mo
         destroy_window()
         done.set()
 
-    monkeypatch.setattr("dodaios.ui.relauncher.run_restart_quit_sequence", sequence)
+    monkeypatch.setattr("dodaios.desktop_shell.relauncher.run_restart_quit_sequence", sequence)
     assert rig.request_quit()
     assert await asyncio.to_thread(done.wait, 2.0)
     assert keeper.destroyed and rig._user_requested_quit

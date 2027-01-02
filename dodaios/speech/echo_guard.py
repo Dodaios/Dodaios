@@ -21,11 +21,25 @@ imports it without touching the pipeline module.
 from __future__ import annotations
 
 import difflib
+import logging
+import math
 import re
 import time
 from collections import deque
+from typing import Any, Final
 
-__all__ = ["SelfEchoGuard"]
+log = logging.getLogger(__name__)
+
+DEFAULT_OUTPUT_LATENCY_CAP_S: Final[float] = 1.5
+DEFAULT_HEADLESS_OUTPUT_LATENCY_FALLBACK_S: Final[float] = 0.0
+
+__all__ = [
+    "DEFAULT_HEADLESS_OUTPUT_LATENCY_FALLBACK_S",
+    "DEFAULT_OUTPUT_LATENCY_CAP_S",
+    "SelfEchoGuard",
+    "compute_post_speech_suppression_s",
+    "resolve_output_latency_s",
+]
 
 
 class SelfEchoGuard:
@@ -187,3 +201,115 @@ class SelfEchoGuard:
                 continue
             return False
         return True
+
+
+def _coerce_bounded_seconds(value: object, *, cap_s: float) -> float:
+    """Parse a latency-like value into a finite non-negative float <= ``cap_s``."""
+    raw = value
+    if isinstance(raw, (tuple, list)):
+        raw = raw[-1] if raw else 0.0
+    if isinstance(raw, bool) or not isinstance(raw, (int, float, str)):
+        return 0.0
+    try:
+        seconds = float(raw)
+    except ValueError as exc:
+        log.debug("echo_guard: ignoring non-numeric latency value %r (%s)", raw, exc)
+        return 0.0
+    if not math.isfinite(seconds) or seconds <= 0.0:
+        return 0.0
+    return min(seconds, cap_s)
+
+
+def _probe_default_output_latency_s(*, cap_s: float, device: object = None) -> float:
+    """Best-effort PortAudio output-device latency probe (headless-safe).
+
+    Returns ``0.0`` whenever ``sounddevice``/PortAudio is absent or no output
+    device is available, so headless servers and test runners never fail.
+    """
+    try:
+        import sounddevice as sd  # noqa: PLC0415 - optional audio backend
+    except Exception as exc:  # noqa: BLE001  # broad-except: headless hosts omit PortAudio
+        log.debug("echo_guard: sounddevice unavailable; skipping output latency probe: %s", exc)
+        return 0.0
+    try:
+        info = (
+            sd.query_devices(device, kind="output")
+            if device is not None
+            else sd.query_devices(kind="output")
+        )
+    except Exception as exc:  # noqa: BLE001  # broad-except: no output hardware on headless hosts
+        log.debug("echo_guard: PortAudio output latency query skipped: %s", exc)
+        return 0.0
+    if not isinstance(info, dict):
+        return 0.0
+    for key in ("default_high_output_latency", "default_low_output_latency"):
+        latency = _coerce_bounded_seconds(info.get(key), cap_s=cap_s)
+        if latency > 0.0:
+            return latency
+    return 0.0
+
+
+def resolve_output_latency_s(
+    player: Any = None,
+    *,
+    max_latency_s: float = DEFAULT_OUTPUT_LATENCY_CAP_S,
+    fallback_s: float = DEFAULT_HEADLESS_OUTPUT_LATENCY_FALLBACK_S,
+    probe_device: bool = False,
+) -> float:
+    """Return bounded speaker output latency in seconds for anti-echo gating.
+
+    Reads ``player.output_latency_s`` first (the active PortAudio stream's
+    reported latency). When no active stream reports a positive figure and
+    ``probe_device=True``, falls back to a headless-safe PortAudio device
+    query. Missing, malformed, non-finite, or unavailable hardware values
+    degrade cleanly to ``fallback_s`` clamped into ``[0.0, max_latency_s]``.
+    """
+    cap_s = _coerce_bounded_seconds(max_latency_s, cap_s=10.0)
+    if cap_s <= 0.0:
+        return 0.0
+    if player is not None:
+        try:
+            reported = getattr(player, "output_latency_s", None)
+        except Exception as exc:  # noqa: BLE001  # broad-except: broken audio backend degrades to fallback
+            log.debug("echo_guard: failed reading player.output_latency_s; using fallback: %s", exc)
+            reported = None
+        latency = _coerce_bounded_seconds(reported, cap_s=cap_s)
+        if latency > 0.0:
+            return latency
+    if probe_device:
+        device = getattr(player, "_device", None) if player is not None else None
+        probed = _probe_default_output_latency_s(cap_s=cap_s, device=device)
+        if probed > 0.0:
+            return probed
+    return _coerce_bounded_seconds(fallback_s, cap_s=cap_s)
+
+
+def compute_post_speech_suppression_s(
+    base_s: float,
+    *,
+    player: Any = None,
+    max_latency_s: float = DEFAULT_OUTPUT_LATENCY_CAP_S,
+    fallback_s: float = DEFAULT_HEADLESS_OUTPUT_LATENCY_FALLBACK_S,
+    probe_device: bool = False,
+) -> tuple[float, float]:
+    """Return ``(total_suppression_s, output_latency_s)`` after assistant speech.
+
+    When ``base_s <= 0`` (caller explicitly disabled post-speech suppression),
+    returns ``(0.0, 0.0)`` so the disable switch stays authoritative. Otherwise
+    extends the base cooldown by the active output device's bounded latency so
+    speaker buffer drain cannot leak back into the microphone as self-echo.
+    """
+    try:
+        base = float(base_s)
+    except (TypeError, ValueError) as exc:
+        log.debug("echo_guard: ignoring invalid post-speech base_s=%r (%s)", base_s, exc)
+        return 0.0, 0.0
+    if not math.isfinite(base) or base <= 0.0:
+        return 0.0, 0.0
+    latency_s = resolve_output_latency_s(
+        player,
+        max_latency_s=max_latency_s,
+        fallback_s=fallback_s,
+        probe_device=probe_device,
+    )
+    return base + latency_s, latency_s

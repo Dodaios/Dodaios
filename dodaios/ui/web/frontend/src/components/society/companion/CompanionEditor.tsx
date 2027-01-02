@@ -3,7 +3,7 @@ import { Switch } from "@/components/ui/switch";
 import { type CompanionAppearance } from "./appearance";
 import { CompanionMark } from "./CompanionMark";
 import "../calmSheet.css";
-import { PetSprite } from "@/components/pets/PetSprite";
+import { PetFigure } from "@/components/pets/PetFigure";
 import { usePets } from "@/hooks/usePets";
 import gigiMark from "@/assets/gigi-companion-avatar.png";
 import { lazy, Suspense } from "react";
@@ -32,7 +32,7 @@ export function CompanionEditor({ value, onChange, disabled = false, lead = fals
       <div className="flex flex-wrap gap-2">{pets.map(pet => <button key={pet.id} type="button" title={pet.name}
         aria-label={pet.name} aria-pressed={value.pet === pet.id} onClick={() => update({ pet: pet.id })}
         className="calm-tile h-14 w-14" data-on={value.pet === pet.id}>
-        <PetSprite pet={pet} state={value.pet === pet.id ? "success" : "idle"} px={44} />
+        <PetFigure pet={pet} state={value.pet === pet.id ? "success" : "idle"} size={44} />
       </button>)}</div>
     </div>}
     <label className="flex items-center justify-between gap-3 text-[14px]">{t("society.companion.visible")}

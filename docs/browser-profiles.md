@@ -1,5 +1,11 @@
 # Browser profiles and shared logins
 
+**Status:** the **Browser profiles** dialog this page describes opens from an
+agent's card on the Agents page. That page was retired with the named agents
+(2026-11-11), so the app has no way to open the dialog at present. The profiles,
+the shared default and the routes under `/api/society/browser/` still work, and
+the Agentic IDE's Browser tab has a profile picker of its own.
+
 Sign in once in an agent's browser. New installations use one persistent shared
 browser profile by default, including for agents created later. It is initialized
 when the first browser opens; viewing the profile list does not launch a browser
@@ -19,9 +25,9 @@ directory, so it cannot accidentally reuse the shared account.
 
 ## Choose a browser
 
-- **Separate agent profile** creates a durable managed browser identity. Sign
+- **Extra Dodaios browser** creates a durable managed browser identity. Sign
   in through manual control in the visible browser. Assigned agents reuse it.
-- **Connect Chrome profile** connects the real Chrome profile in which the
+- **Your regular Chrome** connects the real Chrome profile in which the
   extension is installed. Website sessions stay in Chrome. Enter permitted
   website domains explicitly, for example `x.com`.
 
@@ -82,10 +88,10 @@ conversion), `LiveSessions.import_logins` in `society/browser/live.py`, and the
 
 ## Sharing and account changes
 
-**All agents** updates current assignments and sets the default for future
-agents. An individual **Own profile** override can subsequently opt out.
-**Selected agents** grants exactly the selected existing agents access to that
-profile. Existing agents losing an assignment wait for an explicit new choice;
+**Use for all agents** updates current assignments and sets the default for
+future agents. An individual **Own private profile** override can subsequently
+opt out. **Or choose individual agents** grants exactly the selected existing
+agents access to that profile. Existing agents losing an assignment wait for an explicit new choice;
 they do not silently resume an old account. Changing an assignment stops the
 affected browser turn and disconnects its old viewer.
 

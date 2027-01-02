@@ -73,3 +73,30 @@ test("fresh connection metadata does not make an old live model list fresh", () 
   localStorage.setItem(MODEL_MENU_SNAPSHOT_KEY, raw);
   expect(readModelMenuSnapshot()?.liveUpdatedAt?.example).toBe(source.liveUpdatedAt.example);
 });
+
+test("reload preserves model pricing and use_case presentation metadata", () => {
+  const source = snapshot();
+  source.catalog.providers[0].curated_models[0] = {
+    id: "small",
+    label: "Small",
+    pricing: { billing: "api", input_per_mtok: 0.1, output_per_mtok: 0.5, cost_tier: "low" },
+    use_case: "fast",
+  };
+  source.live.example[0] = {
+    id: "live-small",
+    label: "Live small",
+    pricing: { billing: "subscription", input_per_mtok: 2, output_per_mtok: 10, cost_tier: "medium" },
+    use_case: "coding",
+  };
+  writeModelMenuSnapshot(source);
+  const raw = localStorage.getItem(MODEL_MENU_SNAPSHOT_KEY)!;
+  clearModelMenuSnapshot();
+  localStorage.setItem(MODEL_MENU_SNAPSHOT_KEY, raw);
+  const restored = readModelMenuSnapshot()!;
+  expect(restored.catalog.providers[0].curated_models[0].pricing).toEqual({
+    billing: "api", input_per_mtok: 0.1, output_per_mtok: 0.5, cost_tier: "low",
+  });
+  expect(restored.catalog.providers[0].curated_models[0].use_case).toBe("fast");
+  expect(restored.live.example[0].pricing?.billing).toBe("subscription");
+  expect(restored.live.example[0].use_case).toBe("coding");
+});

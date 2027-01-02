@@ -3,7 +3,10 @@
 from __future__ import annotations
 
 import asyncio
+import logging
 import threading
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
 from dataclasses import dataclass
 from typing import Any
 from uuid import uuid4
@@ -59,6 +62,17 @@ def retain_work(jobs: tuple[asyncio.Task, ...], ledger: Any) -> None:
     task = asyncio.create_task(finish(), name="live-detached-work")
     _detached.add(task)
     task.add_done_callback(_detached.discard)
+
+
+def _is_active(session: Any) -> bool:
+    return session.session_id in _active and _active[session.session_id] is session
+
+
+def _pop_pending_for_owner(owner_key: str) -> _BrowserStart | None:
+    previous_id = _browser_call_requests.get(owner_key)
+    if previous_id is None:
+        return None
+    return _pending_browser_starts.pop(previous_id, None)
 
 
 def _notify() -> None:
@@ -126,14 +140,54 @@ async def on_session_loop(session: Any, operation: Any, **kwargs: Any) -> Any:
     return await asyncio.wrap_future(future)
 
 
-async def show_content(session_id: str, *, title: str, markdown: str) -> bool:
+async def record_and_publish_shown_content(
+    session_id: str,
+    *,
+    ledger: Any,
+    bus: Any,
+    title: str,
+    markdown: str,
+    source_layer: str,
+    delivery_id: str = "",
+) -> None:
+    """Keep shown content in the call's ledger and broadcast ``VoiceContentShown``."""
+    from dodaios.core.events import VoiceContentShown
+    from dodaios.live.state import TranscriptFragment
+
+    if ledger is not None:
+        # Every live engine keeps its own clock; the record is the common one.
+        said = await asyncio.to_thread(ledger.transcript, session_id)
+        at = max((int(row["end_ms"]) for row in said), default=-1) + 1
+        body = f"**{title}**\n\n{markdown}" if title else markdown
+        fragment = TranscriptFragment(
+            session_id, f"shown-{uuid4().hex}", "assistant", f"\n\n{body}\n\n", at, at
+        )
+        await asyncio.to_thread(ledger.transcript_snapshot, fragment)
+    if bus is not None:
+        await bus.publish(
+            VoiceContentShown(
+                source_layer=source_layer,
+                session_id=session_id,
+                title=title,
+                markdown=markdown,
+                delivery_id=delivery_id,
+            )
+        )
+
+
+async def show_content(
+    session_id: str, *, title: str, markdown: str, delivery_id: str = ""
+) -> bool:
     """Show content in the live call ``session_id``; False when it is not running."""
     session = _active.get(session_id)
     show = getattr(session, "show_content", None)
     if session is None or show is None:
         return False
+    kwargs: dict[str, Any] = {"title": title, "markdown": markdown}
+    if delivery_id:
+        kwargs["delivery_id"] = delivery_id
     try:
-        await on_session_loop(session, show, title=title, markdown=markdown)
+        await on_session_loop(session, show, **kwargs)
     except RuntimeError as exc:
         # The call ended between the lookup and the delivery. The caller shows
         # the content without a call record instead.
@@ -158,15 +212,47 @@ async def close_all(reason: str = "hotkey") -> None:
     )
 
 
+@asynccontextmanager
+async def _handoff_deadline(timeout_s: float | None, cfg: Any) -> AsyncIterator[None]:
+    """Let media open while a provider-specific timeout is being resolved."""
+    if timeout_s is not None:
+        async with asyncio.timeout(timeout_s):
+            yield
+        return
+
+    from dodaios.core.voice_startup import run_startup_io
+    from dodaios.realtime.factory import realtime_handshake_budget_s
+
+    start = asyncio.get_running_loop().time()
+    async with asyncio.timeout_at(start + 45.0) as deadline:
+        async def extend() -> None:
+            try:
+                budget = await run_startup_io(realtime_handshake_budget_s, cfg)
+            except Exception:  # broad-except: a plugin's budget probe must not end a valid call
+                logging.getLogger(__name__).warning("Voice deadline probe failed", exc_info=True)
+                return
+            if budget + 5.0 > 45.0 and not deadline.expired():
+                deadline.reschedule(start + budget + 5.0)
+
+        task = asyncio.create_task(extend(), name="voice-handoff-deadline")
+        try:
+            yield
+        finally:
+            task.cancel()
+            await asyncio.gather(task, return_exceptions=True)
+
+
 async def run_browser_call(
     bus: Any,
     hangup: asyncio.Event,
     *,
-    timeout_s: float = 45.0,
+    timeout_s: float | None = 45.0,
     input_buffer: Any = None,
     session_id: str = "",
     outcome: dict[str, str] | None = None,
     ringback_volume: float = 0.0,
+    cfg: Any = None,
+    brain: Any = None,
 ) -> str:
     """Wake hands media to the WebView; the desktop never feeds speaker echo back.
 
@@ -175,7 +261,7 @@ async def run_browser_call(
     the window reported that it could not start.
     """
     from dodaios.core.events import BrowserVoiceRequested
-    from dodaios.live import startup
+    from dodaios.live import prestage, startup
 
     changed = asyncio.Event()
     watcher = (asyncio.get_running_loop(), changed)
@@ -184,8 +270,7 @@ async def run_browser_call(
     owner_key = session_id or request_id
     pending = _BrowserStart(watcher[0], changed, session_id, owner_key)
     with _request_lock:
-        previous_id = _browser_call_requests.get(owner_key)
-        previous = _pending_browser_starts.pop(previous_id, None)
+        previous = _pop_pending_for_owner(owner_key)
         _browser_call_requests[owner_key] = request_id
         _pending_browser_starts[request_id] = pending
         if previous is not None:
@@ -215,11 +300,12 @@ async def run_browser_call(
             return "hotkey"
         if input_buffer is not None and session_id:
             startup.offer(session_id, input_buffer)
+        prestage.start(session_id, cfg=cfg, brain=brain)
         await bus.publish(BrowserVoiceRequested(
             action="start", request_id=request_id, ringback_volume=ringback_volume,
         ))
         # UI permission and device setup can take time. No idle billed connection.
-        async with asyncio.timeout(timeout_s):
+        async with _handoff_deadline(timeout_s, cfg):
             while (not pending.registered and not own_sessions()
                    and not hangup.is_set() and owns_request()):
                 if pending.failed or (session_id and active()):
@@ -245,6 +331,7 @@ async def run_browser_call(
             if still_owned:
                 sessions_to_close = own_sessions()
                 startup.discard(session_id)
+                prestage.discard(session_id)
                 _browser_call_requests.pop(owner_key, None)
         _watchers.discard(watcher)
         if still_owned:
@@ -254,6 +341,6 @@ async def run_browser_call(
             await asyncio.gather(*(
                 on_session_loop(session, session.end, reason="hotkey")
                 for session in sessions_to_close
-                if _active.get(session.session_id) is session
+                if _is_active(session)
             ))
     return "hotkey" if hangup.is_set() else "client_stop"

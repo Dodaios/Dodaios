@@ -131,6 +131,9 @@ class Mission:
     perception: Perception | None = None
     actions: list[dict[str, Any]] = field(default_factory=list)
     convention: CoordinateConvention | None = None
+    local_only: bool = False
+    last_reply_provider: str = ""
+    last_reply_model: str | None = None
 
     def final(self, stdout: str = "", stderr: str = "", exit_code: int = 0) -> HarnessResult:
         """The one terminal result. Marks the mission finished."""
@@ -201,6 +204,7 @@ def new_mission(
         profiler=profiler,
         ledger=ledger,
         prior_missions=_recent_missions_context(),
+        local_only=eng._is_local_only_mission(task, ctx),
     )
 
 
@@ -478,6 +482,11 @@ async def check_progress(m: Mission, p: Perception) -> AsyncIterator[HarnessResu
         m.cfg.image_cfg,
         m.output_language,
         frame=p.frame,  # captured this step; the screen is unchanged
+        history=m.history,
+        labels=p.labels,
+        window_title=p.window_title,
+        field_hint=p.field_hint,
+        local_only=m.local_only,
     )
     if done:
         yield m.final(
@@ -542,7 +551,11 @@ def _prompt_builder(
                 "an elliptical GOAL refers to, do NOT redo them):\n" + m.prior_missions,
             )
         if p.window_title:
-            lines.append(f"FOREGROUND WINDOW: {p.window_title}")
+            from dodaios.cu.text_sanitize import sanitize_window_title  # noqa: PLC0415
+
+            safe_title = sanitize_window_title(p.window_title)
+            if safe_title:
+                lines.append(f"FOREGROUND WINDOW: {safe_title}")
         if p.labels:
             lines.append("CLICKABLE ELEMENTS: " + ", ".join(p.labels))
         if p.field_hint:
@@ -578,6 +591,16 @@ async def decide(m: Mission, p: Perception) -> AsyncIterator[HarnessResult]:
             images=[image],
             max_tokens=eng._DECIDE_MAX_TOKENS,
             early_stop_json=True,
+            local_only=m.local_only,
+        )
+        m.last_reply_provider = reply.provider
+        m.last_reply_model = reply.model
+        log.info(
+            "[cu] step %d decide brain=%s(%s) local_only=%s",
+            m.step_idx,
+            reply.provider,
+            reply.model or "provider default",
+            m.local_only,
         )
     except eng.CUNoVisionProviderError as exc:
         yield m.final(
@@ -647,6 +670,19 @@ async def _judge_claimed_done(m: Mission, p: Perception, b: Batch) -> AsyncItera
         # frame the model called done on; judge that evidence
         # directly instead of paying a second stability capture.
         frame=None if b.batch_acted else p.frame,
+        history=m.history,
+        labels=p.labels,
+        window_title=p.window_title,
+        field_hint=p.field_hint,
+        local_only=m.local_only,
+    )
+    log.info(
+        "[cu] step %d judge done=%s proof=%s window=%s labels=%d",
+        m.step_idx,
+        done,
+        eng._redact_proof(proof),
+        eng._redact_proof(p.window_title or "", 80),
+        len(p.labels or []),
     )
     if done:
         yield m.final(
@@ -840,6 +876,7 @@ async def _retry_refined_click(
         goal=m.goal,
         target=str(action.get("target", "")),
         expected_window_signature=p.window_signature,
+        local_only=m.local_only,
     )
     if not (refined is not None and (abs(refined[0] - xy[0]) > 12 or abs(refined[1] - xy[1]) > 12)):
         return ok, detail
@@ -1298,6 +1335,7 @@ async def _execute_action(
 
 async def _record_outcome(
     m: Mission,
+    p: Perception,
     b: Batch,
     action: dict[str, Any],
     kind: str,
@@ -1307,6 +1345,15 @@ async def _record_outcome(
     """History, counters and the failure exits of one executed action."""
     b.batch_acted = True
     summary = eng._summarize_action(action)
+    log.info(
+        "[cu] step %d diag: brain=%s(%s) action=%s detail=%s window=%s",
+        m.step_idx,
+        m.last_reply_provider or "unknown",
+        m.last_reply_model or "default",
+        summary,
+        eng._redact_proof(detail, 180),
+        eng._redact_proof(str(p.window_signature), 120),
+    )
     if ok:
         if kind != "wait":
             b.acted_since_capture = True
@@ -1389,7 +1436,7 @@ async def _run_one_action(
     ok, detail = await _execute_action(m, p, b, action, kind, resolved_xy)
     if b.halt:
         return
-    async for chunk in _record_outcome(m, b, action, kind, ok, detail):
+    async for chunk in _record_outcome(m, p, b, action, kind, ok, detail):
         yield chunk
 
 

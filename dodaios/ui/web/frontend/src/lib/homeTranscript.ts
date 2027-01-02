@@ -63,6 +63,10 @@ export interface TranscriptTextLine extends TranscriptLineBase {
    */
   kind?: string;
   revision?: number;
+  /** Optional translated display caption (when subtitle language differs from speech). */
+  displayText?: string;
+  displayLanguage?: string;
+  estimatedSpokenChars?: number;
   /**
    * Content the assistant put on screen instead of reading it out
    * (`VoiceContentShown`): a table, code, links. The line's kind is
@@ -364,6 +368,8 @@ export function transcriptFromMessages(
     content: string;
     ts: number;
     attachments?: UserAttachment[];
+    displayText?: string;
+    displayLanguage?: string;
     trace?: { steps: ThinkingStep[]; durationMs: number };
   }>,
 ): TranscriptLine[] {
@@ -386,7 +392,15 @@ export function transcriptFromMessages(
         durationMs: m.trace.durationMs,
       });
     }
-    lines.push({ id: nextId(m.ts), ts: m.ts, who: m.role, text, attachments: m.attachments });
+    lines.push({
+      id: nextId(m.ts),
+      ts: m.ts,
+      who: m.role,
+      text,
+      attachments: m.attachments,
+      ...(m.displayText ? { displayText: m.displayText } : {}),
+      ...(m.displayLanguage ? { displayLanguage: m.displayLanguage } : {}),
+    });
   }
   return cap(lines);
 }
@@ -403,19 +417,46 @@ export function reduceTranscript(
   switch (name) {
     case "VoiceTranscriptUpdated": {
       const snapshot = readVoiceTranscript(payload);
-      if (!snapshot || !snapshot.text.trim()) return lines;
+      if (!snapshot) return lines;
       const id = `live:${snapshot.session_id}:${snapshot.segment_id}`;
       const index = lines.findIndex(line => line.id === id);
+      const cursor = snapshot.estimated_spoken_chars;
+      const progress = typeof cursor === "number" && Number.isInteger(cursor)
+        ? { estimatedSpokenChars: Math.max(0, Math.min(cursor, snapshot.text.length)) } : {};
+      const displayText = typeof snapshot.display_text === "string" && snapshot.display_text.trim()
+        ? snapshot.display_text.trim()
+        : undefined;
+      const displayLanguage = typeof snapshot.display_language === "string" && snapshot.display_language.trim()
+        ? snapshot.display_language.trim()
+        : undefined;
+      const hasDisplayText = "display_text" in snapshot;
+      const hasDisplayLanguage = "display_language" in snapshot;
       if (index >= 0) {
         const previous = lines[index] as TranscriptTextLine;
         if ((previous.revision ?? 0) >= snapshot.revision) return lines;
-        return replaceAt(lines, index, { ...previous, text: snapshot.text, revision: snapshot.revision,
-          attachments: snapshot.attachments === undefined ? previous.attachments : userAttachments(snapshot.attachments) });
+        if (!snapshot.text.trim()) return lines.filter(line => line.id !== id);
+        return replaceAt(lines, index, {
+          ...previous,
+          ...progress,
+          text: snapshot.text,
+          revision: snapshot.revision,
+          displayText: hasDisplayText ? displayText : previous.displayText,
+          displayLanguage: hasDisplayLanguage ? displayLanguage : previous.displayLanguage,
+          attachments: snapshot.attachments === undefined ? previous.attachments : userAttachments(snapshot.attachments),
+        });
       }
+      if (!snapshot.text.trim()) return lines;
       // Captions are independent of model turns and can overlap a running
       // tool. A new user segment must not mark background work as complete.
       return cap([...lines, {
-        id, ts: tsMs, who: snapshot.role, text: snapshot.text, revision: snapshot.revision,
+        ...progress,
+        id,
+        ts: tsMs,
+        who: snapshot.role,
+        text: snapshot.text,
+        revision: snapshot.revision,
+        ...(displayText ? { displayText } : {}),
+        ...(displayLanguage ? { displayLanguage } : {}),
         attachments: userAttachments(snapshot.attachments),
       }]);
     }

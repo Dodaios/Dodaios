@@ -80,9 +80,7 @@ def test_codex_effort_is_a_config_override_not_a_flag() -> None:
     literal string, so quotes here would end up inside the setting.
     """
     argv = launch_picks.launch_argv("codex", effort="xhigh")
-    assert argv == (
-        "-c", "model_reasoning_effort=xhigh", "--dangerously-bypass-approvals-and-sandbox"
-    )
+    assert argv == ("-c", "model_reasoning_effort=xhigh", "--sandbox", "workspace-write")
 
 
 def test_codex_permission_words_are_sandbox_flags() -> None:
@@ -98,7 +96,8 @@ def test_codex_permission_words_are_sandbox_flags() -> None:
 def test_a_model_the_cli_does_not_offer_is_dropped() -> None:
     """A stale pick costs the CLI's own default, never a pane that will not start."""
     assert launch_picks.launch_argv("codex", model="claude-opus-5") == (
-        "--dangerously-bypass-approvals-and-sandbox",
+        "--sandbox",
+        "workspace-write",
     )
     assert launch_picks.normalize_model("codex", "claude-opus-5") == ""
 
@@ -107,7 +106,7 @@ def test_a_flag_cannot_be_smuggled_in_as_a_model() -> None:
     """These strings come from a browser; an argv reads a stray flag as an order."""
     for hostile in ("--dangerously-skip-permissions", "-c evil=1", "a b", "$(whoami)", "x;y"):
         assert launch_picks.normalize_model("opencode", hostile) == "", hostile
-        assert launch_picks.launch_argv("opencode", model=hostile) == ("--auto",), hostile
+        assert launch_picks.launch_argv("opencode", model=hostile) == (), hostile
 
 
 def test_a_cli_with_no_published_list_takes_the_users_own_id() -> None:
@@ -115,7 +114,6 @@ def test_a_cli_with_no_published_list_takes_the_users_own_id() -> None:
     assert launch_picks.launch_argv("opencode", model="anthropic/claude-opus-5") == (
         "--model",
         "anthropic/claude-opus-5",
-        "--auto",
     )
 
 
@@ -209,7 +207,7 @@ def test_offered_answers_in_the_composers_own_shape() -> None:
         "default_permission_mode",
     }
     assert offered["default_effort"] in offered["effort_levels"]
-    assert offered["default_permission_mode"] == "bypassPermissions"
+    assert offered["default_permission_mode"] == "default"
 
 
 def test_a_live_list_replaces_the_curated_one() -> None:
@@ -303,3 +301,74 @@ async def test_live_models_does_not_wait_again_for_a_read_an_earlier_request_sta
         assert len(calls) == 1  # joined, not started twice
     finally:
         release.set()
+
+
+def test_claude_ultracode_launch_argv_translates_to_xhigh_and_settings() -> None:
+    """``ultracode`` is a settings flag on top of ``xhigh`` on argv, while
+    interactive ``/effort ultracode`` stays intact."""
+    argv = launch_picks.launch_argv(
+        "claude", model="claude-opus-5", effort="ultracode", permission_mode="default"
+    )
+    assert argv == (
+        "--model",
+        "claude-opus-5",
+        "--effort",
+        "xhigh",
+        "--settings",
+        '{"ultracode": true}',
+        "--permission-mode",
+        "default",
+    )
+    assert launch_picks.runtime_command("claude", "effort", "ultracode") == "/effort ultracode"
+
+
+def test_opencode_offered_models_exposes_live_models_and_runner_ladder() -> None:
+    """``opencode`` shares its catalog provider row so live models surface in panes."""
+    live = {
+        "opencode-cli": [
+            {"id": "anthropic/claude-opus-5", "label": "claude-opus-5", "note": "anthropic"},
+            {"id": "opencode/big-pickle", "label": "big-pickle", "note": "opencode"},
+        ]
+    }
+    assert launch_picks.runner_of("opencode") == "opencode-cli"
+    assert launch_picks.offered_models("opencode", live) == live["opencode-cli"]
+    assert launch_picks.offered("opencode", live)["models"] == live["opencode-cli"]
+    modes = launch_picks.permission_modes("opencode")
+    assert modes and modes[0]["id"] == "auto"
+    assert "OpenCode" in modes[0]["description"]
+
+
+def test_claude_ultracode_launch_argv_translates_to_xhigh_and_settings() -> None:
+    """``ultracode`` is a settings flag on top of ``xhigh`` on argv, while
+    interactive ``/effort ultracode`` stays intact."""
+    argv = launch_picks.launch_argv(
+        "claude", model="claude-opus-5", effort="ultracode", permission_mode="default"
+    )
+    assert argv == (
+        "--model",
+        "claude-opus-5",
+        "--effort",
+        "xhigh",
+        "--settings",
+        '{"ultracode": true}',
+        "--permission-mode",
+        "default",
+    )
+    assert launch_picks.runtime_command("claude", "effort", "ultracode") == "/effort ultracode"
+
+
+def test_opencode_offered_models_exposes_live_models_and_runner_ladder() -> None:
+    """``opencode`` shares its catalog provider row so live models surface in panes."""
+    live = {
+        "opencode-cli": [
+            {"id": "anthropic/claude-opus-5", "label": "claude-opus-5", "note": "anthropic"},
+            {"id": "opencode/big-pickle", "label": "big-pickle", "note": "opencode"},
+        ]
+    }
+    assert launch_picks.runner_of("opencode") == "opencode-cli"
+    assert launch_picks.offered_models("opencode", live) == live["opencode-cli"]
+    assert launch_picks.offered("opencode", live)["models"] == live["opencode-cli"]
+    modes = launch_picks.permission_modes("opencode")
+    assert modes and modes[0]["id"] == "auto"
+    assert "OpenCode" in modes[0]["description"]
+

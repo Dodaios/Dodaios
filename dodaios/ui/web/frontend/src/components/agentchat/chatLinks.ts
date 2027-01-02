@@ -31,7 +31,7 @@ function pathFromFileUri(value: string): string | null {
   if (/^[A-Za-z]:$/.test(host)) return decodePath(host + path) || null;
   if (host && host.toLowerCase() !== "localhost") return null;
   const decoded = decodePath(path);
-  return /^\/[A-Za-z]:\//.test(decoded) ? decoded.slice(1) : decoded || null;
+  return /^\/[A-Za-z]:[\\/]/.test(decoded) ? decoded.slice(1) : decoded || null;
 }
 
 function stripAngles(raw: string): string {
@@ -79,8 +79,9 @@ export function nativePathFromMarkdownUrl(raw: string): string | null {
     text = converted;
   }
   if (text.startsWith("\\\\") || text.startsWith("//")) return null;
-  if (text.startsWith("~/") || text.startsWith("~\\")) return text;
-  if (/^[A-Za-z]:[\\/]/.test(text)) return text;
+  if (/^\/[A-Za-z]:[\\/]/.test(text)) return text.slice(1);
+  if (/^~(?:[\\/]|%5c)/i.test(text)) return text;
+  if (/^[A-Za-z]:(?:[\\/]|%5c)/i.test(text)) return text;
   if (text.startsWith("/") && text !== "/api" && !text.startsWith("/api/")) return text;
   return null;
 }
@@ -212,13 +213,10 @@ function linkCodesInProse(text: string): string {
 }
 
 /**
- * A coding agent's code written as plain text ("#bddece") becomes a link to
- * its thread. The chat draws such a link as plain text until the thread is
- * found (`CodingAgentLink`), so a colour or any other code stays as it was.
- * Code blocks, inline code, links and web addresses are left alone.
+ * Apply `transform` to every plain-prose stretch of `markdown`, leaving fenced
+ * code blocks, inline code, Markdown links, autolinks, and bare URLs untouched.
  */
-export function linkBareThreadCodes(markdown: string): string {
-  if (!markdown.includes("#")) return markdown;
+export function rewriteMarkdownProse(markdown: string, transform: (stretch: string) => string): string {
   const out: string[] = [];
   let fence: string | null = null;
   for (const line of markdown.split("\n")) {
@@ -236,10 +234,22 @@ export function linkBareThreadCodes(markdown: string): string {
     let result = "";
     let last = 0;
     for (const match of line.matchAll(UNTOUCHED)) {
-      result += linkCodesInProse(line.slice(last, match.index)) + match[0];
-      last = (match.index ?? 0) + match[0].length;
+      const idx = match.index ?? 0;
+      result += transform(line.slice(last, idx)) + match[0];
+      last = idx + match[0].length;
     }
-    out.push(result + linkCodesInProse(line.slice(last)));
+    out.push(result + transform(line.slice(last)));
   }
   return out.join("\n");
+}
+
+/**
+ * A coding agent's code written as plain text ("#bddece") becomes a link to
+ * its thread. The chat draws such a link as plain text until the thread is
+ * found (`CodingAgentLink`), so a colour or any other code stays as it was.
+ * Code blocks, inline code, links and web addresses are left alone.
+ */
+export function linkBareThreadCodes(markdown: string): string {
+  if (!markdown.includes("#")) return markdown;
+  return rewriteMarkdownProse(markdown, linkCodesInProse);
 }

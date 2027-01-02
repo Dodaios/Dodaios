@@ -18,8 +18,10 @@ from dodaios.brain.cu_gate import (
     llm_computer_use_allowed,
 )
 from dodaios.brain.spawn_gate import (
-    SPAWN_VEHICLE_TOOL_NAMES,
+    is_spawn_decline_or_feature_talk,
+    is_spawn_vehicle_call,
     llm_spawn_allowed,
+    names_spawn_vehicle,
     spawn_blocked_feedback,
 )
 from dodaios.brain.tool_use_loop import (
@@ -36,11 +38,20 @@ from dodaios.brain.turn_planner import (
     plan_turn,
 )
 from dodaios.core import runtime_refs
+from dodaios.core.agent_orchestration import (
+    is_agent_orchestration_tool,
+    is_coding_agent_inspection,
+)
 from dodaios.core.protocols import (
     RiskTier,
     SupervisorToolDescriptor,
     SupervisorToolGateway,
     SupervisorToolRequest,
+)
+from dodaios.core.tool_images import (
+    MCP_MAX_IMAGES,
+    extract_artifact_images,
+    strip_output_image,
 )
 from dodaios.safety.command_impact import READ
 from dodaios.safety.tool_executor import VOICE_CONFIRM_SENTINEL
@@ -153,18 +164,35 @@ def _outcome_unverified(output: Any) -> bool:
     return isinstance(output, dict) and output.get("verified") is False
 
 
-def _bounded_result(success: bool, output: Any, error: str | None) -> dict[str, Any]:
+def _bounded_result(
+    success: bool,
+    output: Any,
+    error: str | None,
+    artifacts: Any = None,
+) -> dict[str, Any]:
+    clean_output, out_image = strip_output_image(output)
+    images: list[dict[str, str]] = []
+    if out_image is not None:
+        images.append({"mime": out_image[0], "data": out_image[1]})
+    if success and artifacts:
+        _, art_images = extract_artifact_images(
+            artifacts, max_images=max(0, MCP_MAX_IMAGES - len(images))
+        )
+        for mime, data in art_images:
+            images.append({"mime": mime, "data": data})
     payload: dict[str, Any] = {
         "success": bool(success),
-        "output": _json_safe(output),
+        "output": _json_safe(clean_output),
         "error": str(error) if error else None,
     }
-    unverified = success and _outcome_unverified(output)
+    unverified = success and _outcome_unverified(clean_output)
     if unverified:
         payload["unverified"] = True
         payload["instruction"] = _UNVERIFIED_OUTCOME_INSTRUCTION
     serialized = json.dumps(payload, ensure_ascii=False, default=str)
     if len(serialized) <= _MAX_RESULT_CHARS:
+        if images:
+            payload["_images"] = images
         return payload
     truncated: dict[str, Any] = {
         "success": bool(success),
@@ -178,6 +206,8 @@ def _bounded_result(success: bool, output: Any, error: str | None) -> dict[str, 
     if unverified:
         truncated["unverified"] = True
         truncated["instruction"] = _UNVERIFIED_OUTCOME_INSTRUCTION
+    if images:
+        truncated["_images"] = images
     return truncated
 
 
@@ -215,6 +245,317 @@ def _plugin_id_of(name: str) -> str:
 
 
 _CALL_RISK_TIERS = frozenset({"safe", "monitor", "ask", "block"})
+_SUPPORTED_CONFIRM_LOCALES: tuple[str, ...] = ("de", "en", "es", "pt")
+_MAX_MIDFLIGHT_WORDS = 6
+_GREETING_OR_FAREWELL_RE = re.compile(
+    r"^(?:hallo|hi|hey|servus|moin|guten\s+(?:morgen|tag|abend)|"  # i18n-allow: voice guard
+    r"tsch[üu]ss|ciao|auf\s+wiedersehen|"  # i18n-allow: voice guard
+    r"hello|good\s+(?:morning|afternoon|evening)|"
+    r"bye|goodbye|hola|adi[óo]s|ol[áa]|adeus)[!?.…,\s]*$",
+    re.IGNORECASE,
+)
+_LEADING_CANCELLATION_RE = re.compile(
+    r"^(?:nein|no|nicht|abbrechen|abbruch|stopp?|cancel|abort|"  # i18n-allow: voice guard
+    r"never\s*mind|don'?t|do\s+not|doch\s+nicht|"  # i18n-allow: voice guard
+    r"lass\s+(?:das|es)"  # i18n-allow: voice guard
+    r"(?:\s+(?:sein|bleiben|lieber|einfach|gut\s+sein|bitte))?(?:\s*[.!?,;]|$)|"  # i18n-allow
+    r"vergiss\s+es|forget\s+it|h[öo]r\s+auf|aufh[öo]ren|"  # i18n-allow: voice guard
+    r"cancela(?:r)?|d[ée]jalo|n[ãa]o|deixa\s+estar)\b",
+    re.IGNORECASE,
+)
+_GERMAN_CAUSATIVE_LASS_RE = re.compile(
+    r"^\s*lass(?:e|t)?\b",  # i18n-allow: voice guard
+    re.IGNORECASE,
+)
+_EXTRA_CANCEL_PHRASES_RE = re.compile(
+    r"\b(?:don'?t|do\s+not|forget\s+it|never\s*mind|vergiss\s+es|"
+    r"h[öo]r\s+auf|aufh[öo]ren|kein(?:e[nmrs]?)?)\b",  # i18n-allow: voice guard
+    re.IGNORECASE,
+)
+_AGENT_TARGET_RE = re.compile(
+    r"\b(?:agents?|agenten|panes?|threads?)\b",  # i18n-allow: voice guard
+    re.IGNORECASE,
+)
+
+
+def _classify_across_locales(text: str, *, language: str = "") -> tuple[str, ...]:
+    lang = str(language or "").strip().lower().split("-", 1)[0]
+    # Spanish's veto list includes bare ``mal`` ("bad"), which collides with the
+    # everyday German modal particle ("Starte mal einen Neon Agent."). Only
+    # check the active session locale plus English when a locale is known, and
+    # skip Spanish when an unlabelled short utterance carries German ``mal``.
+    locales: tuple[str, ...]
+    if lang:
+        locales = (lang, "en")
+    elif re.search(r"\bmal\b", text, re.IGNORECASE):
+        locales = ("de", "en", "pt")
+    else:
+        locales = _SUPPORTED_CONFIRM_LOCALES
+    verdicts: list[str] = []
+    seen: set[str] = set()
+    for loc in locales:
+        code = str(loc or "").strip()
+        if not code or code in seen:
+            continue
+        seen.add(code)
+        try:
+            verdicts.append(classify_response(text, language=code))
+        except (ValueError, TypeError, RuntimeError) as exc:
+            log.debug("realtime tool guard: response classifier skipped (%s): %s", code, exc)
+            continue
+    return tuple(verdicts)
+
+
+def _is_cancellation_or_veto(text: str, *, language: str = "") -> bool:
+    """True when ``text`` cancels or declines an active/proposed action."""
+    cleaned = str(text or "").strip()
+    if not cleaned:
+        return False
+    if _LEADING_CANCELLATION_RE.match(cleaned):
+        return True
+    if len(cleaned.split()) <= _MAX_MIDFLIGHT_WORDS:
+        if _EXTRA_CANCEL_PHRASES_RE.search(cleaned):
+            return True
+        # Causative German delegation ("let an agent check/handle this") uses
+        # "lass" as "let", not as a standalone abort command.
+        if (
+            _GERMAN_CAUSATIVE_LASS_RE.match(cleaned)
+            and names_spawn_vehicle(cleaned)
+            and not is_spawn_decline_or_feature_talk(cleaned)
+        ):
+            return False
+        if "veto" in _classify_across_locales(cleaned, language=language):
+            return True
+    return False
+
+
+_WORKSPACE_DISPATCH_ACTIONS = frozenset({
+    "create",
+    "open_workspace",
+    "send",
+    "restart",
+    "fork",
+})
+_NAMED_AGENT_TARGET_KEYS = (
+    "agent",
+    "to",
+    "target_agent",
+    "recipient",
+    "name",
+    "thread",
+    "workspace",
+)
+
+
+def _is_cancelled_workspace_create(
+    name: str,
+    arguments: dict[str, Any] | None,
+    text: str,
+    *,
+    language: str = "",
+) -> bool:
+    """A cancellation/veto ("Nein, stopp", "Cancel that") never dispatches a workspace agent."""
+    return (
+        name == "workspace-orchestrate"
+        and isinstance(arguments, dict)
+        and arguments.get("action") in _WORKSPACE_DISPATCH_ACTIONS
+        and _is_cancellation_or_veto(text, language=language)
+    )
+
+
+def _is_workspace_inspection_veto(
+    name: str,
+    arguments: dict[str, Any] | None,
+    text: str,
+) -> bool:
+    """A pure inspection turn targeting an existing agent never creates or sends."""
+    return (
+        name == "workspace-orchestrate"
+        and isinstance(arguments, dict)
+        and arguments.get("action") in _WORKSPACE_DISPATCH_ACTIONS
+        and is_coding_agent_inspection(text)
+    )
+
+
+def _targets_named_agent(
+    name: str,
+    arguments: dict[str, Any] | None,
+    text: str,
+) -> bool:
+    """True when an agent-handoff call names a target explicitly mentioned in ``text``."""
+    if not is_agent_orchestration_tool(name) or not isinstance(arguments, dict):
+        return False
+    lowered = text.casefold()
+    for key in _NAMED_AGENT_TARGET_KEYS:
+        raw = str(arguments.get(key) or "").strip()
+        if len(raw) < 2 or raw.casefold() == "free":
+            continue
+        if re.search(rf"\b{re.escape(raw.casefold())}\b", lowered):
+            return True
+    return False
+
+
+_EXPLICIT_THINKING_OUT_LOUD_RE = re.compile(
+    r"\b(?:"
+    r"(?:just|only)\s+(?:thinking\s+out\s+loud|brainstorming|musing|wondering)"
+    r"|don'?t\s+(?:build|implement|code|change|do|start|spawn)\s+(?:it|this|that|anything)(?:\s+yet)?"
+    r"|nur\s+laut\s+(?:nach\s*)?(?:denken|nachdenken|gedacht)"  # i18n-allow: voice guard
+    r"|denke\s+nur\s+laut\s+nach"  # i18n-allow: voice guard
+    r"|noch\s+nichts\s+(?:bauen|implementieren|machen|starten|spawnen)"  # i18n-allow: voice guard
+    r"|erstmal\s+nur\s+(?:brainstorm\w*|nachdenken|besprechen|reden)"  # i18n-allow: voice guard
+    r")\b",
+    re.IGNORECASE,
+)
+_IMPLICIT_CODING_CHANGE_RE = re.compile(
+    r"\b(?:"
+    r"make\s+(?!sense\b|sure\b|up\b|it\s+through\b)[\w\s'-]{1,40}\b"
+    r"(?:smaller|bigger|larger|shorter|wider|narrower|faster|slower|cleaner|simpler|"
+    r"darker|lighter|brighter|smoother|equal|identical|consistent|responsive|compact|"
+    r"visible|hidden|clickable|work|match)"
+    r"|(?:it\s+would|would)\s+be\s+(?:cool|nice|great|awesome|helpful|better)\s+if\b"
+    r"|(?:es\s+)?w[äa]re\s+(?:cool|nice|sch[öo]n|super|gut|besser|hilfreich)"  # i18n-allow
+    r",?\s+wenn\b"
+    r"|ich\s+(?:m[öo]chte|h[äa]tte\s+gern\w*|will),?\s+dass\b"  # i18n-allow
+    r")\b",
+    re.IGNORECASE,
+)
+
+
+def _is_coding_agent_create(name: str, arguments: dict[str, Any] | None) -> bool:
+    """True when the call spawns a new coding agent via workspace-orchestrate or delegate."""
+    if not isinstance(arguments, dict):
+        return False
+    canonical = str(name or "").strip().lower().replace("-", "_")
+    if canonical == "workspace_orchestrate":
+        return str(arguments.get("action") or "").strip().lower() == "create"
+    if canonical == "delegate":
+        target = str(arguments.get("target") or "").strip().lower().partition(":")[0]
+        return target.replace("-", "_") == "coding_agent"
+    return False
+
+
+def _is_implicit_coding_change_request(
+    arguments: dict[str, Any] | None,
+    text: str,
+    *,
+    language: str = "",
+) -> bool:
+    """True for natural code/UI/bugfix wishes (incl. annotated screenshots) without 'spawn'."""
+    cleaned = str(text or "").strip()
+    if not cleaned:
+        return False
+    if (
+        _GREETING_OR_FAREWELL_RE.fullmatch(cleaned)
+        or _is_cancellation_or_veto(cleaned, language=language)
+        or is_spawn_decline_or_feature_talk(cleaned)
+        or _is_instructional_question(cleaned)
+        or _is_self_identification(cleaned)
+        or is_coding_agent_inspection(cleaned)
+        or _EXPLICIT_THINKING_OUT_LOUD_RE.search(cleaned)
+    ):
+        return False
+    if cleaned.endswith("?") and not is_assistant_tasking(cleaned):
+        return False
+    if _IMPLICIT_CODING_CHANGE_RE.search(cleaned):
+        return True
+    return _has_annotated_brief(arguments)
+
+
+def _has_annotated_brief(arguments: dict[str, Any] | None) -> bool:
+    if isinstance(arguments, dict):
+        refs = arguments.get("image_refs")
+        has_images = isinstance(refs, list) and any(str(item or "").strip() for item in refs)
+        has_brief = bool(str(arguments.get("prompt") or arguments.get("task") or "").strip())
+        if has_images and has_brief:
+            return True
+    return False
+
+
+def _orders_tool_action(
+    name: str,
+    arguments: dict[str, Any] | None,
+    text: str,
+    *,
+    language: str = "",
+) -> bool:
+    """True when ``text`` orders this tool (action verb, coding change, or agent handoff)."""
+    if _is_cancelled_workspace_create(name, arguments, text, language=language):
+        return False
+    coding_create = _is_coding_agent_create(name, arguments)
+    if coding_create and _EXPLICIT_THINKING_OUT_LOUD_RE.search(text):
+        return False
+    if is_action_order(text):
+        return True
+    if coding_create and _is_implicit_coding_change_request(arguments, text, language=language):
+        return True
+    return (
+        is_agent_orchestration_tool(name)
+        and not _is_cancellation_or_veto(text, language=language)
+        and not is_spawn_decline_or_feature_talk(text)
+        and (
+            names_spawn_vehicle(text)
+            or _targets_named_agent(name, arguments, text)
+        )
+    )
+
+
+def is_explicit_action_order(text: str, *, language: str = "") -> bool:
+    """Whether ``text`` is an uncancelled explicit order suitable to survive a brief aside."""
+    cleaned = str(text or "").strip()
+    if not cleaned:
+        return False
+    if _is_cancellation_or_veto(cleaned, language=language):
+        return False
+    if (
+        _is_instructional_question(cleaned)
+        or _is_self_identification(cleaned)
+        or is_coding_agent_inspection(cleaned)
+    ):
+        return False
+    explicit_agent = (
+        names_spawn_vehicle(cleaned)
+        and not is_spawn_decline_or_feature_talk(cleaned)
+    )
+    if not is_action_order(cleaned) and not explicit_agent:
+        return False
+    if _is_meta_debug_intent(cleaned) and not explicit_agent:
+        return False
+    return True
+
+
+def is_brief_midflight_interjection(text: str, *, language: str = "") -> bool:
+    """Whether ``text`` is a brief mid-flight aside that neither cancels nor replaces an order.
+
+    Live voice calls (2026-12-06) routinely receive short user reactions like
+    "Wieso?" while read-only lookups for an explicit order are still in flight.
+    Cancellations, hesitations ("warte", "wait"), confirmations, greetings,
+    new orders, agent/pane references, and world-data questions all return False.
+    """
+    cleaned = str(text or "").strip()
+    if not cleaned or len(cleaned.split()) > _MAX_MIDFLIGHT_WORDS:
+        return False
+    if _GREETING_OR_FAREWELL_RE.fullmatch(cleaned) or _AGENT_TARGET_RE.search(cleaned):
+        return False
+    if _is_cancellation_or_veto(cleaned, language=language):
+        return False
+    verdicts = _classify_across_locales(cleaned, language=language)
+    if any(verdict in {"veto", "ambiguous", "confirm"} for verdict in verdicts):
+        return False
+    if is_action_order(cleaned):
+        return False
+    if (
+        _is_instructional_question(cleaned)
+        or _is_self_identification(cleaned)
+        or _is_meta_debug_intent(cleaned)
+    ):
+        return False
+    try:
+        if plan_turn(cleaned).reasons:
+            return False
+    except (ValueError, TypeError, RuntimeError) as exc:
+        log.debug("realtime tool guard: mid-flight planner check failed: %s", exc)
+        return False
+    return True
 
 
 def _effective_call_tier(
@@ -303,6 +644,8 @@ def _turn_shape_refusal(
     name: str,
     user_text: str,
     arguments: dict[str, Any] | None = None,
+    *,
+    language: str = "",
 ) -> str:
     """Refuse a native call whose tool the user's words cannot have asked for.
 
@@ -358,7 +701,13 @@ def _turn_shape_refusal(
     tier = _effective_call_tier(descriptor, arguments)
     if tier == "safe":
         return ""
-    orders = is_action_order(text)
+    if _is_workspace_inspection_veto(name, arguments, text):
+        return (
+            "The user's latest request is to inspect an existing agent. "
+            "Use workspace-orchestrate find and observe. No agent was started "
+            "or assigned work by this call."
+        )
+    orders = _orders_tool_action(name, arguments, text, language=language)
     reads_only = _call_only_reads(descriptor, arguments)
     if not reads_only and (tier in {"ask", "block"} or _is_side_effect_tool(descriptor)):
         if orders:
@@ -505,6 +854,7 @@ class RealtimeToolBridge:
         excluded_tool_names: frozenset[str] | set[str] | None = None,
         compact: bool = False,
         declaration_budget_chars: int = 0,
+        interactive_approval_ref: str = "",
     ) -> None:
         """``excluded_tool_names`` are never declared AND never executed by
         this bridge (ADR-0035: the computer-use vehicles stay delegate-only).
@@ -515,6 +865,7 @@ class RealtimeToolBridge:
         self._tools_source = tools_source
         self._executor = executor
         self._gateway = gateway
+        self._interactive_approval_ref = interactive_approval_ref
         self._language = language
         self._excluded_tool_names: frozenset[str] = frozenset(
             str(name) for name in (excluded_tool_names or ())
@@ -534,6 +885,17 @@ class RealtimeToolBridge:
         self._confirmed_arguments: dict[str, Any] = {}
         self._vetoed_tool = ""
         self._last_user_text = ""
+        self._active_order_text = ""
+        self._active_order_fulfilled = False
+        self._bridge_session_id = uuid4().hex
+
+    def approve_for(self, approval_ref: str) -> None:
+        """Send approval cards to ``approval_ref``: a call took these tools over."""
+        self._interactive_approval_ref = approval_ref
+        self._bridge_session_id = approval_ref or uuid4().hex
+        self._last_user_text = ""
+        self._active_order_text = ""
+        self._active_order_fulfilled = False
 
     @classmethod
     def from_supervisor_gateway(
@@ -543,6 +905,7 @@ class RealtimeToolBridge:
         excluded_tool_names: frozenset[str] | set[str] | None = None,
         compact: bool = False,
         declaration_budget_chars: int = 0,
+        interactive_approval_ref: str = "",
     ) -> RealtimeToolBridge | None:
         """Build from the safety gateway without requiring a classic brain call."""
         gateway = runtime_refs.get_supervisor_tool_gateway()
@@ -554,6 +917,7 @@ class RealtimeToolBridge:
             excluded_tool_names=excluded_tool_names,
             compact=compact,
             declaration_budget_chars=declaration_budget_chars,
+            interactive_approval_ref=interactive_approval_ref,
         )
 
     @classmethod
@@ -580,7 +944,10 @@ class RealtimeToolBridge:
     ) -> dict[str, SupervisorToolDescriptor]:
         if self._gateway is not None:
             try:
-                return {item.name: item for item in self._gateway.catalog()}
+                catalog = self._gateway.catalog
+                if self._interactive_approval_ref:
+                    catalog = getattr(self._gateway, "voice_catalog", catalog)
+                return {item.name: item for item in catalog()}
             except Exception:  # noqa: BLE001 - a catalog refresh degrades safely
                 return {}
 
@@ -648,7 +1015,7 @@ class RealtimeToolBridge:
         kept, dropped = _apply_declaration_budget(
             rendered,
             self._declaration_budget_chars,
-            keep_last=_connected_music_connectors(),
+            keep_last=(*_connected_music_connectors(), "show_on_screen"),
         )
         self._dropped_names = tuple(dropped)
         if dropped:
@@ -671,6 +1038,79 @@ class RealtimeToolBridge:
     @property
     def declarations(self) -> tuple[dict[str, Any], ...]:
         return self._declarations
+
+    def catalog_name(self, wire: str) -> str:
+        """Return the original catalog name behind a declared wire name, or ``wire``."""
+        return self._wire_to_name.get(wire, wire)
+
+    def allows_unprompted_read(self, wire: str) -> bool:
+        """Only fixed, read-only tools may skip the external client's own prompt."""
+        item = self._descriptors.get(self._wire_to_name.get(wire, ""))
+        return bool(item and item.risk_tier == "safe" and not item.is_action_tool
+                    and item.risk_tier_for_args is None)
+
+    def is_consequential_call(self, wire_name: str, arguments: dict[str, Any]) -> bool:
+        """Whether THIS call mutates state (used to know when an active order was fulfilled)."""
+        name = self._declared_name_for_wire(wire_name) or wire_name
+        descriptor = self._descriptors.get(name)
+        if descriptor is None:
+            return False
+        if _effective_call_tier(descriptor, arguments) == "safe":
+            return False
+        return not _call_only_reads(descriptor, arguments)
+
+    def _record_user_utterance(self, text: str) -> None:
+        self._last_user_text = text
+        if is_explicit_action_order(text, language=self._language):
+            self._active_order_text = text
+            self._active_order_fulfilled = False
+        elif (
+            self._active_order_text
+            and not self._active_order_fulfilled
+            and is_brief_midflight_interjection(text, language=self._language)
+        ):
+            # Keep the unfulfilled explicit order alive across brief mid-flight
+            # clarifying questions/interjections (e.g. "Wieso?").
+            pass
+        else:
+            self._active_order_text = ""
+            self._active_order_fulfilled = False
+
+    def _effective_user_text(self) -> str:
+        if (
+            self._active_order_text
+            and not self._active_order_fulfilled
+            and self._last_user_text != self._active_order_text
+            and is_brief_midflight_interjection(self._last_user_text, language=self._language)
+        ):
+            return self._active_order_text
+        return self._last_user_text
+
+    def _mark_consequential_fulfilled(
+        self,
+        descriptor: SupervisorToolDescriptor,
+        arguments: dict[str, Any],
+        response: dict[str, Any],
+    ) -> None:
+        if not response.get("success") or not self._active_order_text:
+            return
+        if _effective_call_tier(descriptor, arguments) == "safe":
+            return
+        if _call_only_reads(descriptor, arguments):
+            return
+        self._active_order_fulfilled = True
+        if self._last_user_text != self._active_order_text:
+            self._active_order_text = ""
+
+    async def execute_client_tool(
+        self, wire: str, arguments: dict[str, Any], *, client_prompt: str,
+    ) -> tuple[str, dict[str, Any]]:
+        """Use the host prompt for intent guards. Approval belongs to the Dodaios UI."""
+        if not self._interactive_approval_ref:
+            raise RuntimeError("Client tool execution requires an interactive approval surface.")
+        async with self._execution_lock:
+            self._record_user_utterance(client_prompt)
+            return await self._execute_once(wire_name=wire, arguments=arguments, trace_id=None)
 
     @property
     def instruction_only_tool_names(self) -> frozenset[str]:
@@ -784,7 +1224,7 @@ class RealtimeToolBridge:
             and classify_response(text, language=self._language) != "confirm"
         ):
             self._confirmed_receipt = None
-        self._last_user_text = text
+        self._record_user_utterance(text)
         self._vetoed_tool = ""
         pending = self._pending
         if pending is None:
@@ -885,10 +1325,12 @@ class RealtimeToolBridge:
                 bool(getattr(result, "success", False)),
                 getattr(result, "output", None),
                 getattr(result, "error", None),
+                getattr(result, "artifacts", None),
             )
             self._confirmed_receipt = (name, response)
             self._confirmed_user_text = self._last_user_text
             self._confirmed_arguments = dict(arguments)
+            self._mark_consequential_fulfilled(descriptor, arguments, response)
             return name, response
 
         trace_id = trace_id or uuid4()
@@ -901,7 +1343,16 @@ class RealtimeToolBridge:
             impact = result.output.get("impact")
             if not isinstance(impact, dict):
                 impact = {}
-            return name, {
+            spoken_hint = str(result.output.get("spoken_hint") or "").strip()
+            instruction = (
+                f"{spoken_hint} Call the same function again only after a clear affirmative answer."
+                if spoken_hint
+                else (
+                    "Ask the user this question. Call the same function again only "
+                    "after a clear affirmative answer."
+                )
+            )
+            confirm_payload: dict[str, Any] = {
                 "success": False,
                 "confirmation_required": True,
                 "message": format_tool_confirmation(
@@ -910,16 +1361,21 @@ class RealtimeToolBridge:
                     impact_level=impact.get("level"),
                     impact_commands=impact.get("commands"),
                 ),
-                "instruction": (
-                    "Ask the user this question. Call the same function again only "
-                    "after a clear affirmative answer."
-                ),
+                "instruction": instruction,
             }
-        return name, _bounded_result(
+            if result.output.get("draft_in_chat"):
+                confirm_payload["draft_in_chat"] = True
+                if result.output.get("draft_id"):
+                    confirm_payload["draft_id"] = str(result.output["draft_id"])
+            return name, confirm_payload
+        response = _bounded_result(
             bool(getattr(result, "success", False)),
             getattr(result, "output", None),
             getattr(result, "error", None),
+            getattr(result, "artifacts", None),
         )
+        self._mark_consequential_fulfilled(descriptor, arguments, response)
+        return name, response
 
     async def _execute_tool(
         self,
@@ -927,31 +1383,52 @@ class RealtimeToolBridge:
         arguments: dict[str, Any],
         trace_id: UUID,
     ) -> Any:
-        if self._gateway is not None:
-            return await self._gateway.execute(
-                name,
-                arguments,
-                SupervisorToolRequest(
-                    trace_id=trace_id,
-                    origin="realtime",
-                    user_utterance=self._last_user_text,
-                    config_snapshot={
+        from dodaios.live.brief_retry import current_voice_request
+
+        live_session_id = self._interactive_approval_ref or self._bridge_session_id
+        guard = current_voice_request.set(lambda: not self._vetoed_tool)
+        try:
+            if self._gateway is not None:
+                snapshot: dict[str, Any] = {
+                    "output_language": self._language,
+                    "voice_confirm": True,
+                    "live_session_id": live_session_id,
+                }
+                utterance = self._effective_user_text()
+                if self._interactive_approval_ref:
+                    # A vendor agent's task wording cannot waive an approval or confirm
+                    # an earlier action on the user's behalf.
+                    snapshot = {
                         "output_language": self._language,
-                        "voice_confirm": True,
-                    },
-                ),
+                        "approval_surface": "interactive",
+                        "approval_ref": self._interactive_approval_ref,
+                        "live_session_id": live_session_id,
+                    }
+                    utterance = ""
+                return await self._gateway.execute(
+                    name,
+                    arguments,
+                    SupervisorToolRequest(
+                        trace_id=trace_id,
+                        origin="realtime",
+                        user_utterance=utterance,
+                        config_snapshot=snapshot,
+                    ),
+                )
+            tool = self._tools[name]
+            return await self._executor.execute(
+                tool,
+                arguments,
+                user_utterance=self._effective_user_text(),
+                config_snapshot={
+                    "output_language": self._language,
+                    "voice_confirm": True,
+                    "live_session_id": live_session_id,
+                },
+                trace_id=trace_id,
             )
-        tool = self._tools[name]
-        return await self._executor.execute(
-            tool,
-            arguments,
-            user_utterance=self._last_user_text,
-            config_snapshot={
-                "output_language": self._language,
-                "voice_confirm": True,
-            },
-            trace_id=trace_id,
-        )
+        finally:
+            current_voice_request.reset(guard)
 
     async def _execute_confirmed(self, trace_id: UUID) -> Any:
         if self._gateway is not None:
@@ -996,25 +1473,19 @@ class RealtimeToolBridge:
     def _maybe_reroute_music(
         self, name: str, arguments: dict[str, Any]
     ) -> tuple[str, dict[str, Any]]:
-        """Send an unnamed music call to the preferred/only connected service.
-
-        Hybrid live models hold both music tools and pick by description
-        (2026-08-19: preference YouTube Music, Spotify not connected, the
-        model still called ``spotify``). Descriptions are a hint; this is
-        the correctness boundary. A named service still wins. Never raises.
-        """
+        """Apply unified music / YouTube / media_control rerouting. Never raises."""
         try:
             from dodaios.core.music_constants import MUSIC_PLUGIN_IDS
-            from dodaios.core.music_service import (
-                adapt_music_arguments,
-                reroute_music_tool,
-            )
+            from dodaios.core.music_service import plan_music_reroute
         except Exception:  # noqa: BLE001 — a routing nicety must never break a turn
             return name, arguments
         if name not in MUSIC_PLUGIN_IDS:
             return name, arguments
+        args = arguments if isinstance(arguments, dict) else {}
         try:
-            target = reroute_music_tool(name, self._last_user_text)
+            target, planned = plan_music_reroute(
+                name, args, self._last_user_text, available=self._descriptors
+            )
         except Exception as exc:  # noqa: BLE001
             log.debug("realtime music tool reroute skipped: %s", exc)
             return name, arguments
@@ -1025,15 +1496,7 @@ class RealtimeToolBridge:
             name,
             target,
         )
-        args = arguments if isinstance(arguments, dict) else {}
-        try:
-            adapted = adapt_music_arguments(
-                self._last_user_text, source=name, target=target, args=args
-            )
-        except Exception as exc:  # noqa: BLE001
-            log.debug("realtime music arg adapt skipped: %s", exc)
-            adapted = args
-        return target, adapted
+        return target, planned
 
     def _validate_arguments(
         self,
@@ -1061,7 +1524,7 @@ class RealtimeToolBridge:
         name: str,
         arguments: dict[str, Any],
     ) -> str:
-        user_text = self._last_user_text
+        user_text = self._effective_user_text()
         blocked, reason = _is_stt_hallucinated(name, arguments)
         if blocked:
             message = f"Suspected speech-recognition argument error: {reason}"
@@ -1069,16 +1532,20 @@ class RealtimeToolBridge:
             message = "The user asked for instructions; the side-effect tool was not run."
         elif _is_self_identification(user_text) and _is_side_effect_tool(descriptor):
             message = "The user was introducing themselves; the side-effect tool was not run."
-        elif name == "spawn_worker" and _is_meta_debug_intent(user_text):
+        elif (
+            is_spawn_vehicle_call(name, arguments)
+            and _is_meta_debug_intent(user_text)
+            and not names_spawn_vehicle(user_text)
+        ):
             message = "A meta/debug request must be answered directly, not delegated."
-        elif name in SPAWN_VEHICLE_TOOL_NAMES and not llm_spawn_allowed(user_text):
+        elif is_spawn_vehicle_call(name, arguments) and not llm_spawn_allowed(user_text):
             # Explicit-delegation gate (maintainer mandate 2026-07-18): the
             # realtime model may start a background agent ONLY when the user's
             # spoken turn asks for one (or confirms an offer one turn later).
             # Deterministic — prompt-side discouragement failed repeatedly.
             # See dodaios/brain/spawn_gate.py.
             message = spawn_blocked_feedback(user_text)
-        elif name in SPAWN_VEHICLE_TOOL_NAMES:
+        elif is_spawn_vehicle_call(name, arguments):
             # The spawn gate above already said YES for this exact tool, and it
             # is the STRICTER test: it demands the user name the vehicle
             # ("agent", "worker", "spawn") or confirm an offer. Falling through
@@ -1115,7 +1582,9 @@ class RealtimeToolBridge:
             # a fresh turn to shape-check: "Yes." orders nothing by itself.
             return ""
         else:
-            message = _turn_shape_refusal(descriptor, name, user_text, arguments)
+            message = _turn_shape_refusal(
+                descriptor, name, user_text, arguments, language=self._language
+            )
             if not message:
                 return ""
         await self._publish_denied(name, message)
@@ -1155,4 +1624,8 @@ class RealtimeToolBridge:
             self._pending = None
 
 
-__all__ = ["RealtimeToolBridge"]
+__all__ = [
+    "RealtimeToolBridge",
+    "is_brief_midflight_interjection",
+    "is_explicit_action_order",
+]

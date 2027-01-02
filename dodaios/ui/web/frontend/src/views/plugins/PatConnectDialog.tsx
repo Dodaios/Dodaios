@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { ArrowRight, ExternalLink, Loader2, X } from "lucide-react";
 import { fill, translate } from "@/i18n";
-import { openExternalUrl } from "@/lib/openExternal";
+import { openExternalTabNow, reserveExternalTab, safeTabHttpUrl } from "@/lib/openExternalTab";
 import { CopyableUrl } from "@/views/plugins/CopyableUrl";
 import { withSlot } from "@/views/plugins/oauthClient";
 import { BrandTile } from "@/views/plugins/pluginMarks";
@@ -82,6 +82,7 @@ export function PatConnectDialog({
   const [userId, setUserId] = useState("");
   const [instanceUrl, setInstanceUrl] = useState("");
   const ownerLock = OWNER_LOCK_PLUGIN_IDS.has(plugin.id);
+  const telegramOwnerRequired = plugin.id === "telegram";
   const discordHelpers = plugin.id === "discord";
   const [discordIdLoading, setDiscordIdLoading] = useState(false);
   const [discordIdError, setDiscordIdError] = useState<string | null>(null);
@@ -114,6 +115,7 @@ export function PatConnectDialog({
   const openDiscordInvite = async () => {
     setDiscordInviteLoading(true);
     setDiscordInviteError(null);
+    const pendingTab = reserveExternalTab();
     try {
       const res = await fetch("/api/marketplace/plugins/discord/invite");
       if (!res.ok) {
@@ -122,16 +124,21 @@ export function PatConnectDialog({
       }
       const data = await res.json();
       if (!data.invite_url) throw new Error(translate("plugins_view.err_discord_no_invite"));
-      await openExternalUrl(data.invite_url);
+      await pendingTab.open(data.invite_url);
     } catch (e) {
+      pendingTab.cancel();
       setDiscordInviteError(
         e instanceof Error ? e.message : translate("plugins_view.err_discord_invite"),
       );
     } finally {
+      pendingTab.cancel();
       setDiscordInviteLoading(false);
     }
   };
   const auth = plugin.authConfig as unknown as PatPasteAuthDetail;
+  const safeTokenCreationUrl = auth.token_creation_url
+    ? safeTabHttpUrl(auth.token_creation_url)
+    : null;
   const instanceField = auth.instance_url ?? null;
   const expectedPrefixes = [
     auth.token_prefix ?? "",
@@ -144,7 +151,10 @@ export function PatConnectDialog({
     expectedPrefixes.length === 0 ||
     expectedPrefixes.some((p) => token.trim().startsWith(p));
   const userIdTrimmed = userId.trim();
-  const userIdOk = !ownerLock || userIdTrimmed === "" || /^\d+$/.test(userIdTrimmed);
+  const telegramId = /^[1-9][0-9]*$/.test(userIdTrimmed) ? Number(userIdTrimmed) : null;
+  const userIdOk = telegramOwnerRequired
+    ? telegramId !== null && Number.isSafeInteger(telegramId)
+    : !ownerLock || userIdTrimmed === "" || /^\d+$/.test(userIdTrimmed);
   const parsedUserId =
     ownerLock && /^\d+$/.test(userIdTrimmed) ? Number(userIdTrimmed) : null;
   // A self-hosted plugin cannot be reached at all without its address, so the
@@ -208,19 +218,19 @@ export function PatConnectDialog({
               {notice}
             </p>
           )}
-          {auth.token_creation_url ? (
+          {safeTokenCreationUrl ? (
           <Step
             num={1}
             title={fill(translate("plugins_view.pat_generate"), { plugin: plugin.name })}
             body={auth.instruction_md}
           >
             <a
-              href={auth.token_creation_url}
+              href={safeTokenCreationUrl}
               target="_blank"
               rel="noopener noreferrer"
               onClick={(e) => {
                 e.preventDefault();
-                void openExternalUrl(auth.token_creation_url);
+                void openExternalTabNow(safeTokenCreationUrl);
               }}
               className="mt-2 inline-flex items-center gap-1.5 rounded-full bg-primary px-3.5 py-1.5 text-xs font-semibold text-primary-foreground transition-all hover:bg-primary/90"
             >
@@ -229,7 +239,7 @@ export function PatConnectDialog({
             </a>
             <div className="mt-2">
               <CopyableUrl
-                url={auth.token_creation_url}
+                url={safeTokenCreationUrl}
                 hint={translate("plugins_view.copy_link_hint_open")}
               />
             </div>
@@ -290,7 +300,7 @@ export function PatConnectDialog({
           </Step>
 
           {ownerLock && (
-            <Step num={3} title={translate("plugins_view.owner_lock_title")}>
+            <Step num={3} title={translate(telegramOwnerRequired ? "plugins_view.telegram_owner_title" : "plugins_view.owner_lock_title")}>
               <input
                 type="text"
                 inputMode="numeric"
@@ -307,7 +317,7 @@ export function PatConnectDialog({
                 disabled={isPending}
               />
               <p className="mt-1.5 text-micro text-muted-foreground">
-                {translate("plugins_view.owner_lock_hint")}
+                {translate(telegramOwnerRequired ? "plugins_view.telegram_owner_hint" : "plugins_view.owner_lock_hint")}
               </p>
               {discordHelpers && (
                 <div className="mt-2 flex flex-wrap gap-2">
@@ -334,9 +344,9 @@ export function PatConnectDialog({
                   {discordIdError ?? discordInviteError}
                 </p>
               )}
-              {userIdTrimmed !== "" && !userIdOk && (
+              {!userIdOk && (telegramOwnerRequired || userIdTrimmed !== "") && (
                 <p className="mt-1 text-micro text-foreground">
-                  {translate("plugins_view.owner_lock_digits")}
+                  {translate(telegramOwnerRequired ? "plugins_view.telegram_owner_required" : "plugins_view.owner_lock_digits")}
                 </p>
               )}
             </Step>

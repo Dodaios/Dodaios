@@ -1,11 +1,11 @@
-import { Component, Suspense, useEffect, useRef, type ReactNode } from "react";
+import { Component, Suspense, useEffect, useRef, useState, type ReactNode } from "react";
 import { Canvas, useFrame, useThree } from "@react-three/fiber";
 import type { Group } from "three";
 import { ContactShadows, Environment, Lightformer, OrbitControls } from "@react-three/drei";
-import { useReducedMotion } from "framer-motion";
 import { useCanvasAwake } from "@/hooks/useCanvasAwake";
 import { useWebglSurface } from "@/hooks/useWebglSurface";
 import { useWebglSupported } from "@/lib/graphDimension";
+import { usePrefersReducedMotion } from "@/lib/windowActivity";
 import { CompanionModel, WORN_PET_LIFT_M } from "./AgentFollower";
 import type { CompanionAppearance } from "./appearance";
 import { useSyncCompanionPet, useWornPet } from "./companionPetStore";
@@ -112,24 +112,31 @@ export function CompanionPreview({ appearance, lead = false }: { appearance: Com
   const { generation } = useWebglSurface(host);
   const awake = useCanvasAwake(host);
   const supported = useWebglSupported();
-  const reduced = useReducedMotion() ?? false;
+  const reduced = usePrefersReducedMotion();
+  const [interacting, setInteracting] = useState(false);
   // A worn pet's model comes from the pets catalog, which the canvas cannot query itself.
   useSyncCompanionPet();
   const pet = useWornPet(lead ? undefined : appearance.pet);
   const framing = pet
     ? previewFraming(pet.heightM, companionFlies(pet) ? WORN_PET_LIFT_M : 0)
     : previewFraming(appearance.sizeM, 0);
-  // A pet breathes, blinks and turns on the table; a shape sways and breathes. Reduced motion draws only when asked.
-  const live = !reduced;
+  // Render on demand while idle (0% GPU); animate smoothly on hover/drag.
+  const live = !reduced && interacting;
   const turning = !!pet && live;
-  return <div ref={host} className="h-56 w-full touch-none" data-testid="companion-preview">
+  return <div
+    ref={host}
+    className="h-56 w-full touch-none"
+    data-testid="companion-preview"
+    onPointerEnter={() => setInteracting(true)}
+    onPointerLeave={() => setInteracting(false)}
+  >
     {supported && awake && <PreviewBoundary key={generation}>
-      <Canvas frameloop={live ? "always" : "demand"} shadows dpr={[1, 2]}
+      <Canvas frameloop={live ? "always" : "demand"} shadows dpr={[1, 1.5]}
         camera={{ position: framing.position, fov: FOV, near: 0.02, far: 20 }} gl={{ alpha: true, antialias: true }}>
         <Studio />
         <Frame framing={framing} />
         <Suspense fallback={null}><Idle enabled={live && !pet} heightM={appearance.sizeM}><CompanionModel appearance={appearance} lead={lead} /></Idle></Suspense>
-        <ContactShadows position={[0, 0.001, 0]} opacity={0.5} scale={Math.max(1, framing.target[1] * 6)} blur={2.6} far={1} resolution={512} frames={live ? Infinity : 1} />
+        <ContactShadows position={[0, 0.001, 0]} opacity={0.5} scale={Math.max(1, framing.target[1] * 6)} blur={2.6} far={1} resolution={256} frames={1} />
         <OrbitControls makeDefault target={framing.target} enablePan={false} enableZoom={false} autoRotate={turning} autoRotateSpeed={0.9}
           minPolarAngle={0.25} maxPolarAngle={Math.PI * 0.55} />
       </Canvas>

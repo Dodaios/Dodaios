@@ -386,13 +386,24 @@ def test_the_command_stops_at_a_fork_pull_request_and_runs_nothing_of_it(
     monkeypatch.setattr(dp, "launch", record("launch", 4242))
 
     with pytest.raises(SystemExit) as stop:
-        dp.main(["7"])
+        dp.main(["7", "--legacy-desktop", "--desktop"])
     assert "--run-untrusted-code" in str(stop.value)
     assert calls == [], "the code of the fork was installed, built or started"
 
-    assert dp.main(["8"]) == 0
+    assert dp.main(["8", "--legacy-desktop", "--desktop"]) == 0
     assert calls == [("npm", {"share": True}), ("build", {"remember": True}), ("launch", {})]
 
     calls.clear()
-    assert dp.main(["7", "--run-untrusted-code"]) == 0
+    assert dp.main(["7", "--legacy-desktop", "--desktop", "--run-untrusted-code"]) == 0
     assert calls == [("npm", {"share": False}), ("build", {"remember": False}), ("launch", {})]
+
+
+def test_ensure_electron_runtime_skips_when_pywebview_or_old_branch(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("DODAIOS_DESKTOP_SHELL", "pywebview")
+    assert "skipped" in dp.ensure_electron_runtime(tmp_path, tmp_path / "data", "python")
+
+    monkeypatch.delenv("DODAIOS_DESKTOP_SHELL", raising=False)
+    assert "skipped" in dp.ensure_electron_runtime(tmp_path, tmp_path / "data", "python")
+

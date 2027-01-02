@@ -47,7 +47,7 @@ afterEach(() => {
 
 describe("reading a NodeChanged event", () => {
   it("takes the node's address, its author and its ops", () => {
-    const change = parseNodeChange(payload({ action: "update", ops: [{ op: "set", path: "/rows/0", value: [1] }, { nope: 1 }] }));
+    const change = parseNodeChange(payload({ action: "update", ops: [{ op: "set", path: "/rows/0", value: [1] }, { nope: 1 }], progress_done: 2, progress_total: 4, remaining_gaps: 2, next_gap: "Summary" }));
     expect(change).toMatchObject({
       nodeId: "abc123def456",
       ref: REF,
@@ -55,6 +55,10 @@ describe("reading a NodeChanged event", () => {
       action: "update",
       author: { kind: "assistant", name: "Dodaios", id: "lead" },
       sessionId: "chat-1",
+      progressDone: 2,
+      progressTotal: 4,
+      remainingGaps: 2,
+      nextGap: "Summary",
     });
     expect(change?.ops).toEqual([{ op: "set", path: "/rows/0", value: [1] }]);
   });

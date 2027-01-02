@@ -1,0 +1,8 @@
+# Playwright for `playwright install-deps chromium`: the Linux system packages
+# the managed browser helper needs (Dockerfile, desktop-installers.yml). Keep
+# the version equal to PLAYWRIGHT_VERSION in dodaios/society/browser/install.py.
+# The app lock constrains every shared package. Regenerate with the command in
+# the header of requirements-playwright.txt.
+-c ../../requirements.txt
+
+playwright==1.62.0

@@ -52,6 +52,41 @@ FORBIDDEN_PATTERNS: tuple[str, ...] = (
     # sets it in the config file, never voice, chat, self-mod or an agent
     # (dodaios/orchestrator/verification).
     "rsi.*",
+    # Profile selection (YAML overlay loader), phase6 safety flags, runtime/CLI
+    # binary paths, proxy/integration/marketplace/live/memory/UI security config.
+    "profile.name",
+    "phase6.*",
+    "codex.*",
+    "team_proxy.*",
+    "integrations.*",
+    "marketplace.*",
+    "google.*",
+    "live.*",
+    "memory.*",
+    "jarvis_agents.*",
+    "board.*",
+    "background.*",
+    "autostart.*",
+    "telemetry.*",
+    "computer_use.enabled",
+    "computer_use.strict_verify",
+    "computer_use.verify_after_each_step",
+    "agentic_ide.follow_main",
+    "agentic_ide.glm.*",
+    "ui.dev_mode",
+    "ui.vite_dev_url",
+    "ui.auth_token_env",
+    "ui.require_browser_login",
+    "ui.admin_api_port",
+    "ui.preferred_opener",
+    "tts.service_account_path",
+    "brain.frontier_auto_apply",
+    "brain.voice_confirm",
+    "brain.local_fallback",
+    "skills.auto_fire_min_band",
+    "ack_brain.*",
+    "jarvisx.save_dir",
+    "latency.log_path",
     "*_api_key",
     "*_token",
     "*_secret",
@@ -63,7 +98,15 @@ FORBIDDEN_PATTERNS: tuple[str, ...] = (
 
 def is_forbidden(path: str) -> bool:
     """True if ``path`` belongs to a protected / self-lockout section."""
-    return any(fnmatch(path, pattern) for pattern in FORBIDDEN_PATTERNS)
+    normalized = path.strip().strip(".")
+    if not normalized:
+        return True
+    for pattern in FORBIDDEN_PATTERNS:
+        if fnmatch(normalized, pattern):
+            return True
+        if pattern.endswith(".*") and normalized == pattern[:-2]:
+            return True
+    return False
 
 
 __all__ = ["FORBIDDEN_PATTERNS", "is_forbidden"]

@@ -8,6 +8,7 @@ import BrowserProfilesDialog from "./BrowserProfilesDialog";
 
 vi.mock("@/i18n", () => ({
   useLocaleChunk: () => true,
+  useUiLanguage: () => "en",
   useT: () => (key: string) => en.society.browser_profiles[key.replace("society.browser_profiles.", "") as keyof typeof en.society.browser_profiles] ?? key,
 }));
 

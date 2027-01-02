@@ -14,6 +14,10 @@ log = logging.getLogger(__name__)
 
 def delete_secret_environment(key: str, path: Path, env_fallback: str | None) -> bool:
     """Clear the exact slot spellings used by credential readers."""
+    if env_fallback == "":
+        # An empty fallback declares the slot has no environment credential
+        # source, so no env spelling — not even KEY.upper() — may be touched.
+        return True
     names = set(accepted_names(key.upper()))
     if env_fallback:
         names.update(accepted_names(env_fallback))

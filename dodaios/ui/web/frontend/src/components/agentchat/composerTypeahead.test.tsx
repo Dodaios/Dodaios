@@ -4,8 +4,10 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { AgentComposer } from "@/components/agentchat/AgentComposer";
 import { AgentChatStoreProvider } from "@/components/agentchat/AgentChatStoreContext";
+import { resetTypeaheadCache } from "@/components/agentchat/useComposerTypeahead";
 import { EMPTY_TIMELINE } from "@/components/agentchat/reduce";
 import { useAgentSessionStore as useAgentChatStore, useAgentChatStore as useJarvisChatStore } from "@/store/agentChat";
+import { loadDeferredLocalePartition, useI18nStore } from "@/i18n";
 import { useEventStore } from "@/store/events";
 import type { AgentChatCatalog } from "@/lib/agentChatApi";
 
@@ -113,6 +115,7 @@ describe("composer typeahead", () => {
   let sent: string[];
 
   beforeEach(() => {
+    resetTypeaheadCache();
     window.localStorage.clear();
     useEventStore.setState({ connected: true, wsWarming: false, assistantName: "Jarvis" });
     sent = [];
@@ -143,7 +146,7 @@ describe("composer typeahead", () => {
     vi.restoreAllMocks();
   });
 
-  it("opens the slash list with what the backend read, plain like a CLI's, and picks with Enter without sending", async () => {
+  it("groups slash results without changing their order and picks with Enter without sending", async () => {
     seed(catalog(["/", "@"]));
     composer();
     type("/");
@@ -151,17 +154,28 @@ describe("composer typeahead", () => {
     await waitFor(() => expect(screen.getByTestId("composer-typeahead")).toBeTruthy());
     const rows = screen.getAllByTestId("composer-typeahead-item");
     expect(rows.map((r) => r.textContent)).toEqual([
-      "/commitCommit the work",
-      "/reviewReview the diff",
-      "/github:issueOpen an issue",
+      "/commitCommit the workSkill",
+      "/reviewReview the diffCommand",
+      "/github:issueOpen an issueSkill",
     ]);
-    // A coding thread's list is the CLI's own: no heading per source, no icon per kind.
-    expect(screen.getByTestId("composer-typeahead").textContent).not.toContain("Plugins");
-    expect(screen.getByTestId("composer-typeahead").querySelector("svg")).toBeNull();
+    expect(screen.getAllByRole("group").map((group) => group.getAttribute("aria-label"))).toEqual([
+      "In this folder", "Plugins",
+    ]);
+    expect(screen.getAllByTestId("composer-typeahead-kind").map((el) => el.textContent)).toEqual([
+      "Skill",
+      "Command",
+      "Skill",
+    ]);
+    expect(rows[0].querySelector(".lucide-git-commit-horizontal")).toBeTruthy();
+    expect(rows[1].querySelector(".lucide-scan-search")).toBeTruthy();
+    expect(rows[2].querySelector("[data-logo], img")).toBeTruthy();
     // The first entry takes no arguments, so no usage line; the second one does.
     expect(screen.queryByTestId("composer-typeahead-usage")).toBeNull();
     fireEvent.keyDown(box(), { key: "ArrowDown" });
-    expect(screen.getByTestId("composer-typeahead-usage").textContent).toBe("/review [<pr>|<branch>]");
+    const usage = screen.getByTestId("composer-typeahead-usage");
+    expect(usage.textContent).toBe("/review [<pr>|<branch>]");
+    expect(usage.closest(".sr-only, [hidden]")).toBeNull();
+    expect(rows[1].contains(usage)).toBe(false);
     const typeaheadCall = fetchMock.mock.calls.find((c) => String(c[0]).includes("/typeahead"));
     const asked = new URL(String(typeaheadCall?.[0]), "http://x").searchParams;
     // The whole list is read once and filtered here, however long the CLI's is.
@@ -186,12 +200,78 @@ describe("composer typeahead", () => {
     expect(screen.queryByTestId("composer-typeahead")).toBeNull();
   });
 
-  it("shows a file as its whole path", async () => {
+  it("reapplies the current search when the localized description arrives", async () => {
+    seed(catalog(["/"]));
+    fetchMock.mockResolvedValue({
+      ok: true, status: 200, json: async () => ({ trigger: "/", truncated: false, items: [
+        { value: "effort", label: "effort", hint: "Set effort", localize_hint: true, kind: "command", group: "cli" },
+      ] }),
+    } as Response);
+    composer();
+    type("/denk");
+    await waitFor(() => expect(screen.getByTestId("composer-typeahead-empty").textContent).toBe("Nothing matches"));
+    const locale = useI18nStore.getState().ui;
+    try {
+      await act(async () => {
+        useI18nStore.getState().setUi("de", { push: false });
+        await loadDeferredLocalePartition("ide", "de");
+      });
+      const option = await screen.findByTestId("composer-typeahead-item");
+      expect(option.textContent).toContain("Denkaufwand");
+      expect(box().textContent).toBe("/denk");
+    } finally {
+      act(() => useI18nStore.getState().setUi(locale, { push: false }));
+    }
+  });
+
+  it("uses bundled logos for reported service commands and prefixed capabilities", async () => {
+    seed(catalog(["/"]));
+    fetchMock.mockResolvedValue({
+      ok: true, status: 200, json: async () => ({ trigger: "/", truncated: false, items: [
+        { value: "github:issue", label: "issue", hint: "", kind: "command", group: "cli" },
+        { value: "plugin:gmail", label: "Mail", hint: "", kind: "capability", group: "plugins" },
+        { value: "cli:gh", label: "Issues", hint: "", kind: "capability", group: "plugins" },
+      ] }),
+    } as Response);
+    composer();
+    type("/");
+    const rows = await screen.findAllByTestId("composer-typeahead-item");
+    expect(rows).toHaveLength(3);
+    for (const row of rows) expect(row.querySelector("[data-logo], img")).toBeTruthy();
+  });
+
+  it("shows the file name first, keeps the full path and uses the explorer icon", async () => {
     seed(catalog(["/", "@"]));
     composer();
     type("see @ap");
     await waitFor(() => expect(screen.getAllByTestId("composer-typeahead-item")).toHaveLength(2));
-    expect(screen.getAllByTestId("composer-typeahead-item").map((r) => r.textContent)).toEqual(["@src/", "@src/app.py"]);
+    expect(screen.getAllByTestId("composer-typeahead-item").map((r) => r.textContent)).toEqual([
+      "srcFolder",
+      "app.pysrc/File",
+    ]);
+    const [folder, file] = screen.getAllByTestId("composer-typeahead-item");
+    expect(folder.title).toBe("@src/");
+    expect(file.title).toBe("@src/app.py");
+    await waitFor(() => expect(file.querySelector('[data-file-icon="python"]')).toBeTruthy());
+    expect(screen.getAllByTestId("composer-typeahead-kind").map((el) => el.textContent)).toEqual(["Folder", "File"]);
+  });
+
+  it("gives IDE actions their own heading and preserves a dollar pick", async () => {
+    seed(catalog(["$"]));
+    fetchMock.mockResolvedValue({
+      ok: true, status: 200, json: async () => ({ trigger: "$", truncated: false, items: [
+        { value: "ship", label: "ship", hint: "Review a pull request", kind: "command", group: "ide" },
+      ] }),
+    } as Response);
+    composer();
+    type("$sh");
+    const action = await screen.findByTestId("composer-typeahead-item");
+    await waitFor(() => expect(action.closest('[role="group"]')?.getAttribute("aria-label")).toBe("Dodaios actions"));
+    expect(action.querySelector(".lucide-rocket")).toBeTruthy();
+    expect(action.getAttribute("aria-selected")).toBe("true");
+    fireEvent.click(action);
+    expect(box().textContent).toBe("$ship ");
+    expect(sent).toEqual([]);
   });
 
   it("paints a known command and a picked file in the box, and leaves a typo plain", async () => {
@@ -345,6 +425,45 @@ describe("composer typeahead", () => {
     await waitFor(() => expect(screen.getByTestId("node-request-chip").textContent).toBe("Dodaios Slides"));
     expect(box().textContent).toBe("");
     expect(box().getAttribute("data-placeholder")).toBe("What should this presentation be about?");
+  });
+
+  it("prefetches / and @ on idle so subsequent keystrokes open synchronously without Looking...", async () => {
+    seed(catalog(["/", "@"]));
+    composer();
+    // Wait for idle prefetch (180ms) to populate module-level caches.
+    await waitFor(
+      () => {
+        const triggers = fetchMock.mock.calls
+          .filter((c) => String(c[0]).includes("/api/agent-chat/typeahead"))
+          .map((c) => new URL(String(c[0]), "http://x").searchParams.get("trigger"));
+        expect(triggers).toContain("/");
+        expect(triggers).toContain("@");
+      },
+      { timeout: 1000 },
+    );
+    const callsBeforeType = fetchMock.mock.calls.length;
+
+    // Typing "@" now renders items synchronously without any "Looking…" placeholder or new fetch.
+    type("@");
+    expect(screen.queryByTestId("composer-typeahead-empty")).toBeNull();
+    expect(screen.getAllByTestId("composer-typeahead-item").map((r) => r.textContent)).toEqual([
+      "srcFolder",
+      "app.pysrc/File",
+    ]);
+    expect(fetchMock.mock.calls.length).toBe(callsBeforeType);
+
+    // Typing "@app" filters locally in RAM (truncated: false) with zero extra requests.
+    type("@app");
+    expect(screen.getAllByTestId("composer-typeahead-item").map((r) => r.textContent)).toEqual([
+      "app.pysrc/File",
+    ]);
+    expect(fetchMock.mock.calls.length).toBe(callsBeforeType);
+
+    // Typing "/" also renders synchronously from the prefetched cache.
+    type("/");
+    expect(screen.queryByTestId("composer-typeahead-empty")).toBeNull();
+    expect(screen.getAllByTestId("composer-typeahead-item")).toHaveLength(3);
+    expect(fetchMock.mock.calls.length).toBe(callsBeforeType);
   });
 });
 

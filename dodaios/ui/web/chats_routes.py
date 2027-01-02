@@ -80,6 +80,8 @@ class ChatTurn(BaseModel):
     text: str
     ts_ms: int = 0
     attachments: list[dict[str, Any]] = Field(default_factory=list)
+    display_text: str | None = None
+    display_language: str | None = None
     # The reasoning trace behind an assistant reply — the event list
     # ``dodaios.state.turn_trace`` stores (``{started_ms, ended_ms, events}``),
     # replayed by the UI into the "Thought for Ns" steps. None for user and
@@ -221,9 +223,14 @@ def _normalized_messages(
                 for e in events
                 if e.kind == "VoiceTranscriptUpdated"
             }
+            # A call whose client writes its record only at the end (the Google
+            # subscription) files its turns at the times they were spoken,
+            # before its captions were shown: the same words, not an older call.
+            shown = {(m.role, " ".join(m.text.split())) for m in live_messages}
             earlier = [
                 turn for turn in turns
                 if int(turn.started_ms) < first_live and str(turn.id) not in captioned
+                and ("user", " ".join(str(turn.user_text or "").split())) not in shown
             ]
             return _turn_messages(earlier, events) + live_messages
         # Older GPT-Live sessions retained every fragment even while the chat
@@ -303,6 +310,8 @@ def _live_voice_messages(events: list[Any]) -> list[ChatTurn]:
         segments[segment_id] = {
             "attachments": payload.get("attachments") or (previous or {}).get("attachments", []),
             "role": role, "text": str(payload.get("text", "")), "revision": revision,
+            "display_text": payload.get("display_text"),
+            "display_language": payload.get("display_language"),
             "start": previous["start"] if previous else event.ts_ms,
             "end": event.ts_ms, "audio_start": int(payload.get("start_ms", 0)),
         }
@@ -332,6 +341,7 @@ def _live_voice_messages(events: list[Any]) -> list[ChatTurn]:
         messages.append(ChatTurn(
             role=item["role"], text=item["text"], ts_ms=item["start"], trace=trace,
             attachments=item["attachments"],
+            display_text=item["display_text"], display_language=item["display_language"],
         ))
     return messages
 

@@ -13,6 +13,7 @@ policy itself are never in the catalog.
 
 from __future__ import annotations
 
+import asyncio
 import json
 import logging
 import re
@@ -83,6 +84,9 @@ class FindAppActionTool:
     }
 
     async def execute(self, args: dict[str, Any], ctx: Any) -> ToolResult:
+        return await asyncio.to_thread(self._find, args)
+
+    def _find(self, args: dict[str, Any]) -> ToolResult:
         from dodaios.app_actions.policy import effective_tier, load_policy
         from dodaios.core.protocols import SupervisorToolDescriptor
         from dodaios.live.discovery import discover
@@ -148,12 +152,25 @@ class FindAppActionTool:
         )
 
 
+def _extract_action_body(
+    entry: Any, params: dict[str, Any]
+) -> tuple[Any, dict[str, Any]]:
+    """Extract request body only when ``entry.has_body`` is True."""
+    if not entry.has_body:
+        return None, params
+    body = params.pop("body", None)
+    if body is None and params:
+        return params, {}  # a model that flattened the body still gets it through
+    return body, params
+
+
 class RunAppActionTool:
     """Run one app action by id, under the person's per-action policy."""
 
     name: str = "run-app-action"
     risk_tier: str = "monitor"
     is_action_tool: bool = True
+    policy_reads_catalog = True
     description: str = (
         "Run one Dodaios app action found with find-app-action. Pass its action_id and "
         "params: path and query parameters by name, the request body under 'body'. "
@@ -218,7 +235,7 @@ class RunAppActionTool:
         from dodaios.app_actions.policy import effective_tier
 
         action_id = str((args or {}).get("action_id") or "")
-        entry = _catalog().get(action_id)
+        entry = (await asyncio.to_thread(_catalog)).get(action_id)
         if entry is None:
             return ToolResult(
                 success=False,
@@ -241,9 +258,7 @@ class RunAppActionTool:
                 )
             path = path.replace("{" + name + "}", quote(str(params.pop(name)), safe=""))
         query = {k: params.pop(k) for k in list(params) if k in entry.query_params}
-        body = params.pop("body", None)
-        if body is None and entry.has_body and params:
-            body, params = params, {}  # a model that flattened the body still gets it through
+        body, params = _extract_action_body(entry, params)
         # A misspelled name used to be dropped and the action ran on defaults.
         body_fields = (entry.parameters.get("properties", {}).get("body") or {}).get("properties")
         unknown = sorted(params) + (

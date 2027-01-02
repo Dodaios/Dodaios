@@ -1,7 +1,9 @@
 import { act, render } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { LookFrame, READY_TIMEOUT_MS } from "@/components/looks/LookFrame";
+import { setUiLanguage } from "@/i18n";
 import type { Look } from "@/lib/looksApi";
+import { useLooksStore } from "@/store/looks";
 
 const LOOK: Look = {
   id: "pulse-ring",
@@ -15,6 +17,23 @@ const LOOK: Look = {
   builtin: true,
   preview_url: "/api/looks/pulse-ring/preview",
   frame_url: "/looks-frame/pulse-ring/index.html",
+  settings: [
+    {
+      key: "ring_speed",
+      type: "range",
+      label: "Ring speed",
+      min: 0,
+      max: 3,
+      step: 0.1,
+      default: 1,
+    },
+    {
+      key: "core_color",
+      type: "color",
+      label: "Core color",
+      default: "#38bdf8",
+    },
+  ],
 };
 
 function frameOf(container: HTMLElement): HTMLIFrameElement {
@@ -22,8 +41,22 @@ function frameOf(container: HTMLElement): HTMLIFrameElement {
 }
 
 describe("LookFrame", () => {
-  beforeEach(() => vi.useFakeTimers());
-  afterEach(() => vi.useRealTimers());
+  beforeEach(() => {
+    vi.useFakeTimers();
+    window.localStorage.clear();
+    setUiLanguage("en");
+    useLooksStore.setState({
+      loaded: true,
+      active: LOOK.id,
+      looks: [LOOK],
+      failed: {},
+      settingOverrides: {},
+    });
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+    setUiLanguage("en");
+  });
 
   it("sandboxes the look: scripts only, no same-origin, no pointer input", () => {
     const { container } = render(<LookFrame look={LOOK} state="idle" onFail={() => {}} />);
@@ -42,7 +75,7 @@ describe("LookFrame", () => {
     expect(onFail).toHaveBeenCalledOnce();
   });
 
-  it("answers ready with init and then forwards state changes", () => {
+  it("answers ready with init (including locale and settings) and forwards updates", () => {
     const onFail = vi.fn();
     const { container, rerender } = render(
       <LookFrame look={LOOK} state="idle" onFail={onFail} />,
@@ -56,12 +89,30 @@ describe("LookFrame", () => {
       );
     });
     expect(posted).toHaveBeenCalledWith(
-      expect.objectContaining({ type: "look:init", state: "idle" }),
+      expect.objectContaining({
+        type: "look:init",
+        state: "idle",
+        locale: "en",
+        settings: { ring_speed: 1, core_color: "#38bdf8" },
+      }),
       "*",
     );
 
     rerender(<LookFrame look={LOOK} state="listening" onFail={onFail} />);
     expect(posted).toHaveBeenCalledWith({ type: "look:state", state: "listening" }, "*");
+
+    act(() => {
+      useLooksStore.getState().setLookSetting(LOOK.id, "ring_speed", 2.5);
+    });
+    expect(posted).toHaveBeenCalledWith(
+      { type: "look:settings", settings: { ring_speed: 2.5, core_color: "#38bdf8" } },
+      "*",
+    );
+
+    act(() => {
+      setUiLanguage("de");
+    });
+    expect(posted).toHaveBeenCalledWith({ type: "look:locale", locale: "de" }, "*");
 
     act(() => {
       vi.advanceTimersByTime(READY_TIMEOUT_MS + 10);
@@ -73,7 +124,9 @@ describe("LookFrame", () => {
     const onFail = vi.fn();
     render(<LookFrame look={LOOK} state="idle" onFail={onFail} />);
     act(() => {
-      window.dispatchEvent(new MessageEvent("message", { data: { type: "look:ready" }, source: window }));
+      window.dispatchEvent(
+        new MessageEvent("message", { data: { type: "look:ready" }, source: window }),
+      );
       vi.advanceTimersByTime(READY_TIMEOUT_MS + 10);
     });
     expect(onFail).toHaveBeenCalledOnce();

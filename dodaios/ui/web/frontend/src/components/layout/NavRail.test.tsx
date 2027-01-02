@@ -7,12 +7,14 @@ vi.mock("@/lib/bootStagger", () => ({ bootSettled: () => Promise.resolve() }));
 import { NavRail } from "@/components/layout/NavRail";
 import { railNotices } from "@/components/layout/railNotices";
 import { useStatusLightStore, type StatusLightData, type StatusRow } from "@/components/layout/statusLightStore";
+import { OPEN_AGENT_BROWSER_EVENT } from "@/components/home/chatBrowser/openEvent";
 import { translate } from "@/i18n";
+import { clearApiKeysTabRequest, requestedApiKeysProvider, requestedApiKeysTab } from "@/lib/apiKeysTab";
 import { useEventStore } from "@/store/events";
 import { useIdeChatStore } from "@/store/ideChat";
 import { useNavSidebarStore } from "@/store/navSidebar";
 
-type Plugin = { id: string; display_name: string; status: string; reauth_at?: string | null };
+type Plugin = { id: string; display_name: string; status: string; reauth_at?: string | null; logo_url?: string };
 
 const QUIET: StatusLightData = { counts: { running: 0, needs_you: 0 }, running: [], needs_you: [], trouble: [], findings: [], tone: "calm" };
 
@@ -90,6 +92,7 @@ beforeEach(() => {
   reported = [];
   useStatusLightStore.setState({ light: null, error: false });
   useEventStore.setState({ activeSection: "chats", toasts: [] });
+  clearApiKeysTabRequest();
   vi.stubGlobal("fetch", backend());
 });
 afterEach(() => {
@@ -154,6 +157,7 @@ describe("NavRail", () => {
       "sidebar-shortcut-plugins",
       "sidebar-shortcut-dictation",
       "sidebar-shortcut-visualization",
+      "sidebar-shortcut-code-review",
       "sidebar-shortcut-folio",
       "sidebar-shortcut-factory",
       "sidebar-shortcut-appshots",
@@ -213,6 +217,39 @@ describe("NavRail", () => {
     expect(tile.getAttribute("aria-label")).toContain("Finish signing in");
   });
 
+  test("Buffer keeps its catalog mark on a contrasting surface and falls back to its initial on failure", async () => {
+    plugins = [
+      { id: "buffer", display_name: "Buffer", status: "needs_reauth" },
+      { id: "gmail", display_name: "Gmail", status: "connected" },
+    ];
+    renderRail();
+    const tile = await screen.findByRole("button", { name: /Buffer is disconnected.*Reconnect Buffer/ });
+    expect(screen.getAllByTestId("rail-notice")).toHaveLength(1);
+    const logo = tile.querySelector("img")!;
+    expect(decodeURIComponent(logo.src)).toContain("Buffer");
+    expect(logo.parentElement?.className).toContain("--plugin-icon-surface");
+    fireEvent.error(logo);
+    expect(tile.textContent).toBe("B");
+    fireEvent.focus(tile);
+    expect(await screen.findByRole("button", { name: "Reconnect Buffer" })).toBeTruthy();
+  });
+
+  test("a plugin error keeps its own action with custom or missing artwork", async () => {
+    plugins = [
+      { id: "custom", display_name: "Atlas", status: "error", logo_url: "/artwork/atlas.png" },
+      { id: "offline-tool", display_name: "", status: "error" },
+    ];
+    renderRail();
+    const atlas = await screen.findByRole("button", { name: /Atlas reports a problem.*Open Plugins/ });
+    expect(atlas.querySelector("img")?.getAttribute("src")).toBe("/artwork/atlas.png");
+    expect(atlas.dataset.ask).toBe("trouble");
+    const unnamed = screen.getByRole("button", { name: /offline-tool reports a problem.*Open Plugins/ });
+    expect(unnamed.textContent).toContain("O");
+    fireEvent.click(atlas);
+    expect(useEventStore.getState().activeSection).toBe("plugins");
+    expect(calls.some((url) => url.endsWith("/connect/start"))).toBe(false);
+  });
+
   test("the bubble beside a tile says what happened and what a click does", async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     try {
@@ -223,7 +260,7 @@ describe("NavRail", () => {
       await act(async () => { vi.advanceTimersByTime(400); });
       const words = screen.getByTestId("rail-notice-words");
       expect(words.textContent).toContain("Gmail is disconnected");
-      expect(words.textContent).toContain("The sign-in expired. Reconnect to use Gmail again.");
+      expect(words.textContent).toContain("Sign in again to use Gmail.");
       expect(words.textContent).toContain("Reconnect");
     } finally {
       vi.useRealTimers();
@@ -421,6 +458,45 @@ describe("NavRail", () => {
     expect(tile.querySelector('[data-family="openai"]')).not.toBeNull();
     fireEvent.click(tile);
     expect(useEventStore.getState().activeSection).toBe("apikeys");
+    expect(requestedApiKeysTab()).toBe("voice");
+    expect(requestedApiKeysProvider()).toBe("openai-live-subscription");
+  });
+
+  test("a failing agent provider routes to the Agents tab and targets that provider", async () => {
+    vi.stubGlobal("fetch", backend({
+      ...QUIET,
+      tone: "warn",
+      trouble: [{ provider: "openai-codex", label: "OpenAI Codex", account: "", class: "quota", reason: "usage limit reached", blocked: false }],
+    }));
+    renderRail();
+    const tile = await screen.findByTestId("rail-notice");
+    fireEvent.click(tile);
+    expect(useEventStore.getState().activeSection).toBe("apikeys");
+    expect(requestedApiKeysTab()).toBe("agents");
+    expect(requestedApiKeysProvider()).toBe("openai-codex");
+  });
+
+  test("clicking a browser takeover notice opens chats and requests the browser stage", async () => {
+    const stageRequests: unknown[] = [];
+    const onStage = (event: Event) => stageRequests.push((event as CustomEvent).detail);
+    window.addEventListener(OPEN_AGENT_BROWSER_EVENT, onStage);
+    try {
+      useEventStore.setState({ activeSection: "agentic-ide" });
+      vi.stubGlobal("fetch", backend({
+        ...QUIET,
+        needs_you: [{ kind: "browser_takeover", id: "bt1", title: "Sign in to X", state: "waiting", link: { agent_id: "jarvis" } }],
+      }));
+      renderRail();
+      const tile = await screen.findByTestId("rail-notice");
+      // Mount the destination so revealCard resolves before the DOM is torn down.
+      const target = render(<div data-card-ref="bt1" data-testid="browser-takeover-card" data-state="open" />);
+      fireEvent.click(tile);
+      await waitFor(() => expect(target.container.firstElementChild?.getAttribute("data-attention-highlight")).toBe("true"));
+      expect(useEventStore.getState().activeSection).toBe("chats");
+      expect(stageRequests).toEqual([{ agentId: "jarvis", takeover: true }]);
+    } finally {
+      window.removeEventListener(OPEN_AGENT_BROWSER_EVENT, onStage);
+    }
   });
 
   test("keeps the rail short: the rest waits behind a count that opens the whole list", async () => {
@@ -533,7 +609,7 @@ describe("railNotices", () => {
         needs_you: [PANE, card("credential", "c1", "Hacker News", "a1", "Scout")],
         trouble: [{ provider: "openai", account: "", class: "auth", reason: "x", blocked: true }],
       },
-      [{ id: "gmail", name: "Gmail", status: "needs_reauth", reauthAt: null }],
+      [{ id: "gmail", name: "Gmail", status: "needs_reauth", reauthAt: null, artwork: { logoSlug: "" } }],
       t,
     );
     expect(notices.map((notice) => notice.key)).toEqual(["pane:pane:1", "credential:hacker news", "plugin:gmail", "provider:openai"]);

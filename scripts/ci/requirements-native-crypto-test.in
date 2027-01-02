@@ -1,0 +1,11 @@
+# Test-only dependencies for the native cryptography wheel proof in
+# native-crypto-wheels.yml. The job first installs the freshly built
+# cryptography wheel with --no-deps; this hashed lock supplies the test tools
+# and asyncssh[bcrypt] around it. The app lock constrains every shared
+# package, and regeneration uses the command in the generated file's header.
+-c ../../requirements.txt
+
+asyncssh[bcrypt]
+pytest
+pytest-asyncio
+pytest-timeout

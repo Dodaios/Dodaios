@@ -4,8 +4,7 @@
 channel (``dodaios/channels/telegram.py``). We mirror the validated bot token
 into the canonical ``telegram_bot_token`` secret and flip
 ``[integrations.telegram].enabled`` so the channel boots. Disconnecting reverses
-both. This reuses the channel's allowlist + voice-scrub conventions instead of
-duplicating the token into a separate Node MCP server.
+both. The numeric owner ID is stored through the local config writer.
 """
 
 from __future__ import annotations
@@ -25,33 +24,27 @@ def _set_telegram_enabled(on: bool) -> None:
     set_telegram_enabled(on)
 
 
-def _add_telegram_allowed_user_id(user_id: int) -> None:
-    from dodaios.core.config_writer import add_telegram_allowed_user_id
+def _set_telegram_owner_id(user_id: int) -> None:
+    from dodaios.core.config_writer import set_telegram_owner_id
 
-    add_telegram_allowed_user_id(user_id)
-
-
-def _set_telegram_pairing(on: bool) -> None:
-    from dodaios.core.config_writer import set_telegram_pairing
-
-    set_telegram_pairing(on)
+    set_telegram_owner_id(user_id)
 
 
 def on_telegram_connected(token: str, allowed_user_id: int | None = None) -> None:
     """Store the bot token + enable the channel. Raises on a secret-store error.
 
-    When ``allowed_user_id`` is given, lock the bot to that owner: append the id
-    to the allowlist and turn trust-on-first-private-message off so nobody else
-    can claim it.
+    The optional ID from the Marketplace owner field becomes the sole local
+    owner. If absent, an already configured owner or environment value is needed.
     """
+    from dodaios.channels.telegram_access import valid_owner_id
+
+    if allowed_user_id is not None and not valid_owner_id(allowed_user_id):
+        raise ValueError("Telegram owner user ID must be a positive numeric ID")
     if not set_secret(_SECRET_KEY, token):
         raise RuntimeError("could not store telegram_bot_token in the credential store")
-    # Owner-lock BEFORE enabling: the three writes are separate atomic TOML
-    # writes, so enabling last guarantees a crash mid-sequence never leaves the
-    # channel enabled with an open (pair-on-first-message) allowlist.
+    # Write the owner before enabling so a failed write cannot open the channel.
     if allowed_user_id is not None:
-        _add_telegram_allowed_user_id(int(allowed_user_id))
-        _set_telegram_pairing(False)
+        _set_telegram_owner_id(allowed_user_id)
     _set_telegram_enabled(True)
     log.info("telegram connected via marketplace — channel enabled")
 

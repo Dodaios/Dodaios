@@ -40,8 +40,10 @@ import asyncio
 import hashlib
 import json
 import os
+import subprocess
 import threading
 import time
+from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from datetime import UTC, datetime
@@ -52,6 +54,7 @@ from loguru import logger
 
 from dodaios.agent_accounts import AgentAccount
 from dodaios.core.http_pool import SyncHttpClientPool
+from dodaios.core.process_utils import NO_WINDOW_CREATIONFLAGS
 
 #: How long a reading is reused before the provider is asked again. The panel
 #: polls, several seats are read at once, and a plan percentage simply does not
@@ -332,8 +335,14 @@ def _retry_after_s(value: str | None) -> float:
         return 0.0
 
 
-def _http_get_json(url: str, headers: dict[str, str]) -> Any | None:
-    """One short GET, or ``None`` for every failure. Never raises, never logs a token.
+def _http_send(
+    url: str,
+    *,
+    headers: dict[str, str],
+    data: bytes | None = None,
+    content_type: str | None = None,
+) -> Any | None:
+    """One short request's response, or ``None`` for every failure. Never raises.
 
     The import is local because this module is reached from status paths that
     must stay cheap on a host with no network at all; ``httpx`` is a real
@@ -345,8 +354,17 @@ def _http_get_json(url: str, headers: dict[str, str]) -> Any | None:
     login = _login_key(url, headers)
     if time.time() < _RATE_LIMITED_UNTIL.get(login, 0.0):
         return None
+    request_headers = dict(headers)
+    if content_type is not None:
+        request_headers["Content-Type"] = content_type
     try:
-        response = _HTTP_POOL.client().get(url, headers=headers, timeout=HTTP_TIMEOUT_S)
+        client = _HTTP_POOL.client()
+        if data is None:
+            response = client.get(url, headers=request_headers, timeout=HTTP_TIMEOUT_S)
+        else:
+            response = client.post(
+                url, headers=request_headers, content=data, timeout=HTTP_TIMEOUT_S
+            )
     except Exception as exc:  # noqa: BLE001 - every transport failure is "no live answer"
         _UNREACHABLE_UNTIL[url] = time.time() + _UNREACHABLE_COOLDOWN_S
         logger.debug("Agent usage: {} could not be reached ({})", url, type(exc).__name__)
@@ -361,11 +379,27 @@ def _http_get_json(url: str, headers: dict[str, str]) -> Any | None:
     if response.status_code != 200:
         logger.debug("Agent usage: {} answered {}", url, response.status_code)
         return None
+    return response
+
+
+def _http_get_json(url: str, headers: dict[str, str]) -> Any | None:
+    """One short GET as JSON, or ``None``. Never raises, never logs a token."""
+    response = _http_send(url, headers=headers)
+    if response is None:
+        return None
     try:
         return response.json()
     except ValueError as exc:
         logger.debug("Agent usage: {} did not answer with JSON ({})", url, exc)
         return None
+
+
+def _http_post_bytes(
+    url: str, body: bytes, *, headers: dict[str, str], content_type: str
+) -> bytes | None:
+    """One short POST's raw body, or ``None``. Same failure contract as the GET."""
+    response = _http_send(url, headers=headers, data=body, content_type=content_type)
+    return None if response is None else response.content
 
 
 def _read_json_file(path: Path) -> Any | None:
@@ -931,6 +965,31 @@ def _claude_account_file(config_dir: Path) -> Path:
     return claude_account_file(config_dir)
 
 
+def claude_extra_enabled(home: Path) -> bool:
+    """Only live, affirmative credit eligibility permits an extra usage offer."""
+    from dodaios.claude_credentials import claude_login_in
+
+    login = claude_login_in(home)
+    if login.status != "valid":
+        return False
+    bearer = login.access_token or _claude_keychain_bearer(home)
+    if not bearer:
+        return False
+    payload = _http_get_json(
+        _CLAUDE_PLAIN_USAGE_URL,
+        {
+            "Authorization": f"Bearer {bearer}",
+            "anthropic-beta": _CLAUDE_OAUTH_BETA,
+            "Accept": "application/json",
+        },
+    )
+    extra = payload.get("extra_usage") if isinstance(payload, dict) else None
+    if not isinstance(extra, dict) or extra.get("is_enabled") is not True:
+        return False
+    limit, used = extra.get("monthly_limit"), extra.get("used_credits")
+    return limit is None or (isinstance(used, (int, float)) and used < limit)
+
+
 def _claude_usage(account: AgentAccount) -> AccountUsage:
     """Usage for ONE Claude seat: the live endpoint, else its own disk cache."""
     from dodaios.claude_credentials import claude_login_in
@@ -1081,22 +1140,9 @@ def _codex_rate_limit_windows(rate_limits: Any) -> tuple[UsageWindow, ...]:
     return tuple(windows)
 
 
-def _codex_answer_limits(payload: Any) -> Any:
-    """The limits in the usage endpoint's answer, in the shape a transcript has them.
-
-    Seen on 2026-12-01: ``rate_limit`` with ``primary_window`` and
-    ``secondary_window``, each with ``limit_window_seconds``, ``reset_at`` and
-    ``reset_after_seconds``. An answer in a transcript's own shape, directly or
-    under ``rate_limits``, is taken as it is.
-    """
-    if not isinstance(payload, dict):
-        return None
-    if payload.get("rate_limits") is not None:
-        return payload["rate_limits"]
-    block = payload.get("rate_limit")
-    if not isinstance(block, dict):
-        return payload
-    limits: dict[str, Any] = {"plan_type": payload.get("plan_type")}
+def _codex_block_to_limits(block: dict[str, Any]) -> dict[str, Any]:
+    """Convert a live-endpoint ``rate_limit`` object into ``primary``/``secondary`` shape."""
+    limits: dict[str, Any] = {}
     for slot in ("primary", "secondary"):
         window = block.get(f"{slot}_window")
         if not isinstance(window, dict):
@@ -1114,6 +1160,65 @@ def _codex_answer_limits(payload: Any) -> Any:
             "resets_in_seconds": window.get("reset_after_seconds"),
         }
     return limits
+
+
+def _codex_answer_limits(payload: Any) -> Any:
+    """The limits in the usage endpoint's answer, in the shape a transcript has them.
+
+    Seen on 2026-12-01: ``rate_limit`` with ``primary_window`` and
+    ``secondary_window``, each with ``limit_window_seconds``, ``reset_at`` and
+    ``reset_after_seconds``. An answer in a transcript's own shape, directly or
+    under ``rate_limits``, is taken as it is.
+    """
+    if not isinstance(payload, dict):
+        return None
+    if payload.get("rate_limits") is not None:
+        return payload["rate_limits"]
+    block = payload.get("rate_limit")
+    if not isinstance(block, dict):
+        return payload
+    limits: dict[str, Any] = {"plan_type": payload.get("plan_type")}
+    limits.update(_codex_block_to_limits(block))
+    return limits
+
+
+def _codex_additional_windows(payload: Any) -> tuple[UsageWindow, ...]:
+    """Model-scoped Codex budgets (``additional_rate_limits``) as ``weekly_scoped`` rows.
+
+    Shown in the expanded usage popover beside the main Codex bar without
+    replacing the compact weekly chip or moving unrelated models off the seat.
+    """
+    if not isinstance(payload, dict):
+        return ()
+    entries = payload.get("additional_rate_limits")
+    if not isinstance(entries, list):
+        return ()
+    scoped: list[UsageWindow] = []
+    for entry in entries:
+        if not isinstance(entry, dict):
+            continue
+        label = str(entry.get("limit_name") or entry.get("metered_feature") or "").strip()
+        if not label:
+            continue
+        block = entry.get("rate_limit")
+        raw = _codex_block_to_limits(block) if isinstance(block, dict) else entry.get("rate_limits")
+        windows = _codex_rate_limit_windows(raw)
+        if not windows:
+            continue
+        # Prefer the longest (weekly) window when a scoped bucket reports both
+        # a short and a weekly window; otherwise keep its tightest window.
+        chosen = max(windows, key=lambda w: (w.window_minutes or 0, w.percent))
+        scoped.append(
+            UsageWindow(
+                kind="weekly_scoped",
+                percent=chosen.percent,
+                severity=chosen.severity,
+                resets_at=chosen.resets_at,
+                window_minutes=chosen.window_minutes,
+                scope_label=label,
+            )
+        )
+    return tuple(scoped)
 
 
 def _codex_rollout_files(codex_home: Path) -> list[Path]:
@@ -1239,11 +1344,12 @@ def _codex_usage(account: AgentAccount) -> AccountUsage:
             limits = _codex_answer_limits(payload)
             windows = _codex_rate_limit_windows(limits)
             if windows:
+                scoped = _codex_additional_windows(payload)
                 return AccountUsage(
                     account_id=account.id,
                     platform=account.platform,
                     status="ok",
-                    windows=windows,
+                    windows=(*windows, *scoped),
                     source="live",
                     as_of=time.time(),
                     plan=_codex_plan_name(limits),
@@ -1286,6 +1392,90 @@ def _codex_usage(account: AgentAccount) -> AccountUsage:
 # ------------------------------------------------------------------ generic
 
 
+_GROK_USAGE_TIMEOUT_S: float = 20.0
+_GROK_UNAVAILABLE_MSG: str = "Grok Build usage could not be read. Reconnect if the login expired."
+
+
+def _grok_period_minutes(period: Any) -> int | None:
+    raw = (period.get("type") or period.get("kind")) if isinstance(period, dict) else period
+    if not isinstance(raw, str):
+        return None
+    norm = raw.strip().lower()
+    if norm in {"weekly", "week", "usage_period_type_weekly"}:
+        return WEEKLY_WINDOW_MINUTES
+    if norm in {"monthly", "month", "usage_period_type_monthly"}:
+        return MONTHLY_WINDOW_MINUTES
+    return None
+
+
+def _parse_grok_cli_usage(account: AgentAccount, stdout: str) -> AccountUsage | None:
+    try:
+        payload = json.loads(stdout)
+    except (ValueError, json.JSONDecodeError) as exc:
+        logger.warning("Agent usage: invalid grok usage JSON for {}: {}", account.id, exc)
+        return None
+    if not isinstance(payload, dict) or payload.get("status") != "ok":
+        return None
+    percent = _clamp_percent(payload.get("usedPercent"))
+    if percent is None:
+        logger.warning("Agent usage: grok usage missing usedPercent for {}", account.id)
+        return None
+    minutes = _grok_period_minutes(payload.get("period"))
+    plan_raw = payload.get("plan")
+    plan = plan_raw.strip() if isinstance(plan_raw, str) and plan_raw.strip() else None
+    return AccountUsage(
+        account.id,
+        account.platform,
+        "ok",
+        windows=(
+            UsageWindow(
+                kind=_kind_for_window(minutes),
+                percent=percent,
+                severity=usage_severity(percent),
+                resets_at=_iso_or_none(payload.get("resetsAt")),
+                window_minutes=minutes,
+            ),
+        ),
+        source="live",
+        as_of=time.time(),
+        plan=plan,
+    )
+
+
+def _grok_cli_usage(account: AgentAccount) -> AccountUsage:
+    from dodaios.grok_build_auth import resolve_grok_binary
+
+    binary = resolve_grok_binary()
+    if not binary:
+        return AccountUsage(
+            account.id, account.platform, "unavailable", message="Grok Build CLI not found."
+        )
+    env = {**os.environ, "GROK_HOME": str(account.config_dir)}
+    env.pop("GROK_AUTH_PATH", None)
+    try:
+        proc = subprocess.run(
+            [binary, "usage", "--json"],
+            capture_output=True,
+            encoding="utf-8",
+            errors="replace",
+            text=True,
+            timeout=_GROK_USAGE_TIMEOUT_S,
+            env=env,
+            creationflags=NO_WINDOW_CREATIONFLAGS,
+        )
+    except (OSError, subprocess.SubprocessError) as exc:
+        logger.warning("Agent usage: grok usage failed for {}: {}", account.id, exc)
+    else:
+        if proc.returncode != 0:
+            err = (proc.stderr or "").strip()[:200]
+            logger.warning(
+                "Agent usage: grok usage exited {} for {}: {}", proc.returncode, account.id, err
+            )
+        elif (parsed := _parse_grok_cli_usage(account, proc.stdout or "")) is not None:
+            return parsed
+    return AccountUsage(account.id, account.platform, "unavailable", message=_GROK_UNAVAILABLE_MSG)
+
+
 def _grok_build_usage(account: AgentAccount) -> AccountUsage:
     """Read the same included-credit snapshot as Grok Build's /usage view.
 
@@ -1307,12 +1497,7 @@ def _grok_build_usage(account: AgentAccount) -> AccountUsage:
     if uses_unified_login(auth, major):
         # The unified login is a token for another service. It must never be
         # sent to the xAI proxy below, which is the 1.x login's own host.
-        return AccountUsage(
-            account.id,
-            account.platform,
-            "unsupported",
-            message="Grok Build 2 does not share its plan usage with Dodaios yet.",
-        )
+        return _grok_cli_usage(account)
     token = _auth_record(auth, major).get("key")
     payload = None
     if isinstance(token, str) and token:
@@ -1350,7 +1535,380 @@ def _grok_build_usage(account: AgentAccount) -> AccountUsage:
         account.id,
         account.platform,
         "unavailable",
-        message="Grok Build usage could not be read. Reconnect if the login expired.",
+        message=_GROK_UNAVAILABLE_MSG,
+    )
+
+
+# ------------------------------------------------------------------- devin
+
+
+#: The seat-management RPC the CLI itself asks for plan status — a Connect
+#: unary call over protobuf, the same one ``devin`` makes for its own usage
+#: surfaces. The request is three nested fields, so it is hand-encoded rather
+#: than pulling a protobuf dependency in for it; the response is walked with
+#: the same tiny reader.
+_DEVIN_USER_STATUS_RPC = "/exa.seat_management_pb.SeatManagementService/GetUserStatus"
+
+
+def _pb_varint(value: int) -> bytes:
+    out = bytearray()
+    while True:
+        byte = value & 0x7F
+        value >>= 7
+        out.append(byte | (0x80 if value else 0))
+        if not value:
+            return bytes(out)
+
+
+def _pb_len_field(number: int, payload: bytes) -> bytes:
+    """One length-delimited protobuf field (wire type 2)."""
+    return _pb_varint(number << 3 | 2) + _pb_varint(len(payload)) + payload
+
+
+def _pb_fields(data: bytes) -> list[tuple[int, int, Any]]:
+    """``(field number, wire type, value)`` rows of one protobuf message.
+
+    Varints decode to ``int``, length-delimited fields to ``bytes``; the fixed
+    widths decode to ``bytes`` too. Anything else — groups, which none of
+    these messages use — stops the walk rather than guessing.
+    """
+    fields: list[tuple[int, int, Any]] = []
+    pos = 0
+    while pos < len(data):
+        tag, pos = _pb_read_varint(data, pos)
+        number, wire = tag >> 3, tag & 7
+        value: Any
+        if wire == 0:
+            value, pos = _pb_read_varint(data, pos)
+        elif wire == 2:
+            length, pos = _pb_read_varint(data, pos)
+            value = data[pos : pos + length]
+            pos += length
+        elif wire == 1:
+            value = data[pos : pos + 8]
+            pos += 8
+        elif wire == 5:
+            value = data[pos : pos + 4]
+            pos += 4
+        else:
+            break
+        fields.append((number, wire, value))
+    return fields
+
+
+def _pb_read_varint(data: bytes, pos: int) -> tuple[int, int]:
+    value = 0
+    shift = 0
+    while pos < len(data) and shift <= 63:
+        byte = data[pos]
+        pos += 1
+        value |= (byte & 0x7F) << shift
+        if not byte & 0x80:
+            return value, pos
+        shift += 7
+    raise ValueError("truncated protobuf varint")
+
+
+def _pb_field(fields: list[tuple[int, int, Any]], number: int) -> Any:
+    for field_no, _wire, value in fields:
+        if field_no == number:
+            return value
+    return None
+
+
+def _pb_signed(value: int) -> int:
+    """Decode a 64-bit two's-complement protobuf varint into a signed int."""
+    return value - (1 << 64) if value >= (1 << 63) else value
+
+
+def _pb_double(value: Any) -> float | None:
+    """Decode a wire-type-1 64-bit IEEE-754 double, returning None if invalid."""
+    import math
+    import struct
+
+    if not isinstance(value, bytes) or len(value) != 8:
+        return None
+    num = struct.unpack("<d", value)[0]
+    return float(num) if math.isfinite(num) else None
+
+
+def _devin_timestamp(raw: Any) -> str | None:
+    """Decode a nested ``google.protobuf.Timestamp`` (field 1 = seconds)."""
+    if not isinstance(raw, bytes):
+        return None
+    try:
+        seconds = _pb_field(_pb_fields(raw), 1)
+    except ValueError as exc:
+        logger.debug("Agent usage: malformed Devin protobuf timestamp ({})", exc)
+        return None
+    return _iso_from_epoch(seconds if isinstance(seconds, int) else None)
+
+
+#: ``WindsurfBillingStrategy.Quota`` in ``PlanInfo.billing_strategy`` (field 35).
+_DEVIN_BILLING_QUOTA = 2
+
+
+def _devin_credentials(account: AgentAccount) -> tuple[str, str] | None:
+    """``(api key, api server)`` from the CLI's own credentials file, or ``None``.
+
+    The file is the CLI's sign-in store — the same one ``devin auth status``
+    consults — so its presence IS the signed-in state, and its absence is the
+    honest ``signed_out``. The key is used for the one request and never
+    returned, logged or written anywhere, exactly like the other readers'
+    bearers.
+    """
+    import tomllib
+
+    try:
+        raw = (account.config_dir / "credentials.toml").read_text(encoding="utf-8-sig")
+        data = tomllib.loads(raw)
+    except (OSError, ValueError):
+        return None
+    key = data.get("windsurf_api_key")
+    server = data.get("api_server_url")
+    if not isinstance(key, str) or not key.strip():
+        return None
+    if not isinstance(server, str) or not server.strip():
+        return None
+    return key.strip(), server.strip().rstrip("/")
+
+
+def _devin_user_status_request(api_key: str) -> bytes:
+    """The ``GetUserStatus`` body: ``metadata`` carrying the seat's identity.
+
+    The server insists on the IDE fields being present together with the key —
+    a bare ``api_key`` answers 400 — so all five go every time. The version is
+    the installed CLI's own, asked once an hour, never a made-up string.
+    """
+    from dodaios.workspace import devin_cli
+
+    version = devin_cli.cli_version().encode()
+    metadata = b"".join(
+        (
+            _pb_len_field(1, b"devin-cli"),  # ide_name
+            _pb_len_field(2, version),  # extension_version
+            _pb_len_field(3, api_key.encode()),  # api_key
+            _pb_len_field(7, version),  # ide_version
+            _pb_len_field(12, b"devin-cli"),  # extension_name
+        )
+    )
+    return _pb_len_field(1, metadata)
+
+
+def _devin_plan_status(payload: bytes) -> dict[int, Any] | None:
+    """The ``plan_status`` message out of a ``GetUserStatus`` response."""
+    try:
+        top = _pb_fields(payload)
+        user_status = _pb_field(top, 1)
+        if not isinstance(user_status, bytes):
+            return None
+        status = _pb_field(_pb_fields(user_status), 13)
+        if not isinstance(status, bytes):
+            return None
+        return {no: value for no, _wire, value in _pb_fields(status)}
+    except ValueError:
+        return None
+
+
+def _devin_plan_info(plan_status: dict[int, Any]) -> dict[int, Any]:
+    raw = plan_status.get(1)
+    if not isinstance(raw, bytes):
+        return {}
+    try:
+        return {no: value for no, _wire, value in _pb_fields(raw)}
+    except ValueError:
+        return {}
+
+
+def _devin_quota_window(
+    plan_status: dict[int, Any],
+    plan_info: dict[int, Any],
+    *,
+    remaining_field: int,
+    reset_field: int,
+    hide_field: int,
+    kind: str,
+    window_minutes: int,
+) -> UsageWindow | None:
+    """One quota as a window, or ``None`` when the plan does not meter it.
+
+    In proto3, a zero ``int32`` remaining percent is omitted on the wire — right
+    when the seat runs out of quota. When the plan does not hide the quota and
+    either a positive reset timestamp is present or ``billing_strategy`` is
+    ``Quota`` (2), an omitted remaining field means 0% remaining (100% used).
+    """
+    if plan_info.get(hide_field):
+        return None
+    reset = plan_status.get(reset_field)
+    has_reset = isinstance(reset, int) and not isinstance(reset, bool) and reset > 0
+    raw_remaining = plan_status.get(remaining_field)
+    if isinstance(raw_remaining, int) and not isinstance(raw_remaining, bool):
+        remaining = _pb_signed(raw_remaining)
+    elif has_reset or plan_info.get(35) == _DEVIN_BILLING_QUOTA:
+        remaining = 0
+    else:
+        return None
+    percent = _clamp_percent(100.0 - remaining)
+    if percent is None:
+        return None
+    return UsageWindow(
+        kind=kind,
+        percent=percent,
+        severity=usage_severity(percent),
+        resets_at=_iso_from_epoch(reset if has_reset else None),
+        window_minutes=window_minutes,
+    )
+
+
+def _devin_total_window(
+    plan_status: dict[int, Any],
+    *,
+    consumed_field: int,
+    limit_field: int,
+    unit: str,
+    prefix: str = "",
+) -> UsageWindow | None:
+    """Optional ACU or dollar cycle limit with its accumulated total."""
+    limit = _pb_double(plan_status.get(limit_field))
+    if limit is None or limit <= 0:
+        return None
+    consumed = _pb_double(plan_status.get(consumed_field))
+    used = max(0.0, consumed if consumed is not None else 0.0)
+    percent = _clamp_percent((used / limit) * 100.0)
+    if percent is None:
+        return None
+    if prefix:
+        label = f"{prefix}{used:.2f} / {prefix}{limit:g}"
+    else:
+        label = f"{used:g} / {limit:g} {unit}"
+    return UsageWindow(
+        kind="other",
+        percent=percent,
+        severity=usage_severity(percent),
+        resets_at=_devin_timestamp(plan_status.get(3)),
+        raw_label=label,
+    )
+
+
+def _devin_usage(account: AgentAccount) -> AccountUsage:
+    """The Devin plan's daily, weekly, and optional total quotas from ``GetUserStatus``.
+
+    The seat-management service states daily/weekly quotas as a percentage
+    REMAINING (omitted on the wire when 0 in proto3), so the meter's "used" is
+    its complement; hidden quotas (``hide_daily_quota`` / ``hide_weekly_quota``)
+    are not drawn. Optional ACU and dollar limits are included with their
+    accumulated totals when reported.
+    """
+    credentials = _devin_credentials(account)
+    if credentials is None:
+        return AccountUsage(account.id, account.platform, "signed_out")
+    api_key, api_server = credentials
+    payload = _http_post_bytes(
+        api_server + _DEVIN_USER_STATUS_RPC,
+        _devin_user_status_request(api_key),
+        headers={},
+        content_type="application/proto",
+    )
+    plan_status = _devin_plan_status(payload) if payload else None
+    if plan_status is None:
+        return AccountUsage(
+            account.id,
+            account.platform,
+            "unavailable",
+            message=(
+                "Devin did not report plan usage. "
+                "Open the CLI once and sign in if the login expired."
+            ),
+        )
+    plan_info = _devin_plan_info(plan_status)
+    plan_name = plan_info.get(2)
+    windows = tuple(
+        window
+        for window in (
+            _devin_quota_window(
+                plan_status,
+                plan_info,
+                remaining_field=14,
+                reset_field=17,
+                hide_field=36,
+                kind="session",
+                window_minutes=24 * 60,
+            ),
+            _devin_quota_window(
+                plan_status,
+                plan_info,
+                remaining_field=15,
+                reset_field=18,
+                hide_field=37,
+                kind="weekly",
+                window_minutes=WEEKLY_WINDOW_MINUTES,
+            ),
+            _devin_total_window(
+                plan_status,
+                consumed_field=19,
+                limit_field=20,
+                unit="ACU",
+            ),
+            _devin_total_window(
+                plan_status,
+                consumed_field=21,
+                limit_field=22,
+                unit="",
+                prefix="$",
+            ),
+        )
+        if window is not None
+    )
+    if not windows:
+        return AccountUsage(
+            account.id,
+            account.platform,
+            "unavailable",
+            message="Devin reported no plan quota for this seat.",
+        )
+    return AccountUsage(
+        account.id,
+        account.platform,
+        "ok",
+        windows=windows,
+        source="live",
+        as_of=time.time(),
+        plan=plan_name.decode() if isinstance(plan_name, bytes) else None,
+    )
+
+
+def _antigravity_usage(account: AgentAccount) -> AccountUsage:
+    """Read Google Antigravity plan limits via ``google_cli.usage``.
+
+    ``google_cli.usage`` runs ``agy -p /usage`` on its own background thread
+    with an isolated home, so this call never blocks or spawns synchronously.
+    """
+    from dodaios.google_cli import usage as google_usage
+
+    if google_usage.seat() is None:
+        return AccountUsage(
+            account_id=account.id,
+            platform=account.platform,
+            status="signed_out",
+            message="Antigravity is not signed in.",
+        )
+    found = google_usage.reading()
+    if found is None:
+        return AccountUsage(
+            account_id=account.id,
+            platform=account.platform,
+            status="unavailable",
+            message="Reading Antigravity's limits.",
+        )
+    return AccountUsage(
+        account_id=account.id,
+        platform=account.platform,
+        status=found.status,
+        windows=found.windows,
+        source=found.source,
+        as_of=found.as_of,
+        message=found.message,
+        plan=found.plan,
     )
 
 
@@ -1382,6 +1940,8 @@ _READERS: dict[str, Any] = {
     "claude": _claude_usage,
     "codex": _codex_usage,
     "grok-build": _grok_build_usage,
+    "devin": _devin_usage,
+    "antigravity": _antigravity_usage,
 }
 
 
@@ -1415,6 +1975,52 @@ def read_usage(account: AgentAccount) -> AccountUsage:
         )
 
 
+_USAGE_OBSERVERS_LOCK = threading.Lock()
+_USAGE_OBSERVERS: list[Callable[[AgentAccount, AccountUsage], None]] = []
+
+
+def add_usage_observer(observer: Callable[[AgentAccount, AccountUsage], None]) -> None:
+    """Register a passive observer called after fresh usage readings in ``collect``."""
+    with _USAGE_OBSERVERS_LOCK:
+        if observer not in _USAGE_OBSERVERS:
+            _USAGE_OBSERVERS.append(observer)
+
+
+def remove_usage_observer(observer: Callable[[AgentAccount, AccountUsage], None]) -> None:
+    with _USAGE_OBSERVERS_LOCK:
+        if observer in _USAGE_OBSERVERS:
+            _USAGE_OBSERVERS.remove(observer)
+
+
+def _notify_usage_observers(account: AgentAccount, usage: AccountUsage) -> None:
+    with _USAGE_OBSERVERS_LOCK:
+        observers = list(_USAGE_OBSERVERS)
+    for observer in observers:
+        try:
+            observer(account, usage)
+        except Exception as exc:  # noqa: BLE001  # broad-except: observers never break usage reads
+            logger.debug("Agent usage: observer raised ({})", exc)
+
+
+def cached_usage(
+    account: AgentAccount, *, ttl: float = USAGE_TTL_S * 5.0
+) -> AccountUsage | None:
+    """Return the most recent in-memory or remembered usage reading with zero network IO.
+
+    Used by hot paths (default coding-agent selection, live lead context) that
+    must never stall on an HTTP round-trip or scan large transcript directories.
+    """
+    hit = _CACHE.get(account, ttl)
+    if hit is not None:
+        return hit
+    if account.platform == "claude":
+        try:
+            return _remembered_usage(account, None)
+        except Exception as exc:  # broad-except: a corrupt cache never breaks selection
+            logger.debug("Agent usage: remembered cache read failed ({})", type(exc).__name__)
+    return None
+
+
 def collect(
     accounts: list[AgentAccount],
     *,
@@ -1443,8 +2049,12 @@ def collect(
         ) as pool:
             fresh = list(pool.map(read_usage, pending))
         for account, usage in zip(pending, fresh, strict=True):
-            _CACHE.put(account, usage)
+            # Antigravity owns its own background refresh; avoid caching transient
+            # warm-up or signed-out states for the full TTL.
+            if account.platform != "antigravity" or usage.status == "ok":
+                _CACHE.put(account, usage)
             results[account.id] = usage
+            _notify_usage_observers(account, usage)
     return results
 
 
@@ -1456,11 +2066,14 @@ __all__ = [
     "WARNING_PERCENT",
     "AccountUsage",
     "UsageWindow",
+    "add_usage_observer",
+    "cached_usage",
     "claude_resets",
     "clear_cache",
     "collect",
     "note_claude_rate_limit",
     "read_usage",
+    "remove_usage_observer",
     "supports_usage",
     "usage_severity",
 ]

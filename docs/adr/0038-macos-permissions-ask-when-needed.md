@@ -214,9 +214,11 @@ temporary branch push trigger of commit `59749f859` was reverted in `945fe7949`)
 - **macOS Call and Hangup defaults.** The shipped defaults (`f3+f4`, `f1+f2`) stay on
   the event tap. Platform-specific defaults are a maintainer decision and need the
   five-layer pattern with a parity test (AP-4, AP-31).
-- **WKWebView media-capture delegate.** The embedded window's WebKit decision sits on
-  top of the TCC dialog and has no handler. The UI asks from the gesture before
-  `getUserMedia`; the delegate grant stays an open item (risk R1).
+- **WKWebView media-capture delegate.** Closed on 2026-12-03: the embedded window's
+  WebKit decision sits on top of the TCC dialog, and without a handler WebKit asked
+  again after every relaunch and minutes after a call ended. The delegate now answers
+  for the app's own page from the live macOS state and stores nothing
+  (`dodaios/ui/macos_media_capture.py`, risk R1).
 - **`report_failed_use` coverage.** `report_failed_use` produces the `restart_hint` only
   for Screen Recording and Input Monitoring (`_RESTART_HINT_FAMILIES`). Its callers for
   those are the Input Monitoring tap (`dodaios/trigger/backends/quartz.py`, once per tap

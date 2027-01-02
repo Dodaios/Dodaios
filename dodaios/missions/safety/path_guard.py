@@ -215,9 +215,15 @@ def changed_diff_paths(diff_text: str) -> set[str]:
     space, a tab or non-ASCII bytes is still checked.
     """
     paths: set[str] = set()
-    for line in diff_text.splitlines():
+    in_hunk = False
+    for line in diff_text.split(chr(10)):
         if line.startswith("diff --git "):
+            in_hunk = False
             paths.update(_header_names(line[len("diff --git ") :].rstrip()))
+            continue
+        if line.startswith("@@"):
+            in_hunk = True
+        if in_hunk:
             continue
         for prefix, strip in _NAME_LINE_PREFIXES:
             if line.startswith(prefix):

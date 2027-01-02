@@ -69,6 +69,11 @@ export interface NodeChange {
   sessionId: string;
   /** The agent's current step, when known. */
   step: string;
+  /** Outline progress counters from the backend (`dodaios/nodes/gaps.py`). */
+  progressDone: number;
+  progressTotal: number;
+  remainingGaps: number;
+  nextGap: string;
   /** `Date.now()` when this window heard of it. */
   receivedAt: number;
 }
@@ -94,6 +99,10 @@ export interface LiveNode {
   settledAt: number;
   /** The agent's current step, when known ("" otherwise). */
   step: string;
+  progressDone: number;
+  progressTotal: number;
+  remainingGaps: number;
+  nextGap: string;
   /** The node was made in this window's lifetime by an agent. */
   created: boolean;
 }
@@ -159,6 +168,10 @@ export const useNodeLive = create<LiveState>((set, get) => ({
       lastEditAt: agent ? change.receivedAt : (before?.lastEditAt ?? 0),
       settledAt: agent ? 0 : (before?.settledAt ?? 0),
       step: agent ? change.step : (before?.step ?? ""),
+      progressDone: agent ? change.progressDone : (before?.progressDone ?? 0),
+      progressTotal: agent ? change.progressTotal : (before?.progressTotal ?? 0),
+      remainingGaps: agent ? change.remainingGaps : (before?.remainingGaps ?? 0),
+      nextGap: agent ? change.nextGap : (before?.nextGap ?? ""),
       created: (before?.created ?? false) || (agent && change.action === "create"),
     };
     set((state) => ({

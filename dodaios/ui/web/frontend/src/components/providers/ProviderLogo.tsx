@@ -92,7 +92,8 @@ export function providerFamily(providerId: string): string | null {
   if (id.includes("claude")) return "claude";
   if (id.includes("grok")) return "xai";
   if (id.includes("deepseek")) return "deepseek";
-  if (id === "devin" || id === "devin-cli") return "devin";
+  // The Devin CLI / Cloud agent (platform id "devin").
+  if (id === "devin" || id.startsWith("devin-")) return "devin";
   if (id.includes("openrouter")) return "openrouter";
   if (id.includes("litellm")) return "litellm";
   if (id.includes("groq")) return "groq";

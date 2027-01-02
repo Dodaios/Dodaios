@@ -117,7 +117,8 @@ class TurnPromptsMixin(_HostBase):
                 return True
             final = [a for a in answers if a is not None]
             await self._resolve_turn_question(session_id, card, final)
-        await self._send_turn_answer(session_id, card, final, author=author)
+        if not await self._limit_resume_settled(session_id, card, final):
+            await self._send_turn_answer(session_id, card, final, author=author)
         return True
 
     async def skip_turn_question(
@@ -149,7 +150,8 @@ class TurnPromptsMixin(_HostBase):
                     return True
                 final = [a for a in answers if a is not None]
             await self._resolve_turn_question(session_id, card, final)
-        await self._send_turn_answer(session_id, card, final, author=author)
+        if not await self._limit_resume_settled(session_id, card, final):
+            await self._send_turn_answer(session_id, card, final, author=author)
         return True
 
     async def submit_turn_question(
@@ -173,7 +175,30 @@ class TurnPromptsMixin(_HostBase):
                 for spec, current, raw in zip(card.specs, card.answers, answers, strict=True)
             ]
             await self._resolve_turn_question(session_id, card, final)
-        await self._send_turn_answer(session_id, card, final, author=author)
+        if not await self._limit_resume_settled(session_id, card, final):
+            await self._send_turn_answer(session_id, card, final, author=author)
+        return True
+
+    async def _limit_resume_settled(
+        self,
+        session_id: str,
+        card: turn_prompts.OpenAsk,
+        answers: list[QuestionAnswer],
+    ) -> bool:
+        """A limit-resume card's answer drives the pending record, never a chat message.
+
+        The card belongs to ``limit_resume``: its options map to the record's
+        ``decision`` (wait / never / switch), so the answer must not go back to
+        the agent as text. True whenever the card is a resume card — even a
+        stale one, which is simply swallowed.
+        """
+        pending = await asyncio.to_thread(
+            self.store.pending_resume_by_question, card.question_id
+        )
+        if pending is None:
+            return False
+        if pending.get("status") == "waiting":
+            await _s.limit_resume.apply_answer(self, session_id, pending, answers)
         return True
 
     async def _turn_question_progress(
@@ -325,6 +350,7 @@ class TurnPromptsMixin(_HostBase):
         await self.send(
             session_id,
             go_ahead,
+            approved_plan=author is None,
             display_text=(
                 None
                 if go_ahead == _s.turn_prompts.PLAN_GO_AHEAD
@@ -333,3 +359,162 @@ class TurnPromptsMixin(_HostBase):
             author=author,
         )
         return True
+
+    # ------------------------------------------------------------ standalone draft cards
+
+    async def _open_end_of_turn_drafts(self, session_id: str, turn_id: str) -> None:
+        """Open the turn's draft card; a missing one leaves the reply readable."""
+        try:
+            await self._open_turn_drafts(session_id, turn_id)
+        except Exception:  # broad-except: a missing draft card leaves the reply readable
+            _s.log.exception("agent chat: draft card failed for %s", turn_id)
+
+    async def _open_turn_drafts(self, session_id: str, turn_id: str) -> None:
+        """Turn a ``jarvis-draft`` fence (or ``create_draft`` call) into a Draft Card."""
+        events = await asyncio.to_thread(
+            self.store.list_events, session_id, tail=self._TURN_PROMPT_TAIL
+        )
+        status, text = _s.turn_prompts.turn_reply(events, turn_id)
+        if status != "done":
+            return
+        spec = _s.draft_cards.parse_draft_block(text)
+        if spec is None:
+            spec = _s.draft_cards.draft_from_tool_calls(events, turn_id)
+        if spec is None:
+            return
+        session = await asyncio.to_thread(self.store.get_session, session_id)
+        if session is None:
+            return
+        copy_only = _s.kit_for(session.surface).copy_only_drafts
+        for prior_id in _s.draft_cards.open_draft_ids(events):
+            await self._emit(
+                session_id,
+                _s.make_event(
+                    "draft_resolved",
+                    {
+                        "turn_id": turn_id,
+                        "draft_id": prior_id,
+                        "decision": "superseded",
+                    },
+                ),
+            )
+        payload = spec.to_event_payload(turn_id, uuid.uuid4().hex, copy_only=copy_only)
+        await self._emit(session_id, _s.make_event("draft_required", payload))
+
+    @staticmethod
+    def _prepare_draft_execution(
+        card: Any, action: str, edits: dict[str, Any] | None
+    ) -> tuple[str, dict[str, Any], dict[str, dict[str, str]]]:
+        """Validate edits and outbound trust checks for a confirmed draft card."""
+        if action == "save_draft" and not ((card.preview.get("draft") or {}).get("can_save_draft")):
+            raise ValueError("save_draft is not supported for this draft")
+        from dodaios.agent_chat.approval_preview import EditRejected, apply_edits
+        from dodaios.trust.hooks import before_execute
+
+        new_args = dict(card.args)
+        changed: dict[str, dict[str, str]] = {}
+        if edits:
+            try:
+                new_args, changed = apply_edits(card.tool_name, card.args, edits)
+            except EditRejected as exc:
+                raise ValueError(str(exc)) from exc
+        target_tool = _s.draft_cards.resolve_target_tool(card.tool_name, card.preview, new_args)
+        gate = before_execute(target_tool, new_args)
+        if gate.blocked:
+            raise ValueError(f"The edited version was blocked: {gate.block_reason()}.")
+        return target_tool, new_args, changed
+
+    async def resolve_draft(
+        self,
+        session_id: str,
+        draft_id: str,
+        action: str,
+        *,
+        edits: dict[str, Any] | None = None,
+        author: dict[str, str] | None = None,
+    ) -> dict[str, Any] | None:
+        """Answer an open standalone draft card: ``send``, ``save_draft``, or ``discard``.
+
+        Returns ``None`` when no such open draft exists. Raises ``ValueError``
+        for invalid edits or blocked secrets (the card stays open so the person
+        never loses their text) and ``RuntimeError`` when a direct provider
+        call fails (card stays open for retry).
+        """
+        if action not in _s.draft_cards.DRAFT_ACTIONS:
+            raise ValueError(f"action must be one of {_s.draft_cards.DRAFT_ACTIONS}")
+
+        async with self._turn_prompt_lock():
+            # Check the owning session even for historical events and older clients.
+            session = await asyncio.to_thread(self.store.get_session, session_id)
+            if session is None:
+                return None
+            if _s.kit_for(session.surface).copy_only_drafts:
+                raise ValueError("This draft can only be edited and copied.")
+            events = await asyncio.to_thread(self.store.list_events, session_id)
+            card = _s.draft_cards.open_draft(events, draft_id)
+            if card is None:
+                return None
+            if action == "discard":
+                await self._emit(
+                    session_id,
+                    _s.make_event(
+                        "draft_resolved",
+                        {"turn_id": card.turn_id, "draft_id": draft_id, "decision": "discard"},
+                    ),
+                )
+                return {"ok": True, "draft_id": draft_id, "decision": "discard"}
+
+            target_tool, new_args, changed = self._prepare_draft_execution(card, action, edits)
+            mode, result = await _s.draft_cards.execute_draft_action(target_tool, new_args, action)
+            if mode == "error":
+                raise RuntimeError(str(result or "Failed to complete draft action."))
+
+            url = str(result.get("url") or "") if isinstance(result, dict) else ""
+            await self._emit(
+                session_id,
+                _s.make_event(
+                    "draft_resolved",
+                    {
+                        "turn_id": card.turn_id,
+                        "draft_id": draft_id,
+                        "decision": action,
+                        **({"edited": changed} if changed else {}),
+                        **({"url": url} if url else {}),
+                        **({"note": "dispatched"} if mode == "dispatch" else {}),
+                    },
+                ),
+            )
+
+        if mode == "dispatch":
+            await self._dispatch_draft_continuation(
+                session_id, card, target_tool, new_args, action, author
+            )
+        return {
+            "ok": True,
+            "draft_id": draft_id,
+            "decision": action,
+            **({"url": url} if url else {}),
+        }
+
+    async def _dispatch_draft_continuation(
+        self,
+        session_id: str,
+        card: Any,
+        target_tool: str,
+        new_args: dict[str, Any],
+        action: str,
+        author: dict[str, str] | None,
+    ) -> None:
+        """Hand a confirmed MCP/CLI-only draft to the session's agent with a one-shot grant."""
+        run_args = dict(new_args)
+        if action == "save_draft":
+            run_args["action"] = "create_draft"
+        self.deferred_approvals.grant_once(session_id, target_tool, run_args)
+        prompt = _s.draft_cards.dispatch_prompt(card, run_args, action)
+        await self.send(
+            session_id,
+            prompt,
+            display_text=card.summary or card.kind,
+            background_result=True,
+            author=author,
+        )

@@ -1,3 +1,5 @@
+export { withAttachedMemories } from "./attachedMemories";
+
 /** One file's receipt in a transcript — enough to say what was sent, no more. */
 export interface UserAttachment {
   name: string;
@@ -10,6 +12,8 @@ export interface UserAttachment {
    */
   url?: string;
   sizeBytes?: number;
+  /** Visual reference ID when forwarded from a Dodaios delegation handoff. */
+  imageRef?: string;
 }
 
 function str(value: unknown, fallback = ""): string {
@@ -26,6 +30,7 @@ export function userAttachments(raw: unknown): UserAttachment[] {
     const name = str(row.name);
     if (!name) continue;
     const url = str(row.url);
+    const imageRef = str(row.image_ref);
     out.push({
       name,
       kind: str(row.kind),
@@ -33,6 +38,7 @@ export function userAttachments(raw: unknown): UserAttachment[] {
       ...(typeof row.size_bytes === "number" && Number.isFinite(row.size_bytes) && row.size_bytes >= 0
         ? { sizeBytes: row.size_bytes } : {}),
       ...(url ? { url } : {}),
+      ...(imageRef ? { imageRef } : {}),
     });
   }
   return out;

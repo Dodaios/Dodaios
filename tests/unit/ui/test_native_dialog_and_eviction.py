@@ -13,7 +13,7 @@ import sys
 
 import pytest
 
-from dodaios.ui import native_dialog
+from dodaios.desktop_shell import native_dialog
 
 
 @pytest.mark.skipif(sys.platform == "win32", reason="Win32 branch opens a real box")

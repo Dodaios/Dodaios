@@ -19,11 +19,16 @@ from __future__ import annotations
 
 import asyncio
 import json
+import logging
 import re
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from time import perf_counter
 from typing import Any
+
+from dodaios.core.model_selection import GATEWAY_DEFAULTS
+
+log = logging.getLogger(__name__)
 
 # ── Status vocabulary — SINGLE SOURCE OF TRUTH ────────────────────────────────
 # Mirrored by the Pydantic Literal (provider_routes) and the TS union
@@ -168,6 +173,21 @@ def _has_billing(msg: str) -> bool:
     return any(m in msg for m in _BILLING_MARKERS)
 
 
+def _gateway_error(code: int | None, msg: str) -> str:
+    """Only specific upstream responses mean the selected deployment is unavailable."""
+    if code == 410 and "model" in msg and "end of life" in msg:
+        return "HTTP 410 · The model has reached its end of life. Choose another model."
+    if code == 400 and "nvidia" in msg and "deprecated function cannot be invoked" in msg:
+        return "HTTP 400 · Nvidia · DEPRECATED function cannot be invoked. Choose another model."
+    return ""
+
+
+def _model_error(code: int | None, msg: str) -> str | None:
+    if code == 404:
+        return MODEL_UNAVAILABLE if "model" in msg else ERROR
+    return MODEL_UNAVAILABLE if _gateway_error(code, msg) else None
+
+
 def classify_provider_error(message: str | None) -> str:
     """Map a raw provider error *message* to a :data:`PROVIDER_TEST_STATUSES` value.
 
@@ -196,8 +216,8 @@ def classify_provider_error(message: str | None) -> str:
         return NO_CREDITS if _has_billing(msg) else BAD_KEY
     if code == 429:
         return NO_CREDITS if _has_billing(msg) else RATE_LIMITED
-    if code == 404:
-        return MODEL_UNAVAILABLE if "model" in msg else ERROR
+    if model_error := _model_error(code, msg):
+        return model_error
     if code is not None and 500 <= code <= 599:
         # Provider-side outage — not the user's key.
         return UNREACHABLE
@@ -260,6 +280,9 @@ def explain_provider_error(message: str | None) -> str:
     """
     if not message:
         return ""
+    code = _HTTP_CODE_RE.search(message)
+    if code and (detail := _gateway_error(int(code.group(1)), message.lower())):
+        return detail
     if not any(m in message.lower() for m in _GOOGLE_FREE_TIER_DAY_MARKERS):
         return ""
 
@@ -299,6 +322,8 @@ class ProviderTestResult:
     status: str
     detail: str = ""
     latency_ms: float = 0.0
+    model: str = ""
+    skipped: bool = False
 
 
 def _is_credential_present(spec: Any) -> bool:
@@ -307,7 +332,7 @@ def _is_credential_present(spec: Any) -> bool:
     return is_credential_present(spec)
 
 
-def _resolve_brain_model(cfg: Any, provider: str) -> str:
+def resolve_brain_model(cfg: Any, provider: str) -> str:
     """The model the runtime would actually run for a brain provider.
 
     Mirrors the manager's resolution order (explicit config override, then the
@@ -524,6 +549,95 @@ async def _silence_chunks():
     yield AudioChunk(pcm=pcm, sample_rate=sr, timestamp_ns=0, channels=1)
 
 
+async def _test_google_subscription(provider: str, timeout_s: float) -> ProviderTestResult:
+    """Verify Gemini Live subscription entitlement without API-key or voice probes."""
+    from dodaios.live.google_access import check_subscription
+
+    started = perf_counter()
+    try:
+        outcome = await asyncio.wait_for(check_subscription(), timeout=min(timeout_s, 30.0))
+    except TimeoutError:
+        dur = (perf_counter() - started) * 1000.0
+        log.warning("Google subscription provider test timed out after %.0fs", timeout_s)
+        return ProviderTestResult(
+            provider, UNREACHABLE, "Google subscription check timed out.", dur
+        )
+    except (OSError, RuntimeError) as exc:
+        dur = (perf_counter() - started) * 1000.0
+        log.warning("Google subscription provider test failed (%s): %s", type(exc).__name__, exc)
+        return ProviderTestResult(provider, UNREACHABLE, f"{type(exc).__name__}: {exc}", dur)
+    dur = (perf_counter() - started) * 1000.0
+    status_map = {
+        "eligible": (OK, "Google subscription verified."),
+        "missing_cli": (NOT_CONFIGURED, "Official Google client is not installed."),
+        "update_cli": (NOT_CONFIGURED, "Official Google client needs an update."),
+        "sign_in": (NOT_CONFIGURED, "Google account is not signed in."),
+        "plan_required": (NO_CREDITS, "An eligible personal Google subscription is required."),
+        "quota_exhausted": (NO_CREDITS, "Google subscription voice quota is exhausted."),
+    }
+    status, detail = status_map.get(
+        outcome, (UNREACHABLE, f"Google subscription check failed ({outcome}).")
+    )
+    return ProviderTestResult(provider, status, detail, dur)
+
+
+async def _test_subscription_auth(
+    spec: Any,
+    cfg: Any,
+    *,
+    codex_status: Callable[[], Any] | None,
+    antigravity_status: Callable[[], Any] | None,
+    timeout_s: float,
+) -> ProviderTestResult | None:
+    """Handle subscription-backed auth modes before API-key checks."""
+    provider = spec.id
+    if spec.auth_mode in {"codex", "antigravity"}:
+        status_fn = (
+            (codex_status or _default_codex_status)
+            if spec.auth_mode == "codex"
+            else (antigravity_status or _default_antigravity_status)
+        )
+        try:
+            st = status_fn()
+        except Exception as exc:  # noqa: BLE001
+            log.warning("%s status check failed (%s): %s", provider, type(exc).__name__, exc)
+            return ProviderTestResult(provider, ERROR, f"{type(exc).__name__}: {exc}")
+        if getattr(st, "connected", False):
+            return ProviderTestResult(provider, OK, getattr(st, "message", "") or "Connected.")
+        return ProviderTestResult(
+            provider, NOT_CONFIGURED, getattr(st, "message", "") or "Not connected."
+        )
+    if spec.tier == "realtime" and provider == "gemini-live":
+        from dodaios.core.google_access import access_mode as google_access_mode
+
+        if google_access_mode(cfg) == "subscription":
+            return await _test_google_subscription(provider, timeout_s)
+    return None
+
+
+async def _test_brain(
+    provider: str, cfg: Any, model: str | None,
+    probe: Callable[[str, str], Awaitable[Any]], catalog: Any,
+) -> ProviderTestResult:
+    if not model and provider in GATEWAY_DEFAULTS:
+        from dodaios.brain.gateway_models import gateway_model
+
+        model = await gateway_model(cfg, provider, catalog=catalog)
+        if not model:
+            return ProviderTestResult(
+                provider, MODEL_UNAVAILABLE,
+                "Choose a model before testing. No enabled, verified free model is available.",
+                skipped=True,
+            )
+    model = model or resolve_brain_model(cfg, provider)
+    hr = await probe(provider, model)
+    error = getattr(hr, "error", None)
+    return ProviderTestResult(
+        provider, OK if hr.ok else classify_provider_error(error),
+        error or "", getattr(hr, "duration_ms", 0.0), model,
+    )
+
+
 async def run_provider_test(
     spec: Any,
     cfg: Any,
@@ -537,6 +651,7 @@ async def run_provider_test(
     antigravity_status: Callable[[], Any] | None = None,
     timeout_s: float = 60.0,
     model: str | None = None,
+    catalog: Any = None,
 ) -> ProviderTestResult:
     """Run a REAL minimal call against ``spec``'s provider and classify it.
 
@@ -558,34 +673,15 @@ async def run_provider_test(
     """
     provider = spec.id
 
-    # Codex is OAuth-or-key: a connected ChatGPT login IS a working subagent.
-    if spec.auth_mode == "codex":
-        status_fn = codex_status or _default_codex_status
-        try:
-            st = status_fn()
-        except Exception as exc:  # noqa: BLE001
-            return ProviderTestResult(provider, ERROR, f"{type(exc).__name__}: {exc}")
-        if getattr(st, "connected", False):
-            return ProviderTestResult(provider, OK, getattr(st, "message", "") or "Connected.")
-        return ProviderTestResult(
-            provider, NOT_CONFIGURED, getattr(st, "message", "") or "Not connected.",
-        )
-
-    # Antigravity is OAuth-only (Google subscription): a connected login IS a
-    # working brain. NEVER run a real agy/gemini turn here — it is slow (~8s) and
-    # bills the subscription; the connected status is the honest, instant signal.
-    # (A real turn would also false-OK on AntigravityBrain's empty progress tick.)
-    if spec.auth_mode == "antigravity":
-        status_fn = antigravity_status or _default_antigravity_status
-        try:
-            st = status_fn()
-        except Exception as exc:  # noqa: BLE001
-            return ProviderTestResult(provider, ERROR, f"{type(exc).__name__}: {exc}")
-        if getattr(st, "connected", False):
-            return ProviderTestResult(provider, OK, getattr(st, "message", "") or "Connected.")
-        return ProviderTestResult(
-            provider, NOT_CONFIGURED, getattr(st, "message", "") or "Not connected.",
-        )
+    sub_result = await _test_subscription_auth(
+        spec,
+        cfg,
+        codex_status=codex_status,
+        antigravity_status=antigravity_status,
+        timeout_s=timeout_s,
+    )
+    if sub_result is not None:
+        return sub_result
 
     # API-key providers: a missing credential is "not_configured" — nothing to test.
     if spec.auth_mode == "api_key":
@@ -649,14 +745,7 @@ async def run_provider_test(
             )
 
     if spec.tier == "brain":
-        probe_model = model or _resolve_brain_model(cfg, provider)
-        hr = await brain_probe(provider, probe_model)
-        if getattr(hr, "ok", False):
-            return ProviderTestResult(provider, OK, "", getattr(hr, "duration_ms", 0.0))
-        err = getattr(hr, "error", None)
-        return ProviderTestResult(
-            provider, classify_provider_error(err), err or "", getattr(hr, "duration_ms", 0.0),
-        )
+        return await _test_brain(provider, cfg, model, brain_probe, catalog)
 
     if spec.tier == "tts":
         builder = make_tts or _default_make_tts

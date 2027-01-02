@@ -5,6 +5,7 @@ import asyncio
 import base64
 import time
 from collections.abc import Callable
+from contextvars import ContextVar
 from typing import TYPE_CHECKING
 from uuid import UUID, uuid4
 
@@ -13,6 +14,7 @@ from dodaios.brain.action_honesty import (
     has_unbacked_action_claim,
     replace_unbacked_action_claim,
 )
+from dodaios.brain.history_speakers import SpokenMessage, keep_current_speaker, speaker_of_turn
 from dodaios.brain.local_action_gate import LocalActionMode
 from dodaios.brain.manager import (
     _REPLY_LANG_NAMES,
@@ -27,9 +29,25 @@ from dodaios.brain.manager import (
 from dodaios.brain.manager_parts._turn_state import _TurnState
 from dodaios.brain.manager_parts.turn_chain import _TurnChainMixin
 from dodaios.brain.mission_command_gate import match_mission_command
-from dodaios.core.protocols import BrainMessage, ImageBlock
+from dodaios.core.protocols import ImageBlock
 from dodaios.core.turn_language import TURN_LANGUAGE
 from dodaios.i18n.locales import is_known_language
+from dodaios.voice.command_queue import (
+    SpeechCommandQueue,
+    format_queue_replies,
+    split_spoken_commands,
+)
+from dodaios.voice.local_clock import CLOCK_LOCALES, answer_local_clock_query
+
+_IN_SPOKEN_COMMAND_QUEUE: ContextVar[bool] = ContextVar(
+    "_in_spoken_command_queue", default=False
+)
+
+
+def _is_spoken_source(source_layer: str | None) -> bool:
+    """True when the turn originated from a spoken voice surface."""
+    layer = (source_layer or "").strip().lower()
+    return layer.startswith(("speech", "voice", "live"))
 
 if TYPE_CHECKING:
     from dodaios.brain.manager_parts._host_state import BrainHostState as _HostBase
@@ -79,6 +97,9 @@ class _TurnLoopMixin(_TurnChainMixin):
             language_text=language_text,
             turn_trace_id=trace_id or uuid4(),
         )
+        queued_reply = await self._maybe_run_spoken_command_queue(t)
+        if queued_reply is not None:
+            return queued_reply
         for phase in (
             self._turn_begin,
             self._turn_intercepts,
@@ -100,6 +121,72 @@ class _TurnLoopMixin(_TurnChainMixin):
             return reply
         return await self._turn_finish(t)
 
+    async def _maybe_run_spoken_command_queue(self, t: _TurnState) -> str | None:
+        """Split a multi-command spoken utterance and run each command FIFO."""
+        if _IN_SPOKEN_COMMAND_QUEUE.get() or not _is_spoken_source(t.source_layer):
+            return None
+        commands = split_spoken_commands(t.user_text)
+        if len(commands) < 2:
+            return None
+        pending_confirmation = getattr(self, "has_pending_voice_confirm", None)
+        if callable(pending_confirmation) and pending_confirmation():
+            return None
+
+        def _confirmation_pending() -> bool:
+            return bool(callable(pending_confirmation) and pending_confirmation())
+
+        from dodaios.control.stop_tickets import get_stop_fence
+
+        ticket = get_stop_fence().issue_ticket(scope="voice.command_queue")
+        token = _IN_SPOKEN_COMMAND_QUEUE.set(True)
+        streamed_tail = ""
+
+        def _step_text_consumer() -> Callable[[str], None] | None:
+            consumer = t.text_consumer
+            if consumer is None:
+                return None
+            first_chunk = True
+
+            def _consume(chunk: str) -> None:
+                nonlocal first_chunk, streamed_tail
+                if not chunk:
+                    return
+                if first_chunk:
+                    if streamed_tail and not streamed_tail.isspace():
+                        consumer(" ")
+                    first_chunk = False
+                consumer(chunk)
+                streamed_tail = chunk[-1]
+
+            return _consume
+
+        try:
+            async def _run_step(step_text: str) -> str:
+                return await self._generate_untagged(
+                    step_text,
+                    use_history=t.use_history,
+                    trace_id=t.trace_id,
+                    text_consumer=_step_text_consumer(),
+                    on_progress=t.on_progress,
+                    source_layer=t.source_layer,
+                    conversation_id=t.conversation_id,
+                    allow_voice_confirm=t.allow_voice_confirm,
+                    prefer_tool_model=t.prefer_tool_model,
+                    emit_tool_ack=t.emit_tool_ack,
+                    force_output_language=t.force_output_language,
+                    consume_pending_voice_attachments=t.consume_pending_voice_attachments,
+                    language_text=t.language_text,
+                )
+
+            results = await SpeechCommandQueue().run(
+                commands,
+                _run_step,
+                is_stopped=lambda: not ticket.is_valid() or _confirmation_pending(),
+            )
+            return format_queue_replies(results)
+        finally:
+            _IN_SPOKEN_COMMAND_QUEUE.reset(token)
+
     async def _turn_begin(self, t: _TurnState) -> str | None:
         """Reset per-turn flags, refresh the tool surface, resolve the language, and
         resume a pending two-turn confirmation. A string ends the turn."""
@@ -108,6 +195,8 @@ class _TurnLoopMixin(_TurnChainMixin):
         force_output_language = t.force_output_language
         language_text = t.language_text
         turn_trace_id = t.turn_trace_id
+        if use_history:
+            self._history = keep_current_speaker(self._history)
         # 1. Intercept meta-commands (cancel, switch, depth override).
         # User request 2026-04-25: no standardised confirmation phrases
         # ("OK, ich wechsle auf X", "Abgebrochen ..."). State changes remain
@@ -553,6 +642,23 @@ class _TurnLoopMixin(_TurnChainMixin):
             and self._skill_turn_match is None
             and not self._agentic_ide_owns_turn(user_text)
         ):
+            if _TURN_OVERRIDE.get() is None:
+                pin_lang = str(getattr(self, "_reply_language", "") or "").strip().lower()
+                turn_lang = str(TURN_LANGUAGE.get() or "").strip().lower()
+                clock_lang = (
+                    pin_lang
+                    if pin_lang.split("-", 1)[0] in CLOCK_LOCALES
+                    else (turn_lang if turn_lang.split("-", 1)[0] in CLOCK_LOCALES else None)
+                )
+                clock_reply = answer_local_clock_query(user_text, language=clock_lang)
+                if clock_reply is not None:
+                    await self._record_response_side_effects(
+                        user_text=user_text,
+                        response_text=clock_reply,
+                        use_history=use_history,
+                        trace_id=turn_trace_id,
+                    )
+                    return clock_reply
             local_action = await self._run_local_action_fast_path(
                 user_text, trace_id=turn_trace_id,
             )
@@ -608,8 +714,8 @@ class _TurnLoopMixin(_TurnChainMixin):
         # on every turn that does not address a terminal.
         # Image-based assignments must reach workspace-orchestrate's scoped
         # selection and materialization boundary, not the text-only fast paths.
+        from dodaios.core.image_references import fresh_scope_for, scope_for
         from dodaios.core.image_references import get_store as image_reference_store
-        from dodaios.core.image_references import scope_for
 
         visual_assignment = (
             screen_context.has_image
@@ -617,7 +723,9 @@ class _TurnLoopMixin(_TurnChainMixin):
             or bool(getattr(self, "_pending_drop_images", ()))
             or "Visual reference IDs" in user_text
             or bool(image_reference_store().available(
-                scope_for(trace_id=turn_trace_id), fresh_only=True
+                scope_for(trace_id=turn_trace_id),
+                fresh_only=True,
+                fresh_scope=fresh_scope_for(trace_id=turn_trace_id),
             ))
         )
         ide_reply = None if visual_assignment else await self._run_agentic_ide_fast_path(
@@ -1044,9 +1152,8 @@ class _TurnLoopMixin(_TurnChainMixin):
             # — never read setup hints or provider names aloud (AP-11/ADR-0010).
             if self._dead_providers:
                 log.warning(
-                    "Provider chain empty (all dead/keyless) — spoken fallback. "
-                    "Diagnostic: providers without a credential this session: %s",
-                    ", ".join(str(p) for p in self._dead_providers),
+                    "Provider chain exhausted. Using spoken fallback (%d unavailable).",
+                    len(self._dead_providers),
                 )
             else:
                 log.warning("No brain providers available — spoken fallback used.")
@@ -1428,8 +1535,14 @@ class _TurnLoopMixin(_TurnChainMixin):
 
         # 4. History + Events
         if use_history:
-            self._history.append(BrainMessage(role="user", content=user_text))
-            self._history.append(BrainMessage(role="assistant", content=response_text))
+            from dodaios.brain.tool_marker import sanitize_history_content
+
+            persisted_assistant = sanitize_history_content(response_text)
+            speaker = speaker_of_turn()
+            self._history.append(SpokenMessage(role="user", content=user_text, speaker=speaker))
+            self._history.append(
+                SpokenMessage(role="assistant", content=persisted_assistant, speaker=speaker)
+            )
             if len(self._history) > 40:
                 self._history = self._history[-40:]
 

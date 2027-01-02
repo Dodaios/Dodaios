@@ -7,9 +7,14 @@ tie the layer back to the UI. Every import form counts, at module level, inside 
 and under ``TYPE_CHECKING``, absolute or relative, and a file that cannot be read or parsed
 fails the test instead of being skipped. There is no list of allowed sites.
 
-The same holds for the app-icon, MSIX and foreground helpers, which live in
-``dodaios.desktop_shell`` and ``dodaios.platform``; ``dodaios.ui.icon_utils``,
-``dodaios.ui.msix_redirection`` and ``dodaios.ui.foreground_grant`` only re-export them.
+The same holds for the app-icon, MSIX and foreground helpers, the restart helper, the
+desktop file log and the native dialogs, which live in ``dodaios.desktop_shell`` and
+``dodaios.platform``; ``dodaios.ui.icon_utils``, ``dodaios.ui.msix_redirection``,
+``dodaios.ui.foreground_grant``, ``dodaios.ui.relauncher``, ``dodaios.ui.desktop_log`` and
+``dodaios.ui.native_dialog`` only re-export them. The look manifest, loader and
+installer live in ``dodaios.looks``; the modules of ``dodaios.ui.looks`` only
+re-export them. The WebSocket wire models live in ``dodaios.channels.ws_schema``;
+``dodaios.ui.web.schema`` and the lazy names of ``dodaios.ui.web`` only re-export them.
 """
 
 from __future__ import annotations
@@ -21,13 +26,26 @@ import pytest
 
 _REPO = Path(__file__).resolve().parents[3]
 
-SHIMS = ("provider_spec", "provider_families")
+SHIMS = ("provider_spec", "provider_families", "schema")
+#: The wire models ``dodaios.ui.web`` hands out lazily from its ``schema`` shim.
+WEB_SCHEMA_NAMES = frozenset(
+    {"WSCommand", "WSEventEnvelope", "WSMessageIn", "WSWelcome", "event_to_ws_envelope"}
+)
 SPECS = tuple(f"dodaios.ui.web.{name}" for name in SHIMS)
 WEB = "dodaios.ui.web"
 UI = "dodaios.ui"
-#: The app-icon, MSIX and foreground helpers moved to ``dodaios.desktop_shell`` and
-#: ``dodaios.platform``; the modules of the same name in ui only re-export them.
-MOVED = ("icon_utils", "msix_redirection", "foreground_grant")
+#: The app-icon, MSIX and foreground helpers, the restart helper, the desktop file log and
+#: the native dialogs moved to ``dodaios.desktop_shell`` and ``dodaios.platform``, the look
+#: modules to ``dodaios.looks``; the modules of the same name in ui only re-export them.
+MOVED = (
+    "icon_utils",
+    "msix_redirection",
+    "foreground_grant",
+    "relauncher",
+    "desktop_log",
+    "native_dialog",
+    "looks",
+)
 MOVED_PATHS = tuple(f"{UI}.{name}" for name in MOVED)
 
 
@@ -70,7 +88,7 @@ def _hits(tree: ast.AST, module: str, is_package: bool) -> list[tuple[int, str]]
             names = [a.name for a in node.names]
             if _is_shim(source) or _is_moved(source):
                 found.append((node.lineno, f"from {source} import {', '.join(names)}"))
-            elif source == WEB and any(name in SHIMS for name in names):
+            elif source == WEB and any(name in SHIMS or name in WEB_SCHEMA_NAMES for name in names):
                 found.append((node.lineno, f"from {source} import {', '.join(names)}"))
             elif source == UI and set(names) & set(MOVED):
                 found.append((node.lineno, f"from {source} import {', '.join(names)}"))
@@ -218,6 +236,36 @@ _FORMS: list[tuple[str, str, str]] = [
         "from ..ui.web.provider_families import build_families\n",
         "from dodaios.ui.web.provider_families",
     ),
+    (
+        "channels/x.py",
+        "def f():\n    from dodaios.ui.web.schema import event_to_ws_envelope\n",
+        "from dodaios.ui.web.schema",
+    ),
+    (
+        "channels/x.py",
+        "from dodaios.ui.web import schema\n",
+        "from dodaios.ui.web import schema",
+    ),
+    (
+        "channels/x.py",
+        "from ..ui.web.schema import WSCommand\n",
+        "from dodaios.ui.web.schema",
+    ),
+    (
+        "channels/x.py",
+        "import dodaios.ui.web.schema\n",
+        "import dodaios.ui.web.schema",
+    ),
+    (
+        "channels/x.py",
+        "from dodaios.ui.web import event_to_ws_envelope\n",
+        "from dodaios.ui.web import event_to_ws_envelope",
+    ),
+    (
+        "channels/x.py",
+        "import importlib\nx = importlib.import_module('dodaios.ui.web.schema')\n",
+        "import_module(",
+    ),
 ]
 
 
@@ -248,6 +296,9 @@ def test_the_catalogue_package_and_other_ui_imports_are_not_a_hit(tmp_path: Path
                 "from dodaios.ui.web import launcher\n"
                 "from dodaios.desktop_shell import icon_utils\n"
                 "from dodaios.ui import tray\n"
+                "from dodaios.channels.ws_schema import event_to_ws_envelope\n"
+                "from dodaios.channels import ws_schema\n"
+                "from dodaios.ui.web import schemas_of_something_else\n"
                 "text = 'dodaios.ui.web.provider_spec in a sentence'\n"
             ),
         },
@@ -324,6 +375,62 @@ _MOVED_FORMS: list[tuple[str, str, str]] = [
         "from dodaios.ui.icon_utils import project_icon_path\n",
         "from dodaios.ui.icon_utils",
     ),
+    (
+        "cli/x.py",
+        "def f():\n    from dodaios.ui.relauncher import finalize_pending_update\n",
+        "from dodaios.ui.relauncher",
+    ),
+    ("terminal/x.py", "import dodaios.ui.relauncher as r\n", "import dodaios.ui.relauncher"),
+    ("terminal/x.py", "from dodaios.ui import relauncher\n", "from dodaios.ui import relauncher"),
+    (
+        "cli/deep/x.py",
+        "from ...ui.relauncher import UPDATE_RESULT_FILENAME\n",
+        "from dodaios.ui.relauncher",
+    ),
+    (
+        "terminal/x.py",
+        "import importlib\nx = importlib.import_module('dodaios.ui.relauncher')\n",
+        "import_module(",
+    ),
+    (
+        "__main__.py",
+        "def f():\n    from dodaios.ui.relauncher import main\n",
+        "from dodaios.ui.relauncher",
+    ),
+    (
+        "terminal/x.py",
+        "def f():\n    from dodaios.ui.desktop_log import desktop_log_path\n",
+        "from dodaios.ui.desktop_log",
+    ),
+    ("cli/x.py", "from dodaios.ui import native_dialog\n", "from dodaios.ui import native_dialog"),
+    (
+        "cli/x.py",
+        "import dodaios.ui.native_dialog as d\n",
+        "import dodaios.ui.native_dialog",
+    ),
+    (
+        "marketplace/x.py",
+        "from dodaios.ui.looks.manifest import LOOK_ID_RE\n",
+        "from dodaios.ui.looks.manifest",
+    ),
+    (
+        "marketplace/x.py",
+        "def f():\n    from dodaios.ui.looks.install import allowed_url\n",
+        "from dodaios.ui.looks.install",
+    ),
+    ("marketplace/x.py", "from dodaios.ui.looks import loader\n", "from dodaios.ui.looks"),
+    ("marketplace/x.py", "from dodaios.ui import looks\n", "from dodaios.ui import looks"),
+    ("marketplace/x.py", "import dodaios.ui.looks.install\n", "import dodaios.ui.looks.install"),
+    (
+        "marketplace/x.py",
+        "from ..ui.looks.install import MAX_ARCHIVE_BYTES\n",
+        "from dodaios.ui.looks.install",
+    ),
+    (
+        "marketplace/x.py",
+        "import importlib\nx = importlib.import_module('dodaios.ui.looks.manifest')\n",
+        "import_module(",
+    ),
 ]
 
 
@@ -346,6 +453,12 @@ def test_the_real_places_of_the_moved_helpers_are_not_a_hit(tmp_path: Path) -> N
                 "from dodaios.desktop_shell.icon_utils import project_icon_path\n"
                 "from dodaios.desktop_shell import msix_redirection\n"
                 "from dodaios.platform.foreground_grant import allow_foreground\n"
+                "from dodaios.desktop_shell.relauncher import spawn_detached\n"
+                "from dodaios.desktop_shell import relauncher\n"
+                "from dodaios.desktop_shell.desktop_log import desktop_log_path\n"
+                "from dodaios.desktop_shell import native_dialog\n"
+                "from dodaios.looks.manifest import LOOK_ID_RE\n"
+                "from dodaios.looks import install, loader\n"
                 "text = 'dodaios.ui.icon_utils in a sentence'\n"
             ),
         },

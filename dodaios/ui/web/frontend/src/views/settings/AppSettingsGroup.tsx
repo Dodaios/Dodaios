@@ -1,16 +1,21 @@
-import { useState, type ReactNode } from "react";
+import { useState } from "react";
 import { LookPickerRow } from "@/views/settings/LookPickerRow";
-import { Monitor, Moon, Sun, Zap } from "lucide-react";
-import { SETUP_REPLAY_EVENT } from "@/components/onboarding/tourEvents";
+import { OrbOnlyCallRow, SpeakCallsRow } from "@/views/settings/CallBehaviorRows";
+import { HtmlLinkRow } from "@/views/settings/HtmlLinkRow";
+import { ThreadColumnsRow } from "@/views/settings/ThreadColumnsRow";
+import { AppWindow, ExternalLink, MessageCircleQuestion, Monitor, Moon, Sun, Zap } from "lucide-react";
 import { Button } from "@/components/ui/button";
-import { Input } from "@/components/ui/input";
 import { Switch } from "@/components/ui/switch";
 import { useAutostart } from "@/hooks/useAutostart";
-import { useBackgroundAgents, type BackgroundAgentsPatch } from "@/hooks/useBackgroundAgents";
-import { useRestartApp } from "@/hooks/useRestartApp";
+import { useKeepAwake } from "@/hooks/useKeepAwake";
 import { useTheme, type ThemePreference } from "@/hooks/useTheme";
 import { useEventStore } from "@/store/events";
-import { fill, useLocaleChunk, useT } from "@/i18n";
+import {
+  canOpenLinksInApp,
+  useLinkChoiceStore,
+  type LinkOpening,
+} from "@/components/agentic/sidePanel/browser/ideBrowserLinks";
+import { useT } from "@/i18n";
 import {
   SettingsCard,
   SettingsNote,
@@ -20,19 +25,11 @@ import {
 } from "@/views/settings/SettingsLayout";
 
 /**
- * "App settings" group inside the Settings view. Currently hosts the
- * login-autostart toggle ("Launch app at login"). Flipping it installs/removes
- * the OS autostart entry live — Windows ``.lnk`` / macOS LaunchAgent / Linux XDG
- * ``.desktop`` — and persists ``[autostart].enabled`` to jarvis.toml. The entry
- * launches the full desktop app (voice + Orb), so "Hey Jarvis" works right after
- * a reboot.
- *
- * On a headless host (no display) ``supported`` is false: the switch is disabled
- * with an honest caption, because there is no GUI login session to autostart
- * into. The toggle still persists the intent in that case (it just cannot create
- * an OS entry there).
+ * "App settings" group inside the Settings view. Keeps only the two essential
+ * app-level controls — colour theme and login autostart — while background
+ * services, visual look, and tour replay run with system defaults.
  */
-export function AppSettingsGroup({ children }: { children?: ReactNode } = {}) {
+export function AppSettingsGroup() {
   const t = useT();
 
   return (
@@ -40,39 +37,15 @@ export function AppSettingsGroup({ children }: { children?: ReactNode } = {}) {
       <SettingsCard>
         <AppearanceRow />
         <LookPickerRow />
+        <OrbOnlyCallRow />
+        <SpeakCallsRow />
+        <HtmlLinkRow />
+        <ThreadColumnsRow />
         <AutostartRow />
-        <BackgroundAgentsRows />
-        {children}
-        <TourRow />
+        <KeepAwakeRow />
+        {canOpenLinksInApp() && <LinksRow />}
       </SettingsCard>
     </SettingsSection>
-  );
-}
-
-/**
- * Replays the onboarding — the setup window, then the walk through the app —
- * as a preview that restarts nothing. The strings live in the onboarding
- * locale chunk, which this row loads for itself.
- */
-function TourRow() {
-  const t = useT();
-  const ready = useLocaleChunk("onboarding");
-  if (!ready) return null;
-  return (
-    <SettingsRow
-      title={t("app_tour.replay_title")}
-      description={t("app_tour.replay_body")}
-      control={
-        <Button
-          size="sm"
-          variant="secondary"
-          onClick={() => window.dispatchEvent(new CustomEvent(SETUP_REPLAY_EVENT))}
-          data-testid="settings-replay-tour"
-        >
-          {t("app_tour.replay")}
-        </Button>
-      }
-    />
   );
 }
 
@@ -117,6 +90,37 @@ function AppearanceRow() {
           onChange={setPreference}
           ariaLabel={t("settings_view.appearance.title")}
           options={THEME_OPTIONS.map(({ value, icon: Icon, labelKey }) => ({
+            value,
+            label: t(labelKey),
+            icon: <Icon aria-hidden />,
+          }))}
+        />
+      }
+    />
+  );
+}
+
+const LINK_OPTIONS: ReadonlyArray<{ value: LinkOpening; icon: typeof Sun; labelKey: string }> = [
+  { value: "ask", icon: MessageCircleQuestion, labelKey: "settings_view.links.ask" },
+  { value: "app", icon: AppWindow, labelKey: "settings_view.links.app" },
+  { value: "browser", icon: ExternalLink, labelKey: "settings_view.links.browser" },
+];
+
+/** Where a clicked web link opens; "Ask" brings back the choice a link click offers. */
+function LinksRow() {
+  const t = useT();
+  const preference = useLinkChoiceStore((state) => state.preference);
+  const setPreference = useLinkChoiceStore((state) => state.setPreference);
+  return (
+    <SettingsRow
+      title={t("settings_view.links.title")}
+      description={t("settings_view.links.description")}
+      control={
+        <SettingsSegmented
+          value={preference}
+          onChange={setPreference}
+          ariaLabel={t("settings_view.links.title")}
+          options={LINK_OPTIONS.map(({ value, icon: Icon, labelKey }) => ({
             value,
             label: t(labelKey),
             icon: <Icon aria-hidden />,
@@ -246,32 +250,30 @@ function AutostartRow() {
   );
 }
 
-const CHANNEL_LABELS: Record<string, string> = {
-  telegram: "Telegram", discord: "Discord", slack: "Slack", whatsapp: "WhatsApp",
-};
-
 /**
- * "Keep agents running after closing": on quit the app hands routines, chat
- * channels and the self-improvement learning to a windowless background
- * service, which hands them back when the app opens again. The second row
- * makes the login entry start only that service. The line under the first
- * says what a quit would keep right now.
+ * Prevent the host computer from sleeping while at least one coding-agent turn
+ * is actively running. Persists to ``[agentic_ide] keep_awake`` and applies live.
  */
-function BackgroundAgentsRows() {
+function KeepAwakeRow() {
   const t = useT();
-  const { config, loading, error, save } = useBackgroundAgents();
+  const { status, loading, error, setEnabled } = useKeepAwake();
   const pushToast = useEventStore((s) => s.pushToast);
   const [saving, setSaving] = useState(false);
-  const [serverDraft, setServerDraft] = useState<string | null>(null);
-  const restartApp = useRestartApp();
 
-  if (config && !config.supported) return null;
+  const supported = status?.supported ?? true;
+  const enabled = status?.enabled ?? false;
 
-  async function apply(patch: BackgroundAgentsPatch) {
+  async function onToggle(next: boolean) {
     setSaving(true);
     try {
-      await save(patch);
-      pushToast("success", t("settings_view.background_agents.saved_toast"));
+      const res = await setEnabled(next);
+      if (next && res.supported) {
+        pushToast("success", t("settings_view.keep_awake.enabled_toast"));
+      } else if (next && !res.supported) {
+        pushToast("warning", t("settings_view.keep_awake.unsupported"));
+      } else {
+        pushToast("success", t("settings_view.keep_awake.disabled_toast"));
+      }
     } catch (e) {
       pushToast("error", (e as Error).message);
     } finally {
@@ -279,115 +281,23 @@ function BackgroundAgentsRows() {
     }
   }
 
-  const keep = config?.keep_agents_running ?? true;
-  const work = config?.work;
-  const parts: string[] = [];
-  if (work?.routines) {
-    parts.push(fill(t("settings_view.background_agents.routines"), { count: work.routines }));
-  }
-  for (const channel of work?.channels ?? []) parts.push(CHANNEL_LABELS[channel] ?? channel);
-  if (work?.learning) parts.push(t("settings_view.background_agents.learning"));
-
   return (
-    <>
-      {!config?.persistent_server && <SettingsRow
-        title={t("settings_view.background_agents.title")}
-        description={t("settings_view.background_agents.description")}
-        control={
-          <Switch
-            checked={keep}
-            disabled={loading || saving}
-            aria-label={t("settings_view.background_agents.title")}
-            onCheckedChange={(next) => void apply({ keep_agents_running: next })}
-          />
-        }
-      >
-        {(error || config?.running_as_service || (config && keep)) && (
-          <>
-            {error && <p className="text-sm text-destructive">{error}</p>}
-
-            {config?.running_as_service && (
-              <p className="text-sm text-foreground">
-                {t(config.running_as_server
-                  ? "settings_view.background_agents.server_active"
-                  : "settings_view.background_agents.service_active")}
-              </p>
-            )}
-
-            {config && keep && !config.running_as_service && (
-              <p className="text-sm text-muted-foreground">
-                {parts.length > 0
-                  ? fill(t("settings_view.background_agents.keeps_now"), { what: parts.join(", ") })
-                  : t("settings_view.background_agents.keeps_nothing")}
-              </p>
-            )}
-          </>
-        )}
-      </SettingsRow>}
-      <SettingsRow
-        title={t("settings_view.background_agents.login_title")}
-        description={t("settings_view.background_agents.login_description")}
-        control={
-          <Switch
-            checked={config?.background_only_at_login ?? false}
-            disabled={loading || saving || !config?.autostart_enabled}
-            aria-label={t("settings_view.background_agents.login_title")}
-            onCheckedChange={(next) => void apply({ background_only_at_login: next })}
-          />
-        }
-      />
-      <SettingsRow
-        title={t("settings_view.background_agents.server_title")}
-        description={t(config && typeof config.persistent_server !== "boolean"
-          ? "settings_view.background_agents.server_backend_update"
-          : "settings_view.background_agents.server_description")}
-        control={
-          config && typeof config.persistent_server !== "boolean" ? (
-            <Button variant="outline" disabled={restartApp.restarting}
-              onClick={() => void restartApp.restart()}>
-              {restartApp.buttonLabel}
-            </Button>
-          ) : <Switch
-            checked={config?.persistent_server ?? false}
-            disabled={loading || saving}
-            aria-label={t("settings_view.background_agents.server_title")}
-            onCheckedChange={(next) => void apply({ persistent_server: next })}
-          />
-        }
-      >
-        {config?.running_as_server && (
-          <p className="text-sm text-foreground">
-            {t("settings_view.background_agents.server_active")}
-          </p>
-        )}
-        {config?.persistent_server && (
-          <form className="space-y-2" onSubmit={(event) => {
-            event.preventDefault();
-            void apply({ server_url: (serverDraft ?? config.server_url).trim() });
-          }}>
-            <label className="text-sm text-muted-foreground" htmlFor="agent-server-url">
-              {t("settings_view.background_agents.server_url_label")}
-            </label>
-            <div className="flex flex-wrap items-center gap-2">
-              <Input
-                id="agent-server-url"
-                type="url"
-                autoComplete="off"
-                value={serverDraft ?? config.server_url ?? ""}
-                placeholder="https://jarvis.example.com"
-                className="min-w-56 flex-1"
-                onChange={(event) => setServerDraft(event.target.value)}
-              />
-              <Button type="submit" variant="outline" disabled={saving}>
-                {t("settings_view.background_agents.server_save")}
-              </Button>
-            </div>
-            <p className="text-sm text-muted-foreground">
-              {t("settings_view.background_agents.server_hint")}
-            </p>
-          </form>
-        )}
-      </SettingsRow>
-    </>
+    <SettingsRow
+      title={t("settings_view.keep_awake.title")}
+      description={t("settings_view.keep_awake.description")}
+      control={
+        <Switch
+          checked={enabled}
+          disabled={loading || saving || !supported}
+          aria-label={t("settings_view.keep_awake.title")}
+          onCheckedChange={onToggle}
+        />
+      }
+    >
+      {error && <p className="text-sm text-destructive">{error}</p>}
+      {!supported && !loading && (
+        <p className="text-sm text-foreground">{t("settings_view.keep_awake.unsupported")}</p>
+      )}
+    </SettingsRow>
   );
 }

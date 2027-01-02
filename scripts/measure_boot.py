@@ -1,5 +1,5 @@
 #!/usr/bin/env python
-"""Reproducible cold-boot timing harness for the Personal Jarvis headless app.
+"""Reproducible cold-boot timing harness for the Dodaios headless app.
 
 Why this exists
 ---------------
@@ -139,6 +139,12 @@ def _bench_env(port: int) -> dict[str, str]:
     import os
 
     env = dict(os.environ)
+    # The driver lives in scripts/, so Python would otherwise use the installed
+    # package, which can point at a different checkout.
+    inherited_pythonpath = env.get("PYTHONPATH")
+    env["PYTHONPATH"] = os.pathsep.join(
+        (str(REPO_ROOT), inherited_pythonpath) if inherited_pythonpath else (str(REPO_ROOT),)
+    )
     env.update(
         {
             "JARVIS_BOOT_PROFILE": "1",

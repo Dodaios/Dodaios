@@ -18,7 +18,9 @@ export interface AgentProviderPrefs {
 
 export const EMPTY_AGENT_PROVIDER_PREFS: AgentProviderPrefs = { disabled: [], api_only: [], hidden_models: {} };
 
-export const AGENT_PROVIDER_PREFS_KEY = ["agent-provider-prefs"] as const;
+import { AGENT_PROVIDER_PREFS_KEY } from "@/lib/subscriptionEvents";
+
+export { AGENT_PROVIDER_PREFS_KEY };
 
 export async function fetchAgentProviderPrefs(): Promise<AgentProviderPrefs> {
   const res = await fetch("/api/society/provider-prefs", { cache: "no-store" });

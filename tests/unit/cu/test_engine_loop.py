@@ -210,7 +210,7 @@ def patched(monkeypatch, tmp_path):
 
 
 async def _run(ctx) -> list:
-    task = SimpleNamespace(prompt="open the thing", env={}, timeout_s=60)
+    task = SimpleNamespace(prompt="inspect the thing", env={}, timeout_s=60)
     return [chunk async for chunk in engine_mod.run_cu_loop(task, ctx, cancel_token=None)]
 
 

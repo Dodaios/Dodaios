@@ -1,22 +1,21 @@
 /**
  * Should a canvas be rendering frames right now?
  *
- * Answered with an IntersectionObserver on the canvas host — the ONLY signal
- * this shell can be trusted on. `document.hidden` is explicitly not consulted:
- * the WebView2 host reports an on-screen window as hidden for minutes at a
- * time (docs/BUGS.md, the visibility class), so gating on it parks scenes the
- * user is looking at. `display: none` and scrolled-out-of-view both read as
- * non-intersecting, which covers section switches and hidden sticky views.
+ * Combines three signals: explicit occlusion (`CanvasActivity`), viewport
+ * intersection (`IntersectionObserver`), and unified window activity
+ * (`useWindowActive`: Electron minimize/hide/blur + `document.hidden`).
  *
  * The society README mandates this pattern for every world/card canvas.
  */
 import { createContext, useContext, useEffect, useState, type RefObject } from "react";
+import { useWindowActive } from "@/lib/windowActivity";
 
-/** Explicit occlusion, independent of unreliable WebView document visibility. */
+/** Explicit occlusion, independent of viewport geometry. */
 export const CanvasActivity = createContext(true);
 
 export function useCanvasAwake(hostRef: RefObject<HTMLElement | null>): boolean {
   const active = useContext(CanvasActivity);
+  const windowActive = useWindowActive();
   const [awake, setAwake] = useState(true);
 
   useEffect(() => {
@@ -33,7 +32,7 @@ export function useCanvasAwake(hostRef: RefObject<HTMLElement | null>): boolean 
     return () => observer.disconnect();
   }, [hostRef]);
 
-  return active && awake;
+  return active && windowActive && awake;
 }
 
 export default useCanvasAwake;

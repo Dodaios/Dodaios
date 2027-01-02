@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { GraphCommit, ScmFile, ScmStatus } from "./scmApi";
-import { buildRows, groupsOf, layoutGraph, parseRefs, primaryAction, workspacePath } from "./scmModel";
+import { buildRows, groupsOf, isWorkingTreeClean, layoutGraph, parseRefs, primaryAction, untrackedFilesOf, workspacePath } from "./scmModel";
 
 const file = (path: string, letter: ScmFile["letter"] = "M", status = "modified"): ScmFile => ({ path, letter, status, original: "" });
 
@@ -81,6 +81,14 @@ describe("the commit button", () => {
     expect(primaryAction({ ...STATUS, operation: "rebase", staged: [file("a")] })).toEqual({ kind: "continue", operation: "rebase" });
     expect(primaryAction({ ...STATUS, operation: "rebase", merge: [file("a", "!")] })).toEqual({ kind: "commit", enabled: true });
     expect(primaryAction({ ...STATUS, operation: "merge" })).toEqual({ kind: "commit", enabled: true });
+  });
+
+  it("never reports the working tree clean while untracked files exist", () => {
+    expect(isWorkingTreeClean(STATUS)).toBe(true);
+    expect(isWorkingTreeClean({ ...STATUS, untracked_count: 2, has_untracked: true })).toBe(false);
+    expect(primaryAction({ ...STATUS, untracked_count: 1, has_untracked: true })).toEqual({ kind: "commit", enabled: true });
+    const withUntracked = { ...STATUS, changes: [file("app.py", "M"), file("notes.txt", "U", "untracked")] };
+    expect(untrackedFilesOf(withUntracked).map((f) => f.path)).toEqual(["notes.txt"]);
   });
 });
 

@@ -29,15 +29,17 @@ from typing import Any
 
 from dodaios.core.wake_constants import (
     DEFAULT_WAKE_PHRASE,
+    DODAIOS_WAKE_PHRASE,
+    DODAIOS_WAKE_THRESHOLD,
     WAKE_ENGINES,
     WAKE_PREFIXES,
     normalize_phrase_for_match,
-    phrase_core,
     phrase_core_for_match,
     resolve_vosk_model_path,
     resolve_vosk_model_paths,
     sound_fold,
 )
+from dodaios.core.wake_model import wake_model_verified
 from dodaios.plugins.wake.openwakeword_provider import PRODUCTION_WAKE_THRESHOLD
 
 log = logging.getLogger("jarvis.wake.phrase")
@@ -105,13 +107,17 @@ class WakeMatcher:
         core_tokens: list[str] | None = None,
         fuzzy_ratio: float = 0.8,
         require_known_prefix: bool = False,
+        strict: bool = False,
     ) -> None:
         self._pattern = pattern
+        # Accent-folded exact tokens for strict-mode matching.
+        self._exact_core = list(core_tokens or [])
         # Sound-fold the core so a sound-equivalent ASR spelling of the wake word
         # ("Nico" -> "Niko"/"Nicko"/"Nikko") compares equal (see ``sound_fold``).
-        self._core = [sound_fold(c) for c in (core_tokens or [])]
+        self._core = [sound_fold(c) for c in self._exact_core]
         self._ratio = fuzzy_ratio
         self._require_prefix = require_known_prefix
+        self._strict = bool(strict)
         # Folded prefix family: the window before the core must fuzzy-match ANY
         # of these when the configured phrase itself carries a prefix.
         self._folded_prefixes = tuple({sound_fold(p) for p in WAKE_PREFIXES})
@@ -144,6 +150,21 @@ class WakeMatcher:
             for p in self._folded_prefixes
         )
 
+    def _search_strict(self, orig: list[str]) -> _FuzzyMatch | None:
+        """Exact accent-normalized token-window match (no fuzzy/substring drift)."""
+        n = len(self._exact_core)
+        if n == 0 or len(orig) < n:
+            return None
+        for i in range(0, len(orig) - n + 1):
+            if orig[i : i + n] != self._exact_core:
+                continue
+            if self._require_prefix:
+                if i == 0 or orig[i - 1] not in WAKE_PREFIXES:
+                    continue
+                return _FuzzyMatch(" ".join(orig[i - 1 : i + n]))
+            return _FuzzyMatch(" ".join(orig[i : i + n]))
+        return None
+
     def search(self, text: str) -> Any | None:
         """Return a match object (``.group(0)``) or ``None``. Never raises."""
         if not text:
@@ -154,6 +175,8 @@ class WakeMatcher:
         # wake word lines up with the (also folded) core, but return the ORIGINAL
         # heard text as the match so the yielded keyword / logs are unchanged.
         orig = normalize_phrase_for_match(text)
+        if self._strict:
+            return self._search_strict(orig)
         folded = [sound_fold(t) for t in orig]
         n = len(self._core)
         if n == 0 or len(folded) < n:
@@ -187,7 +210,12 @@ class WakeMatcher:
         return None
 
 
-def compile_wake_matcher(phrase: str, *, fuzzy_ratio: float = 0.8) -> WakeMatcher:
+def compile_wake_matcher(
+    phrase: str,
+    *,
+    fuzzy_ratio: float = 0.8,
+    strict: bool = False,
+) -> WakeMatcher:
     """Build a :class:`WakeMatcher` for ``phrase``.
 
     Every phrase — including "Hey Jarvis" — fuzzy-matches on its CORE tokens
@@ -197,18 +225,9 @@ def compile_wake_matcher(phrase: str, *, fuzzy_ratio: float = 0.8) -> WakeMatche
     Fable" still wakes a "Hey Fable" config), so the bare core word in
     ordinary speech stays silent (BUG-009 for prefixed phrases).
 
-    History: 2026-06-29 deliberately made the prefix OPTIONAL ("lieber leichter
-    triggern als schwer") because the slow poll cadence (~1.7 s vs a 1.8 s
-    window) split the phrase across snapshots. That trade-off is REVERSED by
-    explicit user instruction (2026-07-02): the bare core word in ordinary /
-    dictated speech kept activating Jarvis (live: 'WAKE matched fable in
-    "1 Fable Pro"', 'nico in "Nico, mein Barsch."'; bench: 71.7 % false accepts
-    on real bare-core windows). Fire ONLY on the configured phrase. The
-    split-window concern is addressed by the faster transcription cadence
-    (2026-07-02 wake-latency work) — consecutive windows overlap by more than a
-    spoken two-word phrase, so a genuine wake still lands whole in at least one
-    window. A single-word phrase ("Computer") has no prefix to require; the
-    word itself is the phrase, matched anywhere (inherent to one-word wakes).
+    Setting ``strict=True`` disables fuzzy and sound-folded drift, requiring
+    exact accent-normalized token equality so noisy near-misses and substring
+    matches cannot trigger false activations.
     """
     tokens = normalize_phrase_for_match(phrase)
     core = phrase_core_for_match(phrase)
@@ -219,12 +238,42 @@ def compile_wake_matcher(phrase: str, *, fuzzy_ratio: float = 0.8) -> WakeMatche
         core_tokens=core,
         fuzzy_ratio=fuzzy_ratio,
         require_known_prefix=has_prefix,
+        strict=strict,
     )
 
 
+def strict_wake_match(
+    phrase: str,
+    transcript: str,
+    *,
+    require_leading: bool = False,
+) -> str | None:
+    """Return the matched accent-normalized wake phrase in strict mode, or None.
+
+    Uses accent-insensitive exact token matching (so ``"Darío"``, ``"Inês"``,
+    and ``"Sexta-Feira"`` match both accented and ASCII STT output) while
+    rejecting fuzzy near-misses and substring false activations. When
+    ``require_leading=True``, the matched phrase must begin at the start of
+    the transcript (ignoring punctuation) to reject mid-sentence chatter.
+    """
+    if not phrase or not transcript:
+        return None
+    matcher = compile_wake_matcher(phrase, strict=True)
+    hit = matcher.search(transcript)
+    if hit is None:
+        return None
+    matched = str(hit.group(0))
+    if require_leading:
+        tokens = normalize_phrase_for_match(transcript)
+        matched_tokens = matched.split()
+        if tokens[: len(matched_tokens)] != matched_tokens:
+            return None
+    return matched
+
+
 def _canonical_keyword(phrase: str) -> str:
-    """A stable lower_snake keyword for a phrase (logging / yield value)."""
-    core = phrase_core(phrase)
+    """A stable ASCII lower_snake keyword for a phrase (logging / yield value)."""
+    core = phrase_core_for_match(phrase)
     return "_".join(core) if core else "wake"
 
 
@@ -285,7 +334,7 @@ class WakeWordPlan:
     # ONNX, no local Whisper) we do NOT silently substitute a branded fallback
     # model — we return wake_available=False so the app arms NO detector and the
     # honest alternative is Call-shortcut activation. True for every
-    # real engine (custom_onnx / vosk_kws / stt_match).
+    # real engine (custom_onnx / dodaios / vosk_kws / stt_match).
     wake_available: bool = True
     # Extracted Vosk model directory for the vosk_kws engine (None otherwise).
     vosk_model_path: str | None = None
@@ -309,6 +358,54 @@ def _read(cfg: Any, name: str, default: Any) -> Any:
     return default if value is None else value
 
 
+def _engine_preference(cfg: Any) -> str:
+    engine = str(_read(cfg, "engine", "auto")).strip().lower()
+    if engine in WAKE_ENGINES:
+        return engine
+    log.warning("Unknown wake engine %r — coercing to 'auto'.", engine)
+    return "auto"
+
+
+def _bundled_detector_plan(
+    phrase: str, engine_pref: str, matcher: WakeMatcher, canonical: str
+) -> tuple[WakeWordPlan | None, str]:
+    """The bundled detector's plan, or None and the engine to resolve with instead.
+
+    It knows exactly one word, so "auto" picks it only for that bare word: with
+    "Hey Dodaios" it would also fire without the "hey". Any other phrase must
+    never reach it, not even when the engine is forced.
+    """
+    if engine_pref not in ("auto", "dodaios"):
+        return None, engine_pref
+    forced = engine_pref == "dodaios"
+    tokens = phrase_core_for_match(phrase) if forced else normalize_phrase_for_match(phrase)
+    if tokens == [DODAIOS_WAKE_PHRASE.lower()] and wake_model_verified():
+        plan = WakeWordPlan(
+            phrase=phrase,
+            engine="dodaios",
+            oww_model_path=None,
+            oww_keyword=canonical,
+            threshold=DODAIOS_WAKE_THRESHOLD,
+            matcher=matcher,
+            needs_local_whisper=False,
+            degraded=False,
+            message=f"Bundled wake detector for '{phrase}'.",
+            message_code="dodaios",
+            message_params={"phrase": phrase},
+            # Two confirming windows plus the voicing check are built in.
+            verify_prefix=False,
+        )
+        return plan, engine_pref
+    if forced:
+        log.warning(
+            "The bundled wake detector cannot serve %r (it only knows %r, or its "
+            "model is damaged); resolving the phrase automatically.",
+            phrase,
+            DODAIOS_WAKE_PHRASE,
+        )
+    return None, "auto"
+
+
 def resolve_wake_plan(
     cfg: Any,
     *,
@@ -330,10 +427,7 @@ def resolve_wake_plan(
     ``importlib.util.find_spec("vosk")``.
     """
     phrase = str(_read(cfg, "phrase", DEFAULT_WAKE_PHRASE)).strip()
-    engine_pref = str(_read(cfg, "engine", "auto")).strip().lower()
-    if engine_pref not in WAKE_ENGINES:
-        log.warning("Unknown wake engine %r — coercing to 'auto'.", engine_pref)
-        engine_pref = "auto"
+    engine_pref = _engine_preference(cfg)
     custom_path = str(_read(cfg, "custom_model_path", "")).strip()
     fuzzy = float(_read(cfg, "fuzzy_match_ratio", 0.8))
 
@@ -390,12 +484,17 @@ def resolve_wake_plan(
                 phrase,
             )
 
-    # (The former step 2 — "known pretrained openWakeWord model" — was removed
+    # 2. The bundled one-word detector, only for its own word.
+    bundled, engine_pref = _bundled_detector_plan(phrase, engine_pref, matcher, canonical)
+    if bundled is not None:
+        return bundled
+
+    # (The former "known pretrained openWakeWord model" step was removed
     # 2026-07-07: the product ships no named wake model and never resolves a
     # phrase against the openwakeword package's pretrained third-party models.
     # engine="openwakeword" in an old config simply falls through this chain.)
 
-    # 2. Any-word Vosk grammar keyword spotting — the one-identical-system-
+    # 3. Any-word Vosk grammar keyword spotting — the one-identical-system-
     # everywhere engine (design spec 2026-07-05): per-language model, CPU-only,
     # no training, no cloud, no GPU; spike-measured 79-100 % recall at
     # 1/0/0 % false accepts where the transcription path is machine- and
@@ -472,7 +571,7 @@ def resolve_wake_plan(
                 ),
             )
 
-    # 3. Arbitrary phrase via local-Whisper transcript match.
+    # 4. Arbitrary phrase via local-Whisper transcript match.
     want_stt = (
         engine_pref in ("auto", "stt_match", "vosk_kws")
         or bool(custom_path)                       # custom file missing -> best effort
@@ -545,7 +644,7 @@ def resolve_wake_plan(
             verify_prefix=False,
         )
 
-    # 4. No local model for the user's OWN word. The product rule (2026-07-04)
+    # 5. No local model for the user's OWN word. The product rule (2026-07-04)
     # forbids silently substituting a branded fallback (the retired degrade
     # made the app listen for a word the user never says). Instead we
     # return wake_available=False: the app arms NO wake detector, and the honest
@@ -580,6 +679,7 @@ def resolve_wake_plan(
 #: test ``tests/unit/ui/test_backend_message_codes.py`` keeps both sides in step.
 WAKE_PLAN_MESSAGE_CODES: tuple[str, ...] = (
     "custom_onnx",
+    "dodaios",
     "vosk_kws",
     "custom_onnx_missing",
     "custom_onnx_other_phrase",
@@ -599,4 +699,5 @@ __all__ = [
     "compile_wake_matcher",
     "custom_model_matches_phrase",
     "resolve_wake_plan",
+    "strict_wake_match",
 ]

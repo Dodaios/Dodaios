@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import json
 import os
 import sqlite3
 from pathlib import Path
@@ -22,6 +23,7 @@ from fastapi import (
 
 from dodaios.agent_chat import attachments as chat_attachments
 from dodaios.agent_chat.archived_speech import mark_archived_speech
+from dodaios.agent_chat.media import has_preview_image, restore_preview_images
 from dodaios.agent_chat.service import (
     SUBSCRIBER_DROPPED,
 )
@@ -125,7 +127,40 @@ async def attach_files(
     except chat_attachments.AttachmentError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
 
-    return {"attachments": [item.to_dict() for item in found], "cwd": folder}
+    return {"attachments": _attachment_rows(folder, found), "cwd": folder}
+
+
+def _attachment_rows(folder: str, found: list[Any]) -> list[dict[str, Any]]:
+    rows: list[dict[str, Any]] = []
+    for item in found:
+        # Each file says where it lies: a new thread can end up in a worktree without it.
+        row = {**item.to_dict(), "folder": folder}
+        # An image still being read in the background tells the composer to
+        # poll /attachments/analysis for the finished description.
+        status, _reading = chat_attachments.pending_analysis(folder, item.reference)
+        if status != "none":
+            row["pending"] = True
+        rows.append(row)
+    return rows
+
+
+@router.get(
+    "/attachments/analysis",
+    summary="Poll one attachment's background reading",
+    openapi_extra={"x-jarvis-readonly": True},
+)
+def attachment_analysis(cwd: str, reference: str) -> dict[str, Any]:
+    """The vision reading of one attached image, once it finishes.
+
+    ``POST /attachments`` answers as soon as the bytes are stored; the image
+    describe keeps running and this route reports ``running`` until the row
+    is ``ready`` — or ``none`` when there is no reading to wait for.
+    """
+    folder = _r._validate_cwd(cwd)
+    status, row = chat_attachments.pending_analysis(folder, reference)
+    if status == "ready" and row is not None:
+        return {"status": "ready", "analysis": row.to_dict()}
+    return {"status": status}
 
 
 @router.get(
@@ -172,6 +207,48 @@ async def attachment_file(cwd: str, reference: str) -> Any:
     )
 
 
+@router.get(
+    "/local-media",
+    summary="Stream a picture, video or sound a chat link names on this computer",
+    openapi_extra={"x-jarvis-readonly": True},
+)
+async def local_media_file(request: Request, path: str, cwd: str = "") -> Any:
+    """Serve the bytes of a media file a chat message links to.
+
+    ``path`` is the link target as the chat wrote it — an absolute path, a
+    ``~/`` one, a ``file:`` URI or a relative name resolved inside ``cwd``
+    (the chat's folder) — resolved by the same rules as ``/open-path``. Only
+    a picture, video or sound is served, never SVG (it can carry script), and
+    only to the app's own window: a request another site started, or one that
+    did not come from this machine, gets a 404.
+    """
+    from fastapi.responses import FileResponse
+
+    from dodaios.agent_chat.media import MEDIA_TYPES
+    from dodaios.platform.open_path import ChatOpenRejected, prepare_chat_open
+    from dodaios.ui.web.surface_security import foreign_site_initiated, is_loopback_request
+
+    if not is_loopback_request(request.scope) or foreign_site_initiated(request.scope):
+        raise HTTPException(status_code=404, detail="local media unavailable")
+    try:
+        target = await asyncio.to_thread(prepare_chat_open, path, cwd or None)
+    except ChatOpenRejected as exc:
+        raise HTTPException(status_code=404, detail="local media unavailable") from exc
+    mime = MEDIA_TYPES.get(target.suffix.lower(), "") if target.is_file() else ""
+    if not mime or mime == "image/svg+xml":
+        raise HTTPException(status_code=404, detail="local media unavailable")
+    return FileResponse(
+        target,
+        media_type=mime,
+        content_disposition_type="inline",
+        headers={
+            "Cache-Control": "private, no-store",
+            "Content-Security-Policy": "default-src 'none'; sandbox",
+            "X-Content-Type-Options": "nosniff",
+        },
+    )
+
+
 # ------------------------------------------------------------------ folders
 
 
@@ -214,6 +291,121 @@ async def _name_model(svc: Any, session_id: str) -> None:
         _r.log.warning("agent chat %s: model not read", session_id, exc_info=True)
 
 
+def _recent_frame(store: Any, session_id: str) -> str:
+    """Only show complete, top-level message pairs from the current conversation."""
+    recent: list[dict[str, Any]] = []
+    for event in store.recent_chat_events(session_id):
+        payload = event["payload"]
+        if not isinstance(payload, dict) or payload.get("voice_transcript"):
+            recent = []
+            continue
+        if event["kind"] != "assistant_text":
+            if event["kind"] != "user_message" or any(
+                payload.get(key) for key in ("origin", "author", "steered")
+            ):
+                recent = []
+                continue
+        elif not recent or any(
+            payload.get(key) for key in ("agent_id", "media_only", "fast_ack")
+        ):
+            continue
+        recent.append(event)
+    # Let the full snapshot restore legacy review images before painting them.
+    if not recent or any(has_preview_image(event) for event in recent):
+        return ""
+    return json.dumps({"type": "recent", "events": recent}, ensure_ascii=False)
+
+
+async def _send_recent(ws: WebSocket, store: Any, session_id: str) -> None:
+    if ws.query_params.get("recent") == "1" and hasattr(store, "recent_chat_events"):
+        frame = await asyncio.to_thread(_recent_frame, store, session_id)
+        if frame:
+            await ws.send_text(frame)
+
+
+def _restore_preview_frame(session: Any, frame: str) -> str:
+    data = json.loads(frame)
+    restore_preview_images(session, data["events"])
+    return json.dumps(data, ensure_ascii=False, separators=(",", ":"))
+
+
+async def _snapshot_events(
+    ws: WebSocket, svc: Any, session: Any, after: int
+) -> tuple[list[dict[str, Any]], int] | None:
+    session_id = session.session_id
+    if session.surface == "agent" and after == 0 and ws.query_params.get("pages") == "1":
+        through = await asyncio.to_thread(svc.store.last_seq, session_id)
+        cursor = 0
+        while cursor < through:
+            frame, cursor = await asyncio.to_thread(
+                svc.store.snapshot_page, session_id, cursor, through
+            )
+            if not frame:
+                await ws.close(code=1013, reason="history changed; reconnect")
+                return None
+            if ".cache" in frame and "screens" in frame:
+                frame = await asyncio.to_thread(_restore_preview_frame, session, frame)
+            await ws.send_text(frame)
+        return [], cursor
+    events = await asyncio.to_thread(svc.store.list_events, session_id, after_seq=after)
+    if session.surface == "agent":
+        await asyncio.to_thread(restore_preview_images, session, events)
+    if session.surface == "jarvis":
+        events = await asyncio.to_thread(
+            mark_archived_speech, events, getattr(ws.app.state, "session_store", None)
+        )
+    last = events[-1]["seq"] if events else after
+    if after == 0 and ws.query_params.get("pages") == "1" and len(events) > 96:
+        # Voice archives need a whole-conversation pass to match legacy calls.
+        # Send the annotated result in small frames so parsing yields to input.
+        for start in range(0, len(events), 96):
+            frame = await asyncio.to_thread(
+                json.dumps, {"type": "history", "events": events[start : start + 96]},
+                separators=(",", ":"), ensure_ascii=False,
+            )
+            await ws.send_text(frame)
+        return [], last
+    return events, last
+
+
+async def _send_snapshot(ws: WebSocket, svc: Any, session: Any, after: int) -> int | None:
+    """Send the snapshot frame; return its last seq, or None when the stream ends here."""
+    session_id = session.session_id
+    snapshot_data = await _snapshot_events(ws, svc, session, after)
+    if snapshot_data is None:
+        return None
+    events, last_seq = snapshot_data
+    current = await asyncio.to_thread(svc.store.get_session, session_id)
+    if current is None:
+        await ws.close(code=4404, reason="session not found")
+        return None
+    if current.cleared_seq > last_seq:
+        await ws.close(code=1013, reason="history changed; reconnect")
+        return None
+    d = current.to_dict()
+    d["running"] = _r._reported_running(svc, session_id)
+    d["pending_approvals"] = svc.pending_approvals(session_id)
+    d["pending_questions"] = svc.pending_questions(session_id)
+    parked = getattr(svc, "parked_work", None)
+    d["parked_waiting"] = parked.active_agents(session_id) if parked is not None else {}
+    # A long history can be many megabytes. Keep the same text frame as
+    # send_json, without serializing every tool result on the serving loop.
+    snapshot = await asyncio.to_thread(
+        json.dumps,
+        {"type": "snapshot", "session": d, "events": events},
+        separators=(",", ":"),
+        ensure_ascii=False,
+    )
+    await ws.send_text(snapshot)
+    # A resumed cursor can already include the launch. Deliver tails as live
+    # frames, after all pages, without advancing the durable event sequence.
+    previews = getattr(svc.store, "tool_previews", None)
+    if d["running"] and previews is not None:
+        for event in await asyncio.to_thread(previews, session_id):
+            await ws.send_json({"type": "event", "event": event})
+    return last_seq
+
+
 @router.websocket("/sessions/{session_id}/ws")
 async def session_stream(ws: WebSocket, session_id: str) -> None:
     """Snapshot + live events for one session.
@@ -228,7 +420,7 @@ async def session_stream(ws: WebSocket, session_id: str) -> None:
     if svc is None:
         await ws.close(code=1011, reason="agent chat not ready")
         return
-    session = svc.store.get_session(session_id)
+    session = await asyncio.to_thread(svc.store.get_session, session_id)
     if session is None:
         await ws.close(code=4404, reason="session not found")
         return
@@ -240,21 +432,18 @@ async def session_stream(ws: WebSocket, session_id: str) -> None:
     # Subscribe BEFORE reading the snapshot so nothing falls between the two.
     q = svc.subscribe(session_id)
     try:
+        if after == 0:
+            await _send_recent(ws, svc.store, session_id)
         if session.surface in ("jarvis", "society"):
             from dodaios.agent_chat.send_queue import close_orphans
 
             await close_orphans(svc, session_id)
-        events = svc.store.list_events(session_id, after_seq=after)
-        if session.surface == "jarvis":
-            events = await asyncio.to_thread(
-                mark_archived_speech, events, getattr(ws.app.state, "session_store", None)
-            )
-        d = session.to_dict()
-        d["running"] = _r._reported_running(svc, session_id)
-        d["pending_approvals"] = svc.pending_approvals(session_id)
-        d["pending_questions"] = svc.pending_questions(session_id)
-        await ws.send_json({"type": "snapshot", "session": d, "events": events})
-        last_seq = events[-1]["seq"] if events else after
+        ensure = getattr(svc, "ensure_remote_reattach", None)
+        if callable(ensure):
+            await ensure(session_id)
+        last_seq = await _send_snapshot(ws, svc, session, after)
+        if last_seq is None:
+            return
 
         async def _reader() -> None:
             # The client sends nothing meaningful; reading detects the close.

@@ -68,7 +68,7 @@ async def test_the_picks_reach_the_command_line(
     assert argv[argv.index("--permission-mode") + 1] == "acceptEdits"
 
 
-async def test_a_pane_with_no_picks_launches_with_bypass_permissions(
+async def test_a_pane_with_no_picks_launches_with_safe_default_permissions(
     registry: Registry, fake_pty: FakePtyManager, tmp_path: Path
 ) -> None:
     """A fresh pane applies the project default without opening a picker."""
@@ -77,7 +77,7 @@ async def test_a_pane_with_no_picks_launches_with_bypass_permissions(
     argv = _argv(fake_pty)
     assert "--model" not in argv
     assert "--effort" not in argv
-    assert argv[argv.index("--permission-mode") + 1] == "bypassPermissions"
+    assert argv[argv.index("--permission-mode") + 1] == "default"
 
 
 async def test_the_wizard_opens_each_pane_on_its_own_picks(

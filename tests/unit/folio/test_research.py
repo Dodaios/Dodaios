@@ -1,0 +1,378 @@
+"""Research can build a missing capability, abandon a duplicate, and measure its outcome."""
+
+from __future__ import annotations
+
+import asyncio
+from pathlib import Path
+from typing import Any
+
+import httpx
+import pytest
+
+from dodaios.folio import capacity, sources
+from dodaios.folio import investigate as inv
+from dodaios.folio.research import Research
+from dodaios.folio.store import FolioStore, Investigation, Proposal
+from dodaios.self_build import brain
+from tests.unit.self_build.code_sandbox import git, sandbox
+
+from .world import FakeThread, make_world
+
+
+async def no_team() -> list[str]:
+    return []
+
+
+@pytest.mark.parametrize("exists", [True, False])
+async def test_export_question_survives_restart_and_leads_to_one_or_zero_builds(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    exists: bool,
+) -> None:
+    world = make_world(tmp_path, monkeypatch)
+    work = sandbox(tmp_path)
+    git(work, "remote", "remove", "origin")
+    base = "def export_chat(): return 'markdown'\n"
+    export = "def export_thread(): return export_chat()\n"
+    path = work / "actions.py"
+    path.write_text(base + (export if exists else ""), encoding="utf-8")
+    git(work, "add", ".")
+    git(work, "commit", "-m", "Describe the available actions")
+    key = world.add(work, threads=4)
+    await world.folio.sync()
+    await world.folio.confirm()
+    await world.folio.set_project(key, mode=3)
+    project = world.store.set_project(key, scouted_ms=10**15)
+    assert project
+    engine = world.folio._research
+    question = "Can people export a coding thread?"
+    seen: list[str] = []
+
+    async def decide(instruction: str, data: Any) -> dict[str, Any]:
+        seen.append(instruction)
+        if instruction == inv.SELECT_SUBJECT or data.get("earlier"):
+            return {}
+        if instruction == inv.QUESTION:
+            return {
+                "question": question,
+                "reason": "People export conversations.",
+                "terms": ["export_chat", "export_thread"],
+            }
+        if instruction == inv.VERIFY:
+            return {"supported": True, "reason": "Only ordinary chat is exported."}
+        assert instruction == inv.DECIDE
+        rows = [r for r in data["evidence"] if r["ref"].startswith("actions.py:")]
+        assert rows
+        present = next((r for r in rows if "def export_thread" in r["text"]), None)
+        citation = present or rows[0]
+        return {
+            "decision": "close" if present else "build",
+            "references": [{"ref": citation["ref"], "quote": citation["text"]}],
+            "reason": "The thread action exists." if present else "Only chat has an export.",
+            "proposal": {
+                "title": "Export a thread",
+                "prompt": "Make the thread exportable.",
+                "kind": "feature",
+                "level": 2,
+                "size": "small",
+                "objection": "The actions may already overlap.",
+                "measure": "Count thread actions.",
+            },
+            "options": ["Share the chat exporter", "Add a dedicated exporter"],
+            "overall_level": 3,
+            "benefit": "Threads can be saved.",
+            "stop": "Already possible.",
+            "metric": {"path": "actions.py", "literal": "def export_thread", "direction": "more"},
+        }
+
+    monkeypatch.setattr(engine, "ask", decide)
+    await engine.step(project, [], room=0, team=no_team)
+    await engine.step(project, [], room=0, team=no_team)
+    # A new service and database connection resume the recorded phase.
+    reopened = FolioStore(world.store.path)
+    world.deps.store = reopened
+    engine = Research(world.deps)
+    monkeypatch.setattr(engine, "ask", decide)
+    try:
+        await engine.step(project, [], room=0, team=no_team)
+        item = reopened.investigations(key)[0]
+        assert item.question == question
+        if exists:
+            assert item.state == "closed" and not reopened.proposals()
+            assert inv.VERIFY not in seen
+            return
+        assert item.state == "verify"
+        await engine.step(project, [], room=0, team=no_team)
+        assert reopened.investigations(key)[0].state == "ready" and not reopened.proposals()
+        await asyncio.gather(*(engine.step(project, [], room=1, team=no_team) for _ in range(2)))
+        proposals = reopened.proposals()
+        assert len(proposals) == 1
+        proposal = proposals[0]
+        assert proposal.level == 3 and world.folio.needs_seal(proposal, project, 1)
+
+        def implement(thread: FakeThread, sid: str, turn: str) -> None:
+            thread.write(sid, "actions.py", base + export)
+            thread.say(sid, turn, "Implemented thread export.\nCHECK: python -m pytest -q")
+
+        world.thread.script = [implement]
+        await world.folio.seal(proposal.id)
+        await world.folio.tick()
+        await world.finish_runs()
+        await world.folio.tick()
+        await world.folio.close()
+        await engine.step(project, [], room=0, team=no_team)
+        result = reopened.investigations(key)[0]
+        assert result.state == "measured"
+        assert result.data["result"]["before"] == 0 and result.data["result"]["after"] == 1
+    finally:
+        reopened.close()
+
+
+def test_stale_order_is_withdrawn_without_a_second_build(tmp_path: Path) -> None:
+    store = FolioStore(tmp_path / "folio.db")
+    item = Investigation("one", "project", "What helps?", "old", "ready", {"checked": "old"})
+    assert store.start_investigation(item)
+    order = Proposal("proposal", "project", "idea", "fix", "Repair it", "Make it work")
+    assert store.advance_investigation(item, "building", order)
+    assert not store.advance_investigation(item, "building", order)
+    assert not store.revisit_if_stale(order, "old")
+    assert store.revisit_if_stale(order, "updated")
+    assert store.investigations("project")[0].state == "inspect"
+    assert store.proposals()[0].state == "superseded"
+
+
+async def test_source_passages_are_read_before_they_can_be_cited() -> None:
+    url = sources.source_url("https://github.com/example/library/blob/main/README.md")
+    assert url == "https://raw.githubusercontent.com/example/library/main/README.md"
+    assert not sources.source_url("https://127.0.0.1/private")
+
+    def reply(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(
+            200,
+            text="The reference implementation streams documents.",
+            headers={"content-type": "text/plain"},
+        )
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(reply)) as client:
+        passage = await sources.read_source(client, url)
+    records = [{"ref": url, "text": passage}]
+    assert not inv.verified_refs([{"ref": url, "quote": "It is twice as fast."}], records)
+    assert inv.verified_refs([{"ref": url, "quote": "streams documents"}], records)
+
+
+async def test_busy_seat_yields_to_the_person_and_another_seat_can_work(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    seats = [brain.Seat("first", None, "subscription"), brain.Seat("second", None, "local")]
+    monkeypatch.setattr(brain, "seats", lambda config: seats)
+    occupied: set[str] = set()
+    cancelled = asyncio.Event()
+
+    async def ask(seat: brain.Seat, *args: Any, **kwargs: Any) -> str:
+        if seat.provider == "second":
+            return "answer"
+        occupied.add("first")
+        try:
+            await asyncio.Event().wait()
+        finally:
+            cancelled.set()
+        return ""
+
+    monkeypatch.setattr(brain, "ask_seat", ask)
+    assert (
+        await capacity.complete(None, "s", "p", occupied_seats=lambda: occupied, max_tokens=50)
+        == "answer"
+    )
+    assert cancelled.is_set()
+    with pytest.raises(capacity.ForegroundActive):
+        await capacity.complete(None, "s", "p", occupied_seats=lambda: {"*"}, max_tokens=50)
+
+
+def test_workflow_scenario_measures_actions_on_both_revisions(tmp_path: Path) -> None:
+    from dodaios.folio.impact import compare_scenario
+    from dodaios.folio.store import Project
+
+    work = sandbox(tmp_path)
+    project = Project("p", str(work))
+    workflow = work / "workflow.py"
+    workflow.write_text("steps = ['open', 'select', 'export']\n", encoding="utf-8")
+    (work / "tests/test_workflow.py").write_text(
+        "from workflow import steps\n"
+        "def test_save():\n    print(f'MEASURE clicks={len(steps)}')\n    assert steps\n",
+        encoding="utf-8",
+    )
+    git(work, "add", ".")
+    git(work, "commit", "-m", "Record the current workflow")
+    before = inv.revision(project)
+    workflow.write_text("steps = ['export']\n", encoding="utf-8")
+    git(work, "commit", "-am", "Shorten the workflow")
+    metric = {"scenario": "tests/test_workflow.py::test_save", "key": "clicks", "direction": "less"}
+    assert compare_scenario(project, before, inv.revision(project), metric) == (3, 1)
+    assert git(work, "status", "--porcelain") == ""
+    assert len(git(work, "worktree", "list").splitlines()) == 1
+
+
+async def test_irrelevant_public_paper_does_not_create_work(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    world = make_world(tmp_path, monkeypatch)
+    world.store.sync_project(
+        "p",
+        folder=str(sandbox(tmp_path)),
+        name="Calc",
+        repo="",
+        active=True,
+        activity={},
+        blocked="",
+        has_tests=True,
+    )
+    project = world.store.project("p")
+    assert project
+    item = Investigation(
+        "paper",
+        "p",
+        "Would vector search help?",
+        inv.revision(project),
+        "inspect",
+        {
+            "terms": ["def add"],
+            "reason": "Check for a retrieval need.",
+            "subject": "information retrieval",
+        },
+    )
+    assert world.store.start_investigation(item)
+    url = "https://arxiv.org/pdf/example"
+
+    async def read(subject: str) -> list[dict[str, Any]]:
+        return [{"url": url, "text": "The method requires a vector index."}]
+
+    engine = Research(world.deps, read=read)
+
+    async def decide(instruction: str, data: Any) -> dict[str, Any]:
+        return {
+            "decision": "close",
+            "reason": "The calculator has no retrieval workflow.",
+            "references": [{"ref": url, "quote": "requires a vector index"}],
+        }
+
+    monkeypatch.setattr(engine, "ask", decide)
+    for _ in range(3):
+        await engine.step(project, [], room=0, team=no_team)
+    final = world.store.investigations("p")[0]
+    assert final.state == "closed" and final.data["references"][0]["ref"] == url
+    assert not world.store.proposals()
+
+
+def test_cleanup_reduces_the_recorded_duplication(tmp_path: Path) -> None:
+    from dodaios.folio.store import Project
+
+    work = sandbox(tmp_path)
+    project = Project("p", str(work))
+    file = work / "commands.py"
+    file.write_text("first = 'repeat'\nsecond = 'repeat'\n", encoding="utf-8")
+    git(work, "add", ".")
+    git(work, "commit", "-m", "Capture duplication")
+    baseline = inv.revision(project)
+    file.write_text("first = second = 'repeat'\n", encoding="utf-8")
+    git(work, "commit", "-am", "Consolidate definitions")
+    metric = {"path": "commands.py", "literal": "'repeat'", "direction": "less"}
+    assert inv.measure(project, baseline, metric) == 2
+    assert inv.measure(project, inv.revision(project), metric) == 1
+
+
+async def test_capacity_passes_rotate_projects_and_continue_on_the_same_day(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    world = make_world(tmp_path, monkeypatch)
+    keys = [world.add(sandbox(tmp_path / name), name=name, threads=4) for name in ("A", "B")]
+    await world.folio.sync()
+    await world.folio.confirm()
+    for key in keys:
+        world.store.set_project(key, scouted_ms=10**15)
+        for i in range(8):
+            world.store.add_proposal(Proposal("", key, "scout", "test", str(i), "test"))
+    order = []
+
+    async def inspect(project: Any, threads: Any, *, room: int, team: Any) -> None:
+        assert room == 0
+        order.append(project.key)
+
+    monkeypatch.setattr(world.folio._research, "step", inspect)
+    for _ in range(3):
+        await world.folio.tick()
+        assert world.folio._research_task
+        await world.folio._research_task
+    assert order == [*keys, keys[0]]
+    await world.folio.pause(True)
+    await world.folio.tick()
+    assert len(order) == 3
+
+
+async def test_paper_is_read_before_an_outside_in_question_is_chosen(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    world = make_world(tmp_path, monkeypatch)
+    work = sandbox(tmp_path)
+    world.store.sync_project(
+        "p",
+        folder=str(work),
+        name="Library",
+        repo="",
+        active=True,
+        activity={},
+        blocked="",
+        has_tests=True,
+    )
+    project = world.store.project("p")
+    assert project
+    previous = Investigation(
+        "prior", "p", "Prior local question", inv.revision(project), "closed", {"outside_in": False}
+    )
+    assert world.store.start_investigation(previous)
+
+    async def read(subject: str) -> list[dict[str, Any]]:
+        assert subject == "information retrieval"
+        return [{"url": "https://arxiv.org/pdf/example", "text": "The index can be streamed."}]
+
+    engine = Research(world.deps, read=read)
+
+    async def ask(instruction: str, data: Any) -> dict[str, Any]:
+        if instruction == inv.SELECT_SUBJECT:
+            return {"subject": "information retrieval"}
+        assert instruction == inv.QUESTION and "streamed" in data["public_readings"][0]["text"]
+        return {
+            "question": "Could streaming reduce peak memory?",
+            "reason": "The index grows.",
+            "terms": ["index", "stream"],
+        }
+
+    monkeypatch.setattr(engine, "ask", ask)
+    await engine.step(project, [], room=0, team=no_team)
+    assert world.store.investigations("p", active=True)[0].data["sources"][0]["text"]
+
+
+def test_legacy_idea_is_adopted_once_and_an_approved_order_is_preserved(tmp_path: Path) -> None:
+    store = FolioStore(tmp_path / "ledger.db")
+    idea = Proposal(
+        "idea", "proj", "idea", "prototype", "Export", "Save a file", dedupe="idea:export", level=3
+    )
+    approved = Proposal(
+        "approved",
+        "proj",
+        "idea",
+        "feature",
+        "Build",
+        "Build",
+        dedupe="idea:build",
+        sealed=True,
+        state="queued",
+    )
+    store.add_proposal(idea)
+    store.add_proposal(approved)
+    assert store.adopt_idea(idea, "head")
+    assert not store.adopt_idea(idea, "head") and not store.adopt_idea(approved, "head")
+    (item,) = store.investigations("proj")
+    assert item.question == "Export" and item.state == "scope" and item.data["level"] == 3
+    assert store.proposal("approved").state == "queued"

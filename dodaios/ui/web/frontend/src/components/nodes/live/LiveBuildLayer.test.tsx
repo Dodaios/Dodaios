@@ -75,3 +75,36 @@ it("plays what an agent's revision added, and leaves the rest as it was", () => 
   expect(animated.length).toBeGreaterThan(0);
   expect((animate.mock.contexts as unknown[]).includes(screen.getByText("One"))).toBe(false);
 });
+
+it("shows determinate progress and next gap on the presence bar and status tag", () => {
+  change({ progress_done: 1, progress_total: 3, remaining_gaps: 2, next_gap: "Agenda" });
+  render(<Harness lines={["One"]} remote={null} />);
+  const progress = screen.getByTestId("live-presence-progress");
+  expect(progress.getAttribute("data-mode")).toBe("determinate");
+  expect(screen.getByTestId("live-presence-status").textContent).toContain("Ada");
+});
+
+it("blocks typing and input mutations while building, while leaving scrolling and navigation free", () => {
+  change({});
+  render(<Harness lines={["One"]} remote={null} />);
+  const body = screen.getByTestId("body");
+
+  const typing = new KeyboardEvent("keydown", { key: "a", bubbles: true, cancelable: true });
+  body.dispatchEvent(typing);
+  expect(typing.defaultPrevented).toBe(true);
+
+  const input = new Event("beforeinput", { bubbles: true, cancelable: true });
+  body.dispatchEvent(input);
+  expect(input.defaultPrevented).toBe(true);
+
+  const nav = new KeyboardEvent("keydown", { key: "ArrowDown", bubbles: true, cancelable: true });
+  body.dispatchEvent(nav);
+  expect(nav.defaultPrevented).toBe(false);
+
+  const esc = new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true });
+  body.dispatchEvent(esc);
+  expect(esc.defaultPrevented).toBe(false);
+
+  body.dispatchEvent(new WheelEvent("wheel", { bubbles: true, deltaY: 120 }));
+  expect(screen.getByTestId("live-presence").getAttribute("data-visible")).toBe("true");
+});

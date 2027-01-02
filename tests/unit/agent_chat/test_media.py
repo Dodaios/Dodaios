@@ -300,9 +300,7 @@ def test_pictures_handed_to_an_agent_are_neither_shown_nor_reported(tmp_path, in
         "deliveries": [
             {
                 "status": "accepted",
-                "images": [
-                    {"image_ref": "img_abc", "path": str(copy), "availability": "verified"}
-                ],
+                "images": [{"image_ref": "img_abc", "path": str(copy), "availability": "verified"}],
             }
         ],
     }
@@ -617,3 +615,79 @@ def test_the_renderer_draws_only_the_pages_this_module_stores():
     assert 'const CHAT_MEDIA_PREFIX = "/api/outputs/chat-media-";' in preview
     page = (frontend / "outputs/PagePreview.tsx").read_text(encoding="utf-8")
     assert f"MAX_PAGE_CHARS = {media.MAX_PAGE_BYTES:_}" in page
+
+
+# ------------------------------------------------------------------ linked git worktrees
+
+
+def _make_repo_with_worktree(tmp_path):
+    """A main checkout and a sibling linked worktree, laid out the way git does it."""
+    main = tmp_path / "repo"
+    sibling = tmp_path / "repo-wt"
+    entry = main / ".git" / "worktrees" / "repo-wt"
+    entry.mkdir(parents=True)
+    (main / ".git" / "HEAD").write_text("ref: refs/heads/main\n", encoding="utf-8")
+    sibling.mkdir()
+    (sibling / ".git").write_text(f"gitdir: {entry}\n", encoding="utf-8")
+    (entry / "gitdir").write_text(f"{sibling / '.git'}\n", encoding="utf-8")
+    (entry / "commondir").write_text("../..\n", encoding="utf-8")
+    return main, sibling, entry
+
+
+def _normalize_in(tmp_path, cwd, text, *, allow):
+    return media.normalize_media_event(
+        event(text, "assistant_text"),
+        cwd=cwd,
+        outputs_root=tmp_path / "archive",
+        scope="session",
+        allow_worktrees=allow,
+    )
+
+
+def test_worktree_roots_name_every_checkout_of_the_repository(tmp_path):
+    main, sibling, _entry = _make_repo_with_worktree(tmp_path)
+    expected = {main.resolve(), sibling.resolve()}
+    assert set(media.worktree_roots(main)) == expected
+    assert set(media.worktree_roots(sibling)) == expected
+    assert media.worktree_roots(tmp_path) == ()
+
+
+def test_a_coding_thread_archives_media_from_a_sibling_worktree(tmp_path):
+    main, sibling, _entry = _make_repo_with_worktree(tmp_path)
+    shot = sibling / "docs" / "shot.png"
+    shot.parent.mkdir()
+    shot.write_bytes(PNG)
+    result = _normalize_in(tmp_path, main, f"![L0]({shot})", allow=True)
+    assert [item["kind"] for item in result] == ["assistant_text"]
+    assert "![L0](</api/outputs/chat-media-" in result[0]["payload"]["text"]
+    shot.unlink()
+    assert [p.read_bytes() for p in (tmp_path / "archive").rglob("media.png")] == [PNG]
+
+
+def test_another_surface_does_not_reach_a_sibling_worktree(tmp_path):
+    main, sibling, _entry = _make_repo_with_worktree(tmp_path)
+    (sibling / "shot.png").write_bytes(PNG)
+    result = _normalize_in(tmp_path, main, f"![x]({sibling / 'shot.png'})", allow=False)
+    assert result[-1]["kind"] == "error"
+    assert not list((tmp_path / "archive").glob("*"))
+
+
+def test_a_forged_worktree_entry_does_not_widen_the_boundary(tmp_path):
+    main, _sibling, _entry = _make_repo_with_worktree(tmp_path)
+    elsewhere = tmp_path / "private"
+    elsewhere.mkdir()
+    (elsewhere / "secret.png").write_bytes(PNG)
+    evil = main / ".git" / "worktrees" / "evil"
+    evil.mkdir()
+    (evil / "gitdir").write_text(f"{elsewhere / '.git'}\n", encoding="utf-8")
+    result = _normalize_in(tmp_path, main, f"![x]({elsewhere / 'secret.png'})", allow=True)
+    assert result[-1]["kind"] == "error"
+    assert not list((tmp_path / "archive").glob("*"))
+
+
+def test_prose_naming_a_sibling_worktree_file_is_not_picked_up(tmp_path):
+    main, sibling, _entry = _make_repo_with_worktree(tmp_path)
+    (sibling / "shot.png").write_bytes(PNG)
+    result = _normalize_in(tmp_path, main, f"Saved {sibling / 'shot.png'} for you.", allow=True)
+    assert [item["kind"] for item in result] == ["assistant_text"]
+    assert not list((tmp_path / "archive").glob("*"))

@@ -2,7 +2,7 @@ import { useEffect, useId, useState, type ReactNode } from "react";
 import * as Dialog from "@radix-ui/react-dialog";
 import { ChevronDown, Globe, Plug, Plus, RotateCw, UserRound, X } from "lucide-react";
 import { useQueryClient } from "@tanstack/react-query";
-import { useLocaleChunk, useT } from "@/i18n";
+import { useLocaleChunk, useT, useUiLanguage } from "@/i18n";
 import {
   BROWSER_PROFILES_QUERY, BROWSER_PROFILE_CHANGED_EVENT, BrowserProfileError, bindAgentBrowserProfile, createBrowserProfile,
   importBrowserLogins, pairBrowserProfile, parseBrowserDomains, removeBrowserProfile, shareBrowserProfile,
@@ -10,6 +10,7 @@ import {
   type BrowserBindingMode, type BrowserLoginImport, type BrowserLoginSource, type BrowserProfile, type BrowserProfileKind,
   type BrowserProfilePairing, type BrowserProfilesSnapshot,
 } from "@/lib/browserProfiles";
+import { localeForUiLanguage } from "@/components/runs/format";
 import { cn } from "@/lib/utils";
 
 const button = "inline-flex items-center justify-center gap-1.5 rounded-md border border-border bg-background px-3 py-1.5 text-xs font-medium text-foreground hover:bg-secondary disabled:opacity-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring";
@@ -328,13 +329,14 @@ function loginImportError(error: unknown): string {
 /** "Use logins from your browser": copy website logins from an installed browser into the agent browser. */
 function LoginImport({ agentId }: { agentId: string }) {
   const t = useT();
+  const language = useUiLanguage();
   const sources = useBrowserLoginSources();
   const [pending, setPending] = useState<string | null>(null);
   const [result, setResult] = useState<BrowserLoginImport | null>(null);
   const [error, setError] = useState("");
   const list = sources.data ?? [];
   const supported = list.filter((source) => source.supported);
-  const number = (value: number) => new Intl.NumberFormat().format(value);
+  const number = (value: number) => new Intl.NumberFormat(localeForUiLanguage(language)).format(value);
   async function start(source: BrowserLoginSource) {
     setPending(source.id);
     setResult(null);

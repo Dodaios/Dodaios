@@ -1,15 +1,21 @@
-import { useLayoutEffect, useMemo, useRef, useState, type DragEvent } from "react";
+import { lazy, Suspense, useLayoutEffect, useMemo, useRef, useState, type DragEvent } from "react";
 import { X } from "lucide-react";
 import { fill, useT } from "@/i18n";
 import { useTeamThreads } from "@/lib/teamThreadsApi";
 import { cn } from "@/lib/utils";
 import { createAgentChatStore } from "@/store/agentChat";
-import { MAX_THREAD_COLUMNS, threadColumns, useIdeThreadsStore, type SplitThread, type ThreadColumn } from "@/store/ideThreads";
-import { PaneColumn } from "./PaneColumn";
+import { foldDraftPermissions } from "@/store/agentChatDraft";
+import { threadColumns, useIdeThreadsStore, type SplitThread, type ThreadColumn } from "@/store/ideThreads";
 import { ThreadView } from "./ThreadView";
 import {
   THREAD_DRAG_MIME, THREAD_PROJECT_DRAG_MIME, ThreadChatContext, draggedThread, setDraggedThread, threadTitle, useThreadChatStore,
 } from "./threadModel";
+
+// Loaded only when the user opens a terminal agent over the thread column so
+// xterm.js and its Canvas/WebGL addons stay out of threads-mode initial load.
+const PaneColumn = lazy(() =>
+  import("./PaneColumn").then((module) => ({ default: module.PaneColumn })),
+);
 
 /** Where a dragged thread would land: over which column, and on which side of it. */
 interface DropSpot {
@@ -37,6 +43,7 @@ export function ThreadColumns({ onScreen, covered = false, appearance }: {
   const t = useT();
   const split = useIdeThreadsStore((state) => state.split);
   const mainAt = useIdeThreadsStore((state) => state.mainAt);
+  const maxColumns = useIdeThreadsStore((state) => state.maxColumns);
   const selection = useIdeThreadsStore((state) => state.selection);
   const pane = useIdeThreadsStore((state) => state.pane);
   const placeColumn = useIdeThreadsStore((state) => state.placeColumn);
@@ -57,7 +64,7 @@ export function ThreadColumns({ onScreen, covered = false, appearance }: {
     if (cell < 0) return null;
     const moving = dragged !== null && split.some((thread) => thread.sessionId === dragged);
     // Every column taken: a new thread replaces the one it is dropped on.
-    if (!moving && columns.length >= MAX_THREAD_COLUMNS) return { cell, side: "all" };
+    if (!moving && columns.length >= maxColumns) return { cell, side: "all" };
     const rect = cells[cell].getBoundingClientRect();
     return { cell, side: event.clientX < rect.left + rect.width / 2 ? "left" : "right" };
   };
@@ -108,7 +115,13 @@ export function ThreadColumns({ onScreen, covered = false, appearance }: {
       <div className="relative min-h-0 flex-1">
         {column ? <SideColumn thread={column} onScreen={onScreen} />
         : <div className={cn("h-full", pane && "invisible")}><ThreadView onScreen={onScreen && !pane} /></div>}
-        {!column && pane && <div className="absolute inset-0 z-20"><PaneColumn pane={pane} onScreen={onScreen && !covered} appearance={appearance} /></div>}
+        {!column && pane && (
+          <div className="absolute inset-0 z-20">
+            <Suspense fallback={null}>
+              <PaneColumn pane={pane} onScreen={onScreen && !covered} appearance={appearance} />
+            </Suspense>
+          </div>
+        )}
       </div>
       {spot?.cell === index && <div aria-hidden className={cn(
         "pointer-events-none absolute inset-y-1 z-30 flex items-center justify-center rounded-lg border-2 border-primary/60 bg-primary/10",
@@ -170,7 +183,10 @@ function SideColumn({ thread, onScreen }: { thread: SplitThread; onScreen: boole
       sessions: main.sessions,
       catalog: main.catalog,
       draft: row
-        ? { ...state.draft, provider: row.provider, model: row.model, effort: row.effort, permissionMode: row.permission_mode, cwd: row.cwd }
+        ? foldDraftPermissions(
+          { ...state.draft, provider: row.provider, model: row.model, effort: row.effort, permissionMode: row.permission_mode, cwd: row.cwd },
+          main.catalog?.providers.find((entry) => entry.id === row.provider) ?? null,
+        )
         : state.draft,
     }));
     return created;

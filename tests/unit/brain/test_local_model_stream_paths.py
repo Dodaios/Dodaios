@@ -15,6 +15,8 @@ real ``ToolUseLoop`` on top of it, so the recovered call is proven to EXECUTE.
 
 from __future__ import annotations
 
+import asyncio
+import json
 import logging
 from collections.abc import AsyncIterator
 from types import SimpleNamespace
@@ -25,8 +27,8 @@ import pytest
 from dodaios.agent_runtimes.provider_errors import classify
 from dodaios.brain import stream_markup
 from dodaios.brain.tool_use_loop import ToolUseLoop
-from dodaios.core.tools_rejection import tools_rejection_hint
 from dodaios.core.protocols import BrainDelta, BrainMessage, BrainRequest, ToolResult
+from dodaios.core.tools_rejection import tools_rejection_hint
 from dodaios.plugins.brain import _openai_base
 from dodaios.plugins.brain._openai_base import stream_complete
 
@@ -191,6 +193,56 @@ async def test_recovered_call_is_executed_by_the_tool_loop() -> None:
     assert executor.calls == [("open_app", {"app": "spotify"})]
     assert result.text == "Spotify is open now."
     assert "<" not in result.text
+
+
+@pytest.mark.parametrize("provider_id", [None, "same-id"])
+async def test_parallel_same_tool_calls_keep_their_own_results(provider_id: str | None) -> None:
+    class Read(_OpenApp):
+        name = "read_file"
+        risk_tier = "safe"
+        read_only = True
+
+    class Executor:
+        def __init__(self) -> None:
+            self.second_finished = asyncio.Event()
+            self.completed: list[str] = []
+
+        async def execute(self, tool: Any, args: dict[str, Any], **_: Any) -> ToolResult:
+            target = args["app"]
+            if target == "first":
+                await asyncio.wait_for(self.second_finished.wait(), timeout=1)
+            self.completed.append(target)
+            if target == "second":
+                self.second_finished.set()
+            return ToolResult(success=True, output=f"result for {target}")
+
+    client = _Client([
+        [_chunk(tool_calls=[
+            _fragment(index=0, call_id=provider_id, name="read_file", arguments='{"app":"first"}'),
+            _fragment(index=1, call_id=provider_id, name="read_file", arguments='{"app":"second"}'),
+        ], finish="tool_calls")],
+        [_chunk(tool_calls=[
+            _fragment(index=0, name="read_file", arguments='{"app":"third"}'),
+        ], finish="tool_calls")],
+        [_chunk("Done.", finish="stop")],
+    ])
+    executor = Executor()
+    loop = ToolUseLoop(_StreamerBrain(client), {"read_file": Read()}, executor)  # type: ignore[arg-type]
+
+    outcome = await loop.run([], user_utterance="check apps")
+
+    assert outcome.text == "Done."
+    assert executor.completed == ["second", "first", "third"]
+    wire = client.calls[-1]["messages"]
+    calls = [call for msg in wire for call in msg.get("tool_calls", [])]
+    ids = [call["id"] for call in calls]
+    assert len(set(ids)) == 3 and all(ids)
+    assert [result["tool_call_id"] for result in wire if result["role"] == "tool"] == ids
+    assert [
+        json.loads(result["content"])["output"] for result in wire if result["role"] == "tool"
+    ] == [
+        f"result for {json.loads(call['function']['arguments'])['app']}" for call in calls
+    ]
 
 
 class _RawTextBrain:

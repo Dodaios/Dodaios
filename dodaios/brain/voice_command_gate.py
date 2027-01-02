@@ -25,6 +25,7 @@ _PROVIDER_ALIASES = (
     "claude-api",
     "openrouter",
     "litellm",
+    "omniroute",
     "grok",
     "anthropic",
     "chatgpt",
@@ -209,7 +210,7 @@ _SUBAGENT_QUALIFIER = re.compile(
 )
 # Longer variants first so "openai-codex" wins over "openai".
 _SUBAGENT_PROVIDER_WORDS = (
-    "openai-codex", "openrouter", "litellm", "antigravity", "grok-build", "grok build",
+    "openai-codex", "openrouter", "litellm", "omniroute", "antigravity", "grok-build", "grok build",
     "grokbuild", "grok-cli", "chatgpt", "anthropic", "claude", "gemini",
     "openai", "grok", "codex", "gpt",
 )

@@ -40,7 +40,7 @@ from dodaios.skills.match_eval import (
     MatchCandidate,
     MatchDecision,
 )
-from dodaios.skills.relevance import normalize_text
+from dodaios.skills.relevance import skill_name_tokens
 
 log = logging.getLogger(__name__)
 
@@ -90,12 +90,10 @@ _SKILL_WORD_RE = re.compile(r"\bskills?\b", re.IGNORECASE)
 #: Namespace prefixes a speaker naturally drops ("the gmail skill").
 _DROPPABLE_NAME_PREFIXES = frozenset({"plugin", "cli"})
 
-_TOKEN_RE = re.compile(r"[a-z0-9]+")
-
 
 def _name_token_sequences(name: str) -> list[tuple[str, ...]]:
     """Spoken token sequences under which a skill name is recognized."""
-    tokens = tuple(t for t in _TOKEN_RE.findall(normalize_text(name)) if t)
+    tokens = skill_name_tokens(name)
     if not tokens:
         return []
     sequences = [tokens]
@@ -135,7 +133,7 @@ def resolve_explicit_skill_request(
         if _INFO_QUESTION_OPENER_RE.match(utterance):
             # A question about the skill must be ANSWERED, never executed.
             return None
-        spoken = tuple(_TOKEN_RE.findall(normalize_text(utterance)))
+        spoken = skill_name_tokens(utterance)
         if not spoken:
             return None
 

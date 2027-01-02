@@ -119,9 +119,9 @@ _CREDENTIAL_VERBS: Final[frozenset[str]] = frozenset(
 )
 _CREDENTIAL_COMMAND: Final[re.Pattern[str]] = re.compile(
     r"(?i)(\bkeyring\b|\bssh-keygen\b|authorized_keys|\bid_(rsa|ed25519)\b|\bcmdkey\b"
-    r"|security\s+find-(generic|internet)-password|\bsecret-tool\b|\bpass\s+(show|insert)\b"
+    r"|security\s+(?:find-(?:generic|internet)-password|dump-keychain)|\bsecret-tool\b|\bpass\s+(show|insert)\b"
     r"|\bgh\s+auth\s+token\b|\baws\s+configure\b|\bgcloud\s+auth\s+print-access-token\b"
-    r"|(^|[\s;&|])(cat|type|more|less|Get-Content)\s+[^\n]*(\.env\b|\.netrc\b|\.pgpass\b|credentials\.json|\.npmrc\b)"
+    r"|(^|[\s;&|])(cat|head|tail|awk|sed|grep|base64|cp|type|more|less|Get-Content|<)\s+[^\n]*(\.env\b|\.netrc\b|\.pgpass\b|credentials\.json|\.npmrc\b|\.aws/credentials\b)"
     r"|\b(export|set|\$env:)\s*[A-Z0-9_]*(KEY|TOKEN|SECRET|PASSWORD|PASSWD)\s*=)"
 )
 
@@ -146,6 +146,7 @@ _DELETE_VERBS: Final[frozenset[str]] = frozenset(
         "delete_project",
     }
 )
+_DELETE_TOOL_NAMES: Final[frozenset[str]] = _DELETE_VERBS - {"delete_file"}
 _DELETE_COMMAND: Final[re.Pattern[str]] = re.compile(
     r"(?i)(\brm\s+(-[a-z]*\s+)*-[a-z]*[rf][a-z]*\b|\bdel\s+(/[a-z]\s+)*/[sfq]\b|\brd\s+/s\b|\brmdir\s+/s\b"
     r"|remove-item\b[^\n]*-recurse|\bshred\b|\bmkfs\b|\bformat\s+[a-z]:|\bdiskpart\b"
@@ -155,13 +156,14 @@ _DELETE_COMMAND: Final[re.Pattern[str]] = re.compile(
 )
 
 _OUTBOUND_VERBS: Final[re.Pattern[str]] = re.compile(
-    r"(?i)^(send|send_message|send_mail|send_email|send_sms|send_dm|reply|reply_message|forward"
-    r"|post|create_post|publish|tweet|share|share_file|invite|message|email|comment|create_comment"
-    r"|create_draft_and_send|dm)$"
+    r"(?i)^(send|send_message|send_mail|send_email|send_sms|send_dm|reply|reply_message|reply_mail"
+    r"|forward|forward_message|post|post_message|create_post|publish|tweet|share|share_file"
+    r"|share_item|invite|message|email|comment|create_comment|create_draft_and_send|dm"
+    r"|place_call)$"
 )
 #: Tools whose "sending" is internal plumbing, not the person's name on a wire.
 _INTERNAL_TOOLS: Final[re.Pattern[str]] = re.compile(
-    r"(?i)(agent|worker|subagent|harness|society|mission|dispatch|spawn|notify|notification)"
+    r"(?i)(?:^|_|-)(agent|worker|subagent|harness|society|mission|spawn|local_notify|toast_notification)(?:$|_|-)"
 )
 _RECIPIENT_KEYS: Final[tuple[str, ...]] = (
     "to",
@@ -176,6 +178,7 @@ _RECIPIENT_KEYS: Final[tuple[str, ...]] = (
     "phone",
     "phone_number",
     "number",
+    "contact",
     "channel",
     "channel_id",
     "chat_id",
@@ -199,10 +202,12 @@ BODY_KEYS: Final[tuple[str, ...]] = (
 
 
 def bare_tool(name: str) -> str:
-    """``mcp__dodaios__gmail`` -> ``gmail``; an MCP prefix never hides a tool."""
-    text = name or ""
+    """``mcp__dodaios__gmail`` or ``gmail/send_mail`` -> bare tool name."""
+    text = (name or "").strip()
     if text.startswith("mcp__"):
-        return text.split("__", 2)[-1]
+        text = text.split("__", 2)[-1]
+    if "/" in text:
+        text = text.rsplit("/", 1)[-1]
     return text
 
 
@@ -266,12 +271,34 @@ def is_outbound(tool_name: str, args: dict[str, Any] | None) -> bool:
     bare = bare_tool(tool_name).lower()
     if _INTERNAL_TOOLS.search(bare):
         return False
+    if bare in ("call-contact", "call_contact", "place_call"):
+        return True
     verb = action_of(args)
     if verb and _OUTBOUND_VERBS.match(verb):
         return True
     if not verb and re.search(r"(?i)^(send|post|publish|share|tweet|reply|forward)(_|-|$)", bare):
         return True
     return False
+
+
+def _has_credential_key(args: dict[str, Any]) -> bool:
+    nested = args.get("arguments")
+    arg_pools = [args, nested] if isinstance(nested, dict) else [args]
+    return any(
+        key.lower() in _CREDENTIAL_KEYS and isinstance(value, str) and value.strip()
+        for pool in arg_pools
+        for key, value in pool.items()
+    )
+
+
+def _is_money_call(low: str, verb: str) -> bool:
+    effective_verb = verb or low
+    reads_only = effective_verb.startswith(("list", "get", "read", "search"))
+    return (
+        verb in _MONEY_VERBS
+        or low in _MONEY_VERBS
+        or (_MONEY_TOOLS.search(low) is not None and not reads_only)
+    )
 
 
 def hard_limit_for(
@@ -292,23 +319,21 @@ def hard_limit_for(
     verb = action_of(args)
     command = command_of(args)
 
-    reads_only = verb.startswith(("list", "get", "read", "search"))
-    if verb in _MONEY_VERBS or (_MONEY_TOOLS.search(low) and verb and not reads_only):
+    if _is_money_call(low, verb):
         return "money"
     if command and _MONEY_COMMAND.search(command):
         return "money"
 
-    if verb in _CREDENTIAL_VERBS:
-        return "credentials"
-    if any(
-        key.lower() in _CREDENTIAL_KEYS and isinstance(value, str) and value.strip()
-        for key, value in args.items()
-    ):
+    if verb in _CREDENTIAL_VERBS or low in _CREDENTIAL_VERBS or _has_credential_key(args):
         return "credentials"
     if command and _CREDENTIAL_COMMAND.search(command):
         return "credentials"
 
-    if verb in _DELETE_VERBS:
+    if (
+        verb in _DELETE_VERBS
+        or low in _DELETE_TOOL_NAMES
+        or (tool_name.startswith("mcp__") and low in _DELETE_VERBS)
+    ):
         return "permanent_delete"
     if command and _DELETE_COMMAND.search(command):
         return "permanent_delete"

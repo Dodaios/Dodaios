@@ -245,6 +245,7 @@ async def put_settings(request: Request, patch: SettingsPatch) -> dict[str, Any]
         updated = {
             "window": changes.get("hotkey", current["window"]),
             "region": changes.get("region_hotkey", current["region"]),
+            "recording": changes.get("recording_hotkey", current["recording"]),
         }
         await request_saved_shortcut_access(
             current, updated,
@@ -419,7 +420,7 @@ async def replace_latest_image(request: Request, id: str) -> dict[str, Any]:  # 
     if size is None:
         raise HTTPException(status_code=400, detail="The edited picture is not a PNG.")
     shot = await asyncio.to_thread(get_store().replace_image, id, body, "image/png", *size)
-    if shot is None and await asyncio.to_thread(_hold_from_library, id, "original"):
+    if shot is None and await asyncio.to_thread(_hold_from_library, id, "original") is not None:
         # Edited from the gallery after its hold expired: hold it again, then edit.
         shot = await asyncio.to_thread(get_store().replace_image, id, body, "image/png", *size)
     if shot is None:

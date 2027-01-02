@@ -17,14 +17,14 @@ months (multiple provider families with keys, a trained wake word, realtime
 mode, wiki content, activated skills). A second device runs **the published
 code** with **an empty or minimal setup**. Identical code therefore does NOT
 mean identical behavior — by design, features gate on capabilities and
-degrade quietly when a key or provider is missing (§3 of `AGENTS.md`).
+degrade quietly when a key or provider is missing.
 
 ## Layer 1 — Version lag (check FIRST, takes 2 minutes)
 
 The device may simply run older code.
 
-- **On the device:** read the running version in the app (top bar / Settings →
-  About) or `GET /api/update/status` → `current`. Do not trust "I just
+- **On the device:** read the running version in the app (the update button in
+  the sidebar says "You have v…") or `GET /api/update/status` → `current`. Do not trust "I just
   reinstalled" — reinstalls have picked up stale checkouts and pre-release
   builds before.
 - **On the dev box:** `git describe --tags`, then
@@ -44,8 +44,8 @@ not exist anywhere else in the world. Ship it before expecting it on a device.
 
 Configuration, credentials, and data **never travel with the code** — that is
 deliberate credential protection, not a sync failure: `data/`, `.env`,
-`jarvis.toml`, the OS keyring, and the Vault are untracked (§2 of
-`AGENTS.md`).
+`jarvis.toml` (`dodaios.toml` on a new install), the OS keyring, and the Vault
+are untracked.
 
 A fresh install therefore starts with: no keys, default providers, default
 mode, no wake word, no wiki, no skills, no trained voices. Because every tier
@@ -55,37 +55,37 @@ user this reads as "the feature is broken on this device".
 
 **Compare the two machines' setups before debugging anything:**
 
-- **The one-call answer: `GET /api/setup-report`** on each running instance
-  (`?format=text` for a human-readable version; also reachable as
-  `dodaios api setup-report get-setup-report`). It is share-safe by
-  construction — key **presence** booleans only, never values — and its
-  `summary` lines are ordered for line-by-line diffing between two devices;
-  `degradations` names every tier that quietly fell back or lacks a key.
-- Manual cross-check: Settings → Providers on both devices; the realtime
-  voice provider under API Keys > Live calls, wake word set, skills activated;
-  `python -m dodaios --check` on both, and diff the output.
+- **Two commands:** `python -m dodaios --doctor --json` (what is registered and
+  ready versus advertised but missing) and `python -m dodaios --check --json`
+  (the hardware) on both devices. Each prints one JSON line per component with
+  `status`, `message` and `hint`; diff the outputs.
+- Manual cross-check: API Keys on both devices, including the realtime voice
+  provider under API Keys > Live calls; wake word set; skills activated.
 
-If the setups differ, align them (in-app — §3 requires every credential path
-to be recoverable in-app) and re-test **before** filing a bug.
+If the setups differ, align them (in the app: every failure a person can hit
+must be fixable there) and re-test **before** filing a bug.
 
 ## Layer 3 — OS gaps (only after layers 1+2 match)
 
 Only when the device runs the same version with an equivalent setup and a
 feature still misbehaves is an OS-specific defect plausible (macOS
 permissions, window control, audio backends). Then the OS-parity rules apply:
-`docs/os-parity.md` + §3 "OS feature parity" in `AGENTS.md`. File it as a
+`docs/os-parity.md` and "Works for every user" in `AGENTS.md`. File it as a
 tracked parity gap, not folklore.
 
 ---
 
 ## Release completeness (the layer-1 prophylaxis)
 
-A release ships the ENTIRE current local state (§2). The checks below are
-automated as a fail-closed gate — run it before tagging, from the repo root:
+A release is cut from `main` by `release-cut.yml`
+([ci-pipeline.md](ci-pipeline.md#3-releases-installers-and-updates)), so a fix
+that is not on `main` is not in it. This fail-closed script checks that by hand,
+from the repo root (no workflow runs it; `--remote origin` when the checkout has
+no `public` remote):
 
 ```bash
-python scripts/ci/check_release_completeness.py                  # pre-tag
-python scripts/ci/check_release_completeness.py --verify-release # post-publish
+python scripts/ci/check_release_completeness.py                  # before the cut
+python scripts/ci/check_release_completeness.py --verify-release # after publishing
 ```
 
 What it enforces (and why each item exists):
@@ -97,6 +97,7 @@ What it enforces (and why each item exists):
 3. **Published Release** (`--verify-release`) — the GitHub **Release** must be
    published, not just the tag pushed; the in-app updater follows
    `releases/latest`, so a tag alone updates nobody.
-4. **Dist freshness** — the frontend `dist/` bundle must be at least as new
-   as the frontend sources (a stale bundle ships invisible-old UI).
+4. **Dist freshness** — where the frontend `dist/` bundle is tracked, it must be
+   at least as new as the frontend sources. `main` does not track it; the
+   release cut builds it for the tag.
 5. **Version parity** — `dodaios/__init__.py` and `pyproject.toml` agree.

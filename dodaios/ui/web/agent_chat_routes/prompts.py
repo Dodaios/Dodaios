@@ -10,6 +10,7 @@ from fastapi import (
     Request,
 )
 
+from dodaios.agent_chat import limit_resume
 from dodaios.agent_chat.credential_requests import CredentialRequestBusy
 from dodaios.agent_chat.service import (
     DECISIONS,
@@ -24,6 +25,9 @@ from dodaios.ui.web.agent_chat_routes.models import (
     ApprovalBody,
     ApprovalRuleBody,
     CredentialBody,
+    DraftResolveBody,
+    LimitResumeDecisionBody,
+    LimitResumePreviewBody,
     PlanBody,
     QuestionAnswerBody,
     QuestionReplyBody,
@@ -213,6 +217,41 @@ async def reply_to_question(
 
 
 @router.post(
+    "/sessions/{session_id}/limit-resume/preview",
+    summary="Preview one provider of the two-step limit card (fresh usage read)",
+)
+async def preview_limit_resume(
+    session_id: str, body: LimitResumePreviewBody, request: Request
+) -> dict[str, Any]:
+    svc = await _r._async_service(request)
+    return await limit_resume.preview_decision(
+        svc,
+        session_id,
+        body.pending_id,
+        provider=body.provider,
+        account_id=body.account_id,
+    )
+
+
+@router.post(
+    "/sessions/{session_id}/limit-resume/decision",
+    summary="Apply the two-step limit card's final decision",
+)
+async def decide_limit_resume(
+    session_id: str, body: LimitResumeDecisionBody, request: Request
+) -> dict[str, Any]:
+    svc = await _r._async_service(request)
+    result = await limit_resume.answer_decision(
+        svc, session_id, body.pending_id, body.decision
+    )
+    if not result.get("ok"):
+        reason = str(result.get("reason") or "unavailable")
+        status = 404 if reason in {"unknown_pending", "unknown_session"} else 409
+        raise HTTPException(status_code=status, detail=reason)
+    return result
+
+
+@router.post(
     "/sessions/{session_id}/credentials/{request_id}",
     summary="Save the secret an agent asked for in its secure credential field",
     openapi_extra={"x-jarvis-dangerous": True},
@@ -322,3 +361,28 @@ async def resolve_plan(session_id: str, body: PlanBody, request: Request) -> dic
     if not ok:
         raise HTTPException(status_code=404, detail="no such open plan")
     return {"ok": True, "turn_id": body.turn_id, "decision": body.decision}
+
+@router.post(
+    "/sessions/{session_id}/drafts/{draft_id}",
+    summary="Send, save as draft, or discard an inline outbound draft card",
+)
+async def resolve_draft(
+    session_id: str, draft_id: str, body: DraftResolveBody, request: Request
+) -> dict[str, Any]:
+    svc = await _r._async_service(request)
+    try:
+        outcome = await svc.resolve_draft(
+            session_id,
+            draft_id,
+            body.action,
+            edits=body.edits or None,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except SessionBusy as exc:
+        raise HTTPException(status_code=409, detail="session is busy") from exc
+    except RuntimeError as exc:
+        raise HTTPException(status_code=502, detail=str(exc)) from exc
+    if outcome is None:
+        raise HTTPException(status_code=404, detail="no such open draft")
+    return outcome

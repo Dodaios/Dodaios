@@ -34,6 +34,7 @@ const CANVAS_CSS = `
 .ed-stage [data-placeholder]:empty::before{content:attr(data-placeholder);color:var(--ink-3)}
 .ed-stage a{pointer-events:none}
 .ed-stage.is-presenting a{pointer-events:auto}
+::highlight(live-unwritten){color:transparent;background-color:transparent;text-decoration-color:transparent}
 @media (prefers-reduced-motion:reduce){.ed-stage *{transition:none!important}}
 `;
 
@@ -43,15 +44,24 @@ const supportsAdopted =
   typeof CSSStyleSheet !== "undefined" &&
   "replaceSync" in CSSStyleSheet.prototype;
 
-/** One constructed stylesheet per css text, shared by every shadow root (60 thumbnails, one parse). */
+/** One constructed stylesheet per css text, shared by every shadow root (bounded LRU). */
+const MAX_SHEETS = 32;
 const sheets = new Map<string, CSSStyleSheet>();
 function sheetFor(css: string): CSSStyleSheet | null {
   if (!supportsAdopted) return null;
   let sheet = sheets.get(css);
-  if (!sheet) {
-    sheet = new CSSStyleSheet();
-    sheet.replaceSync(css);
+  if (sheet) {
+    sheets.delete(css);
     sheets.set(css, sheet);
+    return sheet;
+  }
+  sheet = new CSSStyleSheet();
+  sheet.replaceSync(css);
+  sheets.set(css, sheet);
+  while (sheets.size > MAX_SHEETS) {
+    const oldest = sheets.keys().next().value;
+    if (oldest === undefined) break;
+    sheets.delete(oldest);
   }
   return sheet;
 }

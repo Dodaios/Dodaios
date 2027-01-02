@@ -163,6 +163,21 @@ _RUNTIME_PROVIDER_UNSUPPORTED: dict[str, str] = {
 }
 
 
+def _resolve_agent_runner(agent: AgentRecord, provider: str, account_id: str | None) -> str:
+    from dodaios.agent_chat.service import resolve_runner
+
+    chosen_runtime = str(agent.runtime)
+    if chosen_runtime not in ("", "jarvis"):
+        from dodaios.agent_runtimes.model_map import supports
+
+        if not supports(provider):
+            raise HTTPException(422, _RUNTIME_PROVIDER_UNSUPPORTED)
+    elif not provider:
+        return "brain"
+    acct = agent.account_id if account_id is None else account_id
+    return resolve_runner(provider, surface="society", runtime=chosen_runtime, account_id=acct)
+
+
 def _validated_chat_runner(
     rt: SocietyRuntime,
     agent: AgentRecord,
@@ -178,31 +193,14 @@ def _validated_chat_runner(
         normalize_permission,
         society_mode_supported,
     )
-    from dodaios.agent_chat.service import resolve_runner
 
-    chosen_runtime = str(agent.runtime)
-    if chosen_runtime not in ("", "jarvis"):
-        from dodaios.agent_runtimes.model_map import supports
-
-        if not supports(provider):
-            raise HTTPException(422, _RUNTIME_PROVIDER_UNSUPPORTED)
-    runner = resolve_runner(
-        provider,
-        surface="society",
-        runtime=chosen_runtime,
-        account_id=agent.account_id if account_id is None else account_id,
-    )
-    mode = approval_mode if approval_mode is not None else (
-        str(agent.approval_mode) if agent.approval_mode is not None else ""
-    )
+    runner = _resolve_agent_runner(agent, provider, account_id)
+    mode = approval_mode if approval_mode is not None else str(agent.approval_mode or "")
     if not mode and agent.agent_id == rt.lead_id:
-        # The lead uses the app's chat policy; NULL is not a legacy Ask choice.
         mode = default_permission("jarvis")
     if mode and not society_mode_supported(runner, mode):
         raise HTTPException(422, "This runner cannot provide an actionable approval for that mode.")
-    ceiling = str(
-        permission_ceiling if permission_ceiling is not None else agent.permission_ceiling
-    )
+    ceiling = str(agent.permission_ceiling if permission_ceiling is None else permission_ceiling)
     if not mode and ceiling != "safe" and not society_mode_supported(runner, "ask"):
         raise HTTPException(
             422, "This runner cannot provide an actionable approval for this legacy agent."
@@ -344,14 +342,10 @@ class RoomSayBody(BaseModel):
 
 
 def _agent_row(agent: AgentRecord, request: HTTPConnection) -> dict[str, Any]:
-    """Serialize an agent; the lead wears the name derived from the wake phrase.
-
-    The roster row keeps its seeded name, but the lead IS the assistant, so every
-    surface (office, roster, chat, CLI) shows what the user calls it. Resolved per
-    request, so a changed wake word shows up without a restart.
-    """
-    row = display_row(agent, getattr(request.app.state, "config", None))
-    row["billed_per_token"] = _billed_per_token(agent, getattr(request.app.state, "config", None))
+    """Serialize an agent; the lead wears the name derived from the wake phrase."""
+    cfg = getattr(request.app.state, "config", None)
+    row = display_row(agent, cfg)
+    row["billed_per_token"] = _billed_per_token(agent, cfg)
     return row
 
 
@@ -384,21 +378,24 @@ async def list_agents(request: Request, include_archived: bool = False) -> dict[
     from dodaios.agent_chat.attention import waiting_reasons
 
     reasons = await waiting_reasons(request.app.state)
-    rows = []
-    for agent in agents:
-        row = _agent_row(agent, request)
-        # What it waits on the person for (a question, an approval, ...), or None.
-        row["waiting_reason"] = reasons.get(agent.agent_id)
-        if agent.state == "paused":
-            row["run_state"] = "paused"
-        elif row["waiting_reason"] is not None:
-            row["run_state"] = "waiting"
-        elif rt.checkpoints.is_busy(agent.agent_id):
-            # A scheduler run OR a turn typed into the card: both are work.
-            row["run_state"] = "working"
-        else:
-            row["run_state"] = "idle"
-        rows.append(row)
+
+    def _build_rows() -> list[dict[str, Any]]:
+        out: list[dict[str, Any]] = []
+        for agent in agents:
+            row = _agent_row(agent, request)
+            row["waiting_reason"] = reasons.get(agent.agent_id)
+            if agent.state == "paused":
+                row["run_state"] = "paused"
+            elif row["waiting_reason"] is not None:
+                row["run_state"] = "waiting"
+            elif rt.checkpoints.is_busy(agent.agent_id):
+                row["run_state"] = "working"
+            else:
+                row["run_state"] = "idle"
+            out.append(row)
+        return out
+
+    rows = await asyncio.to_thread(_build_rows)
     return {"agents": rows, "total": len(rows)}
 
 

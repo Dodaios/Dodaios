@@ -1,0 +1,141 @@
+{
+  "slug": "devin-queue-auto-retry",
+  "tasks": [
+    {
+      "id": "D1",
+      "title": "Classify a Devin try outcome",
+      "layer": "domain",
+      "deps": [],
+      "acs": [
+        "AC-02",
+        "AC-09",
+        "AC-10",
+        "AC-11"
+      ],
+      "dod": "A pure classifier maps a failed turn to quota, queued, other or accepted with fixtures from the recorded Devin message.",
+      "files_hint": [
+        "dodaios/agent_chat/limit_resume_retry.py",
+        "tests/unit/agent_chat/test_limit_resume_retry.py"
+      ]
+    },
+    {
+      "id": "D2",
+      "title": "Persist retry state on the pending record",
+      "layer": "infra",
+      "deps": [],
+      "acs": [
+        "AC-08"
+      ],
+      "dod": "One additive column holds count, next try, in-doubt marker and carried messages; the store round-trips it and an old database migrates.",
+      "files_hint": [
+        "dodaios/agent_chat/store.py",
+        "dodaios/agent_chat/pending_resume_store.py"
+      ]
+    },
+    {
+      "id": "D3",
+      "title": "Arm retry by default on Devin limits and absorb refused turns",
+      "layer": "app",
+      "deps": [
+        "D1",
+        "D2"
+      ],
+      "acs": [
+        "AC-01",
+        "AC-11",
+        "AC-12"
+      ],
+      "dod": "A Devin quota failure arms decision retry with no reset-time wait; a refused try adds no card, notice or error event.",
+      "files_hint": [
+        "dodaios/agent_chat/limit_resume.py"
+      ]
+    },
+    {
+      "id": "D4",
+      "title": "Run the 30 s retry loop, one try in flight",
+      "layer": "app",
+      "deps": [
+        "D3"
+      ],
+      "acs": [
+        "AC-02",
+        "AC-06",
+        "AC-09",
+        "AC-10b"
+      ],
+      "dod": "The scheduler resends every 30 s with one in flight, settles on accept, stops with a reason on other failures or changed context.",
+      "files_hint": [
+        "dodaios/agent_chat/limit_resume.py",
+        "tests/unit/agent_chat/test_limit_resume_retry.py"
+      ]
+    },
+    {
+      "id": "D5",
+      "title": "Carry the person's message on the retry",
+      "layer": "app",
+      "deps": [
+        "D4"
+      ],
+      "acs": [
+        "AC-04"
+      ],
+      "dod": "A person's message is sent at once; if refused it is stored and later tries send it instead of the continuation, in order.",
+      "files_hint": [
+        "dodaios/agent_chat/limit_resume.py"
+      ]
+    },
+    {
+      "id": "D6",
+      "title": "Progress state, credit warning and Stop on the card",
+      "layer": "app",
+      "deps": [
+        "D4"
+      ],
+      "acs": [
+        "AC-03",
+        "AC-05",
+        "AC-07"
+      ],
+      "dod": "Progress updates the card in place with count and next time; Stop retrying and card answers stop the retry; the on-demand warning is flagged when applicable.",
+      "files_hint": [
+        "dodaios/agent_chat/limit_resume.py",
+        "dodaios/agent_chat/service_parts/turn_prompts.py"
+      ]
+    },
+    {
+      "id": "D7",
+      "title": "Restart-proof re-arm with in-doubt reconciliation",
+      "layer": "app",
+      "deps": [
+        "D4"
+      ],
+      "acs": [
+        "AC-08"
+      ],
+      "dod": "Boot re-arms retry records, reconciles an unconfirmed send before sending, and never sends the same continuation twice.",
+      "files_hint": [
+        "dodaios/agent_chat/limit_resume.py"
+      ]
+    },
+    {
+      "id": "D8",
+      "title": "Retry strings in four locales and the progress card in the frontend",
+      "layer": "ui",
+      "deps": [
+        "D6",
+        "P6"
+      ],
+      "acs": [
+        "AC-03",
+        "AC-05",
+        "AC-07",
+        "AC-13"
+      ],
+      "dod": "Retry progress, stop, warning and stop-reason strings exist in all locales and render in LimitResumeCard.",
+      "files_hint": [
+        "dodaios/i18n/locales/*.json",
+        "dodaios/ui/web/frontend/src/components/agentchat/questions/"
+      ]
+    }
+  ]
+}

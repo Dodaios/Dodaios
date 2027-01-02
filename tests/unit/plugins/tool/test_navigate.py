@@ -76,13 +76,6 @@ async def test_canonical_id_publishes_navigate(tool: NavigateTool, bus: Recordin
         ("Nodes", "visualization"),
         ("my nodes", "visualization"),
         ("artifacts", "visualization"),
-        # My Pets: the id itself and the phrases that name the app's own pet.
-        ("pets", "pets"),
-        ("My Pets", "pets"),
-        ("desktop pet", "pets"),
-        ("Haustier", "pets"),  # i18n-allow: input vocab
-        ("meine pets", "pets"),  # i18n-allow: input vocab
-        ("mis mascotas", "pets"),  # i18n-allow: input vocab
         # Factory: the id itself and the phrases that name the app's own factory.
         ("factory", "factory"),
         ("Agent Factory", "factory"),
@@ -132,6 +125,14 @@ def test_phone_means_the_phone_page_for_the_tool_and_the_intent_matcher() -> Non
     assert SECTION_PHRASES["telefon"] == "phone"
     # The call-number setup keeps its own words.
     assert _resolve("telefonie") == "telephony"
+
+
+def test_two_word_sections_resolve_from_their_spoken_name() -> None:
+    from dodaios.plugins.tool.navigate import _resolve
+
+    assert _resolve("code review") == "code-review"
+    assert _resolve("Learning Book") == "learning-book"
+    assert _resolve("command center") == "command-center"
 
 
 def test_removed_sections_are_unknown() -> None:

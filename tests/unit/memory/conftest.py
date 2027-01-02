@@ -15,9 +15,9 @@ from dodaios.core.events import Event
 from dodaios.memory.curator.merger import Merger
 from dodaios.memory.curator.validator import Validator
 from dodaios.memory.people import PersonStore
+from dodaios.memory.templates import render_user_md
 from dodaios.memory.user_profile import UserProfile
 from dodaios.memory.workspace import Workspace
-
 
 # ----------------------------------------------------------------------
 # FakeBus — collects published events instead of actually dispatching them
@@ -61,6 +61,8 @@ def workspace(tmp_path: Path) -> Workspace:
 
 @pytest.fixture
 def profile(workspace: Workspace) -> UserProfile:
+    if not workspace.user_path.exists():
+        workspace.user_path.write_text(render_user_md(), encoding="utf-8")
     return UserProfile.load(workspace.user_path)
 
 
