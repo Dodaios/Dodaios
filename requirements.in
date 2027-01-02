@@ -102,11 +102,8 @@ onnxruntime>=1.17; sys_platform != 'darwin'
 # pyautogui + mss are desktop-only (need a display) and live in the
 # pyproject.toml [desktop] extra, NOT the base lockfile.
 psutil>=6.1
-# Floor 12.3.0: a large batch of Pillow image-decoder advisories (JPEG2000
-# scratch-buffer DoS, McIdas AREA mmap out-of-bounds read, RankFilter/
-# ImagingExpand heap overflow, and the CVE-2026-54058..59205 cluster) affect
-# every release through 12.2.x and are all fixed in 12.3.0 — never resolve lower.
-pillow>=13.0.0
+# Pillow 13.1.0 fixes the ImageMath crash (CVE-2026-137940).
+pillow>=13.1.0
 
 # Observability
 # Ceiling <1.46: opentelemetry-api 1.46.0 made every get_logger() parameter

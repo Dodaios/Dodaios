@@ -52,6 +52,7 @@ def test_every_other_finding_blocks(report, accepted, today, why) -> None:
 
 
 def test_an_exception_for_unused_code_ends_when_the_product_uses_it(monkeypatch) -> None:
+    monkeypatch.setitem(audit.MUST_STAY_UNUSED, CVE, "ImageMath")
     monkeypatch.setattr(audit, "users_of", lambda name: ["dodaios/vision/new.py"])
     blocking, _ = audit.judge(_report(), ACCEPTED, TODAY)
     assert "used in dodaios/vision/new.py" in blocking[0]
@@ -59,8 +60,16 @@ def test_an_exception_for_unused_code_ends_when_the_product_uses_it(monkeypatch)
 
 def test_the_product_does_not_use_the_code_an_exception_calls_unused() -> None:
     assert audit.users_of("Image"), "the search finds nothing at all"
-    for name in audit.MUST_STAY_UNUSED.values():
+    for name in {"ImageMath", *audit.MUST_STAY_UNUSED.values()}:
         assert audit.users_of(name) == []
+
+
+def test_pillow_no_longer_has_an_exception_even_if_the_advisory_has_no_fix_metadata() -> None:
+    accepted = audit.accepted_until()
+    assert {CVE, "GHSA-rr9w-vmjp-9cg9"}.isdisjoint(accepted)
+    blocking, passed = audit.judge(_report(alias="GHSA-rr9w-vmjp-9cg9"), accepted, TODAY)
+    assert not passed
+    assert len(blocking) == 1 and "no exception" in blocking[0]
 
 
 def test_every_exception_in_the_repository_is_dated() -> None:

@@ -51,7 +51,7 @@
     "canopy/package-lock.json": "d8602ab7f20f73bdc600bbe7c0f468bbd24f52be5c88aebf0e41f513e9c04098",
     "canopy/package.json": "fd47ea282f0b707d76d439f7bb85f524f8dd9a4b8195200044989f725d983d85",
     "canopy/requirements-qa.txt": "7bee0e6851804e6a615260be81085f349fd32880d5a49f2c5adc9e124073abff",
-    "canopy/requirements-win64.lock": "bc871bf2ec7849f6049ef7678d1389e1fb8062a9c37d3572fca5c362829024d3",
+    "canopy/requirements-win64.lock": "d05c494293e2be1bfbb11df946e805ec3f8346c9d97309f5e51e2f1c54a35860",
     "canopy/requirements.txt": "9f06aed356127f1fafc10638a38fcc2eb2b1fbe5ae62e58d50c9fa367ace7e04",
     "docs/legal/LICENSE-MIT-5.7.0.txt": "e591401d6bdba6400e2987c275a07a84d1e484fcb4b1556f43e1e7ac4f36cf2d",
     "dodaios/assets/audio/outgoing-ringback.wav": "d8eb3672b7544b7e746692dc8571605348b526f72ebef3d0204f87a08aedb65a",
@@ -314,7 +314,7 @@
     "dodaios/ui/web/frontend/src/assets/tool-brands/stripe.svg": "130c6d957b8977f5eda2928267b9df531ca038a400a801765d263801bb1bd870",
     "dodaios/voice_engine/models.py": "9aea1fa3cf0ff682602e5bc473df574a5d3ad9c53a96b9d51dfc2171ba8258f1",
     "dodaios/voice_engine/requirements-engine.txt": "fd0416bf699b350dc1dd10a1f71fa95f60e0d89a79ca807369cd0d90568505ad",
-    "external-licenses/config.json": "894edfdfa68cdda1a5b01693bba948b7628eeb54ac193b2d0de12d69d6de5d4d",
+    "external-licenses/config.json": "3f9a975e595f586083c0350e816e12a7b81100b7baad86ac64aebd91f935bbea",
     "external-licenses/sources/CC-BY-4.0.txt": "d557539df68e771cc1eedcc91d13f70fca930e508d11eedcafa4b15db49e3744",
     "external-licenses/sources/CC-BY-NC-SA-4.0.txt": "600ca4e25fe11762b75a97e714707fab48bb778374e92d24c6ca068791661c11",
     "external-licenses/sources/CC0-1.0.txt": "a2010f343487d3f7618affe54f789f5487602331c0a8d03f49e9a7c547cf0499",
@@ -339,10 +339,10 @@
     "external-licenses/sources/strictdom.txt": "2c0cd14e6202a458ca4831c68bbd5c6f22458fb95e9edce3c48a25db8cbb9273",
     "external-licenses/sources/uri.txt": "c03c6bc1445ed4283d9334d648cb8de3baa3c66da1aeb786a33fbe9ef5cda235",
     "install/requirements-bootstrap.txt": "5f9a7d1662bb98edf0850884ede2020cefe2bc943cedae31ccefd38e6d19b57f",
-    "pyproject.toml": "599db64748c92040ac72a3b65c11813bd0f9cbee7c5b09657243f08d8be7438b",
-    "requirements-full.txt": "0f3c413bb2892d4ece1af670b4edbacc00ac026e4e5c22f8642861615a53dabf",
-    "requirements.in": "b1a480d1748ba7638e36c02d79d4ec20440884933a9120c0e27d25ee3329097a",
-    "requirements.txt": "353c0454f18302f6e32f8c4e1bf6460f9a1ec25c20e074f3be704aadc9944475",
+    "pyproject.toml": "f39d7f5f8c429d86adf16e36948d1ba09577a436187dcc9f2ca7bbc8f8eac766",
+    "requirements-full.txt": "ab8c13afe82e053fee847bc14483d2d84731a00296cd42ec8318dff535856433",
+    "requirements.in": "c9161a6bd0cdd3086798e9ad51560ac9a8d24985f46762e34bf8b12f2a55c5e4",
+    "requirements.txt": "1292acc920bf6b69efcf777e6c7365c72f3887a1c5feff3372badd590afeb697",
     "scripts/bench/data/dictation_synthetic_1.wav": "2aacf47e71051dc73258646427cd66b6c3537d0c1c1bfce57e3d65be57fbf239",
     "scripts/bench/data/dictation_synthetic_2.wav": "91edcfa69cc3c3d2c5df3bbed5c550864bd627bd1744ab2a1c2ba124f9b3377c",
     "scripts/bench/data/dictation_synthetic_3.wav": "5fbfba8a4558a20fd9c1bbdb0945700eab5d4a7b16ee7b411b2c0a5ed6721c70",
@@ -507,7 +507,7 @@
     "unreal/FjordWorks/SourceArt/Terrain/Scans/shrub_02/textures/shrub_02_diff_1k.jpg": "9956eff294034d70516d867e9668428a23d782feb3d4c34061dce5e44bacd5a8",
     "unreal/FjordWorks/SourceArt/Terrain/Scans/shrub_02/textures/shrub_02_nor_gl_1k.jpg": "54c24e433365d5410223b7ebd2b33042b80831f80976e10768114db5ef6911d7",
     "unreal/FjordWorks/SourceArt/Terrain/T_Bathymetry.png": "691394bc9363c86e3bce849b6a678b1568d8f0be196ef212369f08854069da06",
-    "uv.lock": "90409ead7e1b627ac2daff6a76c017f6bda4065086e876a3e2d12389e2fa1c98"
+    "uv.lock": "a51b7ce9847fc38cb83decc428422e8adcaaaea8be2d7d4e020cc84152661a2e"
   },
   "manual_review": {
     "canopy": "Check the separate native game, engine runtime, embedded browser, monitor fonts and studio assets for each platform before distributing a Canopy release.",
@@ -12344,14 +12344,14 @@
       "license": "MIT-CMU",
       "scopes": [
         "dodaios/assets/browser/requirements.lock",
-        "pyproject.toml [base] pillow>=13.0.0"
+        "pyproject.toml [base] pillow>=13.1.0"
       ],
       "sha256": "a2b55dd6b2a4c4b7d87ffa56bdb33fdc5fdb9a462173861a7bc097f17d91cb09",
       "url": "https://files.pythonhosted.org/packages/45/89/da2f7971a317f83d807fdd4065c0af40208e59e692cc43d315a71a0e96d1/pillow-12.3.0-cp312-cp312-win_amd64.whl"
     },
-    "pypi:pillow@13.0.0": {
+    "pypi:pillow@13.1.0": {
       "documents": {
-        "pillow-13.0.0.dist-info/licenses/LICENSE": "8a7c3aafaafcc1f52806c44dd0c61665765cf2543db4a37b7531ef3a6a70f846"
+        "pillow-13.1.0.dist-info/licenses/LICENSE": "ff96f801e5c18f69bfd252e9eb6ce944d6e9aeebf6af27365520fd67b1de500a"
       },
       "license": "MIT-CMU",
       "scopes": [
@@ -12359,10 +12359,10 @@
         "requirements-full.txt",
         "requirements.txt",
         "uv.lock",
-        "pyproject.toml [base] pillow>=13.0.0"
+        "pyproject.toml [base] pillow>=13.1.0"
       ],
-      "sha256": "ff3fe9eb621fbb9db4c4be33ab946f6bac5f98ab50ca8d3260503653656c961b",
-      "url": "https://files.pythonhosted.org/packages/ff/cd/73a79ecdc822076002eb24b5e1e4a530b0bb5310fcb6d239abbec877110b/pillow-13.0.0-cp312-cp312-win_amd64.whl"
+      "sha256": "286d847c7cd91a73d687cceaaf8e5407b2c51021690336c111c71fefa7a1c5e9",
+      "url": "https://files.pythonhosted.org/packages/e9/48/194f9a72add03931758887e5a1f7bec7c8722a858481daf76df2a9a5bbe6/pillow-13.1.0-cp312-cp312-win_amd64.whl"
     },
     "pypi:pip@26.2.1": {
       "documents": {
@@ -16967,7 +16967,7 @@
         "Check embedded copyleft or use restrictions, exceptions and alternatives"
       ]
     },
-    "pypi:pillow@13.0.0": {
+    "pypi:pillow@13.1.0": {
       "declared": "MIT-CMU",
       "reasons": [
         "Check embedded copyleft or use restrictions, exceptions and alternatives"
