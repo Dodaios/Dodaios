@@ -91,14 +91,8 @@ changes, including when Linux extracts the AppImage into a fresh directory.
 On Linux the new default chat store is `~/.dodaios-data/data/agent_chat.db`.
 An explicitly configured custom memory path stays in use. When the current
 program directory still contains `data/*.db`, the app keeps that directory
-in use, even if it holds only older chats or sessions.
-
-Before replacing a retained Linux extraction, close the app and back up
-its entire `usr/bin/_internal/data/` directory, including any SQLite
-`-wal` and `-shm` files. Keep the backup private. To reopen that store,
-set `memory.data_dir` to the absolute path of a separate, writable copy.
-Keep the newer profile intact. The app does not search temporary folders,
-combine databases or recover deleted extractions.
+in use, even if it holds only older chats or sessions. A relative custom
+path still depends on the working directory.
 
 An install from before the rename keeps its `jarvis.toml`, and its directory
 stays in use under the earlier name (`%LOCALAPPDATA%\Jarvis`, `~/.jarvis`) until
@@ -106,9 +100,44 @@ the desktop app moves it to the current one and leaves a link behind.
 
 Without it, `dodaios.core.config` would anchor both to the bundle's own
 directory, where an in-place upgrade overwrites the user's settings and an
-uninstall deletes their memory. An explicitly exported `DODAIOS_CONFIG` /
-`DODAIOS_DATA_DIR` still wins, so a maintainer can point a frozen build at a
-scratch directory.
+uninstall deletes their memory. The hook respects explicit `DODAIOS_CONFIG`
+and `DODAIOS_DATA_DIR` values. For a separate memory store, use an absolute
+`memory.data_dir` path.
+
+#### Recover chats from a v7.4.1 AppImage
+
+A new extraction cannot find chats left in the previous one. An existing
+user profile can show completed setup and still have an empty chat list.
+If the old folder is already gone, start from a surviving backup or
+snapshot. Reinstalling the binary cannot recreate missing conversations.
+
+1. Find the old extraction's `usr/bin/_internal/data/` directory. Look for
+   `agent_chat.db`. If the extraction may disappear on exit, preserve a
+   consistent filesystem snapshot before closing. Avoid piecemeal copies of
+   live SQLite files.
+2. For a retained folder, quit Dodaios and its background processes. Back
+   up the entire old data folder, including any SQLite `-wal` and `-shm`
+   files. Keep a separate backup of your current profile. Both can hold
+   private data and credentials.
+3. Make a writable copy of the trusted old data folder in a new, private
+   location outside the program, temporary folders and the new profile.
+   Check that the copy contains `agent_chat.db` directly. Leave the backup
+   untouched. Opening the app can write to the working copy.
+4. With Dodaios stopped, use the absolute path of the copy for
+   `memory.data_dir` in the [active configuration](product/reference/configuration-reference.md)
+   and restart. Keep the previous setting so you can switch back.
+   Alternatively, for one launch without changing the saved setting,
+   replace both example paths below with absolute paths.
+
+   ```sh
+   DODAIOS__MEMORY__DATA_DIR="/path/to/working-copy" "/path/to/Dodaios-Linux-x86_64.AppImage"
+   ```
+
+5. Check a known conversation. To return to the newer history, quit fully,
+   restore the previous setting if you changed it and start normally. If the
+   copy is empty or inaccessible, check its path and permissions before
+   trying a fresh copy. Never overwrite the new profile or mix files across
+   snapshots. The two histories stay separate.
 
 ---
 
