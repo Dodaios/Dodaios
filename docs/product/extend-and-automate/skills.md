@@ -8,7 +8,7 @@ order: 2
 diataxis: explanation
 status: active
 owner: maintainers
-last_reviewed: 2026-12-28
+last_reviewed: 2027-01-02
 phase: "-"
 audience: end-user
 tags: [skills, automation, triggers, safety, extensions]
@@ -109,6 +109,21 @@ Import rules:
 - A name that collides with an installed or built-in skill is refused.
 - An unsupported field from another agent's format fails the import with the
   exact validation error; remove it from the source file and import again.
+
+## Import from Installed Coding CLIs and Sync Back
+
+In **Plugins > Skills > Add**, choose **Import from installed CLIs** to see
+skill folders found on this computer. Select sources and import their `SKILL.md`
+folders into Dodaios. Existing Dodaios skills with the same name are kept;
+imported instructions that fail the safety lint arrive as drafts for review.
+The source folders are not changed.
+
+Choose **Sync skills to CLIs** to copy enabled Dodaios skills to selected CLI
+skill folders. This is an explicit action, not a background sync. Built-in
+skills are excluded unless you select the option to include them. A folder
+created manually outside Dodaios is never overwritten. A later sync updates or
+removes only folders marked as managed by Dodaios; review the selected targets
+before syncing. The shared Agents skills folder is the default target.
 
 ## Create Your Own Skill
 
