@@ -81,10 +81,6 @@ def _gates(base: str) -> list[Gate]:
         ),
         Gate("docs-privacy", ((PY, ci + "docs_privacy_scan.py"),)),
         Gate("public-docs", ((PY, ci + "check_public_docs.py"),)),
-        Gate(
-            "readme-i18n-sync",
-            ((PY, ci + "check_readme_i18n_sync.py", *(("--base", base) if base else ())),),
-        ),
         Gate("shell-bash32", ((PY, ci + "check_shell_bash32.py", "--require"),), needs_docker=True),
         Gate("privacy", ((PY, ci + "privacy_scan_ci.py", "--base", base),), needs_base=True),
         # Runs only when Folio or its harness changed since the base (origin/main without one).

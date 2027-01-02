@@ -23,6 +23,7 @@ from dodaios.core.branding import (
     WINDOWS_BRANDED_LAUNCHER_DIR_NAME,
 )
 from dodaios.core.instance import current_instance
+from dodaios.desktop_shell.active_icon import app_icon_path
 
 # Every OS-facing identity below follows the *instance* this process runs as
 # (``dodaios.core.instance``): the default app keeps the stable branding
@@ -959,7 +960,7 @@ def ensure_start_menu_shortcut(
     pythonw = _shortcut_launch_target()
     if pythonw is None:
         return False
-    ico = icon_path or project_icon_path()
+    ico = icon_path or app_icon_path()
     lnk = programs / START_MENU_SHORTCUT_NAME
     iid = pywintypes.IID(_IID_IPROPERTYSTORE)
 
@@ -1226,7 +1227,7 @@ def repair_taskbar_pins(
     target = _shortcut_launch_target()
     if target is None:
         return 0
-    ico = icon_path or project_icon_path()
+    ico = icon_path or app_icon_path()
     repaired = 0
     for lnk in sorted(pins.glob("*.lnk")):
         if _read_shortcut_aumid(lnk) != aumid:
@@ -1267,10 +1268,18 @@ def _notify_shell_of_shortcut(lnk: Path) -> None:
     try:
         import ctypes
 
-        SHCNE_CREATE, SHCNE_UPDATEDIR, SHCNF_PATHW = 0x0002, 0x1000, 0x0005
+        SHCNE_CREATE, SHCNE_UPDATEDIR, SHCNE_UPDATEITEM, SHCNF_PATHW = (
+            0x0002,
+            0x1000,
+            0x2000,
+            0x0005,
+        )
         shell32 = ctypes.windll.shell32
         shell32.SHChangeNotify(
             SHCNE_CREATE, SHCNF_PATHW, ctypes.c_wchar_p(str(lnk)), None
+        )
+        shell32.SHChangeNotify(
+            SHCNE_UPDATEITEM, SHCNF_PATHW, ctypes.c_wchar_p(str(lnk)), None
         )
         shell32.SHChangeNotify(
             SHCNE_UPDATEDIR, SHCNF_PATHW, ctypes.c_wchar_p(str(lnk.parent)), None
@@ -1308,7 +1317,7 @@ def ensure_windows_app_identity(
     """
     if sys.platform != "win32":
         return False
-    ico = project_icon_path()
+    ico = app_icon_path()
     ico_arg = ico if ico.is_file() else None
     # Name the taskbar button (shortcut) + the toast identity (registry). Both
     # best-effort and must be in place before the AUMID is set + the window
@@ -1383,7 +1392,7 @@ def set_window_relaunch_properties(
         except Exception:  # noqa: BLE001 — already initialized / free-threaded
             pass
 
-        ico = ico_path or project_icon_path()
+        ico = ico_path or app_icon_path()
         fmtid = pywintypes.IID(_APPUSERMODEL_FMTID)
         store = propsys.SHGetPropertyStoreForWindow(
             hwnd, propsys.IID_IPropertyStore
@@ -1523,7 +1532,7 @@ def apply_tk_window_icon(root: Any) -> None:
     """
     if sys.platform == "win32":
         ensure_windows_app_identity()
-        ico_path = project_icon_path()
+        ico_path = app_icon_path()
         if not ico_path.is_file():
             return
         try:
@@ -1540,9 +1549,9 @@ def apply_tk_window_icon(root: Any) -> None:
 
     # Linux / macOS — portable Tk icon via the PNG (_NET_WM_ICON).
     try:
-        from dodaios.assets import bundled_app_icon_png
+        from dodaios.desktop_shell.active_icon import app_icon_png
 
-        png = bundled_app_icon_png()
+        png = app_icon_png()
     except Exception as exc:  # noqa: BLE001
         logger.debug("bundled PNG icon lookup failed: {}", exc)
         png = None
@@ -1907,9 +1916,9 @@ def apply_macos_dock_icon() -> bool:
         logger.debug("AppKit unavailable; Dock icon not set: {}", exc)
         return False
     try:
-        from dodaios.assets import bundled_app_icon_png
+        from dodaios.desktop_shell.active_icon import app_icon_png
 
-        png = bundled_app_icon_png()
+        png = app_icon_png()
         if png is None or not png.is_file():
             return False
         image = NSImage.alloc().initWithContentsOfFile_(str(png))

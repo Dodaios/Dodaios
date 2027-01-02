@@ -22,10 +22,12 @@ import { useEffect, useRef, useState } from "react";
 import { ArrowDown, FileChartColumn } from "lucide-react";
 
 import { useNearViewport, useBoxSize } from "@/components/visualization/ArtifactCovers";
+import { useCapabilities } from "@/hooks/useCapabilities";
 import { artifactDownloadUrl } from "@/hooks/useOutputs";
 import { useThemeValue } from "@/hooks/useTheme";
 import { artifactPageUrl } from "@/hooks/useVisualArtifacts";
 import { useT } from "@/i18n";
+import { saveAppUrlOrDownload } from "@/lib/clipboard";
 import { cn } from "@/lib/utils";
 import { useNodePeek } from "@/store/nodePeek";
 import { preloadNodePeek } from "@/components/nodes/peek/peekFrame";
@@ -213,6 +215,8 @@ export function PageCard({ item, mode = "preview" }: { item: NoticeItem; mode?: 
   const cardRef = useRef<HTMLElement | null>(null);
   const live = useLiveCard(page !== null && mode !== "hidden" ? page.artifact : null, page?.title ?? "", chat, cardRef);
   const assistantName = useEventStore((s) => s.assistantName);
+  const pushToast = useEventStore((s) => s.pushToast);
+  const native = useCapabilities().data?.native_file_actions === true;
   if (!page || mode === "hidden") return null;
   if (mode === "link") {
     return (
@@ -297,6 +301,27 @@ export function PageCard({ item, mode = "preview" }: { item: NoticeItem; mode?: 
           data-testid="page-card-download"
           aria-label={`${t("reports.download")}: ${page.title}`}
           title={t("reports.download")}
+          onClick={(event) => {
+            if (!native) return;
+            event.preventDefault();
+            void saveAppUrlOrDownload({
+              url: artifactDownloadUrl(page.slug, page.path),
+              filename: fileName,
+              native: true,
+              strict: true,
+            })
+              .then((saved) => {
+                if (saved) {
+                  pushToast("success", `${t("session_detail.saved_to_downloads")} ${saved.savedPath}`, {
+                    filePath: saved.savedPath,
+                    filename: saved.filename,
+                  });
+                }
+              })
+              .catch(() => {
+                pushToast("error", t("common.error"));
+              });
+          }}
           className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full border border-border bg-background text-foreground transition-colors hover:bg-secondary"
         >
           <ArrowDown className="h-4 w-4" aria-hidden />

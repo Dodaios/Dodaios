@@ -106,6 +106,9 @@ from dodaios.core.bus import EventBus, reset_default_bus  # noqa: E402
 
 
 def pytest_configure(config) -> None:  # noqa: ANN001
+    from tests.temproot import redirect_if_unreadable
+
+    redirect_if_unreadable(config.option.basetemp)
     config.addinivalue_line(
         "markers",
         "no_auto_web_auth: use explicit credentials against the production web boundary",
@@ -121,6 +124,7 @@ _LONGEST_TEST_ID = 32_767 - len("PYTEST_CURRENT_TEST=") - len(" (teardown)")
 def pytest_collection_modifyitems(config, items) -> None:  # noqa: ANN001, ARG001
     """Refuse, on every platform, a test id too long for Windows: give the test short
     ``ids=`` instead of an id pytest spells out of a long parameter."""
+    _skip_held_back_items(items)
     long_ids = [item.nodeid for item in items if len(item.nodeid) > _LONGEST_TEST_ID]
     if long_ids:
         raise pytest.UsageError(
@@ -391,6 +395,7 @@ def _authenticated_test_clients(request, monkeypatch):  # noqa: ANN001
         headers = dict(kwargs.get("headers") or {})
         headers.setdefault("origin", origin)
         kwargs["headers"] = headers
+        kwargs.setdefault("client", ("127.0.0.1", 50_000))
         register_token(token)
         original_init(client, *args, **kwargs)
         client.cookies.set(COOKIE_NAME, token)
@@ -933,3 +938,85 @@ def prefixed_environment_restored():
 @pytest.fixture
 def anyio_backend():
     return "asyncio"
+
+
+@pytest.fixture(autouse=True)
+def _the_real_devin_cli_is_never_run(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A developer's own sign-in must stay out of every test.
+
+    The Devin module has one subprocess seam; a test that wants an answer
+    replaces it with its own.
+    """
+    from dodaios.workspace import devin_cli
+
+    monkeypatch.setattr(devin_cli, "_run", lambda *_arguments: None, raising=False)
+    monkeypatch.setattr(devin_cli, "_ANSWERS", {}, raising=False)
+
+
+# --------------------------------------------------------------------------- held-back upstream tests
+#: Upstream tests whose feature this fork has not imported yet. The list, its reason and the way
+#: to bring one back live in ``docs/upstream-sync/held-back-tests.txt``.
+_HELD_BACK_FILE = Path(__file__).resolve().parents[1] / "docs" / "upstream-sync" / "held-back-tests.txt"
+_HELD_BACK_REASON = (
+    "upstream test for a feature this fork has not imported yet "
+    "(docs/upstream-sync/held-back-tests.txt)"
+)
+
+
+def _read_held_back() -> tuple[set[str], set[str]]:
+    modules: set[str] = set()
+    tests: set[str] = set()
+    try:
+        lines = _HELD_BACK_FILE.read_text(encoding="utf-8").splitlines()
+    except OSError:
+        return modules, tests
+    for line in lines:
+        kind, _, value = line.partition(" ")
+        if line.startswith("#") or not value:
+            continue
+        (modules if kind == "module" else tests).add(value.strip())
+    return modules, tests
+
+
+_HELD_MODULES, _HELD_TESTS = _read_held_back()
+
+
+def _dotted_module(path: Path) -> str:
+    try:
+        rel = path.resolve().relative_to(Path(__file__).resolve().parents[1])
+    except ValueError:
+        return ""
+    return ".".join(rel.with_suffix("").parts)
+
+
+class _HeldBackItem(pytest.Item):
+    def runtest(self) -> None:
+        pytest.skip(_HELD_BACK_REASON)
+
+    def reportinfo(self):  # noqa: ANN201
+        return self.path, 0, f"held back: {self.name}"
+
+
+class _HeldBackModule(pytest.Module):
+    """Stands in for a held-back file: it is never imported, it reports one skip."""
+
+    def collect(self):  # noqa: ANN201
+        return [_HeldBackItem.from_parent(self, name=self.path.name)]
+
+
+def pytest_pycollect_makemodule(module_path, parent):  # noqa: ANN001, ANN201
+    if _HELD_MODULES and _dotted_module(Path(module_path)) in _HELD_MODULES:
+        return _HeldBackModule.from_parent(parent, path=Path(module_path))
+    return None
+
+
+def _skip_held_back_items(items) -> None:  # noqa: ANN001
+    if not _HELD_TESTS:
+        return
+    skip = pytest.mark.skip(reason=_HELD_BACK_REASON)
+    for item in items:
+        module = _dotted_module(Path(str(item.path)))
+        cls = getattr(item, "cls", None)
+        qualified = f"{module}.{cls.__name__}" if cls is not None else module
+        if f"{qualified}::{item.name}" in _HELD_TESTS or f"{module}::{item.name}" in _HELD_TESTS:
+            item.add_marker(skip)

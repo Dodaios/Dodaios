@@ -4,9 +4,9 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import sys
 import functools
 import os
-import sys
 import time
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
@@ -34,6 +34,12 @@ _BG_TASKS_TO_CANCEL = (
     "_lazy_route_prewarm_task",
     "_swr_prewarm_task",
 )
+
+
+def _enable_evidence_worker() -> None:
+    from dodaios.society import evidence_worker
+
+    evidence_worker.enable()
 
 
 async def _close_public_tunnel() -> None:
@@ -223,10 +229,9 @@ class LifecycleMixin(_HostBase):
             # this; the end of the deferred phase is the calm moment instead.
             self._schedule_anyio_pool_warm()
 
-        # Phase-6 mission stack — pre-import heavy mission modules off-loop on
-        # deferred desktop boots so _init_mission_stack never stalls the live UI.
-        if getattr(self, "_defer_feature_routes", False):
-            await asyncio.to_thread(self._prewarm_mission_imports)
+        # Phase-6 mission stack — MissionManager with a DB path derived from
+        # the config's memory data_dir (same folder as data/jarvis.db, its
+        # own file data/missions.db). Recovery runs in start().
         try:
             await self._init_mission_stack()
         except Exception as exc:  # noqa: BLE001  # broad-except: module boundary — missions
@@ -272,12 +277,11 @@ class LifecycleMixin(_HostBase):
         if not start_serving and not ambient_loops_in_background:
             await self._ambient_loops_task
 
-        # Voice-session recorder + store for the transcription view. On a
-        # worker: it imports the stack, opens the database, prunes old sessions
-        # and repairs crash seals, 0.7 to 2.1 s measured on an empty profile
-        # (2026-12-15), while the window is already being answered.
+        # Voice-session recorder + store for the transcription view.
+        # Sub-setup: runs sync (SQLite-WAL, no async loop needed), but is
+        # run in start() so the EventBus is guaranteed to be alive.
         try:
-            await asyncio.to_thread(self._init_session_stack)
+            self._init_session_stack()
         except Exception as exc:  # noqa: BLE001  # broad-except: module boundary — sessions
             module_health.report_failure("sessions", exc)
             logger.opt(exception=exc).warning(
@@ -298,10 +302,7 @@ class LifecycleMixin(_HostBase):
         # Start the skill hot-reload watcher once the loop is stable.
         if self._skill_registry is not None:
             try:
-                # On a worker: it walks the skill folder and starts the observer.
-                await asyncio.to_thread(
-                    self._skill_registry.start_watcher, asyncio.get_running_loop()
-                )
+                self._skill_registry.start_watcher(asyncio.get_running_loop())
             except Exception as exc:  # noqa: BLE001  # broad-except: module boundary — skill-watcher
                 module_health.report_failure("skill-watcher", exc)
                 logger.opt(exception=exc).warning(
@@ -312,40 +313,22 @@ class LifecycleMixin(_HostBase):
         # observer thread per root.
         if self._doc_registry is not None:
             try:
-                await asyncio.to_thread(
-                    self._doc_registry.start_watcher, asyncio.get_running_loop()
-                )
+                self._doc_registry.start_watcher(asyncio.get_running_loop())
             except Exception as exc:  # noqa: BLE001  # broad-except: module boundary — doc-watcher
                 module_health.report_failure("doc-watcher", exc)
                 logger.opt(exception=exc).warning(
                     "DocRegistry watcher start failed — no hot-reload"
                 )
 
+        # These owners must settle before shutdown closes their registries.
         # Where the provider-health sweep is kept across a restart (health_seed).
         from dodaios.core.config import DATA_DIR
 
         self.app.state.provider_health_seed_dir = DATA_DIR / "cache"
 
-        # These owners must settle before shutdown closes their registries.
         self._schedule_registry_bootstraps()
-        lazy_mgr = getattr(self, "_lazy_route_manager", None)
-        if lazy_mgr is not None:
-            self._lazy_route_prewarm_task = asyncio.create_task(
-                lazy_mgr.prewarm_background(), name="lazy-route-prewarm"
-            )
 
-        # Board aggregator as a never-ending task. run_forever() does a run
-        # first and then sleeps 6h (Plan §5-A Decision #2). That first run
-        # waits a minute: it reads the event history and nothing on the first
-        # screen needs fresh board numbers (ADR-0049).
-        if self._board_aggregator is not None:
-            self._board_aggregator_task = asyncio.create_task(
-                _after_delay(
-                    BOARD_FIRST_RUN_DELAY_S,
-                    functools.partial(self._board_aggregator.run_forever, interval_s=6 * 3600),
-                ),
-                name="board-aggregator",
-            )
+        self._start_board_aggregator()
 
         # Achievement evaluator on the bus. Phase B.
         if self._board_evaluator is not None:
@@ -398,36 +381,33 @@ class LifecycleMixin(_HostBase):
             # the authoring-only skill catalog once the wake gate releases.
             pending.sort(key=lambda item: item[0] != "DocRegistry")
 
-            async def _scan(label: str, registry: Any) -> None:
-                try:
-                    if label == "DocRegistry":
-                        # Shares the on-demand route lock: if the user
-                        # already opened Docs this becomes an instant no-op.
-                        await registry.ensure_loaded()
-                    else:
-                        await asyncio.to_thread(registry.reload_sync)
-                    logger.info(
-                        "{} deferred scan complete ({} entries)",
-                        label,
-                        len(registry.list()),
-                    )
-                except Exception as exc:  # noqa: BLE001
-                    logger.opt(exception=exc).warning(
-                        "{} deferred reload failed — view stays empty", label
-                    )
-
             async def _run_deferred_reloads() -> None:
-                # Through the boot queue: after the wake model loaded (the
-                # scans would steal CPU and disk from its load; a no-op on
-                # headless / voice-off, bounded otherwise), one scan at a time
-                # and behind the window's requests (ADR-0049). The Docs view
-                # can request the same load immediately.
-                from dodaios.core import boot_queue
+                # Yield until the wake model is loaded before these blocking disk
+                # scans start their worker thread —
+                # otherwise they steal CPU/disk from the custom-wake base/cpu
+                # model load and can extend its time. NO-OP on headless / voice-off
+                # (returns immediately); bounded so a stuck wake load never blocks
+                # the scans. The Docs view can request the same load immediately.
+                from dodaios.core import runtime_refs as _rr
 
+                await _rr.await_wake_model_ready(timeout=12.0)
                 for label, registry in pending:
-                    await boot_queue.run(
-                        f"registry-scan:{label}", functools.partial(_scan, label, registry)
-                    )
+                    try:
+                        if label == "DocRegistry":
+                            # Shares the on-demand route lock: if the user
+                            # already opened Docs this becomes an instant no-op.
+                            await registry.ensure_loaded()
+                        else:
+                            await asyncio.to_thread(registry.reload_sync)
+                        logger.info(
+                            "{} deferred scan complete ({} entries)",
+                            label,
+                            len(registry.list()),
+                        )
+                    except Exception as exc:  # noqa: BLE001
+                        logger.opt(exception=exc).warning(
+                            "{} deferred reload failed — view stays empty", label
+                        )
 
             self._deferred_reload_task = asyncio.create_task(
                 _run_deferred_reloads(), name="deferred-registry-reload"
@@ -802,6 +782,20 @@ class LifecycleMixin(_HostBase):
         except Exception as exc:  # noqa: BLE001  # broad-except: module boundary — folio
             module_health.report_failure("folio", exc)
             logger.opt(exception=exc).warning("Folio not started — no project is looked after")
+
+    def _start_board_aggregator(self) -> None:
+        """Board aggregator as a never-ending task. run_forever() does an
+        on-startup run first and then sleeps 6h. That first run waits a
+        minute: it reads the event history and nothing on the first screen
+        needs fresh board numbers (ADR-0049)."""
+        if self._board_aggregator is not None:
+            self._board_aggregator_task = asyncio.create_task(
+                _after_delay(
+                    BOARD_FIRST_RUN_DELAY_S,
+                    functools.partial(self._board_aggregator.run_forever, interval_s=6 * 3600),
+                ),
+                name="board-aggregator",
+            )
 
     async def _cancel_boot_tasks(self) -> None:
         """Cancel the delayed boot helpers, then close the boot queue.
@@ -1212,13 +1206,3 @@ class LifecycleMixin(_HostBase):
             raise RuntimeError(f"society_runtime_shutdown_incomplete ({society_shutdown_failure})")
         if not registry_bootstraps_stopped:
             raise RuntimeError("registry_bootstrap_shutdown_incomplete")
-
-
-def _enable_evidence_worker() -> None:
-    """Session evidence is read in a worker process from now on (ADR-0049, item 19)."""
-    try:
-        from dodaios.agentic_ide import evidence_worker_client
-
-        evidence_worker_client.enable()
-    except Exception:  # noqa: BLE001  # broad-except: the in-process read stays, as before
-        logger.opt(exception=True).warning("Evidence worker not enabled; reading in process")

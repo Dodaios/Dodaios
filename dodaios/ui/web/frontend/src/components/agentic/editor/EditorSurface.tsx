@@ -13,6 +13,7 @@ import { renderKindOf } from "./fileKinds";
 import { ExtractedPreview, MediaViewer, Notice, RenderedPreview } from "./FileViewers";
 import { followColumnCount } from "./followLayout";
 import { followColumns, type FollowColumns } from "./followMode";
+import { publishSourceLine } from "./markdownScrollSync";
 
 type CodeEditor = monaco.editor.ICodeEditor;
 
@@ -74,6 +75,7 @@ export default function EditorSurface({
   focused = true,
   secondary = false,
   onOpenExternally,
+  onJumpToSource,
 }: {
   tab: EditorTab;
   /**
@@ -88,6 +90,8 @@ export default function EditorSurface({
   /** Lay the file out over several columns that read on from each other. */
   follow?: boolean;
   onOpenExternally: (path: string) => void;
+  /** Switch an in-place preview back to source and reveal the 1-based line. */
+  onJumpToSource?: (tabKey: string, line: number) => void;
 }) {
   const t = useT();
   const codeHost = useRef<HTMLDivElement>(null);
@@ -114,7 +118,8 @@ export default function EditorSurface({
   const languageReady = useEditorLanguage(language);
   const ready = status === "ready" && languageReady;
   const renderKind = renderKindOf(tab.path);
-  const following = follow && ready && tab.mode === "edit" && !(rendered && renderKind);
+  const showRendered = ready && Boolean(renderKind) && (tab.mode === "rendered" || (rendered && tab.mode === "edit"));
+  const following = follow && ready && tab.mode === "edit" && !showRendered;
 
   // Follow the app's light/dark switch synchronously before paint so Monaco never
   // flashes its default light theme in dark mode.
@@ -185,11 +190,25 @@ export default function EditorSurface({
   // A group that gets the keyboard while nothing holds the focus (the group
   // beside it just closed) puts the cursor back into its text.
   useEffect(() => {
-    if (!focused || !ready) return;
+    if (!focused || !ready || tab.mode === "rendered") return;
     const held = document.activeElement;
     if (held && held !== document.body) return;
     (tab.mode === "diff" ? diffRef.current?.getModifiedEditor() : editorRef.current)?.focus();
   }, [focused, ready, tab.mode]);
+
+  // Keep any side-by-side Markdown preview aligned with the source editor's top visible line.
+  useEffect(() => {
+    const editor = editorRef.current;
+    if (tab.mode !== "edit" || renderKind !== "markdown" || !ready || !editor) return;
+    const emit = () => {
+      const top = editor.getVisibleRanges()[0]?.startLineNumber;
+      if (top) publishSourceLine(tab.fileKey, top);
+    };
+    const listener = editor.onDidScrollChange((event) => {
+      if (event.scrollTopChanged) emit();
+    });
+    return () => listener.dispose();
+  }, [tab.fileKey, tab.mode, renderKind, ready]);
 
   useDebugGutter(editorRef, tab, ready);
 
@@ -348,9 +367,30 @@ export default function EditorSurface({
       );
     }
     if (status === "ready") {
-      return rendered && renderKind && tab.mode === "edit" ? (
-        <RenderedPreview kind={renderKind} fileKey={tab.fileKey} workspaceId={tab.workspaceId} path={tab.path} />
-      ) : null;
+      if (!showRendered || !renderKind) return null;
+      const jumpToLine = (line: number) => {
+        if (tab.mode === "edit") {
+          onJumpToSource?.(tab.key, line);
+          return;
+        }
+        const state = useCodeEditorStore.getState();
+        const existingEdit = state.tabs.find((entry) => entry.fileKey === tab.fileKey && entry.mode === "edit");
+        state.openFile(tab.workspaceId, tab.path, {
+          mode: "edit",
+          group: existingEdit?.group,
+          preview: false,
+          line,
+        });
+      };
+      return (
+        <RenderedPreview
+          kind={renderKind}
+          fileKey={tab.fileKey}
+          workspaceId={tab.workspaceId}
+          path={tab.path}
+          onJumpToLine={jumpToLine}
+        />
+      );
     }
     if (status === "image" || status === "pdf" || status === "audio" || status === "video") {
       return <MediaViewer kind={status} workspaceId={tab.workspaceId} path={tab.path} onOpenExternally={external} />;
@@ -363,7 +403,7 @@ export default function EditorSurface({
     return <Notice message={fill(t("code_editor.load_failed"), { error: file?.error ?? "" })} />;
   })();
 
-  const showCode = ready && tab.mode === "edit";
+  const showCode = ready && tab.mode === "edit" && !showRendered;
   return (
     <div className="relative h-full min-h-0 w-full" data-testid="code-editor-surface" data-language={language}>
       <div

@@ -617,101 +617,77 @@ def test_the_renderer_draws_only_the_pages_this_module_stores():
     assert f"MAX_PAGE_CHARS = {media.MAX_PAGE_BYTES:_}" in page
 
 
-def test_plain_markdown_image_links_stay_inline_file_links(tmp_path):
-    cwd = tmp_path / "work"
-    cwd.mkdir()
-    logo = cwd / "dodaios-logo.png"
-    vector = cwd / "dodaios-logo.svg"
-    icon = cwd / "dodaios.ico"
-    logo.write_bytes(PNG)
-    vector.write_bytes(b"<svg/>")
-    icon.write_bytes(b"ico")
-    text = (
-        f"Copied from [dodaios-logo.png](file:///{logo.as_posix()}) and "
-        f"vector ([dodaios-logo.svg](<file:///{vector.as_posix()}>)) plus "
-        f"Windows icon ([dodaios.ico](dodaios.ico))."
+# ------------------------------------------------------------------ linked git worktrees
+
+
+def _make_repo_with_worktree(tmp_path):
+    """A main checkout and a sibling linked worktree, laid out the way git does it."""
+    main = tmp_path / "repo"
+    sibling = tmp_path / "repo-wt"
+    entry = main / ".git" / "worktrees" / "repo-wt"
+    entry.mkdir(parents=True)
+    (main / ".git" / "HEAD").write_text("ref: refs/heads/main\n", encoding="utf-8")
+    sibling.mkdir()
+    (sibling / ".git").write_text(f"gitdir: {entry}\n", encoding="utf-8")
+    (entry / "gitdir").write_text(f"{sibling / '.git'}\n", encoding="utf-8")
+    (entry / "commondir").write_text("../..\n", encoding="utf-8")
+    return main, sibling, entry
+
+
+def _normalize_in(tmp_path, cwd, text, *, allow):
+    return media.normalize_media_event(
+        event(text, "assistant_text"),
+        cwd=cwd,
+        outputs_root=tmp_path / "archive",
+        scope="session",
+        allow_worktrees=allow,
     )
-    result = normalize(tmp_path, text, "assistant_text", prose_images=False)
+
+
+def test_worktree_roots_name_every_checkout_of_the_repository(tmp_path):
+    main, sibling, _entry = _make_repo_with_worktree(tmp_path)
+    expected = {main.resolve(), sibling.resolve()}
+    assert set(media.worktree_roots(main)) == expected
+    assert set(media.worktree_roots(sibling)) == expected
+    assert media.worktree_roots(tmp_path) == ()
+
+
+def test_a_coding_thread_archives_media_from_a_sibling_worktree(tmp_path):
+    main, sibling, _entry = _make_repo_with_worktree(tmp_path)
+    shot = sibling / "docs" / "shot.png"
+    shot.parent.mkdir()
+    shot.write_bytes(PNG)
+    result = _normalize_in(tmp_path, main, f"![L0]({shot})", allow=True)
     assert [item["kind"] for item in result] == ["assistant_text"]
-    assert result[0]["payload"]["text"] == text
-    assert not (tmp_path / "archive").exists()
+    assert "![L0](</api/outputs/chat-media-" in result[0]["payload"]["text"]
+    shot.unlink()
+    assert [p.read_bytes() for p in (tmp_path / "archive").rglob("media.png")] == [PNG]
 
 
-def test_coding_thread_ignores_prose_image_mentions_but_keeps_explicit_images_and_videos(
-    tmp_path, monkeypatch
-):
-    monkeypatch.setenv("JARVIS_ISOLATION_ROOT", str(tmp_path / "archive"))
-    work = tmp_path / "work"
-    work.mkdir()
-    (work / "dodaios-logo.png").write_bytes(PNG)
-    (work / "dodaios.ico").write_bytes(b"ico")
-    (work / "chart.png").write_bytes(PNG)
-    (work / "demo.mp4").write_bytes(b"video")
-
-    store = AgentChatStore(tmp_path / "chat.db")
-    session = store.create_session(
-        provider="openai-codex", model="", effort="", cwd=str(work), surface="agent"
-    )
-    service = AgentChatService(store)
-
-    # Mentioning workspace image files in backticks, links, or prose never spawns media blocks.
-    mention = "Updated `dodaios-logo.png`, [dodaios-logo.png](dodaios-logo.png), and dodaios.ico."
-    asyncio.run(service._emit(session.session_id, event(mention, "assistant_text")))
-    persisted = store.list_events(session.session_id)
-    assert len(persisted) == 1
-    assert persisted[0]["payload"]["text"] == mention
-
-    # Explicit image syntax and video links still archive and render.
-    explicit = "Here is the chart:\n\n![Chart](chart.png)\n\nAnd [Demo](demo.mp4)"
-    asyncio.run(service._emit(session.session_id, event(explicit, "assistant_text")))
-    persisted = store.list_events(session.session_id)
-    assert len(persisted) == 2
-    assert "![Chart](</api/outputs/chat-media-" in persisted[1]["payload"]["text"]
-    assert "[Demo](</api/outputs/chat-media-" in persisted[1]["payload"]["text"]
-    store.close()
+def test_another_surface_does_not_reach_a_sibling_worktree(tmp_path):
+    main, sibling, _entry = _make_repo_with_worktree(tmp_path)
+    (sibling / "shot.png").write_bytes(PNG)
+    result = _normalize_in(tmp_path, main, f"![x]({sibling / 'shot.png'})", allow=False)
+    assert result[-1]["kind"] == "error"
+    assert not list((tmp_path / "archive").glob("*"))
 
 
-def test_message_queued_notice_normalizes_attachment_urls(tmp_path, monkeypatch):
-    monkeypatch.setenv("JARVIS_ISOLATION_ROOT", str(tmp_path / "archive"))
-    work = tmp_path / "work"
-    drops = work / ".jarvis" / "drops"
-    drops.mkdir(parents=True)
-    (drops / "shot.png").write_bytes(PNG)
+def test_a_forged_worktree_entry_does_not_widen_the_boundary(tmp_path):
+    main, _sibling, _entry = _make_repo_with_worktree(tmp_path)
+    elsewhere = tmp_path / "private"
+    elsewhere.mkdir()
+    (elsewhere / "secret.png").write_bytes(PNG)
+    evil = main / ".git" / "worktrees" / "evil"
+    evil.mkdir()
+    (evil / "gitdir").write_text(f"{elsewhere / '.git'}\n", encoding="utf-8")
+    result = _normalize_in(tmp_path, main, f"![x]({elsewhere / 'secret.png'})", allow=True)
+    assert result[-1]["kind"] == "error"
+    assert not list((tmp_path / "archive").glob("*"))
 
-    store = AgentChatStore(tmp_path / "chat.db")
-    session = store.create_session(
-        provider="openai-codex", model="", effort="", cwd=str(work), surface="agent"
-    )
-    service = AgentChatService(store)
 
-    asyncio.run(
-        service._emit(
-            session.session_id,
-            {
-                "kind": "notice",
-                "payload": {
-                    "kind": "message_queued",
-                    "queue_id": "q-1",
-                    "text": "look at this",
-                    "typed": "look at this",
-                    "attachments": [
-                        {
-                            "name": "shot.png",
-                            "reference": "@.jarvis/drops/shot.png",
-                            "kind": "image",
-                            "described_by": "vision",
-                            "note": "",
-                        }
-                    ],
-                },
-            },
-        )
-    )
-    persisted = store.list_events(session.session_id)
-    assert len(persisted) == 1
-    attachments = persisted[0]["payload"]["attachments"]
-    assert len(attachments) == 1
-    assert "reference" not in attachments[0]
-    assert attachments[0]["name"] == "shot.png"
-    assert attachments[0]["url"].startswith("/api/outputs/chat-media-")
-    store.close()
+def test_prose_naming_a_sibling_worktree_file_is_not_picked_up(tmp_path):
+    main, sibling, _entry = _make_repo_with_worktree(tmp_path)
+    (sibling / "shot.png").write_bytes(PNG)
+    result = _normalize_in(tmp_path, main, f"Saved {sibling / 'shot.png'} for you.", allow=True)
+    assert [item["kind"] for item in result] == ["assistant_text"]
+    assert not list((tmp_path / "archive").glob("*"))

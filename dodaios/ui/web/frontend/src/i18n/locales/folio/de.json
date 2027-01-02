@@ -1,11 +1,11 @@
 {
   "folio": {
-    "title": "Ideen & Umsetzung",
+    "title": "Folio",
     "subtitle": "Was {name} in deinen Coding-Projekten vorschlägt und baut. Hier entscheidest du, was laufen darf und was zusammengeführt wird.",
-    "loading": "Ideen & Umsetzung wird geladen",
+    "loading": "Folio wird geladen",
     "error": {
-      "unavailable": "Ideen & Umsetzung läuft in dieser App noch nicht. Starte die App neu. Bleibt diese Meldung, steht der Grund im App-Protokoll.",
-      "load": "Ideen & Umsetzung konnte nicht geladen werden ({detail}). Prüfe, ob die App läuft, und versuche es dann erneut.",
+      "unavailable": "Folio läuft in dieser App noch nicht. Starte die App neu. Bleibt diese Meldung, steht der Grund im App-Protokoll.",
+      "load": "Folio konnte nicht geladen werden ({detail}). Prüfe, ob die App läuft, und versuche es dann erneut.",
       "retry": "Erneut versuchen"
     },
     "status": {
@@ -127,7 +127,8 @@
         "pending": "laufen noch",
         "running": "laufen noch",
         "none": "keine"
-      }
+      },
+      "ready": "bereit zum Zusammenführen"
     },
     "local": {
       "note": "Nicht auf GitHub. Die Arbeit wartet auf dem lokalen Branch"
@@ -205,11 +206,19 @@
       "label": "Deine Idee für dieses Projekt",
       "placeholder": "Beschreibe eine Idee für dieses Projekt…",
       "added": "Deine Idee steht auf der Liste.",
-      "send": "Idee hinzufügen"
+      "send": "Vorschlag hinzufügen",
+      "open": "Eigene Idee hinzufügen",
+      "title_label": "Was soll getan werden?",
+      "title_placeholder": "Eine Zeile, zum Beispiel: Der Export-Knopf tut bei einer leeren Liste nichts",
+      "prompt_label": "Der Auftrag an den Coding-Agenten",
+      "prompt_placeholder": "Sag, was danach anders sein soll. Einfache Worte genügen.",
+      "cancel": "Abbrechen",
+      "missing": "Schreib eine Zeile als Titel und ein paar Worte als Auftrag."
     },
     "building": {
       "empty": "Nichts wird gebaut. Ein freigegebener Vorschlag beginnt in wenigen Minuten.",
-      "empty_paused": "Nichts wird gebaut. Alles ist angehalten."
+      "empty_paused": "Nichts wird gebaut. Alles ist angehalten.",
+      "title": "In Arbeit"
     },
     "loop": {
       "title": "Wo die Arbeit steht",
@@ -357,7 +366,8 @@
     "chronicle": {
       "title": "Verlauf",
       "empty": "Abgeschlossene und aufgegebene Arbeit wird hier vermerkt, die neueste zuerst.",
-      "declined": "Der Agent hat nichts geändert und gesagt, warum:"
+      "declined": "Der Agent hat nichts geändert und gesagt, warum:",
+      "more": "{n} ältere Einträge zeigen"
     },
     "visual": {
       "agent": "Der Coding-Agent, der es gebaut hat",
@@ -386,7 +396,7 @@
       "watching": "Beobachtet deine Projekte",
       "paused": "Pausiert",
       "open_pr": "Auf GitHub öffnen",
-      "status_title": "Was Ideen & Umsetzung zuletzt getan hat",
+      "status_title": "Was Folio zuletzt getan hat",
       "pr": {
         "draft": "Entwurf",
         "open": "offen",
@@ -407,7 +417,15 @@
       "all_kinds": "Alle",
       "view_all": "Alle anzeigen",
       "view_fewer": "Weniger anzeigen",
-      "kind_empty": "Von dieser Art von Arbeit gibt es hier noch nichts."
+      "kind_empty": "Von dieser Art von Arbeit gibt es hier noch nichts.",
+      "next": "Als Nächstes",
+      "learned_row": "Prüfungen und Lehren",
+      "learned_meta": "{checks} Prüfungen, {lessons} Lehren",
+      "review_meta": "Wartet auf deine Prüfung",
+      "queued_meta": "Freigegeben, wartet auf einen Coding-Agenten",
+      "select": "Wähle links einen Eintrag, um ihn hier zu lesen.",
+      "goals_meta": "{open} offen, {done} bewertet",
+      "record_meta": "{n} abgeschlossene Läufe gezählt"
     },
     "outcome": {
       "merged": "zusammengeführt",
@@ -422,7 +440,10 @@
       "when": "gilt: {trigger}",
       "tally": "bestanden {passes}, fehlgeschlagen {fails}",
       "origin": "aus: {origin}",
-      "archived": "archiviert"
+      "archived": "archiviert",
+      "title": "Prüfungen und Lehren",
+      "checks": "Prüfungen",
+      "empty": "Kommt ein Fehler wieder, schreibt {name} eine Prüfung dafür. Die Prüfungen erscheinen hier."
     },
     "goals": {
       "title": "Ziele, die {name} sich selbst gesetzt hat",
@@ -462,7 +483,9 @@
       "row": {
         "runs": "{counted} von {span} Läufen",
         "proposals": "{counted} von {span} Vorschlägen"
-      }
+      },
+      "about": "{name} schreibt diese Ziele aus der eigenen Bilanz. Ein Ziel wird bewertet, sobald seine Läufe vorliegen, mit den Zahlen, und sein Zielwert wird danach nie geändert.",
+      "empty": "Noch kein Ziel. {name} setzt das erste beim nächsten Blick auf dieses Projekt."
     },
     "record": {
       "title": "Was es über seine Arbeit weiß",
@@ -483,7 +506,6 @@
       },
       "nudges": "Folgeaufträge pro Lauf, Median: {value}",
       "mastered_title": "Mindestens vier der letzten fünf Läufe wurden unverändert zusammengeführt, auch der jüngste.",
-      "mastered_title_at": "Mindestens {clean} der letzten {of} Läufe wurden unverändert zusammengeführt, auch der jüngste.",
       "sources": "Woher die Vorschläge kommen",
       "source": {
         "proposed": "vorgeschlagen: {n}",
@@ -516,7 +538,12 @@
         "losing_at": "Lässt nach: Vor einem der letzten {n} Läufe war sie beherrscht, jetzt nicht mehr."
       },
       "last_one": "Der letzte Lauf",
-      "last": "Die letzten {n} Läufe, der neueste zuerst"
+      "last": "Die letzten {n} Läufe, der neueste zuerst",
+      "cells": "Nach Art der Arbeit",
+      "empty": "Hier ist noch kein Lauf zu Ende gegangen, also gibt es nichts zu zählen.",
+      "mastered": "beherrscht",
+      "sources_empty": "Hier wurde noch kein Vorschlag geschrieben.",
+      "mastered_title_at": "Mindestens {clean} der letzten {of} Läufe wurden unverändert zusammengeführt, auch der jüngste."
     },
     "research": {
       "scope": "Fragestellung eingrenzen",
@@ -569,6 +596,10 @@
       "collapse_all": "Alle einklappen",
       "expand_all": "Alle ausklappen",
       "viewed": "Geprüft"
+    },
+    "lessons": {
+      "title": "Lehren",
+      "empty": "Was {name} aus Arbeit lernt, die gescheitert ist oder geändert werden musste, steht hier."
     },
     "worth": {
       "state": "Eine Frage an dich",

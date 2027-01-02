@@ -1396,13 +1396,13 @@
    "key": "settings-wake-word-en",
    "category": "settings",
    "lang": "en",
-   "utterance": "Turn off listening for the wake word.",
+   "utterance": "Change the wake word to Hey Atlas.",
    "expect": {
     "tools": [
      "wake-word-set"
     ],
     "args": {
-     "enabled": false
+     "phrase": "Atlas"
     }
    }
   },

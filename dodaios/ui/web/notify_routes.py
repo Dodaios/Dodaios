@@ -33,6 +33,10 @@ class SettingsPatch(BaseModel):
     kinds: dict[str, bool] | None = None
     quiet_hours: dict[str, Any] | None = None
     telegram_approvals: bool | None = None
+    telegram_questions: bool | None = None
+    telegram_question_delay_s: int | None = None
+    telegram_limit_picker: bool | None = None
+    telegram_quota_recovery: bool | None = None
     slack_approvals: bool | None = None
     phone: dict[str, bool] | None = None
     urgent_call: dict[str, Any] | None = None

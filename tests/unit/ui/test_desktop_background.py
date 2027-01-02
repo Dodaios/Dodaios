@@ -35,8 +35,9 @@ class Event:
 
 
 class Window:
-    def __init__(self, renderer="edgechromium", *, ready=True):
+    def __init__(self, renderer="edgechromium", *, ready=True, frameless=False):
         self.gui = SimpleNamespace(renderer=renderer)
+        self.frameless = frameless
         self.events = SimpleNamespace(
             shown=Event(ready), closed=Event(), closing=Event(), loaded=Event(),
         )
@@ -100,7 +101,7 @@ def rig(monkeypatch):
     app.realtime_transport_broker_token = "test-broker"  # noqa: S105 - inert token-replay fixture
 
     def create_window(title, url=None, **kwargs):
-        window = Window()
+        window = Window(frameless=kwargs.get("frameless", False))
         app._background_created.append((window, title, url, kwargs))
         return window
 

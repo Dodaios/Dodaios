@@ -258,6 +258,16 @@ describe("a coding agent linked in a chat answer", () => {
         session: threadSession({ running: false, needs: "failed" }),
       }),
     ).toBe("needs_attention");
+    expect(
+      resolveCodingThreadChipStatus({
+        session: threadSession({ running: true, message_count: 1, title_pending: true }),
+      }),
+    ).toBe("starting");
+    expect(
+      resolveCodingThreadChipStatus({
+        session: threadSession({ running: true, message_count: 12, title_pending: true }),
+      }),
+    ).toBe("busy");
   });
 });
 

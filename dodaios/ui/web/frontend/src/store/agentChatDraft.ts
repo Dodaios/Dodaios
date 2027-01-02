@@ -1,5 +1,4 @@
-import type { AgentChatSession, AgentChatSurface, CreateSessionInput } from "@/lib/agentChatApi";
-import type { AgentChatProvider } from "@/lib/agentChatCatalogTypes";
+import type { AgentChatProvider, AgentChatSession, AgentChatSurface, CreateSessionInput } from "@/lib/agentChatApi";
 import { onLadder } from "@/lib/effortLadder";
 
 export interface ComposerDraft {
@@ -62,11 +61,6 @@ export function writeDraft(key: string, draft: ComposerDraft): void {
   }
 }
 
-/** The mode for a new thread: a thread open before it can have left one that nobody picks. */
-export function offeredMode(mode: string, provider: AgentChatProvider | null): string {
-  return onLadder(mode, (provider?.permission_modes ?? []).map((row) => row.id), provider?.default_permission_mode ?? "");
-}
-
 /** A session patch the composer's draft must mirror. */
 export function draftFromSession(session: AgentChatSession): ComposerDraft {
   const plan = session.permission_mode === "plan";
@@ -88,6 +82,44 @@ export function draftFromSession(session: AgentChatSession): ComposerDraft {
   };
 }
 
+/** The provider fields the permission fold reads — a catalog row or a joined option. */
+export interface PermissionLadderSource {
+  permission_modes?: readonly { id: string }[];
+  default_permission_mode?: string;
+}
+
+/**
+ * A permission pick the provider's ladder does not offer — a vendor word
+ * carried over from another runner (a handover, a restored session, an old
+ * draft) — snaps to the row's default, the same fold the catalog settle
+ * applies, so the picker never shows a stance the runner cannot take (a
+ * Devin thread must never wear another CLI's "full-access"). Plan is the
+ * composer's own switch and passes through untouched.
+ */
+export function foldPermissionMode(mode: string, provider: PermissionLadderSource | null | undefined): string {
+  if (mode === "plan") return mode;
+  const ids = (provider?.permission_modes ?? []).map((entry) => entry.id);
+  return onLadder(mode, ids, provider?.default_permission_mode ?? "");
+}
+
+/** The mode Build returns to: a foreign pick drops to none rather than riding onto the new runner. */
+export function foldBuildMode(mode: string, provider: PermissionLadderSource | null | undefined): string {
+  if (!mode || mode === "plan") return mode;
+  const ids = (provider?.permission_modes ?? []).map((entry) => entry.id).filter((id) => id !== "plan");
+  return onLadder(mode, ids, "");
+}
+
+/** A seat read back into the draft keeps only the permission picks its provider's ladder offers. */
+export function foldDraftPermissions<T extends Pick<ComposerDraft, "permissionMode" | "buildMode">>(
+  draft: T, provider: PermissionLadderSource | null | undefined,
+): T {
+  return {
+    ...draft,
+    permissionMode: foldPermissionMode(draft.permissionMode, provider),
+    buildMode: foldBuildMode(draft.buildMode, provider),
+  };
+}
+
 export function cloudFieldsForCreate(d: ComposerDraft): { computer_id?: string; cloud_repo?: string; cloud_branch?: string } {
   return {
     ...(d.computerId ? { computer_id: d.computerId } : {}),
@@ -96,7 +128,21 @@ export function cloudFieldsForCreate(d: ComposerDraft): { computer_id?: string; 
   };
 }
 
-/** The session a draft's picks create. */
+export function clearUnsupportedCloud(draft: ComposerDraft, hasCloud: boolean): Partial<ComposerDraft> {
+  const wasCloud = Boolean(draft.computerId && (draft.computerId === "cloud" || draft.computerId.startsWith("cloud:")));
+  return wasCloud && !hasCloud ? { computerId: "" } : {};
+}
+
+export function resetSpeedOnChange(draft: ComposerDraft, patch: Partial<ComposerDraft>) {
+  const changed = (["model", "accountId", "computerId", "provider"] as const)
+    .some((key) => patch[key] !== undefined && patch[key] !== draft[key]);
+  return changed ? { ...patch, speed: "" } : patch;
+}
+
+export function offeredMode(mode: string, provider: AgentChatProvider | null): string {
+  return onLadder(mode, (provider?.permission_modes ?? []).map((row) => row.id), provider?.default_permission_mode ?? "");
+}
+
 export function draftSessionInput(d: ComposerDraft, surface: AgentChatSurface, provider: AgentChatProvider | null): CreateSessionInput {
   return {
     provider: d.provider,
@@ -106,38 +152,7 @@ export function draftSessionInput(d: ComposerDraft, surface: AgentChatSurface, p
     ...(d.speed ? { speed: d.speed } : {}),
     cwd: d.cwd || null,
     permission_mode: offeredMode(d.permissionMode, provider),
-    // A thread that starts in Plan: the pill's mode is where Build returns to.
-    ...(d.permissionMode === "plan" && d.buildMode && d.buildMode !== "plan" ? { build_mode: d.buildMode } : {}),
-    ...cloudFieldsForCreate(d),
     surface,
+    ...(d.computerId ? { computer_id: d.computerId } : {}),
   };
-}
-
-export function clearUnsupportedCloud(draft: ComposerDraft, hasCloud: boolean): Partial<ComposerDraft> {
-  const wasCloud = Boolean(draft.computerId && (draft.computerId === "cloud" || draft.computerId.startsWith("cloud:")));
-  return wasCloud && !hasCloud ? { computerId: "" } : {};
-}
-
-/**
- * The access mode after a change of provider. A chat keeps the one it has when the
- * new provider knows it: the default is the top rung, and nobody asked for more access.
- */
-export function accessAfterSwitch(
-  draft: ComposerDraft,
-  patch: Partial<ComposerDraft>,
-  next: AgentChatProvider,
-  isChat: boolean,
-): Pick<ComposerDraft, "permissionMode" | "buildMode"> {
-  const asked = patch.permissionMode;
-  if (asked !== undefined) return { permissionMode: asked, buildMode: asked };
-  if (isChat && next.permission_modes.some((mode) => mode.id === draft.permissionMode)) {
-    return { permissionMode: draft.permissionMode, buildMode: draft.buildMode };
-  }
-  return { permissionMode: next.default_permission_mode, buildMode: next.default_permission_mode };
-}
-
-export function resetSpeedOnChange(draft: ComposerDraft, patch: Partial<ComposerDraft>) {
-  const changed = (["model", "accountId", "computerId", "provider"] as const)
-    .some((key) => patch[key] !== undefined && patch[key] !== draft[key]);
-  return changed ? { ...patch, speed: "" } : patch;
 }

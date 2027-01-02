@@ -43,6 +43,7 @@ from fastapi import (
 from fastapi.responses import HTMLResponse
 from pydantic import BaseModel, Field
 
+from dodaios.channels.telegram_access import valid_owner_id
 from dodaios.core.branding import HTTP_USER_AGENT
 from dodaios.core.credential_file import why_not_saved
 from dodaios.core.events import MarketplaceItemInstalled
@@ -102,6 +103,7 @@ from dodaios.marketplace.telegram_connect import (
     on_telegram_disconnected,
 )
 from dodaios.marketplace.token_store import Tokens, TokenStore
+from dodaios.ui.web.marketplace_connect_start import start_connect_flow
 from dodaios.ui.web.marketplace_read_only import read_only_fields
 from dodaios.ui.web.marketplace_read_only import router as _read_only_router
 from dodaios.ui.web.marketplace_upload_manifests import (
@@ -512,10 +514,15 @@ class PatConnectBody(BaseModel):
     # Base address of the user's own server, for self-hosted plugins whose
     # catalog entry declares an `instance_url`. Not a secret.
     instance_url: str | None = Field(default=None, max_length=512)
-    # Owner lock for channel plugins (telegram/discord): the numeric user id the
-    # bot will obey. When given, it is added to the allowlist and
-    # trust-on-first-contact is turned off. Not a secret — lives in jarvis.toml.
+    # Owner lock: required for Telegram (owner_user_id), optional for Discord.
     allowed_user_id: int | None = Field(default=None, ge=0)
+
+
+def _require_telegram_owner(plugin_id: str, user_id: int | None) -> None:
+    if plugin_id == "telegram" and not valid_owner_id(user_id):
+        raise HTTPException(status_code=422, detail="Telegram owner user ID is required")
+
+
 
 
 def _save_tokens(store: TokenStore, plugin_id: str, tokens: Tokens) -> None:
@@ -541,6 +548,8 @@ async def connect_pat(plugin_id: str, body: PatConnectBody, request: Request) ->
                 "not 'pat_paste' — use the matching connect endpoint instead"
             ),
         )
+
+    _require_telegram_owner(plugin_id, body.allowed_user_id)
 
     token = body.token.strip()
     if not pat_prefix_ok(pat, token):
@@ -936,14 +945,7 @@ async def connect_start(
                 ),
             )
 
-        try:
-            session = await handler.start(spec)
-        except Exception as exc:  # noqa: BLE001
-            log.warning("plugin %s connect/start failed (%s)", plugin_id, type(exc).__name__)
-            raise HTTPException(
-                status_code=502,
-                detail=sanitize_provider_error(str(exc)),
-            ) from exc
+        session = await start_connect_flow(handler, spec, plugin_id)
 
     registry.put(handler, session)
 

@@ -9,7 +9,7 @@ refusal as a hard MCP failure and abort or degrade the turn.
 Running this tiny loopback proxy inside ``turn_host`` — which outlives the
 desktop app — keeps the CLI's MCP endpoint reachable across the restart window:
 
-* Only ``/api/control/mcp`` paths are accepted (never an open proxy).
+* Only the app's own MCP paths are accepted (never an open proxy).
 * Only loopback HTTP upstreams (``127.0.0.1`` / ``localhost`` / ``::1``) are allowed.
 * Authentication headers (the Bearer key, ``X-Jarvis-Chat-Session``, the signed
   ``X-Dodaios-Thread``, ``X-Jarvis-Span``) pass through untouched to the app's
@@ -57,6 +57,8 @@ _ALLOWED_EXACT_PATHS = frozenset(
         "/api/control/mcp/",
         "/api/control/mcp/agents",
         "/api/control/mcp/agents/",
+        "/api/control/assistant-tools",
+        "/api/control/assistant-tools/",
         "/api/control/mcp/threads",
     }
 )
@@ -361,7 +363,7 @@ class TurnHostMcpProxy:
                     await _write_simple_response(
                         writer,
                         404,
-                        b'{"error":"Only /api/control/mcp paths are served by this proxy."}',
+                        b'{"error":"Only Dodaios MCP paths are served by this proxy."}',
                         close=close_after,
                     )
                     if close_after:

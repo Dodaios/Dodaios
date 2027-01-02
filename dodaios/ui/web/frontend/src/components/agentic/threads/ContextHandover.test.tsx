@@ -254,7 +254,7 @@ describe("Context handover UI", () => {
     openThread.mockRestore();
   });
 
-  it("places the handover button and armed Continue pill beside the microphone in ThreadComposer", async () => {
+  it("keeps the handover button beside the microphone and the armed banner above the box", async () => {
     const send = vi.fn(async () => "sent" as const);
     const switched: AgentChatSession = {
       ...SESSION,
@@ -320,7 +320,9 @@ describe("Context handover UI", () => {
       />,
     );
 
-    expect(screen.queryByTestId("thread-handover-ready")).toBeNull();
+    const banner = screen.getByTestId("thread-handover-ready");
+    expect(banner.textContent).toContain("Claude Fable 5.2");
+    expect(banner.textContent).toContain("Gemini 4 Neon");
     const chip = screen.getByTestId("thread-handover-chip");
     const mic = screen.getByTestId("dictation-button");
     expect(chip.getAttribute("title")).toContain("Gemini 4 Neon");

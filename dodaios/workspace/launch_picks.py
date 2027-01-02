@@ -361,12 +361,14 @@ async def live_models(
         read_grok_models,
         read_opencode_models,
     )
+    from dodaios.workspace.devin_cli import read_devin_models
 
     readers = {
         "agy-cli": read_agy_models,
         "codex-cli": read_codex_models,
         "grok-cli": read_grok_models,
         "opencode-cli": read_opencode_models,
+        "devin-cli": read_devin_models,
     }
     # One trip off the loop for every installed-check: each is a PATH walk.
     out, found = await _catalog_readers(readers, runners, prefer_cached)

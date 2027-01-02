@@ -4,7 +4,8 @@ import { fill, useT } from "@/i18n";
 import { useTeamThreads } from "@/lib/teamThreadsApi";
 import { cn } from "@/lib/utils";
 import { createAgentChatStore } from "@/store/agentChat";
-import { MAX_THREAD_COLUMNS, threadColumns, useIdeThreadsStore, type SplitThread, type ThreadColumn } from "@/store/ideThreads";
+import { foldDraftPermissions } from "@/store/agentChatDraft";
+import { threadColumns, useIdeThreadsStore, type SplitThread, type ThreadColumn } from "@/store/ideThreads";
 import { ThreadView } from "./ThreadView";
 import {
   THREAD_DRAG_MIME, THREAD_PROJECT_DRAG_MIME, ThreadChatContext, draggedThread, setDraggedThread, threadTitle, useThreadChatStore,
@@ -42,6 +43,7 @@ export function ThreadColumns({ onScreen, covered = false, appearance }: {
   const t = useT();
   const split = useIdeThreadsStore((state) => state.split);
   const mainAt = useIdeThreadsStore((state) => state.mainAt);
+  const maxColumns = useIdeThreadsStore((state) => state.maxColumns);
   const selection = useIdeThreadsStore((state) => state.selection);
   const pane = useIdeThreadsStore((state) => state.pane);
   const placeColumn = useIdeThreadsStore((state) => state.placeColumn);
@@ -62,7 +64,7 @@ export function ThreadColumns({ onScreen, covered = false, appearance }: {
     if (cell < 0) return null;
     const moving = dragged !== null && split.some((thread) => thread.sessionId === dragged);
     // Every column taken: a new thread replaces the one it is dropped on.
-    if (!moving && columns.length >= MAX_THREAD_COLUMNS) return { cell, side: "all" };
+    if (!moving && columns.length >= maxColumns) return { cell, side: "all" };
     const rect = cells[cell].getBoundingClientRect();
     return { cell, side: event.clientX < rect.left + rect.width / 2 ? "left" : "right" };
   };
@@ -181,7 +183,10 @@ function SideColumn({ thread, onScreen }: { thread: SplitThread; onScreen: boole
       sessions: main.sessions,
       catalog: main.catalog,
       draft: row
-        ? { ...state.draft, provider: row.provider, model: row.model, effort: row.effort, permissionMode: row.permission_mode, cwd: row.cwd }
+        ? foldDraftPermissions(
+          { ...state.draft, provider: row.provider, model: row.model, effort: row.effort, permissionMode: row.permission_mode, cwd: row.cwd },
+          main.catalog?.providers.find((entry) => entry.id === row.provider) ?? null,
+        )
         : state.draft,
     }));
     return created;

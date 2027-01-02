@@ -234,7 +234,7 @@
       },
       "calm": "Menos movimiento de cámara",
       "calm_note": "Sin balanceo al caminar ni figuras oscilantes; el tranvía espera en la primera parada.",
-      "sound_note": "Paisaje sonoro industrial opcional; silenciado por defecto y conmutable desde la interfaz.",
+      "sound_note": "La Fábrica no tiene sonido.",
       "start_over": "Empezar la visita de nuevo"
     },
     "viewer": {

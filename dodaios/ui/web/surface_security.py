@@ -35,6 +35,9 @@ from dodaios.core.route_safety import TURN_HOST_VIA
 log = logging.getLogger(__name__)
 
 COOKIE_NAME = SESSION_COOKIE_NAME
+MOBILE_COOKIE_NAME = "jarvis_mobile"
+MOBILE_COOKIE_PATH = "/api/mobile/app"
+_MOBILE_COOKIE_MAX_AGE_S = 365 * 24 * 3600
 
 _LOOPBACK_HOSTS = frozenset({"localhost", "127.0.0.1", "::1"})
 _SAFE_HTTP_METHODS = frozenset({"GET", "HEAD"})
@@ -47,7 +50,7 @@ Receive = Callable[[], Awaitable[dict[str, Any]]]
 Send = Callable[[dict[str, Any]], Awaitable[None]]
 ASGIApp = Callable[[Scope, Receive, Send], Awaitable[None]]
 CredentialValidator = Callable[[str], bool]
-AuthKind = Literal["control", "session", "open", "mcp", "mobile"]
+AuthKind = Literal["control", "session", "open", "mcp", "gateway", "mobile", "mobile_cookie"]
 Origin = tuple[str, str, int | None]
 
 _BOOTSTRAP_TOKEN_LOCK = threading.Lock()
@@ -662,9 +665,83 @@ def _relay_marks(scope: Scope) -> set[bytes]:
         if name in _RELAY_INDICATOR_HEADERS or name.startswith(_RELAY_INDICATOR_PREFIXES)
     }
 
+#: Public tuple of edge/proxy forwarding headers that mark a request as off-loopback.
+EDGE_FORWARDING_HEADERS: tuple[str, ...] = _RELAY_INDICATOR_HEADERS
+
+#: HTTP 403 error message returned when an admin route is hit off loopback or via an edge proxy.
+ADMIN_OFF_EDGE_DETAIL = "Administration endpoints are restricted to local loopback."
+
+#: Admin path prefixes where ANY HTTP method is restricted to direct local loopback.
+_ADMIN_ANY_METHOD_PREFIXES: tuple[str, ...] = (
+    "/api/control/api-key",
+    "/api/secrets",
+    "/api/control/secrets",
+)
+
+#: Admin paths where unsafe HTTP methods (POST/PUT/PATCH/DELETE) stay off the edge.
+_ADMIN_UNSAFE_METHOD_PREFIXES: tuple[str, ...] = (
+    "/api/settings/restart-app",
+    "/api/settings/restart-unelevated",
+    "/api/plugins",
+    "/api/marketplace/install",
+    "/api/marketplace/uninstall",
+    "/api/marketplace/plugins/install",
+    "/api/marketplace/plugins/uninstall",
+    "/api/control/config",
+    "/api/config",
+)
+
+
+def _host_is_loopback(host: str) -> bool:
+    """True only for genuine loopback addresses (including IPv4-mapped IPv6)."""
+    candidate = host.strip().lower()
+    if not candidate:
+        return False
+    if candidate == "localhost":
+        return True
+    try:
+        addr = ipaddress.ip_address(candidate)
+    except ValueError:
+        log.debug("surface_security: host %r is not a loopback IP literal", host)
+        return False
+    if addr.is_loopback:
+        return True
+    mapped = getattr(addr, "ipv4_mapped", None)
+    return bool(mapped is not None and mapped.is_loopback)
+
 
 def _relay_indicator_present(scope: Scope) -> bool:
     return bool(_relay_marks(scope))
+
+
+def is_edge_forwarded_scope(scope: Scope) -> bool:
+    """True when *scope* carries any reverse-proxy / CDN forwarding header."""
+    return _relay_indicator_present(scope)
+
+
+def is_loopback_peer_scope(scope: Scope) -> bool:
+    """True only when *scope* came directly from a loopback peer with no edge headers."""
+    if is_edge_forwarded_scope(scope):
+        return False
+    client = scope.get("client")
+    if not (isinstance(client, (tuple, list)) and client):
+        return False
+    return _host_is_loopback(str(client[0]))
+
+
+def _path_matches_prefix(path: str, prefix: str) -> bool:
+    return path == prefix or path.startswith(f"{prefix}/")
+
+
+def is_admin_surface_path(path: str, method: str) -> bool:
+    """True when ``(path, method)`` targets a local-only administration surface (ADR-0045)."""
+    normalized_path = (path or "").rstrip("/") or "/"
+    upper_method = (method or "GET").upper()
+    if any(_path_matches_prefix(normalized_path, p) for p in _ADMIN_ANY_METHOD_PREFIXES):
+        return True
+    if upper_method in _UNSAFE_HTTP_METHODS:
+        return any(_path_matches_prefix(normalized_path, p) for p in _ADMIN_UNSAFE_METHOD_PREFIXES)
+    return False
 
 
 def foreign_site_initiated(scope: Scope) -> bool:
@@ -771,7 +848,37 @@ def _presented_bearer(scope: Scope) -> tuple[bool, str | None]:
     return True, None
 
 
-def _presented_session_cookie(scope: Scope) -> str | None:
+def build_mobile_cookie_header(token: str, secure: bool) -> str:
+    """Build the HttpOnly mobile-device cookie scoped strictly to ``/api/mobile/app``."""
+    if not token or not _TOKEN_RE.fullmatch(token):
+        raise ValueError("mobile device token must be a non-empty URL-safe value")
+    cookie = SimpleCookie()
+    cookie[MOBILE_COOKIE_NAME] = token
+    morsel = cookie[MOBILE_COOKIE_NAME]
+    morsel["path"] = MOBILE_COOKIE_PATH
+    morsel["httponly"] = True
+    morsel["samesite"] = "Strict"
+    morsel["max-age"] = str(_MOBILE_COOKIE_MAX_AGE_S)
+    if secure:
+        morsel["secure"] = True
+    return morsel.OutputString()
+
+
+def build_clear_mobile_cookie_header(secure: bool) -> str:
+    """Expire the mobile-device cookie on unpair or revocation."""
+    cookie = SimpleCookie()
+    cookie[MOBILE_COOKIE_NAME] = ""
+    morsel = cookie[MOBILE_COOKIE_NAME]
+    morsel["path"] = MOBILE_COOKIE_PATH
+    morsel["httponly"] = True
+    morsel["samesite"] = "Strict"
+    morsel["max-age"] = "0"
+    if secure:
+        morsel["secure"] = True
+    return morsel.OutputString()
+
+
+def _presented_cookie(scope: Scope, name: str) -> str | None:
     found: list[str] = []
     for header in _headers(scope, "cookie"):
         try:
@@ -779,12 +886,20 @@ def _presented_session_cookie(scope: Scope) -> str | None:
             cookie.load(header)
         except (CookieError, ValueError):
             return None
-        morsel = cookie.get(COOKIE_NAME)
+        morsel = cookie.get(name)
         if morsel is not None and morsel.value:
             found.append(morsel.value)
     if not found or len(set(found)) != 1:
         return None
     return found[0]
+
+
+def _presented_session_cookie(scope: Scope) -> str | None:
+    return _presented_cookie(scope, COOKIE_NAME)
+
+
+def _presented_mobile_cookie(scope: Scope) -> str | None:
+    return _presented_cookie(scope, MOBILE_COOKIE_NAME)
 
 
 def _default_control_key_validator(token: str) -> bool:
@@ -920,6 +1035,22 @@ async def reject_unauthorized(scope: Scope, send: Send, receive: Receive | None 
     )
 
 
+async def reject_admin_off_edge(
+    scope: Scope, send: Send, receive: Receive | None = None
+) -> None:
+    """Reject an administration request that arrived off loopback or via an edge proxy."""
+    await _reject(
+        scope,
+        send,
+        status_code=403,
+        detail=ADMIN_OFF_EDGE_DETAIL,
+        ws_code=4403,
+        receive=receive,
+    )
+
+
+
+
 def caller_gate(app: ASGIApp) -> ASGIApp:
     """``app``, once the table in ``society_caller`` lets this caller call this route."""
 
@@ -1052,8 +1183,10 @@ class SurfaceSecurity:
         bootstrap_tokens: tuple[str, ...] = (),
         control_key_validator: CredentialValidator | None = None,
         session_validator: CredentialValidator | None = None,
+        allow_remote_admin: bool = False,
     ) -> None:
         self.app = caller_gate(app)
+        self._allow_remote_admin = bool(allow_remote_admin)
         self._trusted_hosts = _trusted_hostnames(
             trusted_hosts=trusted_hosts,
             public_urls=public_urls,
@@ -1159,6 +1292,9 @@ class SurfaceSecurity:
                 return "session" if self._session_validator(bearer) else None
             except Exception:
                 return None
+        mobile_token = _presented_mobile_cookie(scope)
+        if mobile_token is not None and self._mobile_token_accepted(scope, mobile_token):
+            return "mobile_cookie"
         token = _presented_session_cookie(scope)
         if token is None:
             return None
@@ -1409,6 +1545,14 @@ class SurfaceSecurity:
         )
         await send({"type": "http.response.body", "body": body})
 
+    def _admin_request_blocked(self, scope: Scope, path: str, method: str) -> bool:
+        """True when an administration endpoint is reached across the edge (ADR-0045)."""
+        if self._allow_remote_admin:
+            return False
+        if not is_admin_surface_path(path, method):
+            return False
+        return not (is_loopback_peer_scope(scope) and is_loopback_request(scope))
+
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
         kind = scope.get("type")
         if kind not in {"http", "websocket"}:
@@ -1472,6 +1616,9 @@ class SurfaceSecurity:
             if _http_auth_exception(path, method):
                 await self.app(scope, receive, send)
                 return
+            if self._admin_request_blocked(scope, path, method):
+                await reject_admin_off_edge(scope, send, receive)
+                return
 
             auth_kind = await self._admit(scope, receive, send)
             if auth_kind is None:
@@ -1480,7 +1627,7 @@ class SurfaceSecurity:
             # methods keep the CSRF defense: a browser always attaches Origin
             # to POST/PUT/PATCH/DELETE. A local non-browser tool that sends no
             # Origin must present the control key instead (Bearer is exempt).
-            if auth_kind in ("session", "open") and method in _UNSAFE_HTTP_METHODS:
+            if auth_kind in ("session", "open", "mobile_cookie") and method in _UNSAFE_HTTP_METHODS:
                 if not self.origin_is_trusted(scope, required=True):
                     await reject_origin(scope, send, receive)
                     return
@@ -1489,7 +1636,7 @@ class SurfaceSecurity:
             # no Origin, so only fetch metadata can refuse it. A configured
             # trusted Origin (the Vite dev server) still passes.
             if (
-                auth_kind in ("session", "open")
+                auth_kind in ("session", "open", "mobile_cookie")
                 and foreign_site_initiated(scope)
                 and not self.origin_is_trusted(scope, required=True)
             ):
@@ -1538,18 +1685,28 @@ class SurfaceSecurity:
 
 
 __all__ = [
+    "ADMIN_OFF_EDGE_DETAIL",
     "COOKIE_NAME",
+    "EDGE_FORWARDING_HEADERS",
+    "MOBILE_COOKIE_NAME",
+    "MOBILE_COOKIE_PATH",
     "SurfaceSecurity",
     "WS_TICKET_SCOPE_KEY",
     "append_session_cookie",
     "browser_login_required",
+    "build_clear_mobile_cookie_header",
+    "build_mobile_cookie_header",
     "build_set_cookie_header",
     "credentials_valid",
     "default_security_headers",
     "foreign_site_initiated",
+    "is_admin_surface_path",
+    "is_edge_forwarded_scope",
+    "is_loopback_peer_scope",
     "is_loopback_request",
     "is_secure_or_loopback",
     "open_access_granted",
+    "reject_admin_off_edge",
     "reject_host",
     "reject_origin",
     "reject_unauthorized",

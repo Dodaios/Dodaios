@@ -1,11 +1,11 @@
 {
   "folio": {
-    "title": "Ideias e desenvolvimento",
+    "title": "Folio",
     "subtitle": "O que {name} propõe e constrói nos seus projetos de código. Aqui decide o que pode correr e o que é integrado.",
-    "loading": "A carregar o Ideias e desenvolvimento",
+    "loading": "A carregar o Folio",
     "error": {
-      "unavailable": "O Ideias e desenvolvimento ainda não está a funcionar nesta aplicação. Reinicie a aplicação. Se esta mensagem continuar, o registo da aplicação diz porquê.",
-      "load": "Não foi possível carregar o Ideias e desenvolvimento ({detail}). Verifique se a aplicação está a funcionar e tente de novo.",
+      "unavailable": "O Folio ainda não está a funcionar nesta aplicação. Reinicie a aplicação. Se esta mensagem continuar, o registo da aplicação diz porquê.",
+      "load": "Não foi possível carregar o Folio ({detail}). Verifique se a aplicação está a funcionar e tente de novo.",
       "retry": "Tentar de novo"
     },
     "status": {
@@ -127,7 +127,8 @@
         "pending": "ainda a correr",
         "running": "ainda a correr",
         "none": "nenhuma"
-      }
+      },
+      "ready": "pronto a integrar"
     },
     "local": {
       "note": "Não está no GitHub. O trabalho espera no ramo local"
@@ -205,11 +206,19 @@
       "label": "A sua ideia para este projeto",
       "placeholder": "Descreva uma ideia para este projeto…",
       "added": "A sua ideia está na lista.",
-      "send": "Adicionar a ideia"
+      "send": "Acrescentar a proposta",
+      "open": "Acrescentar a minha ideia",
+      "title_label": "O que deve ser feito?",
+      "title_placeholder": "Uma linha, por exemplo: o botão de exportar não faz nada com uma lista vazia",
+      "prompt_label": "A ordem para o agente de código",
+      "prompt_placeholder": "Diga o que deve ficar diferente depois. Palavras simples chegam.",
+      "cancel": "Cancelar",
+      "missing": "Escreva uma linha para o título e algumas palavras para a ordem."
     },
     "building": {
       "empty": "Nada está a ser construído. Uma proposta aprovada começa dentro de minutos.",
-      "empty_paused": "Nada está a ser construído. Está tudo em pausa."
+      "empty_paused": "Nada está a ser construído. Está tudo em pausa.",
+      "title": "Em curso"
     },
     "loop": {
       "title": "Em que ponto está o trabalho",
@@ -357,7 +366,8 @@
     "chronicle": {
       "title": "Histórico",
       "empty": "O trabalho terminado e o abandonado ficam registados aqui, o mais recente primeiro.",
-      "declined": "O agente não alterou nada e explicou porquê:"
+      "declined": "O agente não alterou nada e explicou porquê:",
+      "more": "Mostrar {n} entradas mais antigas"
     },
     "visual": {
       "agent": "O agente de código que o construiu",
@@ -386,7 +396,7 @@
       "watching": "A acompanhar os seus projetos",
       "paused": "Em pausa",
       "open_pr": "Abrir no GitHub",
-      "status_title": "O que o Ideias e desenvolvimento fez por último",
+      "status_title": "O que o Folio fez por último",
       "pr": {
         "draft": "rascunho",
         "open": "aberto",
@@ -407,7 +417,15 @@
       "all_kinds": "Tudo",
       "view_all": "Ver tudo",
       "view_fewer": "Ver menos",
-      "kind_empty": "Ainda não há nada deste tipo de trabalho aqui."
+      "kind_empty": "Ainda não há nada deste tipo de trabalho aqui.",
+      "next": "A seguir",
+      "learned_row": "Verificações e lições",
+      "learned_meta": "{checks} verificações, {lessons} lições",
+      "review_meta": "Espera pela sua revisão",
+      "queued_meta": "Aprovada, à espera de um agente de código",
+      "select": "Escolha uma entrada à esquerda para a ler aqui.",
+      "goals_meta": "{open} em aberto, {done} avaliados",
+      "record_meta": "{n} execuções terminadas contadas"
     },
     "outcome": {
       "merged": "integrado",
@@ -422,7 +440,10 @@
       "when": "aplica-se: {trigger}",
       "tally": "passou {passes}, falhou {fails}",
       "origin": "de: {origin}",
-      "archived": "arquivada"
+      "archived": "arquivada",
+      "title": "Verificações e lições",
+      "checks": "Verificações",
+      "empty": "Quando um erro volta, {name} escreve uma verificação para ele. As verificações aparecem aqui."
     },
     "goals": {
       "title": "Metas que {name} definiu para si",
@@ -462,7 +483,9 @@
       "row": {
         "runs": "{counted} de {span} execuções",
         "proposals": "{counted} de {span} propostas"
-      }
+      },
+      "about": "{name} escreve estas metas a partir do seu próprio registo. Uma meta é avaliada quando as suas execuções estiverem concluídas, com os números, e o seu objetivo nunca é alterado depois.",
+      "empty": "Ainda não há nenhuma meta. {name} define a primeira da próxima vez que olhar para este projeto."
     },
     "record": {
       "title": "O que sabe sobre o seu próprio trabalho",
@@ -483,7 +506,6 @@
       },
       "nudges": "ordens de seguimento por execução, mediana: {value}",
       "mastered_title": "Pelo menos quatro das suas últimas cinco execuções foram integradas sem alterações, incluindo a mais recente.",
-      "mastered_title_at": "Pelo menos {clean} das suas últimas {of} execuções foram integradas sem alterações, incluindo a mais recente.",
       "sources": "De onde vêm as propostas",
       "source": {
         "proposed": "propostas: {n}",
@@ -516,7 +538,12 @@
         "losing_at": "A perder terreno: estava dominado antes de uma das suas últimas {n} execuções, e já não está."
       },
       "last_one": "A sua última execução",
-      "last": "As suas últimas {n} execuções, a mais recente primeiro"
+      "last": "As suas últimas {n} execuções, a mais recente primeiro",
+      "cells": "Por tipo de trabalho",
+      "empty": "Ainda não terminou aqui nenhuma execução, por isso não há nada para contar.",
+      "mastered": "dominado",
+      "sources_empty": "Ainda não foi escrita aqui nenhuma proposta.",
+      "mastered_title_at": "Pelo menos {clean} das suas últimas {of} execuções foram integradas sem alterações, incluindo a mais recente."
     },
     "research": {
       "scope": "A delimitar a questão",
@@ -569,6 +596,10 @@
       "collapse_all": "Recolher tudo",
       "expand_all": "Expandir tudo",
       "viewed": "Revisado"
+    },
+    "lessons": {
+      "title": "Lições",
+      "empty": "Aqui fica escrito o que {name} aprende com o trabalho que falhou ou que teve de ser alterado."
     },
     "worth": {
       "state": "Uma pergunta para si",

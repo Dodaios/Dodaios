@@ -77,7 +77,7 @@ beforeEach(() => {
   });
   useEventStore.setState({ toasts: [] });
   useIdeProjectsStore.setState({ projects: [project], activeWorkspaceId: null, loaded: true });
-  useIdeThreadsStore.setState({ layout: "threads", selection: { projectId: "p1", sessionId: null }, projectOf: {}, seen: {}, archived: {}, focusNonce: 0, split: [], mainAt: 0 });
+  useIdeThreadsStore.setState({ layout: "threads", selection: { projectId: "p1", sessionId: null }, projectOf: {}, seen: {}, archived: {}, focusNonce: 0, split: [], mainAt: 0, maxColumns: 4 });
   useThreadChatStore.getState().newChat();
   useThreadChatStore.setState({ outbox: [], catalog: null });
 });
@@ -309,6 +309,8 @@ describe("one first message for several models", () => {
     fireEvent.click(screen.getAllByRole("button", { name: "Remove GPT-6.2 Astra" })[0]);
     expect(screen.getAllByTestId("thread-also-model")).toHaveLength(2);
     expect(screen.getByTestId("thread-also-add")).toBeTruthy();
+    act(() => useIdeThreadsStore.setState({ maxColumns: 3 }));
+    expect(screen.queryByTestId("thread-also-add")).toBeNull();
   });
 
   it("is not offered outside a Git repository or on another computer", async () => {

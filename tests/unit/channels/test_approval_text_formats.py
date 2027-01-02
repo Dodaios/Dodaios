@@ -39,6 +39,11 @@ from tests.unit.channels.test_chat_text_and_order import (
 SPOKEN = ("the website", "An error occurred", "rm -rf./")
 
 
+@pytest.fixture(autouse=True)
+def _configured_owner(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("DODAIOS_TELEGRAM_OWNER_ID", "42")
+
+
 def _bridge(source: str) -> TelegramApprovalBridge:
     return TelegramApprovalBridge(
         _Service(),
@@ -151,11 +156,13 @@ async def test_a_button_press_keeps_the_code_block() -> None:
     marked = "Nova wants to run a command:\n\n<pre>rm -rf ./build/**</pre>"
     query = SimpleNamespace(
         data="apr:a:ap1",
-        from_user=SimpleNamespace(id=100),
+        from_user=SimpleNamespace(id=42),
         answer=AsyncMock(),
         edit_message_text=AsyncMock(),
         message=SimpleNamespace(
-            text="Nova wants to run a command:\n\nrm -rf ./build/**", text_html=marked
+            chat=SimpleNamespace(id=42, type="private"),
+            text="Nova wants to run a command:\n\nrm -rf ./build/**",
+            text_html=marked,
         ),
     )
     await channel._on_callback_query(SimpleNamespace(callback_query=query), None)  # noqa: SLF001

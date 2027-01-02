@@ -11,10 +11,10 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
 from dodaios.agent_chat.store import AgentChatStore
-from dodaios.agentic_ide import code_review, github_link, review_work
+from dodaios.agentic_ide import code_review, git_changes, github_link, review_work
+from tests.fakes.canary_repository import git as plain_git
 from dodaios.agentic_ide.session_branches import PaneBranchRecord
 from dodaios.ui.web.code_review_routes import router
-from tests.fakes.canary_repository import git as plain_git
 
 
 def test_index_includes_every_thread_without_github(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -44,6 +44,18 @@ def test_index_includes_every_thread_without_github(monkeypatch: pytest.MonkeyPa
     monkeypatch.setattr(github_link, "credential", lambda: pytest.fail("GitHub not needed"))
     c = TestClient(app)
     url = "/api/agentic-ide/git/github/review/threads"
+    assert store.set_cli_title(session.session_id, "Generated title")
+    store.append_event(
+        session.session_id,
+        {
+            "kind": "assistant_text",
+            "ts_ms": session.created_ms,
+            "payload": {"text": "Summary"},
+        },
+    )
+    found = c.get(url, params={"search": "generated"}).json()["sessions"]
+    assert len(found) == 1 and found[0]["cli_title"] == "Generated title"
+    assert found[0]["preview"] == "Summary"
     first = c.get(url).json()
     second = c.get(url, params={"offset": 60}).json()
     assert first["more"] and not second["more"]
@@ -91,8 +103,9 @@ def test_rebased_agent_keeps_only_its_work_after_landing(
     monkeypatch.setenv("GIT_CONFIG_GLOBAL", str(tmp_path / "empty.gitconfig"))
 
     def git(*args: str) -> str:
-        name = ("-c", "user.name=Tester", "-c", "user.email=t@example.invalid")
-        return plain_git(tmp_path, *name, *args).strip()
+        return plain_git(
+            tmp_path, "-c", "user.name=Tester", "-c", "user.email=t@example.invalid", *args
+        ).strip()
 
     def commit(file: str) -> None:
         (tmp_path / file).write_text(file + "\n", encoding="utf-8")
@@ -122,22 +135,62 @@ def test_rebased_agent_keeps_only_its_work_after_landing(
     git("merge", "--ff-only", "feature")
     assert review_work.snapshot(record)["localMain"] is True
     assert review_work.in_main(tmp_path, "f" * 40) is None
+    events = [
+        {
+            "kind": "tool_call",
+            "payload": {
+                "name": "shell",
+                "call_id": "c",
+                "input": {"command": "git commit -m owned"},
+            },
+        },
+        {
+            "kind": "tool_result",
+            "payload": {"call_id": "c", "output": f"[main {work['head'][:9]}] owned"},
+        },
+        {
+            "kind": "tool_call",
+            "payload": {"name": "Write", "call_id": "w", "input": {"file_path": "pending"}},
+        },
+    ]
+    shared = PaneBranchRecord("a", "shared", str(tmp_path), events=lambda: events)
+    (tmp_path / "not-ours").write_text("private", encoding="utf-8")
+    direct = review_work.snapshot(shared)
+    assert [row["messageHeadline"] for row in direct["commits"]] == ["owned"]
+    assert [row["path"] for row in direct["files"]] == ["owned"]
+    assert [row["path"] for row in direct["pending"]] == ["pending"]
+    assert review_work.snapshot(shared, file="owned", revision=work["head"])["hunks"]
+    with pytest.raises(github_link.GitHubError):
+        review_work.snapshot(shared, file="not-ours", revision=work["head"], pending=True)
     git("switch", "feature")
     commit("second")
     with pytest.raises(github_link.GitHubError):
         review_work.snapshot(record, file="owned", revision=work["head"])
 
 
-def test_a_file_git_cannot_check_is_no_pending_edit(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    changes = review_work.git_changes
-    files = [changes.ChangedFile("a.txt", "modified"), changes.ChangedFile("a.key", "unchecked")]
-    answers = {"worktree": "", "symbolic-ref": "refs/heads/x", "rev-parse": "same"}
-    monkeypatch.setattr(review_work, "_text", lambda _root, command, *_args: answers[command])
-    monkeypatch.setattr(
-        changes, "workspace_changes", lambda _folder: changes.WorkspaceChanges(True, files=files)
-    )
-    _checkout, pending, incomplete = review_work._uncommitted(tmp_path, "refs/heads/x")
-    assert [item.path for item in pending] == ["a.txt"]
-    assert incomplete
+def test_local_checks_are_scoped_and_do_not_echo_arguments() -> None:
+    events = []
+    for i, cmd in enumerate(["pytest", "git status", "python -m pytest private", "npm run build"]):
+        events.extend(
+            [
+                {
+                    "kind": "tool_call",
+                    "ts_ms": i * 1000,
+                    "payload": {"call_id": str(i), "input": {"command": cmd}},
+                },
+                {
+                    "kind": "tool_result",
+                    "ts_ms": i * 1000,
+                    "payload": {
+                        "call_id": str(i),
+                        "output": "1 passed in 0.12s",
+                        "is_error": i == 3,
+                    },
+                },
+            ]
+        )
+    record = PaneBranchRecord("a", "history", "", started_at=1, events=lambda: events)
+    assert review_work.recorded_checks(record) == [
+        {"name": "pytest", "state": "SUCCESS"},
+        {"name": "npm run build", "state": "FAILURE"},
+    ]

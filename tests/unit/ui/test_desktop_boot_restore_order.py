@@ -69,6 +69,7 @@ def _boot(
     boot.build_brain_bg = _brain
     boot.start_enabled_mcps = _idle
     boot.bootstrap_workflows = _idle
+    boot.bootstrap_conductor = _idle
     return boot
 
 

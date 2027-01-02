@@ -97,6 +97,18 @@ USAGE_FRESH_S: Final[float] = 15 * 60
 Usage = Mapping[str, float]
 
 
+def _active_seat(platform: str) -> Any:
+    """Resolve the active seat for *platform*, including read-only Google login."""
+    if platform == "antigravity":
+        from dodaios.google_cli import usage as google_usage
+
+        seat = google_usage.seat()
+        return seat.account if seat is not None else None
+    from dodaios import agent_accounts
+
+    return agent_accounts.active_account(platform)
+
+
 def plan_usage(platform: str, *, now: Callable[[], float] = time.time) -> Usage | None:
     """How full the active ``platform`` account's windows are; ``None``: not readable.
 
@@ -106,11 +118,13 @@ def plan_usage(platform: str, *, now: Callable[[], float] = time.time) -> Usage 
     it shows as full (:data:`FULL_PERCENT`) stays full until it resets.
     """
     try:
-        from dodaios import agent_accounts, agent_usage
+        from dodaios import agent_usage
 
         if not agent_usage.supports_usage(platform):
             return None
-        account = agent_accounts.active_account(platform)
+        account = _active_seat(platform)
+        if account is None:
+            return None
         found = agent_usage.collect([account]).get(account.id)
     except Exception:  # broad-except: no reading: the fixed caps apply instead
         log.debug("self-improvement: the plan's usage could not be read", exc_info=True)

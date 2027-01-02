@@ -118,7 +118,17 @@
     "review:criteria:": "local: the last pick, offered again in the same menu",
     "society.lead.panel": "local: which tab, filter or sort order a list was left on",
     "society.rosterUnread.v1": "local: what the person has seen or closed",
-    "society.shell.layout.v2": "local: a size or place set by dragging"
+    "society.shell.layout.v2": "local: a size or place set by dragging",
+    "jarvis.subtitle.language": "route: GET/PUT /api/settings/subtitle-language (and local cache)",
+    "jarvis.agenticIde.threadMaxColumns.v1": "local: a size or place set by dragging",
+    "dodaios.composer.drafts.v1": "local: unsent typed draft kept on this device",
+    "dodaios.composer.history.v1": "local: up-arrow prompt history kept on this device",
+    "jarvis.sidebar.width.v4": "local: a size or place set by dragging",
+    "jarvis.providers.localMode": "local: which tab, filter or sort order a list was left on",
+    "dodaios.callView.v1": "local: which tab, filter or sort order a list was left on",
+    "dodaios.chat.finalAnswersOnly.v1": "local: which tab, filter or sort order a list was left on",
+    "jarvis.presence.greetedAt.v1": "local: what the person has seen or closed",
+    "jarvis.sidebar.threadFilters.v1": "local: which tab, filter or sort order a list was left on"
   },
   "ide-key": {
     "agent-picker": "local: opens a menu",

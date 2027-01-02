@@ -234,7 +234,7 @@
       },
       "calm": "Less camera motion",
       "calm_note": "No head bob and no swaying figures; the tram waits at the first stop.",
-      "sound_note": "Optional industrial soundscape; muted by default and can be toggled in the HUD.",
+      "sound_note": "The Factory has no sound.",
       "start_over": "Start the visit over"
     },
     "viewer": {

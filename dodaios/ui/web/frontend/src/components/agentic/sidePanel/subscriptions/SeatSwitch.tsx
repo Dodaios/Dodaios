@@ -4,13 +4,13 @@ import { Loader2 } from "lucide-react";
 import { fill, useT } from "@/i18n";
 import { useRunLocale } from "@/components/runs/format";
 import {
+  fetchAccountConnectors,
   fetchAutoSwitch,
-  fetchLimitResume,
   fetchModelFallback,
   fetchProviderFailover,
   switchSeat,
+  updateAccountConnectors,
   updateAutoSwitch,
-  updateLimitResume,
   updateModelFallback,
   updateProviderFailover,
   type AutoSwitchState,
@@ -212,9 +212,21 @@ export function AutoSwitchBar() {
           className="h-7 w-auto shrink-0 text-[11px]"
         />
       </div>
-      <LimitSwitch name="model_fallback" />
+      <BackendSwitch
+        id="model-fallback-toggle"
+        label={t("ide_side_panel.subscriptions.switch.model_fallback")}
+        tip={t("ide_side_panel.subscriptions.switch.model_fallback_tip")}
+        read={fetchModelFallback}
+        write={updateModelFallback}
+      />
+      <BackendSwitch
+        id="account-connectors-toggle"
+        label={t("ide_side_panel.subscriptions.switch.account_connectors")}
+        tip={t("ide_side_panel.subscriptions.switch.account_connectors_tip")}
+        read={fetchAccountConnectors}
+        write={updateAccountConnectors}
+      />
       <ProviderFailoverControl />
-      <LimitSwitch name="limit_resume" />
       {seat.notice && (
         <p
           data-testid="seat-switch-notice"
@@ -234,33 +246,37 @@ export function AutoSwitchBar() {
 }
 
 /**
- * One yes-or-no answer to a limit. `model_fallback`: the thread goes on on the
- * next model of its CLI's chain. `limit_resume`: a thread nothing could carry
- * past the limit goes on by itself at the reset. Read once when the bar
- * mounts; absent on a backend without the feature.
+ * One on/off setting of coding threads that the backend keeps. Read once when
+ * the bar mounts; absent on a backend without it.
  */
-const LIMIT_SWITCHES = {
-  model_fallback: { id: "model-fallback-toggle", load: fetchModelFallback, save: updateModelFallback },
-  limit_resume: { id: "limit-resume-toggle", load: fetchLimitResume, save: updateLimitResume },
-};
-
-function LimitSwitch({ name }: { name: keyof typeof LIMIT_SWITCHES }) {
+function BackendSwitch({
+  id,
+  label,
+  tip,
+  read,
+  write,
+}: {
+  id: string;
+  label: string;
+  tip: string;
+  read: () => Promise<{ enabled: boolean } | null>;
+  write: (enabled: boolean) => Promise<{ enabled: boolean }>;
+}) {
   const t = useT();
-  const { id, load, save } = LIMIT_SWITCHES[name];
   const [state, setState] = useState<{ enabled: boolean } | null>(null);
   const [failed, setFailed] = useState("");
   useEffect(() => {
     let alive = true;
-    load()
+    read()
       .then((next) => { if (alive) setState(next); })
-      .catch(() => { /* no line: the bar keeps its subscription switch */ });
+      .catch(() => { /* no line: the bar keeps its other switches */ });
     return () => { alive = false; };
-  }, [load]);
+  }, [read]);
   if (!state) return null;
   const toggle = async (enabled: boolean) => {
     setFailed("");
     try {
-      setState(await save(enabled));
+      setState(await write(enabled));
     } catch (err) {
       setFailed(fill(t("ide_side_panel.subscriptions.switch.failed"), { error: (err as Error).message }));
     }
@@ -273,11 +289,11 @@ function LimitSwitch({ name }: { name: keyof typeof LIMIT_SWITCHES }) {
           data-testid={id}
           checked={state.enabled}
           onCheckedChange={(enabled) => void toggle(enabled)}
-          aria-label={t(`ide_side_panel.subscriptions.switch.${name}`)}
+          aria-label={label}
         />
-        <QuickTooltip content={t(`ide_side_panel.subscriptions.switch.${name}_tip`)} side="bottom" className="min-w-0 flex-1">
+        <QuickTooltip content={tip} side="bottom" className="min-w-0 flex-1">
           <label htmlFor={id} className="block cursor-pointer truncate text-[11.5px] text-foreground">
-            {t(`ide_side_panel.subscriptions.switch.${name}`)}
+            {label}
           </label>
         </QuickTooltip>
       </div>

@@ -1,4 +1,4 @@
-import { isAbsoluteChatPath, type ChatDragInfo } from "@/components/agentchat/chatPaths";
+import { isAbsoluteChatPath, isHtmlPath, type ChatDragInfo } from "@/components/agentchat/chatPaths";
 import type { TimelineItem, ToolBlock, TurnItem } from "@/components/agentchat/reduce";
 import { toolDiff } from "@/components/agentchat/toolDiff";
 import { prefetchBesideFile } from "@/components/agentic/sidePanel/file/sideFileWorkspace";
@@ -84,7 +84,18 @@ export function openThreadChatPath(
   turn: TurnItem | null,
   items: readonly TimelineItem[] | null,
 ): void {
-  useSideFileStore.getState().show(threadChatSideFile(path, folder, line, folders, turn, items));
+  const side = threadChatSideFile(path, folder, line, folders, turn, items);
+  // An HTML file named without a line is a page to look at, not code to read.
+  if (!line && !side.diff?.length && isHtmlPath(path)) {
+    void import("./openHtmlLink").then((module) => module.openHtmlLink(path, folder));
+    return;
+  }
+  // A folder opens in the Explorer's tree; the File tab's flat listing is for files.
+  if (/[\\/]$/.test(path.trim())) {
+    void import("./openChatPathInExplorer").then((module) => module.openChatPathInExplorer(path, folder));
+    return;
+  }
+  useSideFileStore.getState().show(side);
 }
 
 /**

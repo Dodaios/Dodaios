@@ -3,12 +3,15 @@ import { Loader2 } from "lucide-react";
 import { PetMark } from "@/components/pets/PetMark";
 import { RAIL_BUTTON, RAIL_BUTTON_ON } from "@/components/layout/railStyles";
 import { useAssistantActivity, useAssistantOnStage } from "@/components/layout/assistantActivity";
+import { resolveThreadStatusDot } from "@/components/layout/threadStatusDot";
 import { QuickTooltip } from "@/components/ui/tooltip";
 import { useVoiceIndicator } from "@/hooks/useVoiceIndicator";
 import { useT } from "@/i18n";
+import { NEUTRAL_ASSISTANT_NAME } from "@/lib/assistantNameCache";
 import { focusChatComposer, startNewTextChat } from "@/lib/newChat";
 import { cn } from "@/lib/utils";
-import { readLeadSessionId, useAgentChatStore } from "@/store/agentChat";
+import { useAgentChatStore } from "@/store/agentChat";
+import { readLeadSessionId } from "@/store/agentChatSnapshots";
 import { useEventStore } from "@/store/events";
 import { useHomeStore } from "@/store/home";
 
@@ -53,16 +56,11 @@ export function openAssistantConversation(): void {
  *
  * With the list folded away the row is a tile on the rail.
  */
-export function AssistantRow({
-  railed = false,
-  prominent = false,
-}: {
-  railed?: boolean;
-  prominent?: boolean;
-}) {
+export function AssistantRow({ railed = false }: { railed?: boolean }) {
   const t = useT();
-  // Fixed orchestrator identity: always "Dodaios" with the single official Dodaios pet mark.
-  const name = "Dodaios";
+  const ownName = useEventStore((state) => state.assistantName);
+  // The name the person set; the product's word until one is known.
+  const name = ownName && ownName !== NEUTRAL_ASSISTANT_NAME ? ownName : t("sidebar.conversation");
   const voice = useVoiceIndicator();
   const activity = useAssistantActivity();
   const here = useAssistantOnStage();
@@ -80,12 +78,20 @@ export function AssistantRow({
       )}
     </span>
   );
-  const mark = activity === "working" ? (
-    <Loader2 role="img" aria-label={activityLabel} data-testid="assistant-activity" data-activity="working"
-      className="h-3.5 w-3.5 shrink-0 animate-spin text-muted-foreground" />
-  ) : activity === "unseen" ? (
-    <span role="img" aria-label={activityLabel} title={activityLabel} data-testid="assistant-activity" data-activity="unseen"
-      className="h-2 w-2 shrink-0 rounded-full bg-accent" />
+  const statusDot = resolveThreadStatusDot({
+    running: activity === "working",
+    hasUnreadReply: activity === "unseen",
+  });
+  const mark = statusDot ? (
+    <span
+      role="img"
+      aria-label={activityLabel}
+      title={activityLabel}
+      data-testid="assistant-activity"
+      data-activity={activity}
+      data-dot={statusDot.kind}
+      className={cn("h-2 w-2 shrink-0 rounded-full", statusDot.dotClass)}
+    />
   ) : null;
 
   if (railed) {
@@ -105,14 +111,12 @@ export function AssistantRow({
     <button type="button" data-testid="sidebar-assistant" data-tour="nav-chats" onClick={openAssistantConversation}
       aria-current={here ? "page" : undefined}
       className={cn(
-        prominent
-          ? "mb-2 flex h-9 w-full min-w-0 items-center gap-2.5 rounded-lg border border-border/65 bg-secondary/70 px-3 text-left text-[13.5px] font-medium text-foreground-strong transition-colors hover:bg-secondary"
-          : "flex h-[34px] w-full min-w-0 items-center gap-2.5 rounded-lg px-2.5 text-left text-[13.5px] font-normal text-foreground/90 transition-colors hover:bg-secondary/75 hover:text-foreground-strong",
+        "flex h-[30px] w-full min-w-0 items-center gap-2 rounded-lg px-2 text-left text-base text-foreground transition-colors hover:bg-secondary",
         "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
-        here && (prominent ? "bg-secondary border-border-strong/70" : "bg-secondary font-medium text-foreground-strong"),
+        here && "bg-secondary text-foreground-strong",
       )}>
-      {/* The face sits in the same 16px icon column as the nav rows below. */}
-      <span className="flex w-4 shrink-0 justify-center">{face(prominent ? 20 : 18, "bg-sidebar")}</span>
+      {/* The face is a little larger than the other rows' icons, centred in the same column. */}
+      <span className="flex w-4 shrink-0 justify-center">{face(20, "bg-sidebar")}</span>
       <span data-testid="sidebar-assistant-name" className="min-w-0 flex-1 truncate">{name}</span>
       {/* The state is spelled out only when it is news: starting, offline, listening. At rest the dot says "fine" on its own. */}
       {voice.news && <span data-testid="sidebar-voice-label" className="max-w-[50%] shrink-0 truncate text-xs text-muted-foreground">{voice.label}</span>}

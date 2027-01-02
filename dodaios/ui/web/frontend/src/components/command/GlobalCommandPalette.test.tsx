@@ -4,6 +4,7 @@ import {
   GlobalCommandPalette,
   useCommandPaletteStore,
 } from "@/components/command/GlobalCommandPalette";
+import { useCommandPaletteHotkey } from "@/components/command/useCommandPaletteHotkey";
 import { KeybindingsSettingsSection } from "@/views/settings/KeybindingsSettingsSection";
 import { useEventStore } from "@/store/events";
 import { useKeybindingsStore } from "@/store/keybindings";
@@ -57,6 +58,11 @@ function pressWindow(init: KeyboardEventInit) {
   });
 }
 
+function CommandPaletteHarness() {
+  useCommandPaletteHotkey();
+  return <GlobalCommandPalette />;
+}
+
 describe("GlobalCommandPalette", () => {
   beforeEach(() => {
     useCommandPaletteStore.setState({ open: false, initialQuery: "" });
@@ -74,7 +80,7 @@ describe("GlobalCommandPalette", () => {
   });
 
   it("opens on Ctrl+K, closes on Escape, and ignores Ctrl+B", () => {
-    render(<GlobalCommandPalette />);
+    render(<CommandPaletteHarness />);
     expect(screen.queryByTestId("global-command-palette")).toBeNull();
 
     // Ctrl+B (tmux leader) must NOT open the command palette.
@@ -92,7 +98,7 @@ describe("GlobalCommandPalette", () => {
   });
 
   it("filters strictly to commands/actions when query starts with '>'", async () => {
-    render(<GlobalCommandPalette />);
+    render(<CommandPaletteHarness />);
     pressWindow({ key: "k", code: "KeyK", ctrlKey: true });
 
     // Wait for lazy threads & projects to populate.
@@ -111,7 +117,7 @@ describe("GlobalCommandPalette", () => {
   });
 
   it("supports keyboard navigation (ArrowDown/ArrowUp/Enter) and renders kbd badges", async () => {
-    render(<GlobalCommandPalette />);
+    render(<CommandPaletteHarness />);
     pressWindow({ key: "k", code: "KeyK", ctrlKey: true });
 
     const dialog = screen.getByTestId("global-command-palette");
@@ -138,7 +144,7 @@ describe("GlobalCommandPalette", () => {
       loading: false,
       error: null,
     });
-    render(<GlobalCommandPalette />);
+    render(<CommandPaletteHarness />);
 
     // Default Ctrl+K no longer opens when overridden.
     pressWindow({ key: "k", code: "KeyK", ctrlKey: true });

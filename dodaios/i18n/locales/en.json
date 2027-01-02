@@ -1,7 +1,13 @@
 {
-  "build": {
-    "stalled": "The approved plan still has open steps. The agent reported no further progress. Check the last result before resuming.",
-    "limit": "The approved plan still has open steps. Automatic continuation reached its limit. Review progress and ask to continue."
+  "home_lights": {
+    "on": "Light switched on.",
+    "off": "Light switched off.",
+    "accepted": "Command accepted; the light's state was not confirmed.",
+    "failed": "Could not control the light. Check the Home Assistant connection in Plugins.",
+    "timeout": "Home Assistant timed out. The light may have changed; the command was not retried.",
+    "not_connected": "Connect Home Assistant in Plugins to use light shortcuts.",
+    "blocked": "The light shortcut is no longer authorized. Check its settings and the chat permissions.",
+    "unconfirmed": "Home Assistant did not confirm the requested light state."
   },
   "google_voice": {
     "sign_in": "Sign in again to your personal Google account in Antigravity, then retry.",
@@ -174,6 +180,12 @@
     "fallback": "An error occurred."
   },
   "speech": {
+    "erase_voice": [
+      "erase my voice",
+      "delete my voice",
+      "forget my voice",
+      "delete my voiceprint"
+    ],
     "brain_unavailable": "Sorry — I can't reach any of my language models right now. Please check whether your providers still have credit.",
     "stt_unavailable": "Sorry, I didn't catch that just now. Could you say it again?",
     "realtime_unavailable": "Voice cannot start right now: no realtime voice provider is ready. Check the voice provider under API Keys.",
@@ -354,6 +366,13 @@
         "actions_not_requested": "I didn't run anything for that. Tell me what you want done.",
         "skill_loaded_not_run": "I loaded the instructions for that, but I haven't carried them out yet.",
         "action_timeout": "That took too long, so I stopped.",
+        "ws_git_none": "No workspace folder is open, so there's no repository to check.",
+        "ws_git_not_repo": "{folder} is not a git repository.",
+        "ws_git_failed": "I couldn't read the git status: {folder}.",
+        "ws_git_clean": "On branch {branch}: the workspace is clean.",
+        "ws_git_dirty": "On branch {branch}: {modified} modified, {staged} staged, {untracked} untracked files.",
+        "ws_list_none": "No workspaces are open.",
+        "ws_list_some": "{count} workspaces are open: {names}.",
         "spawn_failed_generic": "I couldn't start the background helper just now.",
         "spawn_failed_reason": "I couldn't start the background helper: {reason}",
         "spawn_no_runner": "I can't start the task right now. Please restart me.",
@@ -639,7 +658,45 @@
       "tidy_reworded_one": "made one lesson clearer",
       "retired": "I archived the named agents you had made earlier: {names}. Nothing is deleted. Dodaios now works with one assistant, and I can take over what they did for you.",
       "retired_routines": "I archived the named agents you had made earlier: {names}. Their {n} routine(s) are switched off and run no more; nothing is deleted. Dodaios now works with one assistant, so tell me which of them I should take over."
-    }
+    },
+    "telegram_connected": "Telegram is connected. Send a message here to talk to Dodaios, or use /tokens to check provider allowances.",
+    "telegram_question_header": "❓ {agent} has a question:",
+    "telegram_question_header_multi": "❓ {agent} ({step}/{total}):",
+    "telegram_question_why": "Why recommended: {reason}",
+    "telegram_question_confirm": "✅ Confirm selection",
+    "telegram_question_skip": "⏭ Skip (use recommendation)",
+    "telegram_question_reply_hint": "Tip: reply to this message with text or voice for a custom answer.",
+    "telegram_question_pick_one": "Pick at least one option first.",
+    "telegram_question_skipped_val": "skipped",
+    "telegram_question_saved": "Answer saved.",
+    "telegram_question_answered": "✅ {agent} — answered: {answer}",
+    "telegram_question_settled_app": "💬 {agent} — question answered in the app.",
+    "telegram_limit_header": "⚠️ {agent} hit the usage limit on {provider} ({model}). Back around {when}.",
+    "telegram_limit_soon": "soon",
+    "telegram_limit_retry": "🔁 Auto-retry every 30 s",
+    "telegram_limit_wait": "⏳ Wait for reset",
+    "telegram_limit_wait_when": "⏳ Wait for reset (~{when})",
+    "telegram_limit_other_account": "🔄 Other account: {label}{pct}",
+    "telegram_limit_stop": "❌ Stop (do not resume)",
+    "telegram_limit_metered": "Pay-per-use API",
+    "telegram_limit_metered_rate": "Pay-per-use (${inp}/${out} per 1M)",
+    "telegram_limit_wk": "wk",
+    "telegram_limit_not_reported": "usage not reported",
+    "telegram_limit_unknown": "usage unavailable",
+    "telegram_limit_cached": "cached",
+    "telegram_limit_step2_header": "🔀 {provider}{account}",
+    "telegram_limit_pick_model": "Pick a model to continue:",
+    "telegram_limit_back": "⬅ Back to providers",
+    "telegram_limit_preview_failed": "Not available right now ({reason}).",
+    "telegram_limit_settled_wait": "⏳ {agent} — waiting for tokens to reset.",
+    "telegram_limit_settled_stop": "❌ {agent} — stopped (will not auto-resume).",
+    "telegram_limit_settled_retry": "🔁 {agent} — auto-retrying every 30 s.",
+    "telegram_limit_settled_switch": "✅ Switched to {provider} ({model}). Resuming…",
+    "telegram_quota_back_live": "✅ {company}{account}: tokens are back! Available: {available}.",
+    "telegram_quota_back_estimated": "🔓 {company}{account}: expected limit window ended — ready to try again.",
+    "telegram_tokens_title": "📊 Token allowance by company:",
+    "telegram_tokens_cooldown": "limit active until ~{when}",
+    "telegram_tokens_empty": "No connected provider usage data found."
   },
   "folio": {
     "blocked": {
@@ -724,6 +781,20 @@
       "waits_for_checks": "Approved. It merges as soon as its checks pass."
     }
   },
+  "limit_resume": {
+    "question": "The usage limit of {provider} {model} ran out{when}. Wait for it to come back and continue automatically?",
+    "resets_suffix": " — it resets around {when}",
+    "option_wait": "Yes, resume automatically",
+    "option_wait_desc": "The conversation continues by itself{when}",
+    "option_never": "No, stay stopped",
+    "option_never_desc": "Nothing runs until you write again",
+    "option_retry": "Retry automatically every 30 s",
+    "option_retry_desc": "Resends the continuation until it goes through; the card shows each try",
+    "option_switch_included": "Included in your plan · another provider",
+    "option_switch_metered": "Metered billing · another provider",
+    "fired": "Usage limit reset — the conversation resumed automatically on {provider} {model}.",
+    "expired": "Could not resume automatically: {provider} {model} is still limited or unavailable."
+  },
   "proactive": {
     "open_day_planner": {
       "title": "Your calendar is open today",
@@ -791,5 +862,9 @@
     "digest": {
       "header": "Quiet background notes since the last brief"
     }
+  },
+  "build": {
+    "stalled": "The approved plan still has open steps. The agent reported no further progress. Check the last result before resuming.",
+    "limit": "The approved plan still has open steps. Automatic continuation reached its limit. Review progress and ask to continue."
   }
 }

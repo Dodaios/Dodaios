@@ -6,6 +6,7 @@ import { warmSideFileEditor } from "@/components/agentic/editor/filePrefetch";
 import { prefetchBesideFile, sideFileWorkspace } from "@/components/agentic/sidePanel/file/sideFileWorkspace";
 import {
   ChatFileIcon,
+  isHtmlPath,
   startChatPathDrag,
   type ChatDragInfo,
   type FileChangeStat,
@@ -67,6 +68,7 @@ export function FileRefChip({ fileRef, written, suffix, stat, dragInfo, onOpen, 
   };
   return <QuickTooltip side="top" className="inline" content={<span className="font-mono text-xs [overflow-wrap:anywhere]">{written}</span>}>
     <a href={`#jarvis-local=${encodeURIComponent(fileRef.path)}`} data-testid="chat-path-link" data-file-ref={folder ? "folder" : "file"}
+      data-html-page={isHtmlPath(fileRef.path) ? fileRef.path : undefined}
       data-file-path={contextPath} data-open-in-editor=""
       draggable={Boolean(dragInfo)}
       onDragStart={dragInfo ? (event) => startChatPathDrag(event, dragInfo) : undefined}

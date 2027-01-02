@@ -1,7 +1,13 @@
 {
-  "build": {
-    "stalled": "Im freigegebenen Plan sind Schritte offen. Der Agent hat keinen weiteren Fortschritt gemeldet. Prüfe vor dem Fortsetzen das letzte Ergebnis.",
-    "limit": "Im freigegebenen Plan sind Schritte offen. Das Limit für automatische Fortsetzungen ist erreicht. Prüfe den Stand und bitte den Agenten weiterzumachen."
+  "home_lights": {
+    "on": "Licht eingeschaltet.",
+    "off": "Licht ausgeschaltet.",
+    "accepted": "Befehl angenommen; der Lichtzustand wurde nicht bestätigt.",
+    "failed": "Das Licht konnte nicht gesteuert werden. Prüfe die Home-Assistant-Verbindung unter Plugins.",
+    "timeout": "Home Assistant hat nicht rechtzeitig geantwortet. Das Licht könnte geschaltet worden sein; der Befehl wurde nicht wiederholt.",
+    "not_connected": "Verbinde Home Assistant unter Plugins, um Lichtkurzbefehle zu nutzen.",
+    "blocked": "Der Lichtkurzbefehl ist nicht mehr autorisiert. Prüfe seine Einstellungen und die Chat-Berechtigungen.",
+    "unconfirmed": "Home Assistant hat den gewünschten Lichtzustand nicht bestätigt."
   },
   "google_voice": {
     "sign_in": "Melde dich in Antigravity erneut mit deinem persönlichen Google-Konto an und versuche es noch einmal.",
@@ -174,6 +180,12 @@
     "fallback": "Es trat ein Fehler auf."
   },
   "speech": {
+    "erase_voice": [
+      "lösche meine Stimme",
+      "entferne meine Stimme",
+      "vergiss meine Stimme",
+      "lösche meinen Stimmabdruck"
+    ],
     "brain_unavailable": "Entschuldige — ich erreiche gerade keines meiner Sprachmodelle. Bitte prüf kurz, ob bei den Anbietern noch Guthaben ist.",
     "stt_unavailable": "Entschuldige, ich habe dich akustisch gerade nicht verstanden. Sag es bitte noch einmal.",
     "realtime_unavailable": "Die Sprachverbindung kann gerade nicht starten: Kein Realtime-Sprachanbieter ist bereit. Prüfe den Sprachanbieter in den API-Keys in der Seitenleiste.",
@@ -354,6 +366,13 @@
         "actions_not_requested": "Ich habe dafür nichts ausgeführt. Sag mir, was ich tun soll.",
         "skill_loaded_not_run": "Ich habe die Anleitung dafür geladen, aber noch nichts ausgeführt.",
         "action_timeout": "Das hat zu lange gedauert, also habe ich abgebrochen.",
+        "ws_git_none": "Es ist kein Workspace-Ordner geöffnet, es gibt also kein Repository zu prüfen.",
+        "ws_git_not_repo": "{folder} ist kein Git-Repository.",
+        "ws_git_failed": "Ich konnte den Git-Status nicht lesen: {folder}.",
+        "ws_git_clean": "Auf Branch {branch}: der Workspace ist sauber.",
+        "ws_git_dirty": "Auf Branch {branch}: {modified} geändert, {staged} vorgemerkt, {untracked} unversioniert.",
+        "ws_list_none": "Es sind keine Workspaces geöffnet.",
+        "ws_list_some": "{count} Workspaces sind geöffnet: {names}.",
         "spawn_failed_generic": "Ich konnte den Hintergrund-Helfer gerade nicht starten.",
         "spawn_failed_reason": "Ich konnte den Hintergrund-Helfer nicht starten: {reason}",
         "spawn_no_runner": "Ich kann die Aufgabe gerade nicht starten. Starte mich bitte neu.",
@@ -639,7 +658,45 @@
       "tidy_reworded_one": "eine Lektion klarer formuliert",
       "retired": "Ich habe die benannten Agenten archiviert, die du früher angelegt hast: {names}. Es wurde nichts gelöscht. Dodaios arbeitet jetzt mit einem Assistenten, und ich kann übernehmen, was sie für dich getan haben.",
       "retired_routines": "Ich habe die benannten Agenten archiviert, die du früher angelegt hast: {names}. Ihre {n} Routine(n) sind abgeschaltet und laufen nicht mehr; gelöscht wurde nichts. Dodaios arbeitet jetzt mit einem Assistenten, sag mir, welche ich übernehmen soll."
-    }
+    },
+    "telegram_connected": "Telegram ist verbunden. Schreib hier eine Nachricht an Dodaios oder nutze /tokens für den Kontingentstatus.",
+    "telegram_question_header": "❓ {agent} hat eine Frage:",
+    "telegram_question_header_multi": "❓ {agent} ({step}/{total}):",
+    "telegram_question_why": "Begründung: {reason}",
+    "telegram_question_confirm": "✅ Auswahl bestätigen",
+    "telegram_question_skip": "⏭ Überspringen (Empfehlung)",
+    "telegram_question_reply_hint": "Tipp: Antworte direkt auf diese Nachricht mit Text oder Sprachnachricht.",
+    "telegram_question_pick_one": "Bitte wähle zuerst mindestens eine Option.",
+    "telegram_question_skipped_val": "übersprungen",
+    "telegram_question_saved": "Antwort gespeichert.",
+    "telegram_question_answered": "✅ {agent} — beantwortet: {answer}",
+    "telegram_question_settled_app": "💬 {agent} — Frage in der App beantwortet.",
+    "telegram_limit_header": "⚠️ {agent} hat das Nutzungslimit bei {provider} ({model}) erreicht. Zurück ca. {when}.",
+    "telegram_limit_soon": "bald",
+    "telegram_limit_retry": "🔁 Alle 30 s automatisch versuchen",
+    "telegram_limit_wait": "⏳ Auf Reset warten",
+    "telegram_limit_wait_when": "⏳ Auf Reset warten (~{when})",
+    "telegram_limit_other_account": "🔄 Anderes Konto: {label}{pct}",
+    "telegram_limit_stop": "❌ Stoppen (nicht fortsetzen)",
+    "telegram_limit_metered": "Nutzungsbasierte API",
+    "telegram_limit_metered_rate": "Nutzungsbasiert (${inp}/${out} pro 1M)",
+    "telegram_limit_wk": "Wo",
+    "telegram_limit_not_reported": "Nutzung nicht gemeldet",
+    "telegram_limit_unknown": "Nutzung nicht verfügbar",
+    "telegram_limit_cached": "zwischengespeichert",
+    "telegram_limit_step2_header": "🔀 {provider}{account}",
+    "telegram_limit_pick_model": "Modell zum Fortsetzen wählen:",
+    "telegram_limit_back": "⬅ Zurück zu Anbietern",
+    "telegram_limit_preview_failed": "Gerade nicht verfügbar ({reason}).",
+    "telegram_limit_settled_wait": "⏳ {agent} — wartet auf den Token-Reset.",
+    "telegram_limit_settled_stop": "❌ {agent} — gestoppt.",
+    "telegram_limit_settled_retry": "🔁 {agent} — versucht alle 30 s erneut.",
+    "telegram_limit_settled_switch": "✅ Gewechselt zu {provider} ({model}). Setze fort…",
+    "telegram_quota_back_live": "✅ {company}{account}: Kontingent ist zurück! Verfügbar: {available}.",
+    "telegram_quota_back_estimated": "🔓 {company}{account}: Erwartetes Limit-Fenster beendet — bereit für einen neuen Versuch.",
+    "telegram_tokens_title": "📊 Token-Kontingent nach Anbieter:",
+    "telegram_tokens_cooldown": "Limit aktiv bis ~{when}",
+    "telegram_tokens_empty": "Keine verbundenen Anbieter-Nutzungsdaten gefunden."
   },
   "folio": {
     "blocked": {
@@ -724,6 +781,20 @@
       "waits_for_checks": "Freigegeben. Es wird gemergt, sobald die Prüfungen bestanden sind."
     }
   },
+  "limit_resume": {
+    "question": "Das Nutzungslimit von {provider} {model} ist aufgebraucht{when}. Auf die Rückkehr warten und automatisch fortfahren?",
+    "resets_suffix": " — es wird gegen {when} zurückgesetzt",
+    "option_wait": "Ja, automatisch fortsetzen",
+    "option_wait_desc": "Die Unterhaltung läuft von selbst weiter{when}",
+    "option_never": "Nein, gestoppt lassen",
+    "option_never_desc": "Es läuft nichts, bis du wieder schreibst",
+    "option_retry": "Alle 30 s automatisch erneut versuchen",
+    "option_retry_desc": "Sendet die Fortsetzung erneut, bis sie durchgeht; die Karte zeigt jeden Versuch",
+    "option_switch_included": "In deinem Plan enthalten · anderer Anbieter",
+    "option_switch_metered": "Verbrauchsabhängige Abrechnung · anderer Anbieter",
+    "fired": "Nutzungslimit zurückgesetzt — die Unterhaltung wurde auf {provider} {model} automatisch fortgesetzt.",
+    "expired": "Konnte nicht automatisch fortgesetzt werden: {provider} {model} ist weiterhin limitiert oder nicht verfügbar."
+  },
   "proactive": {
     "open_day_planner": {
       "title": "Dein Kalender ist heute frei",
@@ -791,5 +862,9 @@
     "digest": {
       "header": "Stille Hintergrundnotizen seit dem letzten Briefing"
     }
+  },
+  "build": {
+    "stalled": "Im freigegebenen Plan sind Schritte offen. Der Agent hat keinen weiteren Fortschritt gemeldet. Prüfe vor dem Fortsetzen das letzte Ergebnis.",
+    "limit": "Im freigegebenen Plan sind Schritte offen. Das Limit für automatische Fortsetzungen ist erreicht. Prüfe den Stand und bitte den Agenten weiterzumachen."
   }
 }

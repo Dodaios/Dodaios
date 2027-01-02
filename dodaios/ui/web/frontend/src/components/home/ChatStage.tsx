@@ -3,7 +3,7 @@ import { useTranscriptView } from "../society/chat/useTranscriptView";
 import { RoutineChatHost } from "../society/chat/RoutineChatHost";
 import { useRoutineNavigation } from "../society/chat/routineNavigation";
 import { PairConversationBoundary } from "@/components/agentchat/PairConversation";
-import { lazy, Suspense, useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
+import { lazy, Suspense, useCallback, useEffect, useMemo, useState, type MouseEvent, type ReactNode } from "react";
 
 import { useEventStore } from "@/store/events";
 import { useHomeStore } from "@/store/home";
@@ -13,9 +13,18 @@ import { ScrollToEndButton } from "@/components/ui/scroll-to-end-button";
 import { useChatScrollFollow } from "@/hooks/useChatScrollFollow";
 import { AgentComposer } from "@/components/agentchat/AgentComposer";
 import { AgentTimeline } from "@/components/agentchat/AgentTimeline";
+import { ChatTopicBar, TurnTopicPicker } from "@/components/agentchat/ChatTopicBar";
+import { LiveAgentMap } from "@/components/agentchat/LiveAgentMap";
+import { LiveFoldCard } from "@/components/agentchat/LiveFoldCard";
+import { MessageTopicContextMenu } from "@/components/agentchat/MessageTopicContextMenu";
+import { ChatLinkCwd, ChatPathOpener } from "@/components/agentchat/chatPaths";
+import { openChatPathInExplorer } from "@/components/agentic/threads/openChatPathInExplorer";
 import { withoutAnsweredResults } from "@/components/agentchat/agentResults";
 import { withoutBackgroundNotices } from "@/components/agentchat/backgroundNotices";
 import { withOutbox } from "@/components/agentchat/outbox";
+import { type TurnItem } from "@/components/agentchat/reduce";
+import { applyFinalAnswersOnly, filterItemsByTopic } from "@/lib/chatTopicsFilter";
+import { sessionTopicsOf, useChatTopicsStore } from "@/store/chatTopics";
 import { rosterFaces } from "@/components/agentchat/InternalMessageRun";
 import { useCachedRosterAgents } from "@/components/society/data";
 import { societyDisplayName } from "@/lib/societyDisplayName";
@@ -197,7 +206,22 @@ function ChatStageContent() {
   // A message just sent stands at the foot at once, before the backend has
   // recorded it (components/agentchat/outbox).
   const outbox = useAgentChat((s) => s.outbox);
-  const items = useMemo(() => withOutbox(recorded, outbox, activeSessionId), [recorded, outbox, activeSessionId]);
+  const rawItems = useMemo(() => withOutbox(recorded, outbox, activeSessionId), [recorded, outbox, activeSessionId]);
+  const draftProvider = useAgentChat((s) => s.draft.provider);
+  const draftModel = useAgentChat((s) => s.draft.model);
+  const setDraft = useAgentChat((s) => s.setDraft);
+  const topicsBySession = useChatTopicsStore((s) => s.bySession);
+  const finalAnswersOnly = useChatTopicsStore((s) => s.finalAnswersOnly);
+  const assignTurn = useChatTopicsStore((s) => s.assignTurn);
+  const sessionTopicState = sessionTopicsOf(topicsBySession, activeSessionId);
+  const items = useMemo(() => {
+    const byTopic = filterItemsByTopic(
+      rawItems,
+      sessionTopicState.activeTopicId,
+      sessionTopicState.turnTopics,
+    );
+    return applyFinalAnswersOnly(byTopic, finalAnswersOnly);
+  }, [rawItems, sessionTopicState.activeTopicId, sessionTopicState.turnTopics, finalAnswersOnly]);
   const catalog = useAgentChat((s) => s.catalog);
   const catalogStale = useAgentChat((s) => s.catalogStale);
   const sending = useAgentChat((s) => s.busy);
@@ -207,7 +231,58 @@ function ChatStageContent() {
   const loadCatalog = useAgentChat((s) => s.loadCatalog);
   const loadSessions = useAgentChat((s) => s.loadSessions);
   const voiceThreadId = useEventStore((s) => (s.activeKind === "voice" ? s.activeThreadId : null));
-  const hasContent = items.length > 0;
+  const hasContent = rawItems.length > 0;
+  const onApplyTopicModel = useCallback(
+    (provider: string, model: string) => {
+      const patch: { provider?: string; model?: string } = {};
+      if (provider) patch.provider = provider;
+      if (model) patch.model = model;
+      if (patch.provider || patch.model) void setDraft(patch);
+    },
+    [setDraft],
+  );
+  const [topicContextMenu, setTopicContextMenu] = useState<{
+    x: number;
+    y: number;
+    turnId: string;
+  } | null>(null);
+  // A file or folder an answer names opens in the coding view's Explorer —
+  // this chat has no thread beside it, so the path would otherwise leave
+  // the app entirely.
+  const openChatPath = useCallback((path: string) => {
+    void openChatPathInExplorer(path, cwd);
+  }, [cwd]);
+  const onTurnContextMenu = useCallback(
+    (event: MouseEvent<HTMLDivElement>, turn: TurnItem) => {
+      if (!activeSessionId || sessionTopicState.topics.length === 0) return;
+      event.preventDefault();
+      setTopicContextMenu({ x: event.clientX, y: event.clientY, turnId: turn.id });
+    },
+    [activeSessionId, sessionTopicState.topics.length],
+  );
+  const latestTurn = useMemo<TurnItem | null>(() => {
+    for (let i = items.length - 1; i >= 0; i -= 1) {
+      const candidate = items[i];
+      if (candidate.type === "turn") return candidate;
+    }
+    return null;
+  }, [items]);
+  const renderTurnFooter = useCallback(
+    (turn: TurnItem) => {
+      if (!activeSessionId || turn.status === "running" || sessionTopicState.topics.length === 0) {
+        return null;
+      }
+      return (
+        <TurnTopicPicker
+          turnId={turn.id}
+          topics={sessionTopicState.topics}
+          assignedTopicId={sessionTopicState.turnTopics[turn.id]}
+          onAssign={(turnId, topicId) => void assignTurn(activeSessionId, turnId, topicId)}
+        />
+      );
+    },
+    [activeSessionId, sessionTopicState.topics, sessionTopicState.turnTopics, assignTurn],
+  );
 
   // A copy from before paints the picks at once; the fresh read still runs.
   useEffect(() => {
@@ -294,6 +369,16 @@ function ChatStageContent() {
 
   return (
     <div className="flex min-h-0 flex-1 flex-col items-center overflow-x-clip" data-testid="chat-stage" data-empty="false">
+      {activeSessionId && (
+        <div className={cn("w-full shrink-0", isJarvis ? "pt-10" : "pt-2")}>
+          <ChatTopicBar
+            sessionId={activeSessionId}
+            currentProvider={draftProvider}
+            currentModel={draftModel}
+            onApplyModel={onApplyTopicModel}
+          />
+        </div>
+      )}
       <ScrollArea ref={setRoot} className="min-h-0 w-full flex-1">
         {/* "Select all" outside a text field selects this conversation (lib/selectAllScope). */}
         <div
@@ -301,9 +386,17 @@ function ChatStageContent() {
           data-select-all
           className={cn(
             "relative mx-auto flex w-full max-w-[720px] flex-col gap-6 px-6 pb-6",
-            isJarvis ? "pt-20" : "pt-8",
+            isJarvis ? "pt-4" : "pt-4",
           )}
         >
+          {/* The chat's folder resolves the file links its answers write. */}
+          <ChatLinkCwd.Provider value={cwd}>
+          <ChatPathOpener.Provider value={openChatPath}>
+          {items.length === 0 && sessionTopicState.activeTopicId ? (
+            <p className="py-8 text-center text-sm text-muted-foreground" data-testid="topic-empty-state">
+              {t("agent_chat.topics_empty_filter")}
+            </p>
+          ) : (
           <AgentTimeline
             items={items}
             assistantName={isJarvis ? assistantName : t("agent_chat.surface_agent")}
@@ -321,7 +414,12 @@ function ChatStageContent() {
             // pictures the person sends are drawn above their message
             // all the same (2026-11-13).
             pictures={isJarvis ? "files" : "shown"}
+            renderTurnFooter={renderTurnFooter}
+            onTurnContextMenu={onTurnContextMenu}
           />
+          )}
+          </ChatPathOpener.Provider>
+          </ChatLinkCwd.Provider>
           {isJarvis && <Suspense fallback={null}><FirstConversation /></Suspense>}
         </div>
       </ScrollArea>
@@ -331,8 +429,21 @@ function ChatStageContent() {
       <CallDock hasComposer className="call-dock selection-text-only relative w-full max-w-[760px] px-6 pb-5 pt-2">
         {!atEnd && <ScrollToEndButton onClick={jumpToEnd} testId="chat-scroll-end" />}
         {isJarvis && <CallSlot />}
+        <LiveAgentMap items={items} />
+        {latestTurn && <LiveFoldCard turn={latestTurn} />}
         <AgentComposer />
       </CallDock>
+      {topicContextMenu && activeSessionId && (
+        <MessageTopicContextMenu
+          x={topicContextMenu.x}
+          y={topicContextMenu.y}
+          turnId={topicContextMenu.turnId}
+          topics={sessionTopicState.topics}
+          assignedTopicId={sessionTopicState.turnTopics[topicContextMenu.turnId]}
+          onAssign={(turnId, topicId) => void assignTurn(activeSessionId, turnId, topicId)}
+          onClose={() => setTopicContextMenu(null)}
+        />
+      )}
     </div>
   );
 }

@@ -64,6 +64,10 @@ def _dict_literal_keys(path: Path, var_name: str) -> dict[str, ast.AST]:
 
 def _check_capability_table() -> list[str]:
     problems: list[str] = []
+    if "CONTEXT_WINDOW_CAPABILITIES" not in _CONTEXT_WINDOW.read_text(encoding="utf-8"):
+        # This tree keeps its own context-window module (docs/upstream-sync.md), which has
+        # no capability table; the single-CLI scan below still runs.
+        return problems
     planners = set(_dict_literal_keys(_PLANS, "_PLANNERS"))
     expected = planners | _EXTRA_RUNNERS
     caps = _dict_literal_keys(_CONTEXT_WINDOW, "CONTEXT_WINDOW_CAPABILITIES")

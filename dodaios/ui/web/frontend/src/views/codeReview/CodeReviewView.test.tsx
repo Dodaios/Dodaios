@@ -48,15 +48,15 @@ beforeEach(async () => {
     const url = new URL(raw, "https://local.test");
     if (url.pathname.endsWith("/panes")) return json({ panes: [] });
     if (url.pathname.endsWith("/threads")) return json({ sessions: offline ? [{
-      session_id: "abc", title: "Work without GitHub", model: "test", provider: "local", cwd: "/tmp/project",
-      updated_ms: 1000, pulls: [],
+      session_id: "abc", title: "Opening prompt", cli_title: "New field", preview: "Added validation.", model: "test", provider: "local", cwd: "/tmp/project",
+      updated_ms: 1000, pulls: [{ repo: "org/test", number: 123 }],
     }, {
       session_id: "xyz", title: "Another session", model: "test", provider: "local", cwd: "/tmp/project",
       updated_ms: 990, pulls: [],
     }] : [], more: false });
     if (url.pathname.endsWith("/work")) return json({ branch: "feature", head: "a".repeat(40),
       commits: [{ oid: "a".repeat(40), messageHeadline: "Add new field", author: { name: "Sam" } }],
-      localMain: true, githubMain: null, files: [{ path: "sample.py", added: 2, removed: 1 }] });
+      checks: [{ name: "pytest", state: "SUCCESS" }], localMain: true, githubMain: null, files: [{ path: "sample.py", added: 2, removed: 1 }] });
     if (url.pathname.endsWith("/inbox")) {
       if (offline) return new Response(JSON.stringify({ detail: "not_connected" }),
         { status: 403, headers: { "Content-Type": "application/json" } });
@@ -160,9 +160,14 @@ it("keeps the viewed marker tied to the displayed revision", async () => {
 it("keeps local work visible without a GitHub account or pull request", async () => {
   offline = true;
   mount();
-  await screen.findByRole("heading", { name: "Work without GitHub" });
+  await screen.findByRole("heading", { name: "New field" });
   expect(await screen.findByText("Included")).toBeTruthy();
-  expect(screen.getAllByText("Unknown").length).toBeGreaterThan(0);
+  expect(screen.queryByText(/GitHub|#123|Unknown/i)).toBeNull();
+  expect(screen.queryByPlaceholderText(/PR link/i)).toBeNull();
+  expect(screen.getByText("Added validation.")).toBeTruthy();
+  fireEvent.click(screen.getByRole("button", { name: /Checks/ }));
+  expect(screen.getByText("pytest")).toBeTruthy();
+  expect(screen.getByText("Passed")).toBeTruthy();
   fireEvent.click(screen.getByRole("button", { name: /Changes/ }));
   expect(await screen.findByText("sample.py")).toBeTruthy();
   fireEvent.click(screen.getByRole("button", { name: /Commits/ }));

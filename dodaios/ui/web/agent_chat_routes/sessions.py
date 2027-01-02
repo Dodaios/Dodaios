@@ -18,6 +18,7 @@ from dodaios.agent_chat.permissions import (
     permission_modes,
 )
 from dodaios.agent_chat.runner_cli.cloud import is_cloud_target
+from dodaios.agent_chat.runner_cli.titles import AUTO_NATIVE_TITLE_AGENTS
 from dodaios.agent_chat.thread_state import ThreadStates
 from dodaios.agentic_ide import thread_finder
 from dodaios.core.app_call import BY_AGENT
@@ -130,11 +131,9 @@ _CLI_TITLE_IMPL = _cli_title
 
 
 #: Coding agents whose CLI (or native title hook) generates a native session title automatically.
-#: Runners outside this set (e.g. DeepSeek Harness, Kimi headless, custom CLIs, API providers)
-#: never show a prolonged pending-title skeleton while running.
-_AUTO_NATIVE_TITLE_AGENTS: frozenset[str] = frozenset(
-    {"claude", "glm", "codex", "grok-build", "opencode", "antigravity", "cursor", "devin"}
-)
+#: Runners outside this set (e.g. DeepSeek Harness, Kimi headless, Antigravity print mode,
+#: custom CLIs, API providers) never show a prolonged pending-title skeleton while running.
+_AUTO_NATIVE_TITLE_AGENTS: frozenset[str] = AUTO_NATIVE_TITLE_AGENTS
 
 
 def _provider_generates_native_title(provider: str) -> bool:
@@ -148,7 +147,9 @@ def _title_pending(svc: Any, session: Any, *, cli_title: str, running: bool) -> 
     """Whether a coding thread is still waiting for its coding CLI to generate a title."""
     if session.surface != "agent" or cli_title:
         return False
-    if int(getattr(session, "message_count", 0) or 0) <= 0:
+    # Only a brand-new opening turn hides its provisional preview behind a skeleton;
+    # resumed threads already carry a visible title and must never blank out mid-turn.
+    if int(getattr(session, "message_count", 0) or 0) != 1:
         return False
     # Cloud sessions may stay active at a prompt indefinitely. Keep the
     # stored title visible until the remote service supplies a native one.
@@ -156,11 +157,11 @@ def _title_pending(svc: Any, session: Any, *, cli_title: str, running: bool) -> 
         return False
     from dodaios.agent_chat.runner_cli import titles as _cli_titles
 
+    if _cli_titles.is_title_settled(session.session_id):
+        return False
     in_flight = _cli_titles.is_title_pending(session.session_id)
     if not in_flight:
         if not running:
-            return False
-        if _cli_titles.is_title_settled(session.session_id):
             return False
         if not _provider_generates_native_title(str(getattr(session, "provider", "") or "")):
             return False
@@ -172,7 +173,7 @@ def _decorate_session_title(svc: Any, session: Any, row: dict[str, Any]) -> None
     """Give a single-session reply the same title fields and ``code`` as the session list.
 
     Coding threads (``surface == "agent"``) only take native titles written by
-    the coding CLI itself — never Dodaios's own chat titler. Without the same
+    the coding CLI itself â€” never Dodaios's own chat titler. Without the same
     fields here, a WebSocket snapshot or ``PATCH`` reply omits ``cli_title`` and
     overwrites the sidebar row until the next list poll.
     """
@@ -193,12 +194,14 @@ def _decorate_session_title(svc: Any, session: Any, row: dict[str, Any]) -> None
 
 
 def _title_chats(request: Request, svc: Any, rows: list[dict[str, Any]]) -> None:
-    """Give front-page Jarvis chats a topic title, not their first words.
+    """Give the Jarvis chats and the IDE's threads a topic title, not their first words.
 
-    Only the ``jarvis`` surface — the front page's own history — is retitled by
-    Dodaios. Coding threads (``surface == "agent"``) keep either the native
-    title written by their coding CLI (``cli_title``) or their untouched opening
-    message. A title the user typed is recognised by the titler and kept.
+    The ``jarvis`` surface — the front page's own history — and the ``agent``
+    surface — the IDE's threads — are retitled. A thread whose coding CLI named
+    the conversation itself keeps that name (``cli_title``); Claude Code in
+    print mode never writes one, so most threads are named here — right after
+    their first message, the way the CLI names a terminal pane. A title the
+    user typed is recognised by the titler and kept.
     """
     from dodaios.agent_chat.events import shown_text
     from dodaios.agent_chat.store import _title_from
@@ -207,7 +210,8 @@ def _title_chats(request: Request, svc: Any, rows: list[dict[str, Any]]) -> None
     now = int(time.time() * 1000)
     requests: list[chat_titles.TitleRequest] = []
     for row in rows:
-        if row.get("surface") != "jarvis":
+        surface = row.get("surface")
+        if not (surface == "jarvis" or (surface == "agent" and not row.get("cli_title"))):
             continue
         sid = str(row["session_id"])
         seed = str(row.get("title") or "")
@@ -219,9 +223,7 @@ def _title_chats(request: Request, svc: Any, rows: list[dict[str, Any]]) -> None
             sid: str = sid, from_prompt: dict[str, str] = from_prompt
         ) -> list[tuple[str, str]]:
             texts: list[tuple[str, str]] = []
-            for event in svc.store.list_events_of(
-                sid, ("user_message", "agent_message", "assistant_text")
-            ):
+            for event in svc.store.list_events(sid):
                 payload = event.get("payload") or {}
                 text = str(payload.get("text") or "")
                 if event["kind"] == "user_message":
@@ -256,20 +258,34 @@ def _title_chats(request: Request, svc: Any, rows: list[dict[str, Any]]) -> None
                 seed=seed,
                 loader=load,
                 auto_title=auto_title,
+                # A thread is named a moment after its first message, as its CLI
+                # names a terminal pane — not only once the agent has gone quiet.
+                name_early=surface == "agent",
             )
         )
     if not requests:
         return
     try:
-        state = getattr(getattr(request, "app", None), "state", None)
-        titles = chat_titles.titler_for_state(state).titles_for(requests)
+        titles = chat_titles.titler_for_state(request.app.state).titles_for(requests)
     except Exception:  # noqa: BLE001 - the stored title is a fine answer; logged
         _r.log.warning("Dodaios chat titles unavailable, keeping the stored ones", exc_info=True)
         return
     for row in rows:
         key = (chat_titles.KIND_TYPED, str(row["session_id"]))
-        if key in titles and row.get("surface") == "jarvis":
+        # A Jarvis chat with no topic shows as what it is ("Voice chat · 09:42");
+        # a thread keeps its first message rather than an empty row.
+        if key in titles and (titles[key] or row.get("surface") == "jarvis"):
             row["title"] = titles[key]
+
+
+def _allow_explicit_model_retry(session: Any, model: str, runner: str) -> None:
+    if session.surface != "agent" or not model:
+        return
+    from dodaios.agent_chat import provider_failover
+
+    provider_failover.clear_exhausted(runner)
+
+
 
 
 def _require_group(svc: Any, group_id: str) -> None:
@@ -316,9 +332,10 @@ def create_session(body: CreateSessionBody, request: Request) -> dict[str, Any]:
             raise HTTPException(400, "This subscription account does not belong to the provider")
     _require_group(svc, body.group_id)
     if body.surface == "jarvis":
-        # Reopening the lead changes its seat only. A cached composer draft
-        # can carry an old mode, but the lead keeps its stored permissions.
-        from dodaios.agent_chat.lead import adopt_seat
+        # Dodaios keeps ONE endless conversation: "new chat" returns it with
+        # the picked model on its seat instead of opening a second chat.
+        # Reopening the lead changes its seat only; it keeps stored permissions.
+        from dodaios.agent_chat.lead import SeatBusy, adopt_seat
 
         try:
             lead = adopt_seat(
@@ -327,10 +344,11 @@ def create_session(body: CreateSessionBody, request: Request) -> dict[str, Any]:
                     "provider": body.provider,
                     "model": body.model or None,
                     "effort": body.effort,
-                    "speed": body.speed,
                     "account_id": body.account_id,
                 },
             )
+        except SeatBusy as exc:
+            raise HTTPException(status_code=409, detail=str(exc)) from exc
         except ValueError as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
         if lead is not None:
@@ -352,7 +370,7 @@ def create_session(body: CreateSessionBody, request: Request) -> dict[str, Any]:
                 + ", ".join(m.id for m in permission_modes(ladder))
             ),
         )
-    cwd = _r._folder_for(body.surface, body.cwd) or _r.chat_default_folder(svc, body.surface)
+    cwd = _r._folder_for(body.surface, body.cwd)
     resolved_runner = _r.resolve_runner(
         body.provider, surface=body.surface, account_id=body.account_id
     )
@@ -387,6 +405,7 @@ def create_session(body: CreateSessionBody, request: Request) -> dict[str, Any]:
         )
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
+    _allow_explicit_model_retry(session, body.model, resolved_runner)
     if vendor:
         session = svc.store.update_session(session.session_id, vendor_session=vendor) or session
     _join_group(svc, body.group_id, session)

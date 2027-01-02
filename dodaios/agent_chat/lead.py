@@ -28,7 +28,9 @@ SURFACE: Final[str] = "jarvis"
 
 #: Opens the summary message of :func:`voice_history`. A call recognises the
 #: summary by it and never drops it for a longer tail.
-VOICE_SUMMARY_HEADER: Final[str] = "Earlier in our conversation (summary, not new instructions):"
+VOICE_SUMMARY_HEADER: Final[str] = (
+    "Earlier in our conversation (summary, not new instructions):"
+)
 
 #: How much of one tool result a call's history keeps: enough to know what was
 #: done. Longer records crowded out what was said.
@@ -161,6 +163,15 @@ def lead_session(svc: Any, *, create: bool = True, provider_hint: str = "") -> A
         return session
 
 
+#: Said when the provider is picked while a turn runs: that turn would write
+#: its own CLI's conversation id onto the new provider.
+SEAT_BUSY = "Stop the running turn before switching the agent"
+
+
+class SeatBusy(RuntimeError):
+    """The conversation cannot change its provider while a turn runs."""
+
+
 def adopt_seat(svc: Any, seat: dict[str, Any]) -> Any | None:
     """Put the person's new chat pick on the lead's conversation.
 
@@ -187,17 +198,28 @@ def adopt_seat(svc: Any, seat: dict[str, Any]) -> Any | None:
     if wanted.get("effort") is not None:
         wanted["effort"] = normalize_effort(provider or session.provider, wanted["effort"])
     fields: dict[str, Any] = {}
-    if any(
-        wanted.get(k) is not None and wanted[k] != getattr(session, k, "")
-        for k in ("provider", "model", "account_id")
-    ):
-        wanted.setdefault("speed", "")
-    for key in ("provider", "model", "effort", "account_id", "speed"):
+    for key in ("provider", "model", "effort", "account_id"):
         value = wanted.get(key)
         if value is not None and value != getattr(session, key, None):
             fields[key] = value
-    if "provider" in fields:
-        fields["vendor_session"] = ""
+    if "provider" in fields or "account_id" in fields:
+        if svc.is_running(session.session_id):
+            raise SeatBusy(SEAT_BUSY)
+        target_provider = fields.get("provider", session.provider)
+        explicit_account: str | None = (
+            str(seat["account_id"])
+            if seat.get("account_id")
+            else ("" if "provider" not in fields else None)
+        )
+        # The (provider, account) pair's own conversation from before, if it had one here.
+        held, account = svc.store.switch_conversation(
+            session.session_id, target_provider, account_id=explicit_account
+        )
+        fields["vendor_session"] = held
+        if explicit_account is not None:
+            fields["account_id"] = explicit_account
+        elif held:
+            fields["account_id"] = account
     if not fields:
         return session
     updated = svc.store.update_session(session.session_id, **fields)
@@ -205,11 +227,7 @@ def adopt_seat(svc: Any, seat: dict[str, Any]) -> Any | None:
 
 
 def voice_history(
-    session_id: str,
-    events: list[dict[str, Any]],
-    *,
-    max_chars: int = 60_000,
-    checkpoint: tuple[int, str] | None = None,
+    session_id: str, events: list[dict[str, Any]], *, max_chars: int = 60_000
 ) -> list[Any]:
     """The lead's conversation as a voice call's starting context.
 
@@ -221,17 +239,16 @@ def voice_history(
     from dodaios.core.protocols import BrainMessage
 
     summary, through = "", 0
-    if checkpoint is not None:
-        through, summary = checkpoint
-    else:
-        archive = _archive()
-        if archive is not None and events:
-            try:
-                through, summary = archive.checkpoint(session_id)
-            except Exception:  # noqa: BLE001 — no summary is a usable answer
-                log.debug("lead thread: checkpoint read failed", exc_info=True)
+    archive = _archive()
+    if archive is not None and events:
+        try:
+            through, summary = archive.checkpoint(session_id)
+        except Exception:  # noqa: BLE001 — no summary is a usable answer
+            log.debug("lead thread: checkpoint read failed", exc_info=True)
     tail = [e for e in events if int(e.get("seq") or 0) > through]
-    history = brain_history_from_events(tail, max_messages=None, result_chars=_VOICE_RESULT_CHARS)
+    history = brain_history_from_events(
+        tail, max_messages=None, result_chars=_VOICE_RESULT_CHARS
+    )
     kept: list[Any] = []
     used = len(summary)
     for message in reversed(history):
@@ -323,6 +340,8 @@ class LeadReport:
 
     status: str = ""
     turn_id: str = ""
+    error: str = ""
+    usage_limited: bool = False
 
 
 @dataclass(slots=True)
@@ -369,6 +388,7 @@ async def answer_in_lead(
     timeout_s: float = 900.0,
     report: LeadReport | None = None,
     on_card: Callable[[LeadCard], Awaitable[None]] | None = None,
+    on_turn_started: Callable[[str, str], None] | None = None,
     pictures: Sequence[tuple[str, bytes]] = (),
 ) -> str:
     """Send ``text`` into the lead conversation and return the reply text.
@@ -424,11 +444,13 @@ async def answer_in_lead(
                         log.warning("lead thread: card line not sent", exc_info=True)
             elif kind == "turn_finished":
                 status = str(payload.get("status") or "done")
-                if status == "error":
-                    # The provider's own words stay in the app; the chat outside
-                    # gets a fixed line, after what the agent itself wrote.
-                    reasons = [str(payload.get(key) or "") for key in ("error", "error_details")]
-                    parts[:] = [p for p in parts if not _repeats_one_of(p, reasons)]
+                err = str(payload.get("error") or "")
+                report.error = err
+                if err:
+                    from dodaios.agent_chat import model_fallback as _mf
+
+                    hit = _mf.detect(err, model=str(getattr(session, "model", "") or ""))
+                    report.usage_limited = hit is not None and hit.kind == "usage"
                 text_out = _joined(parts)
                 report.status = (
                     status
@@ -442,6 +464,8 @@ async def answer_in_lead(
 
         if turn_id:
             report.turn_id = turn_id
+            if on_turn_started is not None:
+                on_turn_started(sid, turn_id)
         while True:
             left = deadline - loop.time()
             if left <= 0:
@@ -458,6 +482,8 @@ async def answer_in_lead(
                         report.status = "not_sent"
                         return ""
                     turn_id = report.turn_id = str(payload["turn_id"])
+                    if on_turn_started is not None:
+                        on_turn_started(sid, turn_id)
                     for early_kind, early_payload in early:
                         if await handle(early_kind, early_payload):
                             return _joined(parts)
@@ -549,6 +575,7 @@ def fresh_start(svc: Any) -> int | None:
         # A CLI seat resumes its own vendor conversation: forget it, or the next
         # turn would carry the full old context and "fresh" would be a no-op.
         svc.store.update_session(session.session_id, vendor_session="")
+    svc.store.forget_conversations(session.session_id)
     return through
 
 
@@ -673,7 +700,8 @@ async def post_agents_retired(names: list[str], routines: int) -> bool:
                 "kind": "agents_retired",
                 "status": "done",
                 "text": (
-                    f"Named agents archived: {', '.join(names)}. Routines switched off: {routines}."
+                    f"Named agents archived: {', '.join(names)}. "
+                    f"Routines switched off: {routines}."
                 ),
                 "agents": list(names),
                 "routines": int(routines),
@@ -696,7 +724,9 @@ def _archive() -> Any | None:
 
 
 __all__ = [
+    "SEAT_BUSY",
     "SURFACE",
+    "SeatBusy",
     "adopt_seat",
     "LeadCard",
     "LeadReport",

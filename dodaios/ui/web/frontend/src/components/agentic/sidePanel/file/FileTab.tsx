@@ -1,8 +1,9 @@
-import { Suspense, lazy, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { Suspense, lazy, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { ArrowLeft, FileCode2, FolderOpen, Loader2, RefreshCw } from "lucide-react";
 
-import { ExtractedPreview, MediaViewer, Notice, OpenExternallyButton } from "@/components/agentic/editor/FileViewers";
-import { viewKindOf, type ViewKind } from "@/components/agentic/editor/fileKinds";
+import { ExtractedPreview, lineFromHash, MediaViewer, Notice, OpenExternallyButton, resolveRelative } from "@/components/agentic/editor/FileViewers";
+import { MarkdownDocument } from "@/components/agentic/editor/MarkdownDocument";
+import { renderKindOf, viewKindOf, type ViewKind } from "@/components/agentic/editor/fileKinds";
 import type { LineEnding, OpenedPath, TextFile } from "@/components/agentic/editor/editorApi";
 import {
   FRESH_PREFETCH_MS,
@@ -27,19 +28,42 @@ import type { FileDiff } from "@/components/agentic/sidePanel/explorer/explorerA
 import { FileTypeIcon } from "@/components/agentic/sidePanel/explorer/FileTypeIcon";
 import { DiffStat } from "@/components/agentic/threads/ThreadDiff";
 import { fill, useT } from "@/i18n";
+import { workspaceFileUrl } from "@/lib/agenticIdeApi";
 import { openLocalPath } from "@/lib/openLocalPath";
 import { cn } from "@/lib/utils";
 import { absoluteFilePath, useSideFileStore, type SideFile } from "@/store/sideFile";
 import { editHunks, expandFullFileHunks, fileEditHunks } from "./editHunks";
-import { discardDraft } from "./fileDrafts";
+import { discardDraft, getDraft } from "./fileDrafts";
 import { QuickFileView } from "./QuickFileView";
 import { useSideFileWorkspace } from "./sideFileWorkspace";
 import type { SavedFile } from "./FileEditor";
+import { HtmlStaticPreview } from "./HtmlStaticPreview";
 
 // The editor engine is several megabytes: it loads lazily (and prewarms on hover/idle).
 const LazyFileEditor = lazy(loadFileEditor);
 
-export { fileLanguage } from "@/components/agentic/editor/fileLanguage";
+/** Width at which Split mode lays source and preview side by side instead of stacked. */
+const SPLIT_HORIZONTAL_MIN_PX = 640;
+
+const LANGUAGE_BY_EXTENSION: Record<string, string> = {
+  py: "python", pyi: "python", ts: "typescript", mts: "typescript", cts: "typescript", tsx: "tsx",
+  js: "javascript", mjs: "javascript", cjs: "javascript", jsx: "jsx", json: "json", jsonc: "json",
+  yaml: "yaml", yml: "yaml", toml: "toml", ini: "ini", cfg: "ini", xml: "xml", svg: "xml",
+  html: "html", htm: "html", css: "css", rs: "rust", go: "go", java: "java", c: "c", h: "c",
+  cpp: "cpp", cc: "cpp", cxx: "cpp", hpp: "cpp", cs: "csharp", kt: "kotlin", swift: "swift",
+  sql: "sql", md: "markdown", markdown: "markdown", sh: "bash", bash: "bash", zsh: "bash",
+  ps1: "powershell", psm1: "powershell", diff: "diff", patch: "diff",
+};
+
+/** The highlighter's language for a file name; "" reads it as plain text. */
+export function fileLanguage(path: string): string {
+  const name = path.split(/[\\/]/).pop() ?? "";
+  const dot = name.lastIndexOf(".");
+  return dot > 0 ? LANGUAGE_BY_EXTENSION[name.slice(dot + 1).toLowerCase()] ?? "" : "";
+}
+
+
+type SideFileView = "file" | "change" | "preview" | "split";
 
 type Loaded =
   | { state: "loading" }
@@ -152,13 +176,16 @@ export function FileTab() {
   const nonce = useSideFileStore((state) => state.nonce);
   // One choice of workspace for the tab and every prefetch, so they share a cache.
   const { id: workspaceId, path: workspacePath } = useSideFileWorkspace();
-  const [manualView, setManualView] = useState<{ nonce: number; view: "file" | "change" } | null>(null);
+  const [manualView, setManualView] = useState<{ nonce: number; view: SideFileView } | null>(null);
   const [editTarget, setEditTarget] = useState<{ nonce: number; line: number; focusSeq: number } | null>(null);
   const [reloadRequest, setReloadRequest] = useState<{ nonce: number; workspaceId: string | null; count: number } | null>(null);
   const reload = reloadRequest?.nonce === nonce && reloadRequest.workspaceId === workspaceId
     ? reloadRequest.count : 0;
   const bodyRef = useRef<HTMLDivElement | null>(null);
   const scrolledKeyRef = useRef<string | null>(null);
+  const [draftState, setDraftState] = useState<{ key: string; text: string } | null>(null);
+  const splitHostRef = useRef<HTMLDivElement>(null);
+  const [splitWide, setSplitWide] = useState(false);
 
   const requested = file ? absoluteFilePath(file.path, file.folder) : "";
   const [saveCount, setSaveCount] = useState(0);
@@ -330,8 +357,35 @@ export function FileTab() {
     } else if (workspaceId && requested) {
       invalidateFileCache(workspaceId, requested, requested);
     }
+    setDraftState(null);
     setReloadRequest({ nonce, workspaceId, count: reload + 1 });
   };
+
+  const handleEditorChange = useCallback((next: string) => {
+    setDraftState({ key: loadKey, text: next });
+  }, [loadKey]);
+
+  const resolveMarkdownImage = useCallback((src: string) => {
+    if (!workspaceId || loaded.state !== "ready") return null;
+    const target = resolveRelative(loaded.path, src);
+    return target ? workspaceFileUrl(workspaceId, target) : null;
+  }, [workspaceId, loaded]);
+
+  const handleOpenMarkdownLink = useCallback((href: string) => {
+    if (!file || loaded.state !== "ready") return;
+    const cleanAbs = absolute.replace(/\\/g, "/").replace(/\/+$/, "") || absolute;
+    const target = resolveRelative(cleanAbs, href);
+    if (!target) return;
+    const targetLine = lineFromHash(href);
+    useSideFileStore.getState().show({
+      path: target,
+      folder: "",
+      diff: null,
+      fromChat: true,
+      line: targetLine,
+      parent: { ...file, path: absolute, folder: "" },
+    });
+  }, [file, loaded.state, absolute]);
 
   const hasToolDiff = Boolean(file?.diff?.length);
   const hasGitDiff = Boolean(gitDiff?.hunks.length);
@@ -342,8 +396,13 @@ export function FileTab() {
   // Open directly in the live Monaco editor (with inline red/green diff overlays) whenever the file
   // is readable; only fall back to the standalone Change view when the file is deleted/unreadable.
   const defaultView: "file" | "change" = hasChange && (loaded.state === "unavailable" || !sameFile) ? "change" : "file";
-  const chosenView = manualView?.nonce === nonce ? manualView.view : defaultView;
-  const shown = chosenView === "change" && hasChange ? "change" : "file";
+  // Markdown opens rendered, unless the click named a line or an edit.
+  const isMarkdown = renderKindOf(absolute.toLowerCase()) === "markdown";
+  const hasPreview = isMarkdown || (Boolean(file?.preview) && /\.html?$/i.test(absolute));
+  const openingView: SideFileView = defaultView === "file" && hasPreview && !file?.line && !hasToolDiff ? "preview" : defaultView;
+  const chosenView = manualView?.nonce === nonce ? manualView.view : openingView;
+  const shown: SideFileView = (chosenView === "change" && hasChange) || (chosenView === "preview" && hasPreview)
+    || (chosenView === "split" && isMarkdown) ? chosenView : "file";
   const readyText = loaded.state === "ready" ? loaded.text : null;
   const activeTarget = resolveActiveComposerTarget();
   const targetComments = useFileCommentsStore((state) => (activeTarget ? state.byTarget[activeTarget] ?? NO_FILE_COMMENTS : NO_FILE_COMMENTS));
@@ -431,6 +490,17 @@ export function FileTab() {
     body.scrollTop = Math.max(0, offset - Math.round(body.clientHeight * 0.25));
   }, [shown, changeScrollKey, file?.line, gitDisplayHunks, toolFullHunks]);
 
+  // Split lies side by side only when the panel is wide enough.
+  useEffect(() => {
+    const node = splitHostRef.current;
+    if (shown !== "split" || !node || typeof ResizeObserver === "undefined") return;
+    const measure = () => setSplitWide(node.clientWidth >= SPLIT_HORIZONTAL_MIN_PX);
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(node);
+    return () => observer.disconnect();
+  }, [shown, loaded.state]);
+
   if (!file) {
     return <div data-testid="side-file-tab" className="h-full">
       <Notice message={t("ide_side_panel.file.empty")} />
@@ -443,18 +513,36 @@ export function FileTab() {
   const cut = clean.lastIndexOf("/");
   const name = clean.slice(cut + 1) || clean;
   const folder = cut < 0 ? "" : clean.slice(0, cut + 1);
+  const liveMarkdownText = loaded.state === "ready"
+    ? (draftState?.key === loadKey
+      ? draftState.text
+      : (workspaceId ? getDraft(workspaceId, loaded.path)?.text : undefined) ?? loaded.text)
+    : "";
+  const sideSyncKey = loaded.state === "ready" && workspaceId ? `side:${workspaceId}\u0000${loaded.path}` : undefined;
+  const jumpToLine = (line: number) => setEditTarget((prev) => ({ nonce, line, focusSeq: (prev?.focusSeq ?? 0) + 1 }));
   const added = useGitDiff ? (gitDiff?.added ?? 0) : hasToolDiff ? changes.reduce((sum, change) => sum + change.added, 0) : 0;
   const removed = useGitDiff ? (gitDiff?.removed ?? 0) : hasToolDiff ? changes.reduce((sum, change) => sum + change.removed, 0) : 0;
-  const setView = (next: "file" | "change") => setManualView({ nonce, view: next });
-  const tabButton = (id: "file" | "change", label: string) => <button type="button" role="tab" aria-selected={shown === id}
+  const setView = (next: SideFileView) => setManualView({ nonce, view: next });
+  const tabButton = (id: SideFileView, label: string) => <button type="button" role="tab" aria-selected={shown === id}
     onClick={() => setView(id)}
     className={cn("rounded-md px-2 py-0.5 text-xs transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
       shown === id ? "bg-secondary text-foreground" : "text-muted-foreground hover:text-foreground")}>{label}</button>;
 
-  const showLiveEditor = shown === "file" && loaded.state === "ready" && Boolean(workspaceId);
+  const showLiveEditor = (shown === "file" || shown === "split") && loaded.state === "ready" && Boolean(workspaceId);
   const persistentEditor = lastReadyRef.current;
 
-  return <section data-testid="side-file-tab" aria-label={t("ide_side_panel.tabs.file")} className="flex h-full min-h-0 flex-col">
+  return <section
+    data-testid="side-file-tab"
+    aria-label={t("ide_side_panel.tabs.file")}
+    className="flex h-full min-h-0 flex-col"
+    onKeyDown={(event) => {
+      if (!isMarkdown || event.altKey || !(event.ctrlKey || event.metaKey) || !event.shiftKey) return;
+      if (event.key.toLowerCase() !== "v") return;
+      event.preventDefault();
+      event.stopPropagation();
+      setView(shown === "preview" ? "file" : "preview");
+    }}
+  >
     <header className="flex items-center gap-2 border-b border-border px-3 py-2">
       {file.parent && <button type="button" aria-label={t("common.back")} title={file.parent.path}
         onClick={() => { if (file.parent) useSideFileStore.getState().show(file.parent); }}
@@ -468,12 +556,14 @@ export function FileTab() {
         {/* The folder gives way first, cut from its left, so the name stays readable. */}
         {folder && <span dir="rtl" className="min-w-0 shrink-[999] truncate text-left text-muted-foreground"><bdi dir="ltr">{folder}</bdi></span>}
         <span className="min-w-0 max-w-full shrink-0 truncate font-medium text-foreground" data-testid="side-file-name">{name}</span>
-        {(activeEditTarget?.line ?? file.line) && shown === "file" && <span className="ml-1.5 shrink-0 text-muted-foreground" data-testid="side-file-line">L{activeEditTarget?.line ?? file.line}</span>}
+        {(activeEditTarget?.line ?? file.line) && (shown === "file" || shown === "split") && <span className="ml-1.5 shrink-0 text-muted-foreground" data-testid="side-file-line">L{activeEditTarget?.line ?? file.line}</span>}
       </span>
       {hasChange && <DiffStat added={added} removed={removed} />}
-      {hasChange && <div role="tablist" aria-label={t("ide_side_panel.file.views")} className="flex shrink-0 items-center gap-0.5">
-        {tabButton("file", t("ide_side_panel.file.view_file"))}
-        {tabButton("change", t("ide_side_panel.file.view_change"))}
+      {(hasChange || hasPreview) && <div role="tablist" aria-label={t("ide_side_panel.file.views")} className="flex shrink-0 items-center gap-0.5">
+        {hasPreview && tabButton("preview", t("ide_side_panel.file.view_preview"))}
+        {isMarkdown && tabButton("split", t("ide_side_panel.file.view_split"))}
+        {tabButton("file", t(hasPreview ? "ide_side_panel.file.view_source" : "ide_side_panel.file.view_file"))}
+        {hasChange && tabButton("change", t("ide_side_panel.file.view_change"))}
       </div>}
       <button type="button" aria-label={t("ide_side_panel.file.reload")} title={t("ide_side_panel.file.reload")}
         onClick={readAgain}
@@ -485,7 +575,9 @@ export function FileTab() {
       {/* Keep the long-lived Monaco editor mounted once any text file has loaded so
           switching files or flipping File/Change swaps models in ~0.2 ms with zero teardown. */}
       {persistentEditor && (
-        <div className={cn("h-full w-full", !showLiveEditor && "hidden")}>
+        <div ref={splitHostRef} data-testid={shown === "split" ? "side-file-split" : undefined}
+          className={cn("h-full w-full", shown === "split" && cn("flex min-h-0", splitWide ? "flex-row" : "flex-col"), !showLiveEditor && "hidden")}>
+          <div className={shown === "split" ? cn("min-h-0 min-w-0 flex-1", splitWide ? "border-r border-border" : "border-b border-border") : "h-full w-full"}>
           <Suspense fallback={
             <QuickFileView path={persistentEditor.path} text={persistentEditor.text} hunks={showLiveEditor ? editorDiffHunks : null}
               line={activeEditTarget?.line ?? file.line} label={t("ide_side_panel.file.loading")} />
@@ -500,11 +592,25 @@ export function FileTab() {
               line={activeEditTarget?.line ?? file.line}
               focusSeq={activeEditTarget?.focusSeq}
               diffHunks={showLiveEditor ? editorDiffHunks : null}
+              syncFileKey={shown === "split" ? sideSyncKey : undefined}
+              onChange={isMarkdown ? handleEditorChange : undefined}
               onSaved={saved}
               onReload={readAgain}
               review={reviewConfig ? { displayPath, onAddComment: reviewConfig.onAddComment } : undefined}
             />
           </Suspense>
+          </div>
+          {shown === "split" && <div className="min-h-0 min-w-0 flex-1">
+            <MarkdownDocument
+              text={liveMarkdownText}
+              compact
+              testId="side-file-markdown"
+              syncFileKey={sideSyncKey}
+              resolveImageUrl={resolveMarkdownImage}
+              onOpenLink={handleOpenMarkdownLink}
+              onJumpToLine={jumpToLine}
+            />
+          </div>}
         </div>
       )}
 
@@ -537,6 +643,17 @@ export function FileTab() {
                 </p>}
               </div>)}
         </div>
+        : shown === "preview" && loaded.state === "ready"
+          ? (isMarkdown
+            ? <MarkdownDocument
+              text={liveMarkdownText}
+              compact
+              testId="side-file-markdown"
+              resolveImageUrl={resolveMarkdownImage}
+              onOpenLink={handleOpenMarkdownLink}
+              onJumpToLine={(targetLine) => { jumpToLine(targetLine); setView("file"); }}
+            />
+            : <HtmlStaticPreview name={name} text={loaded.text} />)
         : showLiveEditor
           ? null
           : loaded.state === "loading"
@@ -579,8 +696,8 @@ export function FileTab() {
                 // A bare name was looked for in the thread's folder and the home folder, and is in neither.
                 ? fill(t("ide_side_panel.file.not_found"), { file: name, folder: file.folder.replace(/[\\/]+$/, "").split(/[\\/]/).pop() ?? "" })
                 : t(`ide_side_panel.file.${loaded.state === "media" || loaded.state === "document" ? "unavailable" : loaded.state}`)}>
-                {/* A file this panel cannot read (a program, an archive) opens on the computer. */}
-                {loaded.state === "binary" && <OpenExternallyButton onClick={() => void openLocalPath(absolute)} />}
+                {/* A file this panel cannot show (a program, an archive, one past the size cap) opens on the computer. */}
+                {(loaded.state === "binary" || loaded.state === "too_large") && <OpenExternallyButton onClick={() => void openLocalPath(absolute)} />}
                 {hasChange && <button type="button" onClick={() => setView("change")}
                   className="rounded-md border border-border px-3 py-1 text-sm text-foreground hover:bg-secondary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
                   {t("ide_side_panel.file.show_change")}

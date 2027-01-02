@@ -24,6 +24,7 @@ import logging
 import re
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
+from pathlib import Path
 from typing import Any, Final
 
 from dodaios.memory.vault.models import KINDS, SCOPES, normalize_text
@@ -69,6 +70,85 @@ class Parsed:
 
 
 # -- reading ----------------------------------------------------------------
+
+
+def parse_upload_bytes(name: str, data: bytes) -> Parsed:
+    """Read an uploaded file's bytes; a ``.zip`` export is unpacked first.
+
+    ChatGPT, Claude and Gemini hand out zipped JSON exports. The known
+    conversation files inside are read as one text and go through
+    :func:`parse_upload`; a zip that holds nothing readable returns an empty
+    parse, which the review list reports honestly.
+    """
+    if name.lower().endswith(".zip") or data[:4] == b"PK\x03\x04":
+        return _from_zip(data)
+    try:
+        text = data.decode("utf-8")
+    except UnicodeDecodeError as exc:
+        log.debug("foreign_import decoded non-utf8 payload with replacement: %s", exc)
+        text = data.decode("utf-8", errors="replace")
+    return parse_upload(name, text)
+
+
+_ZIP_MEMBER_LIMIT = 50
+_ZIP_MEMBER_BYTES = 32 * 1024 * 1024
+_ZIP_PREFERRED = ("conversations.json", "chat.json", "messages.json")
+
+
+def _from_zip(data: bytes) -> Parsed:
+    import io
+    import zipfile
+
+    parsed = Parsed()
+    try:
+        archive = zipfile.ZipFile(io.BytesIO(data))
+    except zipfile.BadZipFile as exc:
+        log.debug("foreign_import rejected corrupt zip archive: %s", exc)
+        return parsed
+    members = [
+        info
+        for info in archive.infolist()
+        if not info.is_dir()
+        and info.file_size <= _ZIP_MEMBER_BYTES
+        and info.filename.lower().endswith((".json", ".jsonl", ".txt", ".md"))
+    ]
+    # A named conversation export wins outright: concatenating several JSON
+    # documents would lose every message's structure.
+    primary = next(
+        (
+            info
+            for info in members
+            if any(k in info.filename.lower() for k in _ZIP_PREFERRED)
+        ),
+        None,
+    )
+    if primary is not None:
+        try:
+            text = archive.read(primary).decode("utf-8", errors="replace")
+        except (OSError, RuntimeError, zipfile.BadZipFile) as exc:
+            log.debug(
+                "foreign_import failed reading primary zip member %s: %s",
+                primary.filename,
+                exc,
+            )
+            return Parsed()
+        return parse_upload(Path(primary.filename).name, text)
+    texts: list[str] = []
+    for info in sorted(members, key=lambda item: item.filename.casefold())[
+        :_ZIP_MEMBER_LIMIT
+    ]:
+        try:
+            texts.append(archive.read(info).decode("utf-8", errors="replace"))
+        except (OSError, RuntimeError, zipfile.BadZipFile) as exc:
+            log.debug(
+                "foreign_import skipped unreadable zip member %s: %s",
+                info.filename,
+                exc,
+            )
+            continue
+    if not texts:
+        return Parsed()
+    return parse_upload("export.txt", "\n".join(texts))
 
 
 def parse_upload(name: str, text: str) -> Parsed:

@@ -11,6 +11,10 @@ self-contained HTML page: a local ``.html`` file linked with image syntax
 (``![title](page.html)``) is archived like a picture, and the chat draws it
 in its sandboxed visual frame. A page is never picked up from a mention, a
 plain link or a tool result, only from that explicit "show this".
+
+A coding thread also shows an explicit reference into another worktree of
+the same git repository (:func:`worktree_roots`): an agent often works in a
+sibling checkout of the thread's folder.
 """
 
 from __future__ import annotations
@@ -142,39 +146,6 @@ def is_inspection_tool(name: str) -> bool:
     return any(word in _INSPECTION_WORDS or word.rstrip("s") in _INSPECTION_WORDS for word in words)
 
 
-def is_node_inspection(name: str, args: Any) -> bool:
-    """Only 'look' returns internal review frames. Exports remain deliverables."""
-    if not isinstance(args, dict) or not re.search(r"(?:^|__|[.:/])(?:node|clip)$", name, re.I):
-        return False
-    if isinstance(args.get("arguments"), dict):
-        args = args["arguments"]
-    return str(args.get("operation") or "").strip().lower() == "look"
-
-
-def node_inspection_log(event: dict[str, Any]) -> dict[str, Any]:
-    """Project a node check into the chat log without retaining image bytes."""
-    payload = event["payload"]
-    output = payload.get("output")
-    if isinstance(output, str):
-        if not output.lstrip().startswith(("{", "[")):
-            return event
-        try:
-            output = json.loads(output)
-        except ValueError:
-            # A runner may return plain diagnostic text beginning with a bracket.
-            return event
-    blocks = output.get("content", output) if isinstance(output, dict) else output
-    if not isinstance(blocks, list):
-        blocks = [blocks]
-    if not any(
-        isinstance(block, dict) and block.get("type") in ("image", "image_url", "input_image")
-        for block in blocks
-    ):
-        return event
-    text = content_markdown(blocks, {})
-    return {**event, "payload": {**payload, "output": text}}
-
-
 _REF_KEYS = {
     "url",
     "src",
@@ -238,6 +209,77 @@ def temp_roots() -> tuple[Path, ...]:
     return tuple(roots)
 
 
+def _gitdir_pointer(dot_git_file: Path) -> Path:
+    """The folder a ``.git`` file (``gitdir: <path>``) points at, resolved."""
+    with dot_git_file.open(encoding="utf-8", errors="replace") as handle:
+        line = handle.readline().strip()
+    if not line.startswith("gitdir:"):
+        raise ValueError("not a gitdir pointer")
+    target = Path(line[len("gitdir:") :].strip())
+    if not target.is_absolute():
+        target = dot_git_file.parent / target
+    return target.resolve(strict=True)
+
+
+def _git_common_dir(start: Path) -> Path | None:
+    """The shared ``.git`` folder of the repository ``start`` lies in, or None."""
+    for candidate in (start, *start.parents):
+        dot_git = candidate / ".git"
+        try:
+            if dot_git.is_dir():
+                return dot_git.resolve(strict=True) if (dot_git / "HEAD").is_file() else None
+            if dot_git.is_file():
+                gitdir = _gitdir_pointer(dot_git)
+                common = gitdir / "commondir"
+                if common.is_file():
+                    raw = Path(common.read_text(encoding="utf-8", errors="replace").strip())
+                    resolved = (raw if raw.is_absolute() else gitdir / raw).resolve(strict=True)
+                    return resolved if resolved.is_dir() else None
+                return gitdir if gitdir.is_dir() else None
+        except (OSError, ValueError):  # an unreadable or broken .git: no repository to widen to
+            return None
+    return None
+
+
+def worktree_roots(cwd: Path) -> tuple[Path, ...]:
+    """Every checkout of the git repository ``cwd`` belongs to, resolved.
+
+    Read from the files git keeps (no process). A linked worktree counts only
+    when its own ``.git`` file points back at the entry that names it, so a
+    forged entry cannot widen the boundary to an arbitrary folder.
+    """
+    try:
+        start = cwd.expanduser().resolve(strict=True)
+    except OSError:  # the thread's folder is gone: nothing beside it to show
+        return ()
+    common = _git_common_dir(start)
+    if common is None:
+        return ()
+    roots: list[Path] = []
+    if common.name == ".git" and (common / "HEAD").is_file():
+        roots.append(common.parent)
+    worktrees = common / "worktrees"
+    try:
+        entries = sorted(worktrees.iterdir()) if worktrees.is_dir() else []
+    except OSError:  # an unreadable worktrees folder lists no linked checkouts
+        entries = []
+    for entry in entries:
+        try:
+            pointer = entry / "gitdir"
+            raw = Path(pointer.read_text(encoding="utf-8", errors="replace").strip())
+            dot_git = (raw if raw.is_absolute() else entry / raw).resolve(strict=True)
+            if dot_git.name != ".git" or not dot_git.is_file():
+                continue
+            if _gitdir_pointer(dot_git) != entry.resolve(strict=True):
+                continue
+            root = dot_git.parent
+        except (OSError, ValueError):  # a pruned or broken worktree entry is skipped
+            continue
+        if root not in roots:
+            roots.append(root)
+    return tuple(roots)
+
+
 def display_url(url: str, mime: str) -> str:
     if media_type(url):
         return url
@@ -272,32 +314,6 @@ def content_markdown(blocks: list[Any], receipts: dict[str, str]) -> str:
     return "\n\n".join(part for part in parts if part)
 
 
-def _rewrite_media_value(value: Any, kind: str, normalizer: MediaNormalizer) -> str:
-    if isinstance(value, str):
-        try:
-            parsed = json.loads(value) if value.lstrip().startswith(("{", "[")) else None
-        except ValueError:  # Malformed JSON falls through to text normalization.
-            parsed = None
-        processed = normalizer.structured(parsed, scan_text=True) if parsed is not None else None
-        if parsed is not None:
-            rewritten = json.dumps(processed, ensure_ascii=False)
-        elif kind == "tool_result":
-            rewritten = normalizer.structured(value, scan_text=True)
-        else:
-            rewritten = normalizer.text(value)
-        content = processed.get("content") if isinstance(processed, dict) else processed
-        if (
-            kind == "assistant_text"
-            and isinstance(content, list)
-            and all(isinstance(block, dict) and "type" in block for block in content)
-            and (normalizer.receipts or normalizer.errors)
-        ):
-            rewritten = content_markdown(content, normalizer.receipts)
-    else:
-        rewritten = json.dumps(normalizer.structured(value, scan_text=True), ensure_ascii=False)
-    return str(rewritten)
-
-
 class MediaNormalizer:
     def __init__(
         self,
@@ -306,18 +322,17 @@ class MediaNormalizer:
         scope: str,
         *,
         prose: bool = True,
-        prose_images: bool = True,
         binary_only: bool = False,
         extra_roots: Sequence[Path] = (),
+        allow_worktrees: bool = False,
     ) -> None:
+        # ``allow_worktrees`` lets an explicit reference name a file in another
+        # checkout of the same repository (a coding thread's sibling worktree).
+        self.allow_worktrees = allow_worktrees
+        self._worktree_roots: tuple[Path, ...] | None = None
         # ``prose`` scans free text for mentioned files. Only the agent's own
         # words get that; tool output is full of paths and URLs it merely saw.
         self.prose = prose
-        # ``prose_images`` allows free-text scans to pick up image mentions
-        # without explicit ``![alt](path)`` syntax. Coding threads turn this
-        # off so naming project assets (icons, logos, SVGs) never floods the
-        # transcript with auto-appended pictures.
-        self.prose_images = prose_images
         # ``binary_only`` keeps only pictures the tool returned inline (a
         # capture tool's screenshot), never a path or URL it mentions.
         self.binary_only = binary_only
@@ -408,7 +423,13 @@ class MediaNormalizer:
         return "".join(parts)
 
     def _inside(self, file: Path) -> bool:
-        return any(file.is_relative_to(root) for root in self.roots)
+        if any(file.is_relative_to(root) for root in self.roots):
+            return True
+        if not self.allow_worktrees:
+            return False
+        if self._worktree_roots is None:
+            self._worktree_roots = worktree_roots(self.cwd)
+        return any(file.is_relative_to(root) for root in self._worktree_roots)
 
     def reference(self, raw: str, hint: str = "", *, page: bool = False) -> str:
         """``raw`` as an address the chat can load, or ``raw`` itself.
@@ -495,26 +516,9 @@ class MediaNormalizer:
 
             def link(match: re.Match[str]) -> str:
                 raw = match[2].strip()
-                unwrapped = raw.removeprefix("<").removesuffix(">").strip()
-                is_image = match[1].startswith("!")
-                if not is_image:
-                    # Plain Markdown links to images (e.g. ``[logo.png](file:///...)``)
-                    # are inline file references, never embedded pictures. Keep
-                    # them intact so the UI renders them as inline file chips
-                    # instead of breaking sentences into block image cards.
-                    mime = media_type(unwrapped)
-                    if mime and mime.startswith("image/"):
-                        return match[0]
                 # Image syntax says "show this": there a local page counts too.
-                url = self.reference(raw, page=is_image)
+                url = self.reference(raw, page=match[1].startswith("!"))
                 return match[0] if url == raw else match[1] + "<" + url + ">" + match[3]
-
-            def scan_ref(ref: str) -> None:
-                if not self.prose_images:
-                    mime = media_type(ref)
-                    if mime and mime.startswith("image/"):
-                        return
-                self.reference(ref)
 
             part = _LINK.sub(link, part)
             # Scan other explicit URL/path receipts, without changing prose.
@@ -525,11 +529,11 @@ class MediaNormalizer:
                 if ref.startswith(("http://", "https://", "file:///")) or (
                     candidate.is_relative_to(self.cwd) and candidate.is_file()
                 ):
-                    scan_ref(ref)
+                    self.reference(ref)
             for match in _RAW.finditer(without_links):
                 ref = match[0]
                 if ref.startswith(("http://", "https://")):
-                    scan_ref(ref)
+                    self.reference(ref)
                     continue
                 path_ref = ref
                 if path_ref.startswith("file:"):
@@ -538,11 +542,11 @@ class MediaNormalizer:
                         path_ref = path_ref[1:]
                 candidate = (self.cwd / path_ref).resolve()
                 if candidate.is_relative_to(self.cwd) and candidate.is_file():
-                    scan_ref(ref)
+                    self.reference(ref)
             for match in _BARE.finditer(without_links):
                 candidate = (self.cwd / match[0]).resolve()
                 if candidate.is_relative_to(self.cwd) and candidate.is_file():
-                    scan_ref(match[0])
+                    self.reference(match[0])
             parts[i] = part
         return "".join(parts)
 
@@ -657,6 +661,30 @@ class MediaNormalizer:
         return value
 
 
+def _image_activity_receipts(
+    result: list[dict[str, Any]], normalizer: MediaNormalizer, activity: str | None
+) -> None:
+    if not activity:
+        return
+    images = [
+        url for url, mime in normalizer.receipts.items()
+        if url in normalizer.archived and mime.startswith("image/")
+    ]
+    if images:
+        result[0]["payload"]["image_urls"] = images
+    if activity == "inspect":
+        normalizer.receipts.clear()
+
+
+def _tool_media_mode(
+    kind: str, payload: dict[str, Any], tool_name: str
+) -> tuple[bool, bool, str | None]:
+    looked = kind == "tool_result" and is_inspection_tool(tool_name)
+    activity = payload.get("image_mode") if kind == "tool_result" else None
+    capture = activity == "inspect" or (looked and is_capture_tool(tool_name))
+    return looked, capture, activity
+
+
 def has_preview_image(event: dict[str, Any]) -> bool:
     payload = event.get("payload")
     if event.get("kind") != "assistant_text" or not isinstance(payload, dict):
@@ -680,19 +708,6 @@ def restore_preview_images(session: Any, events: list[dict[str, Any]]) -> None:
         payload["text"] = media.preview_images(text)
 
 
-def _effective_media_kind(event: dict[str, Any]) -> str | None:
-    """Return the normalized media event kind, or ``None``."""
-    kind = event.get("kind")
-    payload = event.get("payload") or {}
-    if payload.get("is_error"):
-        return None
-    if kind == "notice" and payload.get("kind") == "call_message":
-        return "assistant_text"
-    if kind == "notice" and payload.get("kind") == "message_queued" and payload.get("attachments"):
-        return "message_queued"
-    return str(kind) if kind in {"assistant_text", "tool_result", "user_message"} else None
-
-
 def normalize_media_event(
     event: dict[str, Any],
     *,
@@ -701,32 +716,30 @@ def normalize_media_event(
     scope: str,
     tool_name: str = "",
     extra_roots: Sequence[Path] = (),
+    allow_worktrees: bool = False,
     prose_images: bool = True,
     preview_images: bool = False,
 ) -> list[dict[str, Any]]:
-    kind = _effective_media_kind(event)
+    kind = event.get("kind")
     payload = event.get("payload") or {}
-    if kind is None:
+    if kind not in {"assistant_text", "tool_result", "user_message"} or payload.get("is_error"):
         return [event]
     tool_name = tool_name or str(payload.get("name") or "")
-    # Ordinary reads stay private. Explicit image activity and screen captures
-    # can show bytes the tool returned, never a path that appeared in its text.
-    looked = kind == "tool_result" and is_inspection_tool(tool_name)
-    activity = payload.get("image_mode") if kind == "tool_result" else None
-    inspecting = activity == "inspect"
-    capture = inspecting or (looked and is_capture_tool(tool_name))
+    # A tool that only looked at something shows nothing, except the picture a
+    # capture tool returned itself: the screenshot the agent just took.
+    looked, capture, activity = _tool_media_mode(kind, payload, tool_name)
     if looked and not capture:
         return [event]
     normalizer = MediaNormalizer(
         cwd,
         outputs_root,
         scope,
-        prose=kind != "tool_result",
-        prose_images=prose_images,
+        prose=prose_images and kind != "tool_result",
         binary_only=capture,
         extra_roots=extra_roots,
+        allow_worktrees=allow_worktrees,
     )
-    if kind in {"user_message", "message_queued"}:
+    if kind == "user_message":
         from dodaios.agentic_ide.drops import dereference
 
         attachments = []
@@ -745,7 +758,7 @@ def normalize_media_event(
             if "attachments" in payload
             else [event]
         )
-        if kind == "user_message" and normalizer.errors:
+        if normalizer.errors:
             result.append(
                 {
                     **event,
@@ -763,17 +776,30 @@ def normalize_media_event(
     value = payload.get(field, "")
     if preview_images and kind == "assistant_text" and isinstance(value, str) and ".cache" in value:
         value = normalizer.preview_images(value)
-    rewritten = _rewrite_media_value(value, kind, normalizer)
+    if isinstance(value, str):
+        try:
+            parsed = json.loads(value) if value.lstrip().startswith(("{", "[")) else None
+        except ValueError:  # Malformed JSON falls through to text normalization.
+            parsed = None
+        processed = normalizer.structured(parsed, scan_text=True) if parsed is not None else None
+        if parsed is not None:
+            rewritten = json.dumps(processed, ensure_ascii=False)
+        elif kind == "tool_result":
+            rewritten = normalizer.structured(value, scan_text=True)
+        else:
+            rewritten = normalizer.text(value)
+        content = processed.get("content") if isinstance(processed, dict) else processed
+        if (
+            kind == "assistant_text"
+            and isinstance(content, list)
+            and all(isinstance(block, dict) and "type" in block for block in content)
+            and (normalizer.receipts or normalizer.errors)
+        ):
+            rewritten = content_markdown(content, normalizer.receipts)
+    else:
+        rewritten = json.dumps(normalizer.structured(value, scan_text=True), ensure_ascii=False)
     result = [{**event, "payload": {**payload, field: rewritten}}]
-    if activity:
-        # Only bytes archived by THIS event. A URL in tool text is not proof
-        # of access. Inspection stays in the activity, never in the answer.
-        images = [url for url, mime in normalizer.receipts.items()
-                  if url in normalizer.archived and mime.startswith("image/")]
-        if images:
-            result[0]["payload"]["image_urls"] = images
-        if inspecting:
-            normalizer.receipts.clear()
+    _image_activity_receipts(result, normalizer, activity)
     # Explicit Markdown in assistant prose is already rendered in place.
     inline = (
         set(re.findall(r"\]\(<?([^)>]+)>?\)", rewritten)) if kind == "assistant_text" else set()

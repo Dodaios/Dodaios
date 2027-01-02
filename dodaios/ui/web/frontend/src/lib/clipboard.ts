@@ -360,3 +360,57 @@ export async function saveOrDownload(
   else downloadAs(filename, args.text ?? "", mimeType);
   return null;
 }
+
+export interface SaveAppUrlArgs {
+  /** Relative app-served URL (e.g. /api/outputs/..., /api/agent-chat/local-media?..., /api/appshot/library/...). */
+  url: string;
+  /** Optional preferred filename; the backend falls back to the source file's basename. */
+  filename?: string;
+  /** True in the desktop shell — copy straight into ~/Downloads via the backend. */
+  native: boolean;
+  /** Desktop only: throw on backend failure instead of falling back to a silent browser download. */
+  strict?: boolean;
+}
+
+export interface SavedDownloadResult {
+  savedPath: string;
+  filename: string;
+}
+
+/**
+ * Save an app-served file (video, image, artifact) into the user's Downloads
+ * folder on desktop, or trigger a standard browser download outside the desktop
+ * shell. Copies on disk via ``/api/downloads/save-from-url`` so large videos
+ * never pass through browser RAM or base64.
+ */
+export async function saveAppUrlOrDownload(
+  args: SaveAppUrlArgs,
+): Promise<SavedDownloadResult | null> {
+  const { url, filename, native, strict } = args;
+  if (native) {
+    try {
+      const res = await fetch("/api/downloads/save-from-url", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ url, filename: filename || undefined }),
+      });
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      const data = (await res.json()) as { saved_path?: string; filename?: string };
+      if (!data.saved_path) throw new Error("missing saved_path");
+      return {
+        savedPath: data.saved_path,
+        filename: data.filename ?? filename ?? "download",
+      };
+    } catch (error) {
+      if (strict) throw error;
+    }
+  }
+  const link = document.createElement("a");
+  link.href = url;
+  if (filename) link.download = filename;
+  else link.setAttribute("download", "");
+  document.body.appendChild(link);
+  link.click();
+  link.remove();
+  return null;
+}

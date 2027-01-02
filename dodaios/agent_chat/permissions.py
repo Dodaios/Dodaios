@@ -247,18 +247,19 @@ _CURSOR: Final[tuple[PermissionMode, ...]] = (
     ),
 )
 
-#: Devin's own ACP session modes. It has none that asks before file edits.
+#: Devin's own session modes, in its ids; one thread mode serves both entries.
 _DEVIN: Final[tuple[PermissionMode, ...]] = (
+    PermissionMode("ask", "Ask", "Answers questions. Nothing is changed."),
+    PermissionMode("plan", "Plan", "Reads and plans, changes nothing."),
     PermissionMode(
         "accept-edits",
-        "Auto-accept edits",
-        "File edits in the working folder run. Commands wait for an approval card "
-        "here in the chat.",
+        "Code",
+        "Writes and edits files. Devin asks here before what it will not do on its own.",
     ),
     PermissionMode(
-        "plan",
-        "Plan",
-        "Reads and plans, changes nothing.",
+        "smart",
+        "Smart",
+        "Also runs what Devin's own safety check judges safe, without asking you.",
     ),
     PermissionMode(
         "bypass",
@@ -355,6 +356,7 @@ _LADDERS: Final[dict[str, tuple[tuple[PermissionMode, ...], str]]] = {
     "custom-cli": (_CUSTOM, "auto"),
     "cursor-cli": (_CURSOR, "ask"),
     "devin-cli": (_DEVIN, "accept-edits"),
+    "devin-cloud-cli": (_DEVIN, "accept-edits"),
     "api": (_API, "ask"),
     JARVIS_LADDER: (_JARVIS, "ask"),
     "society": (_SOCIETY, "bypass"),
@@ -421,6 +423,7 @@ _STANCE: Final[dict[str, int]] = {
     "skip-permissions": 3,
     "bypass": 3,
     "always_ask": 1,
+    "smart": 2,
     "sandbox-read-only": 0,
     "sandbox-only": 2,
 }

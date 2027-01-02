@@ -30,7 +30,7 @@ import {
 } from "@/hooks/useComputers";
 import { useT } from "@/i18n";
 import { cn } from "@/lib/utils";
-import { computersApi, type CommandResult, type Computer } from "@/lib/computersApi";
+import { computersApi, type CommandResult, type Computer, type HostKeyProbe } from "@/lib/computersApi";
 import { AccessPanel } from "./AccessPanel";
 import { AgentReadiness } from "./AgentReadiness";
 import { GithubAccess } from "./GithubAccess";
@@ -86,6 +86,7 @@ function AttentionBanner({ computer }: { computer: Computer }) {
   const check = useCheckComputer();
   const identity = useIdentity();
   const [password, setPassword] = useState("");
+  const [probedKey, setProbedKey] = useState<HostKeyProbe | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const status = computer.health.status;
@@ -179,6 +180,17 @@ function AttentionBanner({ computer }: { computer: Computer }) {
   }
 
   if (status === "host_key_changed") {
+    const probeNewKey = async () => {
+      setBusy(true);
+      setError(null);
+      try {
+        setProbedKey(await computersApi.probeComputerHostKey(computer.id));
+      } catch (e) {
+        setError(errorText(e));
+      } finally {
+        setBusy(false);
+      }
+    };
     return (
       <div className="space-y-3 rounded-lg border border-destructive/50 bg-destructive/10 p-5">
         <div className="flex items-start gap-3">
@@ -191,18 +203,44 @@ function AttentionBanner({ computer }: { computer: Computer }) {
                 {t("computers.pinned_identity")}: {computer.host_fingerprint}
               </p>
             )}
+            {probedKey && (
+              <p
+                className="mt-1 break-all font-mono text-xs text-foreground-strong"
+                data-testid="probed-host-fingerprint"
+              >
+                {t("computers.new_identity")}: {probedKey.algorithm} · {probedKey.host_fingerprint}
+              </p>
+            )}
           </div>
         </div>
         <div className="flex flex-wrap gap-2">
-          <Button
-            type="button"
-            variant="outline"
-            disabled={busy}
-            onClick={() => void act(() => computersApi.trustHostKey(computer.id))}
-          >
-            {busy ? <Loader2 className="animate-spin" /> : <ShieldCheck />}
-            {t("computers.trust_new_identity")}
-          </Button>
+          {!probedKey ? (
+            <Button
+              type="button"
+              variant="outline"
+              disabled={busy}
+              onClick={() => void probeNewKey()}
+            >
+              {busy ? <Loader2 className="animate-spin" /> : <ShieldCheck />}
+              {t("computers.trust_new_identity")}
+            </Button>
+          ) : (
+            <Button
+              type="button"
+              variant="outline"
+              disabled={busy}
+              onClick={() =>
+                void act(async () => {
+                  const updated = await computersApi.trustHostKey(computer.id, probedKey.host_key);
+                  setProbedKey(null);
+                  return updated;
+                })
+              }
+            >
+              {busy ? <Loader2 className="animate-spin" /> : <ShieldCheck />}
+              {t("computers.confirm_new_identity")}
+            </Button>
+          )}
         </div>
         {error && <p role="alert" className="text-sm text-destructive">{error}</p>}
       </div>
@@ -467,11 +505,27 @@ export function ComputerDetail({
   const [confirmRemove, setConfirmRemove] = useState(false);
   const [powerBusy, setPowerBusy] = useState(false);
   const [powerError, setPowerError] = useState<string | null>(null);
+  const [wakeNote, setWakeNote] = useState<string | null>(null);
 
   const { facts, health } = computer;
   const online = health.status === "online";
   const tone = statusTone(health.status);
   const isVm = computer.kind === "local_vm";
+  const canWake = computer.kind === "server" && Boolean(computer.mac_address) && !online;
+
+  async function wakeMachine() {
+    setPowerBusy(true);
+    setPowerError(null);
+    setWakeNote(null);
+    try {
+      const res = await computersApi.wake(computer.id);
+      setWakeNote(t("computers.wol_sent").replace("{mac}", res.mac_address));
+    } catch (e) {
+      setPowerError(errorText(e));
+    } finally {
+      setPowerBusy(false);
+    }
+  }
 
   async function saveName() {
     const name = draftName.trim();
@@ -578,6 +632,18 @@ export function ComputerDetail({
               {t("computers.stop_vm")}
             </Button>
           )}
+          {canWake && (
+            <Button
+              type="button"
+              variant="outline"
+              disabled={powerBusy}
+              onClick={() => void wakeMachine()}
+              data-testid="computer-wake-wol"
+            >
+              {powerBusy ? <Loader2 className="animate-spin" /> : <Power />}
+              {t("computers.wol_wake")}
+            </Button>
+          )}
           <Button
             type="button"
             variant="outline"
@@ -604,6 +670,7 @@ export function ComputerDetail({
         <RemoveConfirm computer={computer} onCancel={() => setConfirmRemove(false)} onRemoved={onBack} />
       )}
       {powerError && <p role="alert" className="text-sm text-destructive">{powerError}</p>}
+      {wakeNote && <p role="status" className="text-sm text-success">{wakeNote}</p>}
 
       <AttentionBanner computer={computer} />
 

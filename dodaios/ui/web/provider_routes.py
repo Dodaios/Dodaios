@@ -27,7 +27,7 @@ import time
 from collections.abc import Callable
 from typing import Any, Final, Literal, get_args
 
-from fastapi import APIRouter, HTTPException, Request, Response
+from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from pydantic import BaseModel, Field
 
 from dodaios.brain import background_policy
@@ -58,8 +58,9 @@ from dodaios.missions.worker_runtime.provider_map import (
 from dodaios.missions.worker_runtime.provider_map import (
     GROK_BUILD_SUBAGENT_SLUGS as _GROK_BUILD_SUBAGENT_SLUGS,
 )
-from dodaios.setup.wizard import SECRETS as WIZARD_SECRETS
+from dodaios.setup.secret_allowlist import ALLOWED_SECRET_KEYS, secret_env_fallback
 from dodaios.speech.local_models import whisper_card_model
+from dodaios.ui.web.control_auth import require_local_admin
 
 from . import realtime_switch_access as _rt_access
 from .provider_spec import (
@@ -89,10 +90,6 @@ _KEYLESS_CREDENTIAL_NOTES: dict[str, str] = dict.fromkeys(
 
 router = APIRouter(prefix="/api", tags=["providers"])
 
-
-# Exact allowlist of credential slots declared by the setup wizard.
-_SECRET_ENV_FALLBACKS = {spec.key: spec.env_fallback for spec in WIZARD_SECRETS}
-ALLOWED_SECRET_KEYS: frozenset[str] = frozenset(_SECRET_ENV_FALLBACKS)
 
 # The airgapped local-provider allowlist (LOCAL_PROVIDERS) moved to
 # dodaios.brain.app_control: the lock is enforced inside apply_provider_switch
@@ -174,6 +171,13 @@ class ProviderTestResponse(BaseModel):
 CatalogSourceLiteral = Literal["live", "cache", "static", "curated"]
 
 
+class ModelPricingInfoSchema(BaseModel):
+    billing: Literal["api", "subscription", "free", "local"]
+    input_per_mtok: float | None = None
+    output_per_mtok: float | None = None
+    cost_tier: Literal["free", "low", "medium", "high", "premium"] | None = None
+
+
 class BrainModelInfo(BaseModel):
     id: str
     label: str
@@ -196,6 +200,9 @@ class BrainModelInfo(BaseModel):
     # means the catalog does not expose it; runtime activation still performs
     # the authoritative capability probe.
     tools: bool | None = None
+    # Presentation-only pricing and usage hint for chat model pickers (AP-21).
+    pricing: ModelPricingInfoSchema | None = None
+    use_case: Literal["thinking", "coding", "everyday", "fast"] | None = None
 
 
 class BrainModelsResponse(BaseModel):
@@ -2545,10 +2552,28 @@ def _current_selection(cfg: Any, provider_id: str, cat: Any) -> str:
     return ""
 
 
-def _brain_model_info(m: ModelInfo) -> BrainModelInfo:
+def _brain_model_info(m: ModelInfo, provider_id: str = "") -> BrainModelInfo:
     """Wire a catalog ``ModelInfo`` into the API model, attaching the
-    presentation-only filter/star tags from ``classify_model``."""
+    presentation-only filter/star tags and pricing/usage hints (AP-21)."""
+    from dodaios.brain import resolve_model_presentation
+
     tags = classify_model(m.id, m.label)
+    pres = resolve_model_presentation(
+        model_id=m.id,
+        label=m.label,
+        provider_id=provider_id,
+        rates=m.pricing,
+    )
+    pricing = (
+        ModelPricingInfoSchema(
+            billing=pres.pricing.billing,
+            input_per_mtok=pres.pricing.input_per_mtok,
+            output_per_mtok=pres.pricing.output_per_mtok,
+            cost_tier=pres.pricing.cost_tier,
+        )
+        if pres.pricing is not None
+        else None
+    )
     return BrainModelInfo(
         id=m.id,
         label=m.label,
@@ -2558,6 +2583,8 @@ def _brain_model_info(m: ModelInfo) -> BrainModelInfo:
         starred=tags.starred,
         vision=(("image" in m.input_modalities) if m.input_modalities is not None else None),
         tools=(("tools" in m.supported_parameters) if m.supported_parameters is not None else None),
+        pricing=pricing,
+        use_case=pres.use_case,
     )
 
 
@@ -2595,7 +2622,7 @@ async def list_brain_models(
     return BrainModelsResponse(
         provider=provider_id,
         current_model=current,
-        models=[_brain_model_info(m) for m in models],
+        models=[_brain_model_info(m, provider_id=provider_id) for m in models],
         source=result.source,
         fetched_at=result.fetched_at,
         selects=result.selects,
@@ -4306,7 +4333,11 @@ def _secret_slot_labels(slots: tuple[str, ...]) -> list[str]:
     return list(labels)
 
 
-@router.post("/secrets/{key}", openapi_extra={"x-jarvis-dangerous": True})
+@router.post(
+    "/secrets/{key}",
+    dependencies=[Depends(require_local_admin)],
+    openapi_extra={"x-jarvis-dangerous": True},
+)
 async def set_secret_value(key: str, body: SecretBody, request: Request) -> dict[str, Any]:
     """Save a key for its whole provider family, or ask which scope was meant.
 
@@ -4340,7 +4371,7 @@ async def set_secret_value(key: str, body: SecretBody, request: Request) -> dict
         if not cfg_mod.set_secret(slot, value):
             raise HTTPException(500, why_not_saved("Keyring write failed"))
     for slot in plan.deletes:
-        if not cfg_mod.delete_secret(slot, env_fallback=_SECRET_ENV_FALLBACKS.get(slot)):
+        if not cfg_mod.delete_secret(slot, env_fallback=secret_env_fallback(slot)):
             # The new key IS saved; a leftover scoped copy only means one
             # surface keeps its old key. Say so instead of failing the save.
             log.warning(
@@ -4366,11 +4397,11 @@ async def set_secret_value(key: str, body: SecretBody, request: Request) -> dict
     }
 
 
-@router.delete("/secrets/{key}")
+@router.delete("/secrets/{key}", dependencies=[Depends(require_local_admin)])
 async def delete_secret_value(key: str, request: Request) -> dict[str, Any]:
     if key not in ALLOWED_SECRET_KEYS:
         raise HTTPException(status_code=404, detail=f"Unknown secret key: {key}")
-    verified = cfg_mod.delete_secret(key, env_fallback=_SECRET_ENV_FALLBACKS[key])
+    verified = cfg_mod.delete_secret(key, env_fallback=secret_env_fallback(key))
     copy = None if verified else unreadable_copy(key)
     await _emit(request, SecretConfigured(key=key, action="delete"))
     _invalidate_section_health_state(request)

@@ -60,6 +60,21 @@
     "dodaios/assets/wakeword/dodaios.npz": "b93727fdd5dfcb4d3dd8a8205197a71fa475ab42669e5aad4082f1d54653dc76"
   },
   "review": {
+    "npm:@anthropic-ai/claude-code-linux-x64@2.1.292": {
+      "declared": "SEE LICENSE IN LICENSE.md",
+      "reasons": [
+        "Review terms: SEE LICENSE IN LICENSE.md",
+        "Missing full license evidence",
+        "CI-only merge-train resolver, never bundled in Dodaios artifacts. The package is proprietary and points to external Anthropic terms; any product embedding or redistribution needs separate permission review."
+      ]
+    },
+    "npm:@openai/codex@0.160.1-linux-x64": {
+      "declared": "Apache-2.0",
+      "reasons": [
+        "Check embedded copyleft or use restrictions, exceptions and alternatives",
+        "CI-only merge-train resolver, never bundled in Dodaios artifacts. Its archive carries dynamically linked LGPL voice libraries; any redistribution needs a separate artifact-level review."
+      ]
+    },
     "npm:@vscode/codicons@0.0.40": {
       "declared": "CC-BY-4.0",
       "reasons": [
@@ -138,6 +153,19 @@
         "Review terms: MPL-2.0"
       ]
     },
+    "pypi:certifi@2026.11.20": {
+      "declared": "MPL-2.0",
+      "reasons": [
+        "Review terms: MPL-2.0"
+      ]
+    },
+    "pypi:docutils@0.23.2": {
+      "declared": "BSD License / GNU General Public License (GPL) / Public Domain",
+      "reasons": [
+        "Review terms: BSD License / GNU General Public License (GPL) / Public Domain",
+        "Check embedded copyleft or use restrictions, exceptions and alternatives"
+      ]
+    },
     "pypi:fetch-use@0.4.0": {
       "declared": "MIT",
       "reasons": [
@@ -179,6 +207,12 @@
     },
     "pypi:numpy@2.5.3": {
       "declared": "BSD-3-Clause AND 0BSD AND MIT AND Zlib AND CC0-1.0",
+      "reasons": [
+        "Check embedded copyleft or use restrictions, exceptions and alternatives"
+      ]
+    },
+    "pypi:numpy@2.6.0": {
+      "declared": "BSD-3-Clause AND 0BSD AND MIT AND CC0-1.0",
       "reasons": [
         "Check embedded copyleft or use restrictions, exceptions and alternatives"
       ]
@@ -233,10 +267,23 @@
         "Check embedded copyleft or use restrictions, exceptions and alternatives"
       ]
     },
+    "pypi:pip-requirements-parser@32.0.1": {
+      "declared": "MIT",
+      "reasons": [
+        "Includes packaging_legacy_version.py under BSD-2-Clause or Apache-2.0; supplementary license texts are recorded."
+      ]
+    },
     "pypi:proxy-tools@0.1.0": {
       "declared": "MIT",
       "reasons": [
         "Metadata says MIT. Source and upstream text say BSD. Confirm terms."
+      ]
+    },
+    "pypi:pyinstaller-hooks-contrib@2026.11": {
+      "declared": "Apache Software License / GNU General Public License v2 (GPLv2)",
+      "reasons": [
+        "Review terms: Apache Software License / GNU General Public License v2 (GPLv2)",
+        "Check embedded copyleft or use restrictions, exceptions and alternatives"
       ]
     },
     "pypi:pyinstaller-hooks-contrib@2026.6": {
@@ -254,6 +301,13 @@
       ]
     },
     "pypi:pyinstaller@6.22.0": {
+      "declared": "GPLv2-or-later with a special exception which allows to use PyInstaller to build and distribute non-free programs (including commercial ones)",
+      "reasons": [
+        "Review terms: GPLv2-or-later with a special exception which allows to use PyInstaller to build and distribute non-free programs (including commercial ones)",
+        "Check embedded copyleft or use restrictions, exceptions and alternatives"
+      ]
+    },
+    "pypi:pyinstaller@6.22.3": {
       "declared": "GPLv2-or-later with a special exception which allows to use PyInstaller to build and distribute non-free programs (including commercial ones)",
       "reasons": [
         "Review terms: GPLv2-or-later with a special exception which allows to use PyInstaller to build and distribute non-free programs (including commercial ones)",
@@ -346,6 +400,18 @@
         "Check embedded copyleft or use restrictions, exceptions and alternatives"
       ]
     },
+    "pypi:scipy@1.17.1": {
+      "declared": "BSD License",
+      "reasons": [
+        "Check embedded copyleft or use restrictions, exceptions and alternatives"
+      ]
+    },
+    "pypi:scipy@1.18.0": {
+      "declared": "BSD License",
+      "reasons": [
+        "Check embedded copyleft or use restrictions, exceptions and alternatives"
+      ]
+    },
     "pypi:scipy@1.18.1": {
       "declared": "BSD License",
       "reasons": [
@@ -431,6 +497,12 @@
         "Review terms: MPL-2.0 AND MIT"
       ]
     },
+    "pypi:vosk@0.3.44": {
+      "declared": "Apache Software License",
+      "reasons": [
+        "Missing full license evidence"
+      ]
+    },
     "pypi:win10toast-click@0.1.2": {
       "declared": "GNU General Public License v3 (GPLv3)",
       "reasons": [
@@ -440,6 +512,8 @@
     }
   },
   "risks": {
+    "npm:@anthropic-ai/claude-code-linux-x64@2.1.292": "CI-only merge-train resolver, never bundled in Dodaios artifacts. The package is proprietary and points to external Anthropic terms; any product embedding or redistribution needs separate permission review.",
+    "npm:@openai/codex@0.160.1-linux-x64": "CI-only merge-train resolver, never bundled in Dodaios artifacts. Its archive carries dynamically linked LGPL voice libraries; any redistribution needs a separate artifact-level review.",
     "npm:dlv@1.1.3": "Archive lacks original notice. Standard terms and author credit only. Confirm copyright.",
     "npm:electron@45.6.1": "On-demand desktop runtime. Preserve upstream Chromium notices and inspect FFmpeg.",
     "npm:guid-typescript@1.0.9": "Archive lacks original notice. Standard terms and author credit only. Confirm copyright.",
@@ -452,6 +526,7 @@
     "pypi:mouseinfo@0.1.3": "GPL-3.0-or-later, Al Sweigart. Standard GPL text supplied separately.",
     "pypi:nvidia-cudnn-cu12@9.24.0.43": "NVIDIA SDK agreement in wheel. Review redistribution grant.",
     "pypi:opencv-python@5.0.0.93": "Review FFmpeg and codec build terms separately.",
+    "pypi:pip-requirements-parser@32.0.1": "Includes packaging_legacy_version.py under BSD-2-Clause or Apache-2.0; supplementary license texts are recorded.",
     "pypi:proxy-tools@0.1.0": "Metadata says MIT. Source and upstream text say BSD. Confirm terms.",
     "pypi:pymsgbox@2.0.1": "GPL classifier conflicts with BSD license file. Confirm terms.",
     "pypi:python3-xlib@0.15": "GPLv2 metadata. Some source headers permit later versions. Verify all files.",
@@ -461,10 +536,12 @@
     "pypi:sherpa-onnx@1.13.8": "Review eSpeak integration and GPL source obligations."
   },
   "samples": {
+    "openwakeword": "0.6.0",
     "pynacl": "1.6.2",
     "sqlalchemy": "2.1.10",
     "torch": "2.13.0",
-    "torchaudio": "2.11.0"
+    "torchaudio": "2.11.0",
+    "vosk": "0.3.44"
   },
   "standard": [
     "(Apache-2.0 AND BSD-3-Clause)",
@@ -492,6 +569,7 @@
     "BSD license (see license.txt for details), Copyright (c) 2000-2025, ReportLab Inc.",
     "BSD-2-Clause",
     "BSD-3-Clause",
+    "BSD-3-Clause AND 0BSD AND MIT AND CC0-1.0",
     "BSD-3-Clause AND 0BSD AND MIT AND Zlib AND CC0-1.0",
     "BlueOak-1.0.0",
     "CC0-1.0",
@@ -509,6 +587,7 @@
     "OFL-1.1",
     "PSF",
     "PSF-2.0",
+    "PSFL",
     "Unlicense"
   ],
   "supplements": [
@@ -627,6 +706,7 @@
     {
       "file": "LICENSE",
       "packages": [
+        "pypi:tflite-runtime@2.14.0",
         "npm:@mediapipe/tasks-vision@0.10.17",
         "npm:draco3d@1.5.7",
         "pypi:sherpa-onnx-core@1.13.4",
@@ -672,6 +752,41 @@
       "packages": [
         "npm:@roamhq/wrtc-*@0.10.0"
       ]
+    },
+    {
+      "file": "external-licenses/sources/packageurl-python.txt",
+      "packages": [
+        "pypi:packageurl-python@0.17.6"
+      ],
+      "source": "https://github.com/package-url/packageurl-python/blob/04b755ccc388d6a53bb5277d1f95de4baa727deb/mit.LICENSE"
+    },
+    {
+      "file": "external-licenses/sources/pip-requirements-parser.txt",
+      "packages": [
+        "pypi:pip-requirements-parser@32.0.1"
+      ],
+      "source": "https://github.com/nexB/pip-requirements-parser/blob/c009a483a899f0b39b474be434ef5c9cf7fe0a41/mit.LICENSE"
+    },
+    {
+      "file": "external-licenses/sources/pip-requirements-parser-packaging-dual.txt",
+      "packages": [
+        "pypi:pip-requirements-parser@32.0.1"
+      ],
+      "source": "https://github.com/nexB/pip-requirements-parser/blob/c009a483a899f0b39b474be434ef5c9cf7fe0a41/src/packaging_legacy_version.py.LICENSE"
+    },
+    {
+      "file": "external-licenses/sources/pip-requirements-parser-packaging-apache.txt",
+      "packages": [
+        "pypi:pip-requirements-parser@32.0.1"
+      ],
+      "source": "https://github.com/nexB/pip-requirements-parser/blob/c009a483a899f0b39b474be434ef5c9cf7fe0a41/src/packaging_legacy_version.py.LICENSE.APACHE"
+    },
+    {
+      "file": "external-licenses/sources/pip-requirements-parser-packaging-bsd.txt",
+      "packages": [
+        "pypi:pip-requirements-parser@32.0.1"
+      ],
+      "source": "https://github.com/nexB/pip-requirements-parser/blob/c009a483a899f0b39b474be434ef5c9cf7fe0a41/src/packaging_legacy_version.py.LICENSE.BSD"
     }
   ],
   "watch": [

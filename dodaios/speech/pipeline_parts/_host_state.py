@@ -13,7 +13,6 @@ import threading
 from collections import deque
 from collections.abc import AsyncIterator, Callable
 from contextlib import asynccontextmanager
-from pathlib import Path
 from typing import Any
 
 from dodaios.audio.player import AudioPlayer
@@ -24,6 +23,8 @@ from dodaios.core.protocols import AudioChunk
 from dodaios.plugins.stt.fwhisper import FasterWhisperProvider
 from dodaios.plugins.tts.gemini_flash_tts import GeminiFlashTTS
 from dodaios.plugins.wake.dodaios_provider import DodaiosWakeProvider
+from dodaios.plugins.wake.openwakeword_provider import OpenWakeWordProvider
+from dodaios.plugins.wake.vosk_kws_provider import VoskKwsProvider
 from dodaios.speech.echo_guard import SelfEchoGuard
 from dodaios.speech.hangup import HangupConfirmation
 from dodaios.speech.pipeline import (
@@ -33,6 +34,7 @@ from dodaios.speech.pipeline import (
     _ChunkSource,
     _SessionInputBuffer,
 )
+from dodaios.speech.rolling_whisper_wake import RollingWhisperWake
 from dodaios.speech.usage_sink import SpeechSpendRecorder
 from dodaios.state.supervisor import Supervisor
 from dodaios.telemetry.latency import LatencyTracker
@@ -88,9 +90,6 @@ class SpeechPipelineHostState:
     _dictation_beside_call: bool
     _dictation_cfg: Any
     _dictation_completion_published: bool
-    _dictation_cue_owed: bool
-    _dictation_delivery: Any
-    _dictation_cue_tasks: set[asyncio.Task[None]]
     _dictation_discard_requested: bool
     _dictation_handover_task: asyncio.Task[None] | None
     _dictation_language_readings: collections.deque[Any]
@@ -103,11 +102,6 @@ class SpeechPipelineHostState:
     _dictation_stop_event: asyncio.Event
     _dictation_target: str
     _dictation_task: asyncio.Task[None] | None
-    _dictation_indicator: asyncio.Task[bool] | None
-    _dictation_history_task: asyncio.Task[None] | None
-    _dictation_edge_ns: int
-    _dictation_pressed_ns: int
-    _dictation_stopped_ns: int
     _dictation_wake_block_until: float
     _dictation_warmup_shutdown: bool
     _dictation_warmup_task: asyncio.Task | None
@@ -144,7 +138,7 @@ class SpeechPipelineHostState:
     _live_replies_restored_for: str
     _long_tool_last_activity: float
     _muted: bool
-    _wake_enabled: bool
+    _openwakeword_enabled: bool
     _output_device: int | str | None
     _output_priority: tuple[str, ...]
     _paste_last_busy: bool
@@ -160,9 +154,9 @@ class SpeechPipelineHostState:
     _realtime_audio_renderer: Callable[[], str | None] | None
     _realtime_surface_tts_cache: tuple[str, Any | None]
     _reopen_after_engine_change: bool
+    _require_hey_prefix: bool
     _runtime_loop: asyncio.AbstractEventLoop | None
     _self_echo_guard: SelfEchoGuard
-    _session_browser_audio: bool | None
     _spawn_watchdog_delay_s: float
     _spawn_watchdog_tasks: list[asyncio.Task[Any]]
     _speak_playback_ceiling_s: float
@@ -189,7 +183,7 @@ class SpeechPipelineHostState:
     _voice_start_monotonic: float | Any
     _voice_stt_warmup_provider: Any
     _voice_stt_warmup_task: asyncio.Task | None
-    _wake: DodaiosWakeProvider
+    _wake: DodaiosWakeProvider | OpenWakeWordProvider | VoskKwsProvider
     _wake_cancel_event: asyncio.Event
     _wake_capture_released: asyncio.Event
     _wake_detected_monotonic: float
@@ -197,6 +191,7 @@ class SpeechPipelineHostState:
     _wake_handoff_hangup_pending: threading.Event
     _wake_handoff_ready: asyncio.Event
     _wake_lock_until: float
+    _wake_matcher: Any | None
     _wake_parked_on_permission: bool
     _wake_phrase_label: Any | str
     _wake_plan: Any
@@ -207,6 +202,8 @@ class SpeechPipelineHostState:
     _wake_word_enabled: bool | None
     _warmup_background_task: asyncio.Task | None
     _warmup_ready_cue_task: asyncio.Task | None
+    _whisper_wake: RollingWhisperWake | None
+    _whisper_wake_enabled: bool
 
     async def _abort_pending_wake_handoff(self) -> None:
         raise NotImplementedError
@@ -233,10 +230,6 @@ class SpeechPipelineHostState:
     def _bcp47(cls, lang: object) -> str | None:
         raise NotImplementedError
 
-    @classmethod
-    def _voice_bcp47(cls, lang: object, text: str) -> str | None:
-        raise NotImplementedError
-
     def _build_hotkey_bindings(self) -> tuple[dict[str, list[str]], set[str]]:
         raise NotImplementedError
 
@@ -244,7 +237,7 @@ class SpeechPipelineHostState:
         raise NotImplementedError
 
     @asynccontextmanager
-    async def _capture_dictation_input(self) -> AsyncIterator[_ChunkSource | None]:
+    async def _capture_dictation_input(self) -> AsyncIterator[_ChunkSource]:
         raise NotImplementedError
         yield
 
@@ -253,46 +246,16 @@ class SpeechPipelineHostState:
         raise NotImplementedError
         yield
 
-    def _commit_dictation(
-        self,
-        loop: asyncio.AbstractEventLoop,
-        *,
-        target: str,
-        source: str = ...,
-        beside_call: bool = ...,
-    ) -> bool:
+    def _commit_dictation(self, loop: asyncio.AbstractEventLoop, *, target: str, source: str=..., beside_call: bool=...) -> bool:
         raise NotImplementedError
 
     def _defer_agent_reply(self, event: AnnouncementRequested) -> None:
         raise NotImplementedError
 
-    def _begin_dictation_processing(self) -> None:
-        raise NotImplementedError
-
     def _dictation_blocks_activation(self) -> bool:
         raise NotImplementedError
 
-    def _dictation_cue(self, kind: str) -> None:
-        raise NotImplementedError
-
-    async def _in_app_delivery_missed(self, wait: Any | None) -> bool:
-        raise NotImplementedError
-
-    def _note_recording_end(self, ended_by: str, seconds: float, *, discarded: bool) -> None:
-        raise NotImplementedError
-
-    def _open_delivery_wait(
-        self, target: str, resolved_target: str, text: str, hung_up: bool
-    ) -> Any | None:
-        raise NotImplementedError
-
-    def _resolve_dictation_target(self, target: str) -> str:
-        raise NotImplementedError
-
     def _dictation_protected_terms(self) -> tuple[str, ...]:
-        raise NotImplementedError
-
-    def _dictation_use_dir(self) -> Path:
         raise NotImplementedError
 
     def _dictation_resolution(self) -> Any:
@@ -301,14 +264,7 @@ class SpeechPipelineHostState:
     async def _dictation_session(self) -> None:
         raise NotImplementedError
 
-    def _emit_spoken(
-        self,
-        text: str,
-        language: str | None,
-        kind: str,
-        detail: str | None = ...,
-        tts: Any | None = ...,
-    ) -> None:
+    def _emit_spoken(self, text: str, language: str | None, kind: str, detail: str | None=..., tts: Any | None=...) -> None:
         raise NotImplementedError
 
     def _ensure_microphone(self, feature: str) -> str | None:
@@ -343,12 +299,7 @@ class SpeechPipelineHostState:
     def _note_instant_ack_spoken(self, text: str, at: float | None=...) -> None:
         raise NotImplementedError
 
-    async def _on_announcement(
-        self,
-        event: AnnouncementRequested,
-        *,
-        cancel_heartbeats: bool = ...,
-    ) -> None:
+    async def _on_announcement(self, event: AnnouncementRequested, *, cancel_heartbeats: bool=...) -> None:
         raise NotImplementedError
 
     def _output_language(self, stt_language: object, text: str) -> str:
@@ -357,9 +308,7 @@ class SpeechPipelineHostState:
     def _permission_service(self) -> Any:
         raise NotImplementedError
 
-    async def _play_earcon(
-        self, pcm: bytes, *, sample_rate: int = ..., dictation_at: float | None = ...
-    ) -> None:
+    async def _play_earcon(self, pcm: bytes, *, sample_rate: int=...) -> None:
         raise NotImplementedError
 
     def _playback_confirmed(self, result: object) -> bool:
@@ -401,12 +350,7 @@ class SpeechPipelineHostState:
     def _schedule_dictation_warmup(self, provider: Any=...) -> None:
         raise NotImplementedError
 
-    async def _set_turn_state(
-        self,
-        new_state: TurnTakingState,
-        *,
-        only_from: TurnTakingState | None = ...,
-    ) -> None:
+    async def _set_turn_state(self, new_state: TurnTakingState, *, only_from: TurnTakingState | None=...) -> None:
         raise NotImplementedError
 
     def _speech_trace(self) -> str:

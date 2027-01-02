@@ -8,12 +8,9 @@ stays the one place that owns and patches them.
 from __future__ import annotations
 
 import asyncio
-import os
 import time
-from pathlib import Path
 from typing import TYPE_CHECKING
 
-from dodaios.audio.chime import DICTATION_START_PCM, DICTATION_STOP_PCM
 from dodaios.speech import pipeline as _pl
 
 if TYPE_CHECKING:
@@ -28,14 +25,6 @@ else:
 
 
 class DictationControlMixin(_HostBase):
-    # Identity stays stable across a delayed voice-to-dictation handover.
-    dictation_request: object | None = None
-    #: True while a recording a solo hold key started early still owes its
-    #: start cue (``_commit_dictation``, ``_on_dictate_press``).
-    _dictation_cue_owed: bool = False
-    #: The answers of the app's windows to the transcript routed into the app.
-    _dictation_delivery: Any = None
-
     """Dictation start/stop, microphone hand-over and recognizer resolution."""
 
     # ------------------------------------------------------------------
@@ -156,7 +145,6 @@ class DictationControlMixin(_HostBase):
         if refusal is not None:
             self._refuse_dictation("microphone_unavailable", refusal)
             return False
-        self.dictation_request = object() if source == "ws" else None
         if self._live_call_owns_microphone():
             # A live call keeps running: its input is held, not hung up.
             return self._commit_dictation(
@@ -389,13 +377,6 @@ class DictationControlMixin(_HostBase):
         its input is held until the task ends, and the call's hangup event is
         left alone — it belongs to the call, not to this recording.
         """
-        if source != "ws":
-            # A hold key can commit directly, bypassing start_dictation.
-            self.dictation_request = None
-        self._dictation_pressed_ns = getattr(self, "_dictation_edge_ns", 0) or time.time_ns()
-        self._dictation_stopped_ns = 0
-        self._dictation_capture_phase = "starting"
-        self._dictation_indicator = None
         self._dictation_started_by = str(source or "api")
         self._dictation_discard_requested = False
         self._dictation_leave_no_trace = False
@@ -456,14 +437,6 @@ class DictationControlMixin(_HostBase):
                 source_layer="speech.dictation", target=self._dictation_target
             )
         )
-        # A solo hold key starts on approval (``_on_dictate_early``): the hold
-        # may still turn out to be a shortcut, and a shortcut must not beep.
-        # Its cue waits for the confirmation in ``_on_dictate_press``.
-        self._dictation_cue_owed = bool(getattr(self, "_dictate_early_pending", False))
-        if not self._dictation_cue_owed:
-            self._dictation_cue("start")
-        # Enqueue the confirmation ahead of capture setup. The microphone
-        # and sound remain independent and never wait for each other.
         self._dictation_task = loop.create_task(
             self._dictation_session(), name="dictation"
         )
@@ -476,152 +449,6 @@ class DictationControlMixin(_HostBase):
             ", beside a live call" if beside_call else "",
         )
         return True
-
-    def _dictation_cue(self, kind: str) -> None:
-        """Sound the start (``"start"``) or the end (``"stop"``) of a recording.
-
-        Returns at once: the cue plays as its own task, so neither the key
-        handler nor the recording waits for an output device. Silent when
-        ``[dictation].sound`` or the ``[ui].sound_effects`` master switch is
-        off (``_play_earcon`` reads the master), and beside a live call, whose
-        audio owns the output. Without a running loop there is nobody to hear
-        it: unit tests build pipelines that never start one.
-        """
-        if not bool(getattr(getattr(self, "_dictation_cfg", None), "sound", True)):
-            return
-        if getattr(self, "_dictation_beside_call", False):
-            return
-        try:
-            loop = asyncio.get_running_loop()
-        except RuntimeError:  # no loop runs, so nothing could play the cue
-            return
-        pcm = DICTATION_START_PCM if kind == "start" else DICTATION_STOP_PCM
-        # The loop keeps only a weak reference to a task; hold a strong one
-        # until the cue has played.
-        pending = getattr(self, "_dictation_cue_tasks", None)
-        if pending is None:
-            pending = set()
-            self._dictation_cue_tasks = pending
-        # Count queueing before this coroutine runs, including delay between
-        # the physical key and the owner loop handling its event. For a solo
-        # modifier only the confirmed hold is allowed to start a sound.
-        pressed = getattr(self, "_dictation_pressed_ns", 0)
-        edge = (
-            (getattr(self, "_dictation_edge_ns", 0) or pressed)
-            if kind == "start" else getattr(self, "_dictation_stopped_ns", 0)
-        )
-        age = max(0, time.time_ns() - edge) / 1e9 if edge else 0
-        observed = time.perf_counter() - age
-
-        async def play_current() -> None:
-            if pressed != getattr(self, "_dictation_pressed_ns", 0):
-                return
-            if getattr(self, "_dictation_discard_requested", False):
-                return
-            if kind == "start" and getattr(self, "_dictation_stopped_ns", 0) > 0:
-                return
-            await self._play_earcon(pcm, dictation_at=observed)
-
-        task = loop.create_task(play_current(), name=f"dictation-cue-{kind}")
-        pending.add(task)
-        task.add_done_callback(pending.discard)
-
-    def _note_recording_end(self, ended_by: str, seconds: float, *, discarded: bool) -> None:
-        """Log why a recording ended, and sound its end.
-
-        A recording that is thrown away ends without a sound, and so does one
-        whose start cue never played (a solo hold key that turned out to be a
-        shortcut).
-        """
-        _pl.log.info(
-            "dictation recording ended by %s after %.1fs (via=%s).",
-            ended_by,
-            seconds,
-            getattr(self, "_dictation_started_by", "") or "unknown",
-        )
-        if not discarded and not self._dictation_cue_owed:
-            self._dictation_cue("stop")
-
-    def _resolve_dictation_target(self, target: str) -> str:
-        """Turn ``auto`` into ``insert`` or ``chat`` at DELIVERY time.
-
-        The foreground window when the text is delivered is the one the person
-        means, not the one that happened to be in front when recording started.
-
-        Resolved BEFORE the final transcript is published, because the answer
-        RIDES on that event. The UI sees a final transcript on both routes, so
-        without it there is no way to tell "this belongs in the app" from "this
-        is already being pasted into another program", and a UI that guessed
-        would write a dictation meant for a foreign window into whatever field
-        of the app last had focus.
-        """
-        if target in ("insert", "chat"):
-            return target
-        try:
-            from dodaios.dictation.insert import resolve_target
-
-            return resolve_target(target)
-        except Exception:  # broad-except: an unreadable foreground must never lose the text
-            _pl.log.debug("dictation target resolution failed", exc_info=True)
-            return "insert"
-
-    def _open_delivery_wait(
-        self, target: str, resolved_target: str, text: str, hung_up: bool
-    ) -> Any | None:
-        """Expect an answer from the app's windows, when one is due.
-
-        A dictation that ``auto`` routed into this app's own window is not
-        pasted, it is written by the window that has the keyboard. That window
-        answers what it did, so a window that could not take the text no longer
-        loses it in silence (``dodaios.dictation.delivery``). An explicit
-        ``chat`` (the microphone button of a composer) is taken by that
-        composer whatever has the keyboard, and needs no answer.
-        """
-        wait = None
-        if (
-            target not in ("insert", "chat")
-            and resolved_target == "chat"
-            and text.strip()
-            and not hung_up
-        ):
-            from dodaios.dictation.delivery import DeliveryWait
-
-            wait = DeliveryWait(asyncio.get_running_loop())
-        self._dictation_delivery = wait
-        return wait
-
-    async def _in_app_delivery_missed(self, wait: Any | None) -> bool:
-        """Did no window of the app have the keyboard for this transcript?
-
-        ``True`` means the app is in front, but the keyboard is in an embedded
-        page or a native control that no page of the app can write into. The
-        caller then pastes into the window in front, which reaches it.
-        """
-        if wait is None:
-            return False
-        try:
-            verdict = await wait.verdict()
-        finally:
-            self._dictation_delivery = None
-        if verdict == "undelivered":
-            _pl.log.info(
-                "dictation: no window of the app had the keyboard; "
-                "pasting into the window in front instead."
-            )
-            return True
-        if verdict != "delivered":
-            _pl.log.info("dictation: in-app delivery verdict %s.", verdict)
-        return False
-
-    def report_dictation_delivery(self, delivery_id: str, result: str) -> None:
-        """A window's answer to the transcript that was routed into the app.
-
-        Called by the WebSocket layer, on whatever thread it runs. An answer to
-        an earlier dictation, or to none, is dropped.
-        """
-        wait = getattr(self, "_dictation_delivery", None)
-        if wait is not None and delivery_id and wait.id == delivery_id:
-            wait.report(result)
 
     def _refuse_dictation(self, reason: str, detail: str) -> None:
         """Log AND announce a refused dictation start.
@@ -643,17 +470,6 @@ class DictationControlMixin(_HostBase):
                 source_layer="speech.dictation", reason=reason, detail=detail
             )
         )
-
-    def dictation_capture_phase(self) -> str:
-        """A reserved microphone is ready only when it has delivered a frame."""
-        if not self.dictation_active():
-            return "idle"
-        handover = getattr(self, "_dictation_handover_task", None)
-        if handover is not None and not handover.done():
-            return "starting"
-        if getattr(self, "_dictation_indicator", None) is not None:
-            return "transcribing"
-        return getattr(self, "_dictation_capture_phase", "starting")
 
     def dictation_active(self) -> bool:
         """Is the dictation lane engaged right now? (REST/UI status, cheap.)
@@ -679,8 +495,6 @@ class DictationControlMixin(_HostBase):
         duration cap. The cancellation publishes its own refusal, so a hold
         gesture released mid-handover still tells the user what happened.
         """
-        if not getattr(self, "_dictation_stopped_ns", 0):
-            self._dictation_stopped_ns = getattr(self, "_dictation_edge_ns", 0) or time.time_ns()
         handover = getattr(self, "_dictation_handover_task", None)
         if handover is not None and not handover.done():
             handover.cancel()
@@ -689,14 +503,12 @@ class DictationControlMixin(_HostBase):
             # stop must reach it too — returning here used to leave the
             # recording running with the stop swallowed (BUG-191).
             task = getattr(self, "_dictation_task", None)
-            if task is None or task.done():
-                return True
-        elif self._dictation_task is None or self._dictation_task.done():
+            if task is not None and not task.done():
+                self._dictation_stop_event.set()
+            return True
+        if self._dictation_task is None or self._dictation_task.done():
             return False
         self._dictation_stop_event.set()
-        if getattr(self, "_dictation_capture_phase", None) in ("starting", "recording"):
-            if not getattr(self, "_dictation_discard_requested", False):
-                self._begin_dictation_processing()
         return True
 
     def request_dictation_stop(self, *, discard: bool = False) -> bool:
@@ -725,11 +537,7 @@ class DictationControlMixin(_HostBase):
             getattr(self, "_dictation_started_by", "") or "unknown",
         )
 
-        recording = getattr(self, "_dictation_stop_event", None)
-
         def _dispatch() -> None:
-            if recording is not getattr(self, "_dictation_stop_event", None):
-                return  # A newer recording owns this lane.
             try:
                 if discard:
                     self._dictation_discard_requested = True
@@ -811,9 +619,7 @@ class DictationControlMixin(_HostBase):
                     now - up_since,
                 )
                 self._dictate_key_down = False
-                if not self._dictation_stop_event.is_set():
-                    self._dictation_stopped_ns = time.time_ns()
-                    self._dictation_stop_event.set()
+                self._dictation_stop_event.set()
                 return
             await asyncio.sleep(_pl._DICTATE_HOLD_WATCH_POLL_S)
 
@@ -1068,26 +874,15 @@ class DictationControlMixin(_HostBase):
             language_hint=self._recent_dictation_language,
         )
 
-    def _schedule_dictation_warmup(
-        self, provider: Any = None, *, force: bool = False  # noqa: ARG002
-    ) -> None:
+    def _schedule_dictation_warmup(self, provider: Any = None) -> None:  # noqa: ARG002
         """Start the local Whisper worker off the key-press path. Never raises.
 
-        Lazy by default: ``_dictation_session`` calls ``take.warm()`` as soon as
-        the user starts speaking, avoiding a 2+ GB CUDA worker sitting idle from
-        boot. Warmed at once when the person was dictating shortly before the
-        app closed (``dodaios.dictation.recent_use``): the worker would still
-        be running but for the restart, and the next dictation must not wait
-        for its cold start. ``JARVIS_DICTATION_BOOT_WARMUP=1`` (or
-        ``force=True``) prewarms always.
+        Only that engine is started ahead: on a machine with a graphics card
+        its first start can take minutes. A cloud provider has nothing to
+        load, and the Parakeet model loads in about a second when the key
+        goes down.
         """
         if getattr(self, "_dictation_warmup_shutdown", False):
-            return
-        if (
-            not force
-            and os.environ.get("JARVIS_DICTATION_BOOT_WARMUP") != "1"
-            and not self._dictation_was_in_use()
-        ):
             return
         try:
             loop = asyncio.get_running_loop()
@@ -1105,9 +900,7 @@ class DictationControlMixin(_HostBase):
         async def _warm() -> None:
             started = time.monotonic()
             try:
-                from dodaios.dictation.recognition_io import run_recognizer_setup
-
-                await run_recognizer_setup(warm)
+                await asyncio.to_thread(warm)
             except asyncio.CancelledError:
                 raise
             except Exception as exc:  # noqa: BLE001 — the first press loads it instead
@@ -1119,22 +912,6 @@ class DictationControlMixin(_HostBase):
                 )
 
         self._dictation_warmup_task = loop.create_task(_warm(), name="dictation-stt-warmup")
-
-    def _dictation_use_dir(self) -> Path:
-        """Where the time of the last dictation is kept across a restart."""
-        folder = getattr(self, "_dictation_use_folder", None)
-        if folder is not None:
-            return Path(folder)
-        from dodaios.core.config import DATA_DIR
-
-        return DATA_DIR / "cache"
-
-    def _dictation_was_in_use(self) -> bool:
-        """Whether the engine would still be running had the app not restarted."""
-        from dodaios.dictation import recent_use
-
-        idle_s = self._dictation_idle_release_s(getattr(self, "_dictation_cfg", None))
-        return recent_use.was_in_use(self._dictation_use_dir(), idle_s)
 
     @staticmethod
     def _dictation_idle_release_s(dictation_cfg: Any) -> float:

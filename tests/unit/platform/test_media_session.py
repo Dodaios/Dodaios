@@ -101,9 +101,27 @@ class _Props:
         self.title, self.artist, self.album_title = title, artist, album
 
 
+class _Controls:
+    def __init__(
+        self,
+        *,
+        play: bool | None = None,
+        pause: bool | None = None,
+        toggle: bool | None = None,
+        next_: bool | None = None,
+        previous: bool | None = None,
+    ) -> None:
+        self.is_play_enabled = play
+        self.is_pause_enabled = pause
+        self.is_play_pause_toggle_enabled = toggle
+        self.is_next_enabled = next_
+        self.is_previous_enabled = previous
+
+
 class _Playback:
-    def __init__(self, status: int) -> None:
+    def __init__(self, status: int, controls: _Controls | None = None) -> None:
         self.playback_status = status
+        self.controls = controls
 
 
 class _Timeline:
@@ -113,17 +131,25 @@ class _Timeline:
 
 
 class _FakeSession:
-    def __init__(self, aumid: str, title: str, artist: str, status: int) -> None:
+    def __init__(
+        self,
+        aumid: str,
+        title: str,
+        artist: str,
+        status: int,
+        controls: _Controls | None = None,
+    ) -> None:
         self.source_app_user_model_id = aumid
         self._props = _Props(title, artist)
         self._status = status
+        self._controls = controls
         self.calls: list[str] = []
 
     async def try_get_media_properties_async(self):
         return self._props
 
     def get_playback_info(self):
-        return _Playback(self._status)
+        return _Playback(self._status, self._controls)
 
     def get_timeline_properties(self):
         return _Timeline()
@@ -328,3 +354,70 @@ async def test_null_backend_is_honest():
     assert cap.backend == "none" and cap.note == "no desktop here"
     assert await backend.now_playing() is None
     assert await backend.toggle() is False
+
+
+def test_pick_session_query_ranking_and_require_match():
+    video = _np("Tech Talk Live", "Google Chrome", "playing", browser=True)
+    music = _np("Karma Police", "Spotify", "paused", browser=False)
+    assert pick_session([(video, True), (music, False)], query="karma police") is music
+    assert (
+        pick_session(
+            [(video, True), (music, False)],
+            query="nonexistent track",
+            require_match=True,
+        )
+        is None
+    )
+
+
+async def test_windows_list_sessions_and_query_targeting():
+    video = _FakeSession("Chrome", "Tech Talk Live", "Channel", 4)
+    music = _FakeSession("Spotify.exe", "Karma Police", "Radiohead", 5)
+    backend = _windows([video, music], current=video)
+
+    all_rows = await backend.list_sessions()
+    assert [row.title for row in all_rows] == ["Tech Talk Live", "Karma Police"]
+
+    filtered = await backend.list_sessions(query="radiohead")
+    assert [row.title for row in filtered] == ["Karma Police"]
+
+    assert await backend.play(query="radiohead") is True
+    assert music.calls == ["play"] and video.calls == []
+    assert await backend.pause(query="nonexistent") is False
+
+
+async def test_windows_controls_flags_toggle_fallback_and_block():
+    toggle_only = _FakeSession(
+        "Chrome",
+        "Live Stream",
+        "Studio",
+        4,
+        controls=_Controls(play=False, pause=False, toggle=True, next_=False),
+    )
+    backend = _windows([toggle_only], current=toggle_only)
+    now = await backend.now_playing()
+    assert now is not None
+    assert now.as_dict()["controls"] == {
+        "play": False,
+        "pause": False,
+        "toggle": True,
+        "next": False,
+    }
+    assert await backend.pause() is True
+    assert toggle_only.calls == ["toggle"]
+    assert await backend.next() is False
+    assert toggle_only.calls == ["toggle"]
+
+
+async def test_windows_without_winrt_blocks_blind_key_when_query_set():
+    sent: list[int] = []
+
+    def sender(vk: int) -> bool:
+        sent.append(vk)
+        return True
+
+    backend = WindowsMediaSession(manager_factory=None, key_sender=sender)
+    backend._winrt_checked = True
+    backend._winrt_cls = None
+    assert await backend.pause(query="karma police") is False
+    assert sent == []

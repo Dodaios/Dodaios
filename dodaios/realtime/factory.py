@@ -104,63 +104,6 @@ def realtime_implicit_usage_fallback_allowed(cfg: Any) -> bool:
     return bool(getattr(provider_cls, "implicit_usage_fallback_allowed", True))
 
 
-def _instantiate_realtime_provider(
-    provider_id: str,
-    provider_cls: Any,
-    cfg: Any,
-    explicit_ids: set[str],
-    *,
-    defer_external_login_probe: bool,
-) -> Any | None:
-    """Build one credential-ready realtime provider, or ``None`` if ineligible."""
-    if not bool(getattr(provider_cls, "supports_realtime", False)):
-        return None
-    # Continuous-conversation adapters own a distinct session contract (and may
-    # require a browser WebRTC offer prepared only for explicitly selected
-    # providers). When the user has explicitly selected another provider, they
-    # must never be entered as an implicit ambient fallback.
-    if (
-        bool(getattr(provider_cls, "continuous_conversation", False))
-        and explicit_ids
-        and provider_id not in explicit_ids
-    ):
-        return None
-    credential_candidates = tuple(getattr(provider_cls, "credential_candidates", ()) or ())
-    api_key = get_secret_any(credential_candidates) if credential_candidates else None
-    external_kind = getattr(provider_cls, "external_credentials_kind", "")
-    if external_kind == "chatgpt_oauth":
-        if provider_id not in explicit_ids:
-            return None
-        from dodaios.live.recovery import connection_permit
-        from dodaios.live.subscription_auth import SubscriptionAuth
-
-        auth = SubscriptionAuth.from_runtime_config(cfg)
-        if not defer_external_login_probe and not auth.status_snapshot()["connected"]:
-            return None
-        provider = provider_cls(
-            credentials=auth.credentials, connection_permit=connection_permit,
-        )
-        provider.subscription_auth = auth
-        return provider
-    if api_key:
-        return provider_cls(api_key=api_key)
-    external_login_ready = getattr(provider_cls, "external_login_ready", None)
-    if not callable(external_login_ready) or provider_id not in explicit_ids:
-        return None
-    # Session construction can happen on an audio/WebSocket loop. The adapter's
-    # async open_session performs the authoritative probe without blocking that
-    # loop, but only for providers the user explicitly selected.
-    if not defer_external_login_probe:
-        try:
-            ready = external_login_ready(cfg)
-        except TypeError:
-            ready = external_login_ready()
-        if not bool(ready):
-            return None
-    from_runtime_config = getattr(provider_cls, "from_runtime_config", None)
-    return from_runtime_config(cfg) if callable(from_runtime_config) else provider_cls()
-
-
 def _identified_provider_candidates(
     cfg: Any,
     *,
@@ -186,15 +129,61 @@ def _identified_provider_candidates(
     for provider_id in _configured_provider_ids(cfg):
         try:
             provider_cls = load(_GROUP, provider_id, protocol=RealtimeProvider)
-            provider = _instantiate_realtime_provider(
-                provider_id,
-                provider_cls,
-                cfg,
-                explicit_ids,
-                defer_external_login_probe=defer_external_login_probe,
-            )
-            if provider is None:
+            if not bool(getattr(provider_cls, "supports_realtime", False)):
                 continue
+            credential_candidates = tuple(
+                getattr(provider_cls, "credential_candidates", ()) or ()
+            )
+            api_key = (
+                get_secret_any(credential_candidates)
+                if credential_candidates
+                else None
+            )
+            external_kind = getattr(provider_cls, "external_credentials_kind", "")
+            if external_kind == "chatgpt_oauth":
+                if provider_id not in explicit_ids:
+                    continue
+                from dodaios.live.recovery import connection_permit
+                from dodaios.live.subscription_auth import SubscriptionAuth
+
+                auth = SubscriptionAuth.from_runtime_config(cfg)
+                if not defer_external_login_probe and not auth.status_snapshot()["connected"]:
+                    continue
+                provider = provider_cls(
+                    credentials=auth.credentials, connection_permit=connection_permit,
+                )
+                provider.subscription_auth = auth
+            elif api_key:
+                provider = provider_cls(api_key=api_key)
+            else:
+                external_login_ready = getattr(
+                    provider_cls, "external_login_ready", None
+                )
+                if not callable(external_login_ready):
+                    continue
+                if provider_id not in explicit_ids:
+                    continue
+                # Session construction can happen on an audio/WebSocket loop.
+                # The adapter's async can_open_duplex_session/open_session
+                # performs the authoritative probe without blocking that loop,
+                # but only for providers the user explicitly selected. An
+                # ambient installed subscription must not become a candidate
+                # merely because its synchronous login probe was deferred.
+                if not defer_external_login_probe:
+                    try:
+                        ready = external_login_ready(cfg)
+                    except TypeError:
+                        ready = external_login_ready()
+                    if not bool(ready):
+                        continue
+                from_runtime_config = getattr(
+                    provider_cls, "from_runtime_config", None
+                )
+                provider = (
+                    from_runtime_config(cfg)
+                    if callable(from_runtime_config)
+                    else provider_cls()
+                )
             if not isinstance(provider, RealtimeProvider):
                 log.warning(
                     "Realtime plugin %s does not satisfy the provider contract.",
@@ -287,50 +276,21 @@ def realtime_handshake_budget_s(cfg: Any) -> float:
     leaves the surface on its historical floor while the transport is still
     legitimately negotiating.
     """
-    declared = [12.0]
-    provider_ids = _configured_provider_ids(cfg)
-    explicit_ids = set(_explicit_provider_ids(cfg))
-    loaded: list[tuple[str, Any]] = []
-    property_candidates = False
-    for provider_id in provider_ids:
-        try:
-            provider_cls = load(_GROUP, provider_id, protocol=RealtimeProvider)
-            if not bool(getattr(provider_cls, "supports_realtime", False)):
-                continue
-            # Unselected continuous-conversation adapters are never instantiated
-            # as ambient fallbacks when another primary is selected, so their
-            # handshake budget does not apply.
-            if (
-                bool(getattr(provider_cls, "continuous_conversation", False))
-                and explicit_ids
-                and provider_id not in explicit_ids
-            ):
-                continue
-            loaded.append((provider_id, provider_cls))
-            raw_budget = getattr(provider_cls, "handshake_budget_s", 0.0)
-            if isinstance(raw_budget, property):
-                # Only providers that _identified_provider_candidates could
-                # actually instantiate (explicitly selected or keyed) need an
-                # instance lookup. Avoids keyring fan-out for unselected local
-                # plugins when a cloud live provider is active.
-                has_keys = bool(getattr(provider_cls, "credential_candidates", ()) or ())
-                if has_keys or provider_id in explicit_ids:
-                    property_candidates = True
-        except Exception as exc:  # noqa: BLE001  # broad-except: one broken plugin is skipped
-            log.warning("Realtime handshake-budget probe failed for %s: %s", provider_id, exc)
+    from dodaios.realtime.session import _PROVIDER_HANDSHAKE_TOTAL_TIMEOUT_S
 
+    declared = [float(_PROVIDER_HANDSHAKE_TOTAL_TIMEOUT_S)]
     instances: dict[str, Any] = {}
-    if property_candidates:
+    try:
+        instances = dict(_identified_provider_candidates(cfg, defer_external_login_probe=True))
+    except Exception as exc:  # noqa: BLE001  # broad-except: class-level reads still work
+        log.warning("Realtime handshake-budget candidate build failed: %s", exc)
+    for provider_id in _configured_provider_ids(cfg):
         try:
-            instances = dict(
-                _identified_provider_candidates(cfg, defer_external_login_probe=True)
-            )
-        except Exception as exc:  # noqa: BLE001  # broad-except: class-level reads still work
-            log.warning("Realtime handshake-budget candidate build failed: %s", exc)
-
-    for provider_id, provider_cls in loaded:
-        try:
-            source = instances.get(provider_id, provider_cls)
+            source = instances.get(provider_id)
+            if source is None:
+                source = load(_GROUP, provider_id, protocol=RealtimeProvider)
+                if not bool(getattr(source, "supports_realtime", False)):
+                    continue
             budget = getattr(source, "handshake_budget_s", 0.0)
             if isinstance(budget, property):
                 # A class-level read of a per-instance declaration. The plugin
@@ -695,17 +655,18 @@ def build_realtime_session(
             ),
         )
 
-        from dodaios.live.session import LiveVoiceSession
+        from dodaios.realtime.session import RealtimeVoiceSession
 
-        return LiveVoiceSession(
+        return RealtimeVoiceSession(
             session_id=session_id,
             send_binary=send_binary,
             send_json=send_json,
             providers=providers,
             config=cfg,
             bus=bus,
-            brain=brain,
+            half_duplex=half_duplex,
             surface=surface,
+            brain=brain,
             call_brief=call_brief,
         )
     except Exception as exc:  # noqa: BLE001  # broad-except: an unbuildable stack ends the call honestly

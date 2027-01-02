@@ -46,23 +46,17 @@ from dodaios.core.self_mod.errors import (
     TypeMismatchError,
 )
 from dodaios.core.self_mod.pending import PendingMutationStore
+from dodaios.setup.secret_allowlist import ALLOWED_SECRET_KEYS, secret_env_fallback
 from dodaios.ui.web.control_auth import (
     require_control_key,
     require_control_key_or_session,
+    require_local_admin,
 )
 from dodaios.ui.web.error_text import internal_error
 
 log = logging.getLogger("dodaios.control")
 
 router = APIRouter(prefix="/api/control", tags=["control"])
-
-# Secret keys the API may set/rotate — identical whitelist to the desktop UI.
-# Imported from the wizard's declared secret slots (single source of truth).
-from dodaios.setup.wizard import SECRETS as _WIZARD_SECRETS  # noqa: E402
-
-_SECRET_ENV_FALLBACKS = {spec.key: spec.env_fallback for spec in _WIZARD_SECRETS}
-ALLOWED_SECRET_KEYS: frozenset[str] = frozenset(_SECRET_ENV_FALLBACKS)
-
 
 # ----------------------------------------------------------------------
 # Shared per-app writer + pending store (so confirm() finds a created entry)
@@ -422,7 +416,7 @@ async def set_secret_value(key: str, body: SecretBody, request: Request) -> dict
 async def delete_secret_value(key: str, request: Request) -> dict[str, Any]:
     if key not in ALLOWED_SECRET_KEYS:
         raise HTTPException(status_code=404, detail=f"Unknown secret key: {key}")
-    verified = cfg_mod.delete_secret(key, env_fallback=_SECRET_ENV_FALLBACKS[key])
+    verified = cfg_mod.delete_secret(key, env_fallback=secret_env_fallback(key))
     from dodaios.core.events import SecretConfigured
 
     await _emit(request, SecretConfigured(key=key, action="delete"))
@@ -442,7 +436,10 @@ async def delete_secret_value(key: str, request: Request) -> dict[str, Any]:
 # ----------------------------------------------------------------------
 
 
-@router.get("/api-key", dependencies=[Depends(require_control_key_or_session)])
+@router.get(
+    "/api-key",
+    dependencies=[Depends(require_control_key_or_session), Depends(require_local_admin)],
+)
 def get_api_key(request: Request, response: Response) -> dict[str, Any]:
     key = control_key.get_control_key()
     # Audit every reveal without logging either credential.
@@ -454,7 +451,7 @@ def get_api_key(request: Request, response: Response) -> dict[str, Any]:
 
 @router.post(
     "/api-key/rotate",
-    dependencies=[Depends(require_control_key_or_session)],
+    dependencies=[Depends(require_control_key_or_session), Depends(require_local_admin)],
     openapi_extra={"x-jarvis-dangerous": True},
 )
 def rotate_api_key(body: RotateBody, request: Request, response: Response) -> dict[str, Any]:
@@ -476,7 +473,7 @@ def rotate_api_key(body: RotateBody, request: Request, response: Response) -> di
 
 @router.put(
     "/api-key",
-    dependencies=[Depends(require_control_key_or_session)],
+    dependencies=[Depends(require_control_key_or_session), Depends(require_local_admin)],
     openapi_extra={"x-jarvis-dangerous": True},
 )
 def set_api_key(body: SetKeyBody, request: Request) -> dict[str, Any]:

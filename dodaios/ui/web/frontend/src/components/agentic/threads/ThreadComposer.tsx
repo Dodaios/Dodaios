@@ -1,9 +1,10 @@
 import { useCallback, useDeferredValue, useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
-import { ArrowUp, AtSign, Hammer, ListChecks, Loader2, ShieldAlert, Square } from "lucide-react";
+import { ArrowLeftRight, ArrowUp, AtSign, Hammer, ListChecks, Loader2, ShieldAlert, Square } from "lucide-react";
 import { ChatAttachmentStrip } from "@/components/agentchat/ChatAttachmentStrip";
 import { userAttachments } from "@/components/agentchat/userAttachment";
 import { outboxEntry } from "@/components/agentchat/outbox";
 import { ChatMarkdown } from "@/components/agentchat/ChatMarkdown";
+import { DEFAULT_HANDOVER_CONTINUE_PROMPT, pendingHandover, type PendingHandover } from "@/components/agentchat/contextHandover";
 import { DictationBar, DictationButton } from "@/components/agentchat/DictationButton";
 import { PlanDraftMarks, PlanReviewButton } from "@/components/agentchat/planReview/PlanReviewButton";
 import { planAnswer, planDraftOf, reviewOf, usePlanDraft, usePlanDrafts } from "@/components/agentchat/planReview/planDraft";
@@ -19,7 +20,7 @@ import { joinProviderOptions, planReturnMode, type ComposerDraft, type ProviderO
 import { cn } from "@/lib/utils";
 import { effortLadder, snapEffort } from "@/lib/effortLadder";
 import type { FanOut } from "./AlsoModels";
-import { AccessPicker, AgentModelPicker, EffortPicker, modelsOf } from "./ThreadPickers";
+import { AccessPicker, AgentModelPicker, DevinInstallOffer, EffortPicker, canSubmitToProvider, modelsOf } from "./ThreadPickers";
 import { useRecalledMessages } from "./recalledMessages";
 import { MagicWordText } from "./MagicWordText";
 import { QueuedMessages } from "./QueuedMessages";
@@ -65,9 +66,9 @@ const STEERABLE_RUNNERS = new Set(["claude-cli", "glm-cli"]);
 const draftMentions = new Map<string, ThreadMention[]>();
 
 /**
- * The message sent last, with its files and quotes, when it went and where the
- * thread stood then, so Escape can take it back. Module-level: a thread's
- * first message swaps the empty-thread composer for the timeline one.
+ * The message sent last, with its files, when it went and where the thread
+ * stood then, so Escape can take it back. Module-level: a thread's first
+ * message swaps the empty-thread composer for the timeline one.
  */
 interface SentMessage {
   text: string;
@@ -320,6 +321,39 @@ function PlanPanel({ timeline, provider, draft }: { timeline: Timeline; provider
 }
 
 /**
+ * Quiet strip at the top of the composer when the thread switched agent/model
+ * or armed a fresh handover: the next message carries the conversation context,
+ * or one click on Continue lets the new agent pick up right away. The handover
+ * control beside the mic has its own Continue; `onContinue` is passed only when
+ * the composer is shown without that control.
+ */
+function HandoverPanel({
+  handover,
+  busy,
+  onContinue,
+}: {
+  handover: PendingHandover;
+  busy: boolean;
+  onContinue?: () => void;
+}) {
+  const t = useT();
+  const title = handover.kind === "provider_switch" && handover.fromLabel !== handover.toLabel
+    ? fill(t("ide_threads.handover.banner_switch"), { from: handover.fromLabel, to: handover.toLabel })
+    : fill(t("ide_threads.handover.banner_fresh"), { to: handover.toLabel });
+  return <div data-testid="thread-handover-ready" className="flex flex-wrap items-center gap-2 border-b border-border bg-secondary/40 px-4 py-2 text-xs">
+    <ArrowLeftRight aria-hidden className="h-3.5 w-3.5 shrink-0 text-accent" />
+    <div className="min-w-0 flex-1">
+      <span className="font-medium text-foreground-strong">{title}</span>
+      <span className="ml-1.5 text-muted-foreground">{t("ide_threads.handover.banner_hint")}</span>
+    </div>
+    {onContinue && <button type="button" data-testid="thread-handover-continue" disabled={busy} onClick={onContinue}
+      className="shrink-0 rounded-md bg-accent/15 px-2.5 py-1 text-xs font-medium text-accent transition-colors hover:bg-accent/25 disabled:opacity-40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
+      {t("ide_threads.handover.continue_now")}
+    </button>}
+  </div>;
+}
+
+/**
  * The thread's composer: a rounded card with the text box, the files that
  * will go with the message, and one row of picks — agent and model, effort,
  * access — beside the dictation mic and the send button. Files still come in
@@ -339,8 +373,8 @@ export function ThreadComposer({
   autoFocusNonce,
   strip,
   tray,
-  handover,
   subagentModel = "",
+  handover,
   onScreen = true, fanOut,
 }: {
   /** Which thread the box is typing for — the session id, or `draft:<project>`. */
@@ -353,12 +387,12 @@ export function ThreadComposer({
   strip?: ReactNode;
   /** The tray that sits on the card's top edge — the thread's sub-agents. */
   tray?: ReactNode;
-  /** Context Handover control placed beside the dictation mic and send button. */
-  handover?: ReactNode;
   /** The model of the sub-agent open on screen, shown in place of the main agent's pick. */
   subagentModel?: string;
   /** False while the IDE section is hidden: its keys belong to whatever is on screen. */
   onScreen?: boolean;
+  /** Context Handover control placed beside the dictation mic and send button. */
+  handover?: ReactNode;
   fanOut?: FanOut;
 }) {
   const chat = useThreadChat();
@@ -408,6 +442,12 @@ export function ThreadComposer({
   const cardRef = useRef<HTMLDivElement | null>(null);
   const t = useT();
 
+  useEffect(() => {
+    const refresh = () => void chat.getState().loadCatalog();
+    window.addEventListener("jarvis:devin-account-changed", refresh);
+    return () => window.removeEventListener("jarvis:devin-account-changed", refresh);
+  }, [chat]);
+
   const providers = useMemo(
     () => threadAgents(catalog ? joinProviderOptions(catalog.providers, connections) : []),
     [catalog, connections],
@@ -422,9 +462,15 @@ export function ThreadComposer({
   // The agent answered and only waits for its background tasks (shells,
   // monitors, sub-agents): it has nothing to do, so the box is open the way
   // it is between turns. A message goes straight to the agent, never into
-  // the queue, and the button is the send arrow, not Stop.
+  // the queue; an empty box still shows Stop so the turn can always end.
   const free = running && steers && live !== null && waitsInBackground(live);
   const working = running && !free;
+  // A thread moves to another coding agent between turns, and the new one is handed
+  // its history. A running turn is refused by the app, and a team keeps each
+  // member on the agent it planned with.
+  const teamMember = chat((state) => Boolean(
+    state.sessions.find((row) => row.session_id === state.activeSessionId)?.team_id ?? state.activeSession?.team_id));
+  const agentLocked = Boolean(activeSessionId) && (running || teamMember);
 
   // Keep explicit harness picks even while offline. Never replace a local model on reload.
   useEffect(() => {
@@ -704,8 +750,12 @@ export function ThreadComposer({
       setProblem("");
       return;
     }
-    if (!clears && (!provider || !provider.connected)) {
+    if (!clears && !canSubmitToProvider(provider)) {
       setProblem(t("ide_threads.choose_connected_agent"));
+      return;
+    }
+    if (!clears && draft.provider === "devin" && !draft.cwd.trim()) {
+      setProblem(t("devin.choose_folder"));
       return;
     }
     const key = threadKey;
@@ -753,7 +803,7 @@ export function ThreadComposer({
   };
 
   // Escape soon after sending stops the turn, takes the message out of the
-  // thread and puts it, quotes and files included, back into the box to edit and send again.
+  // thread and puts it, files included, back into the box to edit and send again.
   const recall = useRef<() => boolean>(() => false);
   const typeaheadOpen = useRef(false);
   typeaheadOpen.current = typeahead.open;
@@ -838,6 +888,19 @@ export function ThreadComposer({
 
   const canSend = (value.trim().length > 0 || quotes.length > 0 || browserAnnotations.length > 0 || fileComments.length > 0 || debugContext.length > 0 || files.attachments.length > 0 || dictation.awaitingText) && files.analyzing === 0 && !starting;
   const error = problem || lastError || "";
+  const armedHandover = useMemo(
+    () => (activeSession && !working && !starting ? pendingHandover(activeSession, timeline, providers, liveModels) : null),
+    [activeSession, working, starting, timeline, providers, liveModels],
+  );
+  const continueHandover = () => {
+    if (working || busy || starting) return;
+    if (!provider || !provider.connected) {
+      setProblem(t("ide_threads.choose_connected_agent"));
+      return;
+    }
+    setProblem("");
+    void dispatch(DEFAULT_HANDOVER_CONTINUE_PROMPT, []);
+  };
 
   return <div className="selection-text-only mx-auto w-full max-w-[760px]">
     {error && <p role="alert" className="mb-2 px-4 text-xs text-destructive">{error}</p>}
@@ -860,6 +923,7 @@ export function ThreadComposer({
         )}>
       <ApprovalPanel timeline={timeline} />
       {!running && <PlanPanel key={`p:${threadKey}`} timeline={timeline} provider={provider} draft={draft} />}
+      {armedHandover && <HandoverPanel handover={armedHandover} busy={busy || starting} onContinue={handover ? undefined : continueHandover} />}
       {browserAnnotations.length > 0 && <ComposerBrowserAnnotationsStrip
         bundles={browserAnnotations}
         screenshotPreviews={screenshotPreviews}
@@ -921,20 +985,14 @@ export function ThreadComposer({
       <div className="flex min-w-0 items-center justify-between gap-2 px-4 pb-3.5 pt-1 [container-type:inline-size]">
         {dictation.dictating || dictation.finishing ? (
           <>
-            <DictationBar
-              dictating={dictation.dictating}
-              transcribing={dictation.finishing}
-              sendQueued={dictation.sendQueued}
-              onStop={dictation.stop}
-              onCancel={dictation.cancel}
-              stopLabel={t("chats_view.dictation_stop")}
-            />
+            <DictationBar dictating={dictation.dictating} transcribing={dictation.finishing} sendQueued={dictation.sendQueued}
+              onStop={dictation.stop} onCancel={dictation.cancel} stopLabel={t("chats_view.dictation_stop")} />
             <div className="flex shrink-0 items-center gap-1.5">
               <button type="button" aria-label={working ? t("ide_threads.queue_message") : t("ide_threads.send_message")} title={working ? t("ide_threads.queue_title") : t("agent_chat.send")}
-                data-testid="thread-send" disabled={!canSend} onClick={() => void submit()}
-                className="flex h-8 w-8 items-center justify-center rounded-full bg-accent text-accent-foreground shadow-[0_1px_2px_rgb(var(--accent-rgb)/0.3)] transition-[opacity,transform] duration-150 hover:scale-105 hover:opacity-95 disabled:opacity-40 disabled:hover:scale-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
-                {starting || busy ? <Loader2 className="h-4 w-4 animate-spin" /> : <ArrowUp className="h-4 w-4" />}
-              </button>
+              data-testid="thread-send" disabled={!canSend} onClick={() => void submit()}
+              className="flex h-8 w-8 items-center justify-center rounded-full bg-accent text-accent-foreground shadow-[0_1px_2px_rgb(var(--accent-rgb)/0.3)] transition-[opacity,transform] duration-150 hover:scale-105 hover:opacity-95 disabled:opacity-40 disabled:hover:scale-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
+              {starting || busy ? <Loader2 className="h-4 w-4 animate-spin" /> : <ArrowUp className="h-4 w-4" />}
+            </button>
             </div>
           </>
         ) : (
@@ -942,9 +1000,9 @@ export function ThreadComposer({
             {/* The pickers keep their width: a narrow column (side by side) scrolls the row instead of stacking them. */}
             <div className="-ms-1 flex min-w-0 flex-1 items-center gap-1 overflow-x-auto [scrollbar-width:none] [&>*]:shrink-0">
             <AgentModelPicker providers={providers} liveModels={liveModels} draft={draft}
-              lockedProvider={working && activeSessionId ? draft.provider : null}
-              lockedHint={t("ide_threads.hint_turn_running")}
-              handoverFrom={started && activeSessionId && !working ? draft.provider : null}
+              lockedProvider={agentLocked ? draft.provider : null}
+              lockedHint={teamMember ? (running ? t("ide_threads.hint_turn_running") : undefined) : t("ide_threads.hint_after_turn")}
+              handoverFrom={started && activeSessionId && !working && !teamMember ? draft.provider : null}
               subagentModel={subagentModel}
               onOpen={() => chat.getState().refreshCatalog()}
               onPick={(nextProvider, model) => {
@@ -955,6 +1013,7 @@ export function ThreadComposer({
                 }
               }} />
             {fanOut?.add}
+            <DevinInstallOffer providers={providers} onInstalled={() => void chat.getState().loadCatalog()} />
             <EffortPicker provider={provider} draft={draft} liveModels={liveModels} separated
               onPick={(effort) => void pick({ effort })} onPickSpeed={(speed) => void pick({ speed })} />
             <AccessPicker provider={provider} draft={draft} separated
@@ -970,7 +1029,7 @@ export function ThreadComposer({
               <DictationButton dictating={dictation.dictating} transcribing={dictation.finishing} sendQueued={dictation.sendQueued}
                 onToggle={() => { dictationOwner = threadKey; dictation.toggle(); }} onCancel={dictation.cancel} disabled={dictation.micHeld}
                 startLabel={t("chats_view.dictation_start")} stopLabel={t("chats_view.dictation_stop")} shape="round" />
-              {working && !canSend
+              {running && !canSend
                 ? <button type="button" aria-label={t("ide_threads.stop_agent")} title={t("ide_threads.stop")} data-testid="thread-stop"
                   onClick={() => { setPaused(true); void chat.getState().cancel("thread-stop-button"); }}
                   className="flex h-8 w-8 items-center justify-center rounded-full bg-foreground text-background transition-transform duration-150 hover:scale-105 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">

@@ -1880,11 +1880,19 @@ def test_router_tools_is_pure_dispatcher_set() -> None:
             # must be router-visible directly. risk_tier "monitor". Never a
             # spawn (AP-5/AP-14).
             "youtube_music",
+            # OS media session control (2026-12-28): OAuth-free playback and
+            # session inspection for local players and browser tabs. Per-action
+            # risk gating (reads safe, playback controls monitor). Never a spawn.
+            "media_control",
             # Slack Marketplace plugin (2026-10-05): native REST tool over the
             # Slack Web API — the hosted Slack MCP server admits only
             # Marketplace-listed or internal apps. Reads safe, posting ask.
             # Never a spawn (AP-5/AP-14).
             "slack",
+            # Offline backtesting engine (2026-12-15): deterministic compute
+            # over user-supplied price series, no network. risk_tier "safe".
+            # Never a spawn (AP-5/AP-14).
+            "backtest",
             # Computer-Use (Wave 1, 2026-05-29): first-class tool to drive the
             # live desktop. Router-tier only — a direct safe-gated action (the
             # loop gates each action via ToolExecutor, ADR-0008), never a spawn,

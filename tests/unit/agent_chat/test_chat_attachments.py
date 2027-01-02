@@ -33,11 +33,6 @@ PNG = bytes.fromhex(
 )
 
 
-@pytest.fixture(autouse=True)
-def _approved_workspace(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr("dodaios.agentic_ide.thread_folders._known_roots", lambda: [tmp_path])
-
-
 def _app(tmp_path: Path) -> FastAPI:
     app = FastAPI()
     app.include_router(router)
@@ -82,36 +77,27 @@ def test_attach_stores_the_bytes_and_returns_what_was_read(tmp_path: Path, descr
 
     (row,) = body["attachments"]
     assert row["name"].endswith(".png")
-    assert row["described_by"] == "vision"
-    assert "composer" in row["detail"]
+    # The vision describe runs in the background: the attach answers with the
+    # chip marked pending, and the reading lands for the send to pick up.
+    assert row["pending"] is True
     # The copy landed in the chat's own folder, where the agent can open it.
     copies = list((tmp_path / ".jarvis" / "drops").glob("*.png"))
     assert len(copies) == 1
     assert copies[0].read_bytes() == PNG
 
+    with TestClient(_app(tmp_path)) as client:
+        client.portal.call(chat_attachments.settle_pending)  # type: ignore[union-attr]
+        polled = client.get(
+            "/api/agent-chat/attachments/analysis",
+            params={"cwd": str(tmp_path), "reference": row["reference"]},
+        )
+    assert polled.status_code == 200, polled.text
+    assert polled.json()["status"] == "ready"
+    assert polled.json()["analysis"]["described_by"] == "vision"
 
-@pytest.mark.asyncio
-async def test_workspace_image_resolution_runs_off_the_serving_loop(
-    tmp_path: Path, described, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    import threading
-
-    from dodaios.agentic_ide import drops
-
-    loop_thread = threading.get_ident()
-    original = drops.within_workspace
-    seen: list[int] = []
-
-    def observe(path: str, folder: Path) -> str | None:
-        seen.append(threading.get_ident())
-        return original(path, folder)
-
-    image = tmp_path / "existing.png"
-    image.write_bytes(PNG)
-    monkeypatch.setattr(drops, "within_workspace", observe)
-    result = await chat_attachments.ingest(str(tmp_path), paths=[str(image)])
-    assert len(result) == 1 and result[0].name == image.name
-    assert seen and loop_thread not in seen
+    (filled,) = chat_attachments.to_analysis([row], cwd=str(tmp_path))
+    assert filled.described_by == "vision"
+    assert "composer" in filled.detail
 
 
 def test_attach_falls_back_to_the_surface_folder_when_the_cwd_is_gone(
@@ -185,7 +171,16 @@ def test_every_file_comes_back_when_only_some_are_read(
     assert res.status_code == 200, res.text
     video, picture = res.json()["attachments"]
     assert video["name"].endswith(".mp4") and video["described_by"] == "none"
-    assert picture["name"].endswith(".png") and picture["described_by"] == "vision"
+    assert picture["name"].endswith(".png") and picture["pending"] is True
+
+    with TestClient(_app(tmp_path)) as client:
+        client.portal.call(chat_attachments.settle_pending)  # type: ignore[union-attr]
+    video_filled, picture_filled = chat_attachments.to_analysis(
+        [video, picture], cwd=str(tmp_path)
+    )
+    assert video_filled.described_by == "none"
+    assert picture_filled.described_by == "vision"
+    assert "composer" in picture_filled.detail
 
 
 def test_files_still_come_back_when_the_analysis_fails(
@@ -324,6 +319,49 @@ def test_compose_carries_the_contents_into_the_message() -> None:
     # the file, so it must be IN the message, not merely referenced.
     assert "A red error banner over the login form." in out
     assert "shot.png" in out
+    assert "READ-VERIFICATION GUARD" not in out
+
+
+def test_compose_emits_anti_hallucination_guard_for_unread_attachments() -> None:
+    unread = drop_analysis.DropAnalysis(
+        name="recording.mp4",
+        reference='"recording.mp4"',
+        kind="other",
+        detail="",
+        note="Not read here (too large or not readable); it is attached as a file.",
+    )
+    out = chat_attachments.compose("summarize this video", [unread])
+
+    assert out.startswith("summarize this video")
+    assert "Their contents are given in full" not in out
+    assert "SYSTEM ATTACHMENT READ-VERIFICATION GUARD" in out
+    assert "recording.mp4" in out
+    assert "have NOT been read" in out
+    assert "Do NOT claim to have read" in out
+
+
+def test_compose_guard_names_only_unread_files_in_mixed_attachments() -> None:
+    read_doc = drop_analysis.DropAnalysis(
+        name="spec.txt",
+        reference='"spec.txt"',
+        kind="document",
+        detail="API contract v2",
+        described_by=drop_analysis.BY_EXTRACTION,
+    )
+    pending_img = drop_analysis.DropAnalysis(
+        name="diagram.png",
+        reference='"diagram.png"',
+        kind="image",
+        detail="   ",
+        note="Still being read; it is attached as a file.",
+    )
+    out = chat_attachments.compose("compare these", [read_doc, pending_img])
+
+    assert "API contract v2" in out
+    assert "SYSTEM ATTACHMENT READ-VERIFICATION GUARD" in out
+    guard_line = next(line for line in out.splitlines() if "READ-VERIFICATION GUARD" in line)
+    assert "diagram.png" in guard_line
+    assert "spec.txt" not in guard_line
 
 
 def test_to_analysis_survives_a_malformed_row() -> None:

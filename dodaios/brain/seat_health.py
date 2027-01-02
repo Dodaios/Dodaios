@@ -55,6 +55,7 @@ __all__ = [
     "SeatFailure",
     "SeatHealth",
     "SeatVerdict",
+    "allows_fallback_transition",
     "classify_seat_failure",
     "get_seat_health",
     "parse_reset_time",
@@ -452,6 +453,22 @@ class SeatHealth:
         self._lock = threading.RLock()
         self._seats: dict[tuple[str, str], _Seat] = {}
         self._loaded = path is None
+        self._failure_listeners: list[Callable[[str, str, SeatFailure], None]] = []
+
+    def add_failure_listener(
+        self, listener: Callable[[str, str, SeatFailure], None]
+    ) -> None:
+        """Register an in-memory observer notified after ``record_failure``."""
+        with self._lock:
+            if listener not in self._failure_listeners:
+                self._failure_listeners.append(listener)
+
+    def remove_failure_listener(
+        self, listener: Callable[[str, str, SeatFailure], None]
+    ) -> None:
+        with self._lock:
+            if listener in self._failure_listeners:
+                self._failure_listeners.remove(listener)
 
     # ------------------------------------------------------------ writes
 
@@ -501,7 +518,15 @@ class SeatHealth:
             if notify:
                 seat.notified = True
             self._save_locked()
-            return SeatFailure(cls, until, seat.streak, notify)
+            failure = SeatFailure(cls, until, seat.streak, notify)
+            listeners = list(self._failure_listeners)
+            prov_key, acct_key = seat.provider, seat.account
+        for listener in listeners:
+            try:
+                listener(prov_key, acct_key, failure)
+            except Exception:  # noqa: BLE001  # broad-except: observers never break failure recording
+                log.debug("seat health: failure listener raised", exc_info=True)
+        return failure
 
     def record_success(
         self, provider: str | None, account: str | None, *, model: str = ""
@@ -726,3 +751,68 @@ def wait_out_cooling_seats(
         code="seat_cooldown",
         provider=first.provider,
     )
+
+
+_SUBSCRIPTION_SEAT_PROVIDERS: Final[frozenset[str]] = frozenset(
+    {
+        "claude-cli",
+        "codex",
+        "openai-codex",
+        "codex-subscription",
+        "claude-subscription",
+        "antigravity",
+        "grok-build",
+        "devin",
+        "devin-cloud",
+        "kimi",
+        "glm",
+        "cursor",
+    }
+)
+_SUBSCRIPTION_SEAT_RUNNERS: Final[frozenset[str]] = frozenset(
+    {
+        "claude-cli",
+        "codex-cli",
+        "agy-cli",
+        "grok-cli",
+        "kimi-cli",
+        "glm-cli",
+        "cursor-cli",
+        "devin-cli",
+        "devin-cloud-cli",
+    }
+)
+_LOCAL_SEAT_PROVIDERS: Final[frozenset[str]] = frozenset(
+    {"ollama", "local-openai", "local", "llamacpp", "llama-cpp", "lmstudio", "vllm"}
+)
+
+
+def allows_fallback_transition(
+    origin_provider: str | None,
+    target_provider: str | None,
+    *,
+    origin_runner: str = "",
+    target_runner: str = "",
+    allow_paid_fallback: bool = False,
+) -> bool:
+    """Whether fallback from ``origin`` to ``target`` respects the no-paid-API guard.
+
+    Turns originating on a subscription-backed runner/seat never silently fall
+    back to a meter-billed API provider unless ``allow_paid_fallback=True``.
+    """
+    if allow_paid_fallback:
+        return True
+    orig_prov = str(origin_provider or "").strip().casefold()
+    tgt_prov = str(target_provider or "").strip().casefold()
+    orig_run = str(origin_runner or "").strip().casefold()
+    tgt_run = str(target_runner or "").strip().casefold()
+    from_subscription = (
+        orig_run in _SUBSCRIPTION_SEAT_RUNNERS or orig_prov in _SUBSCRIPTION_SEAT_PROVIDERS
+    )
+    if not from_subscription:
+        return True
+    if tgt_prov in _LOCAL_SEAT_PROVIDERS or tgt_run in _SUBSCRIPTION_SEAT_RUNNERS:
+        return True
+    if tgt_run in {"api", "brain"}:
+        return False
+    return tgt_prov in _SUBSCRIPTION_SEAT_PROVIDERS or not tgt_prov

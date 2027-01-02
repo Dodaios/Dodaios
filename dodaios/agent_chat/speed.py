@@ -8,8 +8,9 @@ from typing import Any, Final
 #: The one tier Claude Code has.
 CLAUDE_FAST: Final[str] = "fast"
 
-#: Runners with a speed switch.
-SPEED_RUNNERS: Final[frozenset[str]] = frozenset({"claude-cli", "codex-cli", "grok-cli"})
+#: Runners with a speed switch. Devin applies its speed tier via ACP model
+#: variant selection (``devin_acp._model_requests``) rather than CLI flags.
+SPEED_RUNNERS: Final[frozenset[str]] = frozenset({"claude-cli", "codex-cli", "devin-cli", "grok-cli"})
 
 #: A tier id as a CLI catalog spells it; anything else is dropped, never
 #: passed to a command line.

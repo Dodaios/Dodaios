@@ -300,7 +300,6 @@ class _GeminiLiveSession:
         # generating — anywhere else it would interrupt a reply in flight or
         # open a turn of its own.
         self._user_turn_open = False
-        self._pending_input = ""
         self._model_generating = False
         # Wire forensics (BUG-148). One line per client text/tool input and
         # one per server generation boundary — the minimum that lets a
@@ -450,33 +449,6 @@ class _GeminiLiveSession:
                 mime_type=f"audio/pcm;rate={_INPUT_RATE}",
             )
         )
-
-    def _input_caption(self, content: Any) -> _ProviderEvent | None:
-        """Only committed input may trigger a request, tool or hang-up.
-
-        Interim hypotheses are replaceable snapshots. Explicitly unfinished
-        chunks belong to the same transcription until its end marker (which
-        may carry no text). Older SDKs omit the marker altogether and send
-        independently committed chunks.
-        """
-        part = getattr(content, "input_transcription", None)
-        text = str(getattr(part, "text", "") or "")
-        finished = getattr(part, "finished", None)
-        if not text and not (finished is True and self._pending_input):
-            preview = getattr(content, "interim_input_transcription", None)
-            hypothesis = str(getattr(preview, "text", "") or "")
-            if not hypothesis.strip():
-                return None
-            return _ProviderEvent(type="input_transcript", text=hypothesis, is_final=False)
-        pending = self._pending_input
-        if pending and not text.startswith(pending):
-            # Retain whitespace exactly: a chunk may start inside a word.
-            text = pending + text
-        final = finished is not False
-        self._pending_input = "" if final else text[-32000:]
-        if not text.strip():
-            return None
-        return _ProviderEvent(type="input_transcript", text=text, is_final=final)
 
     async def receive(self) -> AsyncIterator[_ProviderEvent]:
         # ``google.genai.live.AsyncSession.receive()`` intentionally ends after
@@ -628,8 +600,13 @@ class _GeminiLiveSession:
                                 type="interrupted", superseded=superseded
                             )
 
-                    input_caption = self._input_caption(content)
-                    if input_caption is not None:
+                    input_transcription = getattr(
+                        content, "input_transcription", None
+                    )
+                    input_text = str(
+                        getattr(input_transcription, "text", "") or ""
+                    )
+                    if input_text:
                         # The user is audibly mid-turn: this is the one window
                         # in which steering may travel. Flush whatever an
                         # earlier update_session could not deliver BEFORE the
@@ -643,7 +620,9 @@ class _GeminiLiveSession:
                         # the new one instead.
                         self._superseded_pending = False
                         await self._flush_steering()
-                        yield input_caption
+                        yield _ProviderEvent(
+                            type="input_transcript", text=input_text, is_final=True
+                        )
 
                     if bool(getattr(content, "turn_complete", False)):
                         turn_boundary_seen = True
@@ -1316,43 +1295,35 @@ class GeminiLiveProvider:
 
     @staticmethod
     async def warm_transport(cfg: Any = None) -> None:
-        """Pre-import google-genai, build the shared TLS trust store, and resolve DNS.
+        """Build the shared TLS trust store at boot, off the first handshake.
 
-        The first call used to pay ~2.8 s importing google.genai.types plus
-        ~1.3 s building three SSL contexts per genai.Client on the handshake
-        path. Warming both off-loop (plus best-effort DNS for AI Studio) leaves
-        only the live WebSocket handshake when the user clicks Call.
-        Best-effort by contract: no billed call is made and any failure only
-        costs the latency it was meant to save.
+        Every ``genai.Client`` used to build three SSL contexts of its own —
+        each parsing the certifi bundle, ~1.3 s per client on the maintainer
+        box, on the event loop for a Live open. The process now shares ONE
+        context (``dodaios.core.google_genai``); warming it here means the first
+        session of the call pays for the socket alone. Best-effort by contract
+        — a warm that did not happen only costs the latency it was meant to
+        save. Overridden by :class:`VertexLiveProvider`, which additionally
+        resolves its Cloud credentials.
         """
-        del cfg  # nothing session-specific about imports, trust store and DNS
+        del cfg  # nothing session-specific about a trust store
         import asyncio  # lazy (AP-26)
         import importlib
-        import socket
 
         google_genai = importlib.import_module("dodaios.core.google_genai")
-
-        def _prepare() -> None:
-            _import_genai_types()
-            google_genai.warm_shared_transport()
-            try:
-                socket.getaddrinfo("generativelanguage.googleapis.com", 443)
-            except OSError:
-                # Offline or DNS-blocked: the handshake reports it honestly.
-                pass
-
-        await asyncio.to_thread(_prepare)
+        await asyncio.to_thread(google_genai.warm_shared_transport)
 
     async def open_session(self, cfg: Any) -> _GeminiLiveSession:
         if not await self.can_open_duplex_session():
             raise RuntimeError(self._unconfigured_message())
 
-        # lazy (AP-26), imported OFF the loop and overlapped with client build
-        # when cold; after warm_transport both are sub-millisecond cache hits.
-        types, client = await asyncio.gather(
-            asyncio.to_thread(_import_genai_types),
-            self._build_client(),
-        )
+        # lazy (AP-26), imported OFF the loop: the first google.genai import in
+        # the process reads a large SDK tree from a possibly cold disk — inline
+        # it is a BUG-189-class loop stall. Every later `from google.genai
+        # import types` in the session methods is then a sys.modules hit.
+        types = await asyncio.to_thread(_import_genai_types)
+
+        client = await self._build_client()
         voice = str(getattr(cfg, "voice", "") or "").strip() or str(
             getattr(self, "default_voice", "") or ""
         ).strip()
@@ -1579,19 +1550,8 @@ class VertexLiveProvider(GeminiLiveProvider):
         del cfg  # the credential state is read from config, not the session
         import asyncio  # lazy (AP-26)
         import importlib
-        import socket
 
         google_genai = importlib.import_module("dodaios.core.google_genai")
-
-        def _prepare_base() -> None:
-            _import_genai_types()
-            google_genai.warm_shared_transport()
-            try:
-                socket.getaddrinfo("aiplatform.googleapis.com", 443)
-            except OSError:  # offline or DNS-blocked: handshake reports it honestly
-                pass
-
-        await asyncio.to_thread(_prepare_base)
         if not VertexLiveProvider.external_login_ready(None):
             return
         # Off the event loop: the credential resolution and the token exchange

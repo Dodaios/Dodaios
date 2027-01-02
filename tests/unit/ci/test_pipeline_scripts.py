@@ -102,7 +102,7 @@ def test_unrelated_python_change_leaves_the_updater_lane_off():
         # the fakes and contract tests the macOS lane runs.
         "dodaios/speech/pipeline.py",
         "dodaios/speech/diagnose.py",
-        "dodaios/ui/web/settings_routes.py",
+        "dodaios/ui/web/settings_routes/wake_keybinds.py",
         "dodaios/core/events.py",
         # Consumers that capture, type or relay: tools, appshot, routes, CLI, bundle ids.
         "dodaios/plugins/tool/screen_snapshot.py",
@@ -510,12 +510,12 @@ def test_a_run_that_dies_never_leaves_the_next_one_waiting(tmp_path):
         [
             sys.executable,
             "-c",
-            "import sys, time\n"
+            "import os, sys, time\n"
             "from scripts.ci import run_tests_parallel as r\n"
             # Kept in a name: a slot nothing refers to is collected, which frees it.
             f"slot = r.LocalSlot(r.Path({str(path)!r}))\n"
             "slot.acquire()\n"
-            "print('held', flush=True)\n"
+            "print('held', os.getpid(), flush=True)\n"
             "time.sleep(120)\n",
         ],
         cwd=run_tests_parallel.REPO_ROOT,
@@ -526,13 +526,16 @@ def test_a_run_that_dies_never_leaves_the_next_one_waiting(tmp_path):
     )
     try:
         assert holder.stdout is not None
-        assert holder.stdout.readline().strip() == "held"
+        # The venv's python.exe is a launcher: Popen.pid is its pid, while the
+        # lock records the re-executed interpreter's, so compare against what
+        # the holder reports, not the wrapper's pid.
+        holder_pid = holder.stdout.readline().strip().split()[-1]
         entered = threading.Event()
         slot = run_tests_parallel.LocalSlot(path, poll_seconds=0.02)
         worker = threading.Thread(target=lambda: (slot.acquire(), entered.set()), daemon=True)
         worker.start()
         assert not entered.wait(0.5)
-        assert slot.holder() == str(holder.pid)
+        assert slot.holder() == holder_pid
         holder.kill()
         holder.wait(10)
         assert entered.wait(10)

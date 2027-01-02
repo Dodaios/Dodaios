@@ -1,8 +1,6 @@
-import { Loader2, Mic, Square } from "lucide-react";
+import { Mic, Square } from "lucide-react";
 
-import { ScrollingWaveform } from "@/components/agentchat/DictationButton";
 import { Button } from "@/components/ui/button";
-import { Switch } from "@/components/ui/switch";
 import type { DictationStatus } from "@/hooks/useDictation";
 import { useT } from "@/i18n";
 import { cn } from "@/lib/utils";
@@ -23,97 +21,48 @@ export interface DictateRowProps {
   status: DictationStatus | null;
   loading: boolean;
   /** A start or stop request is on its way. */
-  pending: "start" | "stop" | null;
+  busy: boolean;
   onToggle: () => void;
-  /** The start and stop cue: `undefined` while the settings are not loaded. */
-  sound?: boolean;
-  /** The app-wide sound switch is off, so the cue is silent whatever `sound` says. */
-  soundMuted?: boolean;
-  onSoundChange?: (sound: boolean) => void;
 }
 
-export function DictateRow({
-  status,
-  loading,
-  pending,
-  onToggle,
-  sound,
-  soundMuted = false,
-  onSoundChange,
-}: DictateRowProps) {
+export function DictateRow({ status, loading, busy, onToggle }: DictateRowProps) {
   const t = useT();
 
   if (loading) return <LoadingGroup rows={1} testId="dictation-row-loading" />;
   if (!status?.available) return null;
 
-  const accepting = pending === "start" && !status.active;
-  const starting = status.capture_phase === "starting" || accepting;
-  const finishing = status.capture_phase === "transcribing" || pending === "stop";
-  const listening = status.active && !starting && !finishing;
-  const buttonLabel = finishing
-    ? t("chats_view.dictation_transcribing")
-    : t(status.active ? "voiceui.dictation.stop" : "voiceui.dictation.start");
+  const active = Boolean(status.active);
 
   return (
     <Group testId="dictation-row">
       <Row
         label={
-          <span
-            aria-live="polite"
-            className="inline-flex items-center gap-row"
-            data-testid="dictation-headline"
-          >
-            {finishing ? (
-              t("chats_view.dictation_transcribing")
-            ) : starting ? (
-              t("chats_view.dictation_starting")
-            ) : listening ? (
-              t("voiceui.dictation.listening")
-            ) : (
-              <Instruction status={status} />
-            )}
+          <span className="inline-flex items-center gap-row" data-testid="dictation-headline">
+            {active ? t("voiceui.dictation.listening") : <Instruction status={status} />}
           </span>
         }
       >
-        {listening && <ScrollingWaveform className="w-[min(20vw,12rem)] flex-none" />}
-        <Button
-          type="button"
-          variant="secondary"
-          size="icon"
-          aria-label={buttonLabel}
-          disabled={accepting || finishing}
-          onClick={onToggle}
-          className={cn("h-10 w-10 rounded-full", "[&>svg]:h-[18px] [&>svg]:w-[18px]")}
-          data-testid="dictation-toggle"
-        >
-          {accepting || finishing ? (
-            <Loader2 className="motion-safe:animate-spin" aria-hidden="true" />
-          ) : status.active ? (
-            <Square aria-hidden="true" />
-          ) : (
-            <Mic aria-hidden="true" />
+        <span className="relative inline-flex">
+          {active && (
+            <span
+              aria-hidden="true"
+              className="pointer-events-none absolute -inset-1 rounded-full border-2 border-success motion-safe:animate-pulse"
+            />
           )}
-        </Button>
+          <Button
+            type="button"
+            variant="secondary"
+            size="icon"
+            aria-label={active ? t("voiceui.dictation.stop") : t("voiceui.dictation.start")}
+            disabled={busy}
+            onClick={onToggle}
+            className={cn("h-10 w-10 rounded-full", "[&>svg]:h-[18px] [&>svg]:w-[18px]")}
+            data-testid="dictation-toggle"
+          >
+            {active ? <Square aria-hidden="true" /> : <Mic aria-hidden="true" />}
+          </Button>
+        </span>
       </Row>
-      {sound !== undefined && onSoundChange && (
-        <Row
-          label={t("voiceui.dictation.sound")}
-          below={
-            soundMuted ? (
-              <p className="pb-2 text-body text-muted-foreground" data-testid="dictation-sound-muted">
-                {t("voiceui.dictation.sound_master_off")}
-              </p>
-            ) : undefined
-          }
-        >
-          <Switch
-            checked={sound}
-            onCheckedChange={onSoundChange}
-            aria-label={t("voiceui.dictation.sound")}
-            data-testid="dictation-sound"
-          />
-        </Row>
-      )}
     </Group>
   );
 }

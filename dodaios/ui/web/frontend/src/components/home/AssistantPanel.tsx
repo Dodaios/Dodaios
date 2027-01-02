@@ -1,8 +1,8 @@
 import { lazy, Suspense, useState } from "react";
-import { useQuery } from "@tanstack/react-query";
 import { ChevronRight, FileText, Sparkles, X } from "lucide-react";
 import { PanelStatus, usePanelNow } from "@/components/home/PanelStatus";
 import { EarlierChatsLink } from "@/components/home/EarlierChatsLink";
+import { ComputerUseRunsCard } from "@/components/home/ComputerUseRunsCard";
 import { PanelActivity } from "@/components/home/PanelActivity";
 import { PanelComputers } from "@/components/home/PanelComputers";
 import { PanelOutputs } from "@/components/home/PanelOutputs";
@@ -11,13 +11,13 @@ import { PanelRituals } from "@/components/home/PanelRituals";
 import { ASSISTANT_ID, PanelRoutines } from "@/components/home/PanelRoutines";
 import { useVoiceModeSwitch } from "@/components/home/assistantStatus";
 import { chatRowLabel, useChatRows } from "@/components/home/chatRows";
+import { useLeadConversation } from "@/components/home/leadConversation";
 import { FOCUS, PANEL_ICON, PANEL_ROW, PANEL_ROW_BUTTON, PanelEmpty, PanelSection } from "@/components/home/panelParts";
 import { PetMark } from "@/components/pets/PetMark";
 import { Switch } from "@/components/ui/switch";
 import { useSetSkillEnabled, useSkillsList } from "@/hooks/useSkills";
 import { useVoiceEngineDisplay } from "@/hooks/useVoiceEngineDisplay";
 import { useLocaleChunk, useT } from "@/i18n";
-import { fetchLeadSession } from "@/lib/agentChatApi";
 import { NEUTRAL_ASSISTANT_NAME } from "@/lib/assistantNameCache";
 import { cn } from "@/lib/utils";
 import { useEventStore } from "@/store/events";
@@ -41,23 +41,6 @@ function readTab(): Tab {
   } catch {
     return "activity";
   }
-}
-
-/**
- * The one endless conversation: its id, so the list of earlier chats can
- * leave it out, and the computer it runs on ("" = this one).
- */
-function useConversation(): { id: string | null; computerId: string } {
-  const lead = useQuery({
-    queryKey: ["sidebar", "conversation"],
-    staleTime: 5 * 60_000,
-    retry: false,
-    queryFn: async () => {
-      const session = await fetchLeadSession();
-      return { id: session.session_id ?? null, computerId: session.computer_id ?? "" };
-    },
-  });
-  return lead.data ?? { id: null, computerId: "" };
 }
 
 /**
@@ -93,10 +76,10 @@ export default function AssistantPanel({
   const setSkillEnabled = useSetSkillEnabled();
   const voice = useVoiceEngineDisplay();
   const { rows, isActive, open: openRow } = useChatRows();
-  const conversation = useConversation();
+  const conversation = useLeadConversation();
   const assistantName = useEventStore((s) => s.assistantName);
   const call = useVoiceModeSwitch();
-  const now = usePanelNow(conversation.id, call.live);
+  const now = usePanelNow(call.live);
   const [tab, setTab] = useState<Tab>(readTab);
   const [routineId, setRoutineId] = useState<string | null>(null);
   const [fileId, setFileId] = useState<SoulFileId | null>(null);
@@ -121,7 +104,7 @@ export default function AssistantPanel({
     .sort((a, b) => Number(b.state === "active") - Number(a.state === "active") || a.name.localeCompare(b.name));
   // The name the person gave the assistant; the product's name while there is none.
   const ownName = assistantName.trim();
-  const name = ownName && ownName !== "Assistant" ? ownName : NEUTRAL_ASSISTANT_NAME;
+  const name = ownName && ownName !== NEUTRAL_ASSISTANT_NAME ? ownName : t("sidebar.conversation");
 
   return (
     <aside
@@ -138,7 +121,7 @@ export default function AssistantPanel({
             title={name}
             className={cn("flex min-w-0 flex-1 items-center gap-3 rounded-lg p-1 text-left transition-colors hover:bg-secondary", FOCUS)}
           >
-            <PetMark size={48} state={now.pet} className="shrink-0" />
+            <PetMark size={48} state={now.pet} gesture={now.gesture} className="shrink-0" />
             <span className="min-w-0 flex-1">
               <span className="block truncate text-base font-semibold text-foreground-strong">{name}</span>
               <PanelStatus now={now} />
@@ -180,6 +163,7 @@ export default function AssistantPanel({
           <div role="tabpanel">
             <PanelRoutines onOpen={setRoutineId} />
             <PanelComputers leadComputerId={conversation.computerId} name={name} />
+            <ComputerUseRunsCard />
             <PanelActivity name={name} />
             <PanelOutputs name={name} />
           </div>

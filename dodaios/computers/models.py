@@ -140,6 +140,9 @@ class Computer(BaseModel):
     #: When this PC's GitHub login was last shared with the agents here;
     #: ``None`` when it is not shared (see :mod:`dodaios.computers.github_access`).
     github_shared_at: float | None = None
+    #: Optional Wake-on-LAN hardware MAC (``AA:BB:CC:DD:EE:FF``) and IPv4 broadcast.
+    mac_address: str | None = None
+    wol_broadcast: str | None = None
 
     @model_validator(mode="after")
     def _routes_cover_the_address(self) -> Computer:

@@ -2,14 +2,14 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import {
   fetchAgentAccounts,
+  fetchAccountConnectors,
   fetchAgentUsage,
   fetchAutoSwitch,
-  fetchLimitResume,
   fetchModelFallback,
   fetchProviderFailover,
   switchSeat,
+  updateAccountConnectors,
   updateAutoSwitch,
-  updateLimitResume,
   updateModelFallback,
   updateProviderFailover,
   type AgentAccount,
@@ -26,12 +26,12 @@ vi.mock("@/lib/agentAccountsApi", async () => {
     fetchAgentAccounts: vi.fn(),
     fetchAgentUsage: vi.fn(),
     fetchAutoSwitch: vi.fn(),
-    fetchLimitResume: vi.fn(),
     fetchModelFallback: vi.fn(),
+    fetchAccountConnectors: vi.fn(),
+    updateAccountConnectors: vi.fn(),
     fetchProviderFailover: vi.fn(),
     switchSeat: vi.fn(),
     updateAutoSwitch: vi.fn(),
-    updateLimitResume: vi.fn(),
     updateModelFallback: vi.fn(),
     updateProviderFailover: vi.fn(),
   };
@@ -134,8 +134,8 @@ beforeEach(() => {
   vi.mocked(fetchAgentAccounts).mockResolvedValue(ACCOUNTS);
   vi.mocked(fetchAgentUsage).mockResolvedValue({ accounts: [], ttl_seconds: 60, generated_at: 0 });
   vi.mocked(fetchAutoSwitch).mockResolvedValue(STATE);
-  vi.mocked(fetchLimitResume).mockResolvedValue({ enabled: false });
   vi.mocked(fetchModelFallback).mockResolvedValue({ enabled: true, chains: { "claude-cli": ["claude-fable-5-2", "claude-opus-5-5"] } });
+  vi.mocked(fetchAccountConnectors).mockResolvedValue({ enabled: true });
   vi.mocked(fetchProviderFailover).mockResolvedValue(FAILOVER_STATE);
 });
 
@@ -216,12 +216,14 @@ describe("seat switching in the Subscriptions tab", () => {
     await waitFor(() => expect(screen.getByTestId("model-fallback-toggle").getAttribute("aria-checked")).toBe("false"));
   });
 
-  it("lets limited threads go on by themselves", async () => {
-    vi.mocked(updateLimitResume).mockResolvedValue({ enabled: true });
+  it("starts coding threads without the account connectors when switched off", async () => {
+    vi.mocked(updateAccountConnectors).mockResolvedValue({ enabled: false });
     await rows();
-    fireEvent.click(await screen.findByTestId("limit-resume-toggle"));
-    await waitFor(() => expect(updateLimitResume).toHaveBeenCalledWith(true));
-    await waitFor(() => expect(screen.getByTestId("limit-resume-toggle").getAttribute("aria-checked")).toBe("true"));
+    const toggle = await screen.findByTestId("account-connectors-toggle");
+    expect(toggle.getAttribute("aria-checked")).toBe("true");
+    fireEvent.click(toggle);
+    await waitFor(() => expect(updateAccountConnectors).toHaveBeenCalledWith(false));
+    await waitFor(() => expect(screen.getByTestId("account-connectors-toggle").getAttribute("aria-checked")).toBe("false"));
   });
 
   it("enables cross-provider failover and renders per-provider thresholds and preview", async () => {

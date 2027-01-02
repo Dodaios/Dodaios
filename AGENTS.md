@@ -146,5 +146,5 @@ does not override the need for confirmation on risky or destructive actions.
 | Done gate, hooks, issues | docs/agent-done-gate.md |
 | Dev preview and the Dev app | docs/dev-preview.md, docs/dev-instance.md |
 | Platform parity (Windows, macOS, Linux); risky-action policy | docs/os-parity.md; docs/risky-actions.md |
-| Every page by subject; architecture decisions; the four learning loops | docs/README.md; docs/decision-records.md; docs/learning-book.md |
-| Marketplace plugin auth | docs/marketplace/browser-auth-standard.md |
+| Every page by subject; architecture decisions; learning loops | docs/README.md; docs/adr/, docs/decision-records.md; docs/learning-book.md |
+| Marketplace plugin auth; owner's idea backlog | docs/marketplace/browser-auth-standard.md; docs/backlog/AGENTS.md |

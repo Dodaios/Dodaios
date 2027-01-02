@@ -177,6 +177,25 @@ describe("CallWindow (docked voice call card)", () => {
     expect(screen.getByTestId("call-transcript").textContent).toContain("One meeting at ten.");
   });
 
+  it("keeps the host's microphone state when a second quick click fails", async () => {
+    const answers: ((response: Response) => void)[] = [];
+    vi.stubGlobal("fetch", vi.fn((url: RequestInfo | URL, init?: RequestInit) =>
+      String(url) === "/api/voice/mic-mute" && init?.method === "POST"
+        ? new Promise<Response>((resolve) => { answers.push(resolve); })
+        : Promise.resolve(new Response(JSON.stringify({ muted: false })))));
+    useEventStore.setState({ voiceState: "listening" });
+    render(<CallWindow />);
+    const mute = screen.getByTestId("call-mute");
+    fireEvent.click(mute);
+    fireEvent.click(mute);
+    // The second flip waits for the first answer.
+    await waitFor(() => expect(answers).toHaveLength(1));
+    answers[0](new Response(JSON.stringify({ muted: true })));
+    await waitFor(() => expect(answers).toHaveLength(2));
+    answers[1](new Response("", { status: 500 }));
+    await waitFor(() => expect(mute.getAttribute("aria-pressed")).toBe("true"));
+  });
+
   it("shows this call only: what was said or typed before it stays in the chat above", () => {
     const before: TranscriptLine[] = [
       { id: "old-u", who: "user", text: "An earlier typed question", ts: 1_000 },

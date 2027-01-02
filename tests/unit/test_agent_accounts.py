@@ -53,6 +53,7 @@ def _isolated_store(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     ],
 )
 def test_grok_account_requires_subscription_material(auth, expected, monkeypatch):
+    monkeypatch.setattr("dodaios.grok_build_auth.installed_grok_major", lambda: 1)
     for prefix in ("GROK_OIDC", "GROK_OAUTH2"):
         for suffix in ("ISSUER", "CLIENT_ID"):
             monkeypatch.delenv(f"{prefix}_{suffix}", raising=False)

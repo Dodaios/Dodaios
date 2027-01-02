@@ -140,11 +140,14 @@ class UIATreeSource:
         # Dependency injection for tests: a function that accepts a depth
         # parameter and returns a tuple (root_title, pid, list[RawNode]).
         traverser: Callable[..., tuple[str, int, list[RawNode]]] | None = None,
+        # Depth ladder override: ``None`` keeps the default (6, 5, 4) ladder.
+        depth_ladder: tuple[int, ...] | None = None,
     ) -> None:
         self._max_nodes = max_nodes
         self._interesting_roles = interesting_roles
         self._min_overlap = min_on_screen_overlap
         self._monitor_bounds = monitor_bounds  # None = detect at runtime
+        self._depth_ladder = depth_ladder or _DEPTH_RETRY_LADDER
         self._traverser = traverser
         self._traversal_gate = threading.Lock()
         self._closed = False
@@ -181,13 +184,13 @@ class UIATreeSource:
 
         # Retry ladder: on node overflow we shorten the depth.
         nodes_before = 0
-        depth_used = _DEPTH_RETRY_LADDER[0]
+        depth_used = self._depth_ladder[0]
         pruned: list[RawNode] = []
         everything: list[RawNode] = []
         cut = False
         window_title = ""
         active_pid = 0
-        for depth in _DEPTH_RETRY_LADDER:
+        for depth in self._depth_ladder:
             if cancel_token is not None and cancel_token.is_cancelled():
                 raise RuntimeError(f"cancelled: {cancel_token.reason}")
             walked = await self._walk(depth, window_title_filter)

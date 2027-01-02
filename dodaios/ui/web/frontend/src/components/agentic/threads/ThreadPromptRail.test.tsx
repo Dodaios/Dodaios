@@ -43,7 +43,6 @@ describe("promptMarks", () => {
         blocks: [
           { kind: "text", id: "a", text: "Final answer." },
           { kind: "text", id: "steer-1", text: "also do X" },
-          { kind: "text", id: "b", text: "thinking aloud", phase: "commentary" },
         ],
       }),
     ];

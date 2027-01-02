@@ -1,9 +1,25 @@
 // Thin REST and WebSocket client mirroring the agent chat routes and types.
 import type { ProviderHealth } from "./providerHealth";
 import { createHistoryRequests } from "@/lib/historyRequests";
-import type { CuratedModel, ModelSpeed } from "@/lib/curatedModel";
-import type { AgentChatProvider, ContextHandoverCapability, ContextWindowCapability, PermissionModeOption, ThreadForkCapability } from "./agentChatCatalogTypes";
-export type { AgentChatProvider, ContextHandoverCapability, ContextWindowCapability, CuratedModel, ModelSpeed, PermissionModeOption, ThreadForkCapability };
+import type { CuratedModel, ModelPricing, ModelSpeed, ModelUseCase } from "@/lib/curatedModel";
+import type {
+  AgentChatProvider,
+  ContextHandoverCapability,
+  ContextWindowCapability,
+  PermissionModeOption,
+  ThreadForkCapability,
+} from "./agentChatCatalogTypes";
+export type {
+  AgentChatProvider,
+  ContextHandoverCapability,
+  ContextWindowCapability,
+  CuratedModel,
+  ModelPricing,
+  ModelSpeed,
+  ModelUseCase,
+  PermissionModeOption,
+  ThreadForkCapability,
+};
 
 export interface AgentChatCatalog {
   providers: AgentChatProvider[];
@@ -312,6 +328,8 @@ export interface LiveModel {
   name?: string;
   tools?: boolean | null;
   vision?: boolean | null;
+  pricing?: ModelPricing | null;
+  use_case?: ModelUseCase | null;
 }
 
 /** The provider's live model list (brain catalog route); [] when the route has none. */
@@ -751,6 +769,11 @@ export interface ChatAttachment {
   described_by: "vision" | "extraction" | "none";
   /** Why `detail` is empty or shortened. Empty on the happy path. */
   note: string;
+  /**
+   * The backend is still reading this file (an image describe runs in the
+   * background so the attach answers at once). Cleared when the reading lands.
+   */
+  pending?: boolean;
   /** Where it was attached; goes back with the message. */
   folder?: string;
 }
@@ -810,8 +833,8 @@ export function attachmentFileUrl(cwd: string, reference: string): string {
 }
 
 /** `via` names what asked for the stop, so the backend log can say who ended a turn. */
-export async function cancelAgentChatTurn(sessionId: string, via = ""): Promise<void> {
-  await json(
+export async function cancelAgentChatTurn(sessionId: string, via = ""): Promise<{ cancelled: boolean; running: boolean }> {
+  return json<{ cancelled: boolean; running: boolean }>(
     await fetch(`/api/agent-chat/sessions/${encodeURIComponent(sessionId)}/cancel`, {
       method: "POST",
       ...(via ? { headers: { "X-Jarvis-Stop-Via": via } } : {}),

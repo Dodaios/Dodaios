@@ -27,7 +27,6 @@ import { useEventStore } from "@/store/events";
 import { useIdeChatStore, usePanelWorkspace } from "@/store/ideChat";
 import { useIdeExplorerStore, type ExplorerView } from "@/store/ideExplorer";
 import { MAX_TERMINAL_TABS, useIdeSidePanelStore } from "@/store/ideSidePanel";
-import { isMacClient } from "@/lib/embeddedDesktop";
 import { searchInFolder } from "@/components/agentic/sidePanel/search/searchFocusEvent";
 import { paneTitleFrom, recapsFor, usePaneRecapPoll, usePaneRecapsStore } from "@/store/paneRecaps";
 import { useWorkspacePanesStore } from "@/store/workspacePanes";
@@ -41,6 +40,7 @@ import {
   type WorkspaceChanges,
 } from "./explorerApi";
 import { FileTypeIcon } from "./FileTypeIcon";
+import { FilePreviewMenuItems, revealLabelKey } from "./FilePreviewMenuItems";
 import { changeReads, rootReads } from "./previewReads";
 import {
   entryDeletes,
@@ -67,13 +67,6 @@ const joinPath = (folder: string, name: string) => (folder ? `${folder}/${name}`
 
 /** How long after Ctrl+K the second key of a two-step shortcut still counts. */
 const CHORD_WINDOW_MS = 2000;
-
-/** The file manager goes by a different name on each system. */
-function revealLabelKey(): string {
-  const agent = typeof navigator === "undefined" ? "" : navigator.userAgent;
-  if (isMacClient(agent)) return "ide_side_panel.explorer.reveal_mac";
-  return /win/i.test(agent) ? "ide_side_panel.explorer.reveal_windows" : "ide_side_panel.explorer.reveal_linux";
-}
 
 /** The tree's own drag payload: the workspace paths being moved. */
 const EXPLORER_DRAG_TYPE = "application/x-jarvis-explorer-paths";
@@ -664,11 +657,11 @@ function FileTree({
     } else expand(path);
   };
 
-  // "Reveal in Explorer": open every folder above the path and scroll to it.
+  // "Reveal in Explorer": open every folder above the path (and the folder itself when asked) and scroll to it.
   useEffect(() => {
     if (!revealed || revealed.workspaceId !== workspaceId) return;
     const parts = revealed.path.split("/");
-    for (let index = 1; index < parts.length; index += 1) expand(parts.slice(0, index).join("/"));
+    for (let index = 1; index < parts.length + (revealed.expandSelf ? 1 : 0); index += 1) expand(parts.slice(0, index).join("/"));
     setFocused(revealed.path);
   }, [revealed, workspaceId, expand]);
 
@@ -1347,6 +1340,7 @@ function FileTree({
               <>
                 <ThreadMenuItem icon={<SquarePen className="h-4 w-4" />} label={t("ide_side_panel.explorer.open_editor")} onSelect={pick(() => editor.openFile(workspaceId, menu.path, { preview: false }))} />
                 <ThreadMenuItem icon={<Columns2 className="h-4 w-4" />} label={t("ide_side_panel.explorer.open_side")} hint="Ctrl+Enter" onSelect={pick(() => editor.openToSide(workspaceId, menu.path))} />
+                <FilePreviewMenuItems workspaceId={workspaceId} path={menu.path} pick={pick} />
                 <ThreadMenuItem icon={<ExternalLink className="h-4 w-4" />} label={t("ide_side_panel.explorer.open_externally")} onSelect={pick(() => void openTerminalTarget(workspaceId, menu.path).catch(fail))} />
               </>
             )}

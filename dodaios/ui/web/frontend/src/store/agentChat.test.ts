@@ -6,6 +6,7 @@ import { EMPTY_TIMELINE, type Timeline, type UserItem } from "@/components/agent
 import { FRAME_IDLE_MS, TURN_START_GRACE_MS, createAgentChatStore, draftKey, joinProviderOptions, runningForTimeline } from "@/store/agentChat";
 import { invalidateAgentChatSessions } from "@/lib/agentChatApi";
 import { captureComposerDraftTarget, readComposerDraft, writeComposerDraft } from "@/components/agentchat/composerDrafts";
+import { useDevinGate } from "@/store/devinGate";
 
 /**
  * The store knows its surface: the front page's store speaks for the typed
@@ -72,6 +73,33 @@ class FakeSocket {
 }
 
 describe("agent-chat store surfaces", () => {
+
+  it("clears a working seat when Stop succeeds before the turn reaches the timeline", async () => {
+    const active = { ...session("nelson", "agent"), running: true };
+    vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify({ cancelled: true, running: false }), { status: 200 })));
+    const store = createAgentChatStore("agent");
+    store.setState({ activeSessionId: active.session_id, activeSession: active, sessions: [active] });
+
+    await store.getState().cancel("thread-stop-button");
+
+    expect(store.getState().activeSession?.running).toBe(false);
+    expect(store.getState().sessions[0]?.running).toBe(false);
+  });
+
+  it("does not clear a newer turn when an older Stop response arrives", async () => {
+    const active = { ...session("nelson", "agent"), running: true };
+    let finish!: (response: Response) => void;
+    vi.stubGlobal("fetch", vi.fn(() => new Promise<Response>((resolve) => { finish = resolve; })));
+    const store = createAgentChatStore("agent");
+    store.setState({ activeSessionId: active.session_id, activeSession: active, sessions: [active] });
+    const stopping = store.getState().cancel("thread-stop-button");
+    store.getState().ingest({ seq: 1, ts_ms: Date.now(), kind: "turn_started", payload: { turn_id: "new-turn" } });
+
+    finish(new Response(JSON.stringify({ cancelled: true, running: false }), { status: 200 }));
+    await stopping;
+
+    expect(store.getState().activeSession?.running).toBe(true);
+  });
 
   it("uses the listed coding thread's seat while its socket snapshot is pending", async () => {
     const listed = { ...session("listed", "agent"), provider: "antigravity", model: "gemini-4-neon" };
@@ -297,6 +325,13 @@ describe("agent-chat store surfaces", () => {
     expect(joinProviderOptions([cli], [])[0].connected).toBe(true);
     expect(joinProviderOptions([{ ...cli, signed_in: true }], [])[0].connected).toBe(true);
     expect(joinProviderOptions([{ ...cli, signed_in: false }], [])[0].connected).toBe(false);
+  });
+
+  it("marks both Devin rows connected only when their shared sign-in is ready", () => {
+    const row = { id: "devin", agent: "devin", runner: "devin-cli", keyless: true, cli_installed: true } as AgentChatProvider;
+    expect(joinProviderOptions([{ ...row, auth_signed_in: true }], [])[0].connected).toBe(true);
+    expect(joinProviderOptions([{ ...row, id: "devin-cloud", auth_signed_in: false }], [])[0].connected).toBe(false);
+    expect(joinProviderOptions([{ ...row, auth_signed_in: null }], [])[0].connected).toBe(false);
   });
 
   it("counts a coding CLI the Agents tab has no card for as connected once installed", () => {
@@ -740,6 +775,22 @@ describe("thread running state stays in step with the turn", () => {
     for (const store of stores.splice(0)) store.getState().disconnect();
     vi.useRealTimers();
     vi.unstubAllGlobals();
+  });
+
+  it("shows the first event at once and applies the burst behind it together, in order", () => {
+    vi.useFakeTimers();
+    const store = make("burst");
+    const ws = openWith(store, session("burst", "agent"), []);
+    const said = (seq: number) => ws.frame({ type: "event", event: { seq, ts_ms: seq, kind: "user_message", payload: { text: `m${seq}` } } });
+    const texts = () => store.getState().timeline.items.map((item) => (item as { text: string }).text);
+    for (let seq = 1; seq <= 40; seq += 1) said(seq);
+    expect(texts()).toEqual(["m1"]);
+    vi.advanceTimersByTime(50);
+    expect(texts()).toEqual(Array.from({ length: 40 }, (_, i) => `m${i + 1}`));
+    // A socket that closes mid-burst resumes after what it already delivered.
+    said(41);
+    ws.onclose?.();
+    expect(store.getState().timeline.lastSeq).toBe(41);
   });
 
   /** A store with the row's session open on a live socket whose snapshot held `events`. */
@@ -1322,7 +1373,7 @@ describe("a thread read ahead opens painted", () => {
     expect(ScriptedSocket.last()).toBe(first);
   });
 
-  it("keeps only post-clear messages from a mixed excerpt while opening", () => {
+  it("keeps only post-clear messages from a mixed excerpt while opening", async () => {
     const row = { ...session("mixed", "agent"), cleared_seq: 5 };
     const store = make("mixed");
     store.setState({ sessions: [row] });
@@ -1335,7 +1386,7 @@ describe("a thread read ahead opens painted", () => {
     expect(store.getState().timeline.items).toMatchObject([{ text: "after" }]);
     ws.frame({ type: "event", event: at(4, "user_message", { text: "late" }) });
     ws.frame({ type: "event", event: at(0, "user_message", { text: "live" }) });
-    expect(store.getState().timeline.items).toMatchObject([{ text: "after" }, { text: "live" }]);
+    await vi.waitFor(() => expect(store.getState().timeline.items).toMatchObject([{ text: "after" }, { text: "live" }]));
     expect(store.getState().timeline.lastSeq).toBe(6);
   });
 
@@ -1586,5 +1637,69 @@ describe("the mode Build returns to", () => {
     expect(listCalls).toBeGreaterThan(callsBefore);
     sidebar.getState().disconnect();
     column.getState().disconnect();
+  });
+});
+
+describe("a pick the session refuses", () => {
+  beforeEach(() => {
+    window.localStorage.clear();
+    vi.stubGlobal("WebSocket", FakeSocket);
+  });
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  it("puts the composer back on what the thread runs and says why", async () => {
+    const row = session("busy1", "agent");
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (_input: string, init?: RequestInit) =>
+        init?.method === "PATCH"
+          ? new Response(JSON.stringify({ detail: "Stop the running turn before switching the agent" }), { status: 409 })
+          : new Response(null, { status: 404 }),
+      ),
+    );
+    const store = createAgentChatStore("agent", "refused-pick");
+    store.setState({
+      activeSessionId: row.session_id,
+      activeSession: row,
+      sessions: [row],
+      draft: { ...store.getState().draft, provider: row.provider, model: row.model },
+    });
+
+    await store.getState().setDraft({ provider: "openai-codex", model: "" });
+
+    expect(store.getState().draft.provider).toBe("claude-api");
+    expect(store.getState().lastError).toContain("Stop the running turn");
+  });
+});
+
+describe("a Devin thread's send gates", () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  it("never posts the message when the person holds it at a Devin gate", async () => {
+    vi.stubGlobal("WebSocket", FakeSocket);
+    const calls: string[] = [];
+    const devin = { ...session("d1", "agent"), provider: "devin" };
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: string, init?: RequestInit) => {
+        const url = String(input);
+        calls.push(`${init?.method ?? "GET"} ${url}`);
+        if (url.endsWith("/devin")) {
+          return new Response(JSON.stringify({ signed_in: false }), { status: 200 });
+        }
+        return new Response(null, { status: 404 });
+      }),
+    );
+    const store = createAgentChatStore("agent");
+    store.setState({ sessions: [devin], activeSessionId: "d1", activeSession: devin });
+    const unsubscribe = useDevinGate.subscribe(({ question }) => question?.answer(false));
+
+    const outcome = await store.getState().send("do it");
+    unsubscribe();
+
+    expect(outcome).toBe("failed");
+    expect(calls.some((call) => call.includes("/messages"))).toBe(false);
   });
 });

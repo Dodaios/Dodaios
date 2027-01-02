@@ -86,7 +86,8 @@ ENGINEERING_RULE: Final[str] = (
 #: clear intent and boundaries than from rigid style prescriptions.
 AGENT_BRIEF_RULE: Final[str] = (
     "The agent sees only this brief, never this chat. State the outcome, non-obvious "
-    "context, and only the limits the person set. It is a work order: find the cause and "
+    "context, and only the limits the person set (guide: agent-brief, via the Dodaios MCP "
+    "server's run-skill tool). It is a work order: find the cause and "
     "make the change; 'check' or 'deep dive' include fixing; never add read-only limits "
     "unless the user explicitly asked for analysis only. " + FIELD_TERMS + " " + CHANGE_EVIDENCE
     + " For complex work add specialist advice tied to a concrete risk and a falsifiable "

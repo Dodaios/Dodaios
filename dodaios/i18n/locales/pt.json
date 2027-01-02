@@ -1,7 +1,13 @@
 {
-  "build": {
-    "stalled": "Ainda há passos pendentes no plano aprovado. O agente não indicou mais avanços. Revê o último resultado antes de continuar.",
-    "limit": "Ainda há passos pendentes no plano aprovado. Foi atingido o limite de continuações automáticas. Revê o progresso e pede ao agente que continue."
+  "home_lights": {
+    "on": "Luz acesa.",
+    "off": "Luz apagada.",
+    "accepted": "Comando aceito; o estado da luz não foi confirmado.",
+    "failed": "Não foi possível controlar a luz. Confira a conexão com o Home Assistant em Plugins.",
+    "timeout": "O Home Assistant não respondeu a tempo. A luz pode ter mudado; o comando não foi repetido.",
+    "not_connected": "Conecte o Home Assistant em Plugins para usar os atalhos de luz.",
+    "blocked": "O atalho de luz não está mais autorizado. Confira suas configurações e as permissões do chat.",
+    "unconfirmed": "O Home Assistant não confirmou o estado solicitado para a luz."
   },
   "google_voice": {
     "sign_in": "Entre novamente com sua conta pessoal do Google no Antigravity e tente de novo.",
@@ -174,6 +180,12 @@
     "fallback": "Ocorreu um erro."
   },
   "speech": {
+    "erase_voice": [
+      "apague minha voz",
+      "exclua minha voz",
+      "esqueça minha voz",
+      "apague minha impressão de voz"
+    ],
     "brain_unavailable": "Desculpa — neste momento não consigo aceder a nenhum dos meus modelos de linguagem. Verifica se os teus fornecedores ainda têm crédito.",
     "stt_unavailable": "Desculpa, não percebi bem o que disseste. Podes repetir, por favor?",
     "realtime_unavailable": "A voz não pode começar agora: nenhum fornecedor de voz em tempo real está pronto. Verifica o fornecedor de voz em Chaves de API.",
@@ -354,6 +366,13 @@
         "actions_not_requested": "Não executei nada para isso. Diz-me o que queres que eu faça.",
         "skill_loaded_not_run": "Carreguei as instruções para isso, mas ainda não as executei.",
         "action_timeout": "Isso demorou demasiado, por isso parei.",
+        "ws_git_none": "Não há nenhuma pasta de workspace aberta, por isso não há repositório para verificar.",
+        "ws_git_not_repo": "{folder} não é um repositório git.",
+        "ws_git_failed": "Não consegui ler o estado do git: {folder}.",
+        "ws_git_clean": "No ramo {branch}: o workspace está limpo.",
+        "ws_git_dirty": "No ramo {branch}: {modified} modificados, {staged} preparados, {untracked} não rastreados.",
+        "ws_list_none": "Não há workspaces abertos.",
+        "ws_list_some": "Há {count} workspaces abertos: {names}.",
         "spawn_failed_generic": "Não consegui iniciar o assistente em segundo plano agora.",
         "spawn_failed_reason": "Não consegui iniciar o assistente em segundo plano: {reason}",
         "spawn_no_runner": "Não consigo iniciar a tarefa agora. Reinicia-me, por favor.",
@@ -639,7 +658,45 @@
       "tidy_reworded_one": "reescrevi uma lição com mais clareza",
       "retired": "Arquivei os agentes com nome que criaste antes: {names}. Nada foi apagado. O Dodaios agora trabalha com um só assistente e posso assumir o que eles faziam por ti.",
       "retired_routines": "Arquivei os agentes com nome que criaste antes: {names}. As {n} rotina(s) deles foram desativadas e já não correm; nada foi apagado. O Dodaios agora trabalha com um só assistente: diz-me quais devo assumir."
-    }
+    },
+    "telegram_connected": "Telegram conectado. Envie uma mensagem aqui para falar com o Dodaios ou use /tokens para ver o saldo das empresas.",
+    "telegram_question_header": "❓ {agent} tem uma pergunta:",
+    "telegram_question_header_multi": "❓ {agent} ({step}/{total}):",
+    "telegram_question_why": "Motivo da recomendação: {reason}",
+    "telegram_question_confirm": "✅ Confirmar seleção",
+    "telegram_question_skip": "⏭ Pular (usar recomendada)",
+    "telegram_question_reply_hint": "Dica: responda esta mensagem com texto ou áudio para enviar uma resposta livre.",
+    "telegram_question_pick_one": "Selecione pelo menos uma opção antes de confirmar.",
+    "telegram_question_skipped_val": "pulada",
+    "telegram_question_saved": "Resposta salva.",
+    "telegram_question_answered": "✅ {agent} — respondido: {answer}",
+    "telegram_question_settled_app": "💬 {agent} — pergunta respondida no app.",
+    "telegram_limit_header": "⚠️ {agent} atingiu o limite de tokens em {provider} ({model}). Volta por volta das {when}.",
+    "telegram_limit_soon": "em breve",
+    "telegram_limit_retry": "🔁 Tentar de novo a cada 30 s",
+    "telegram_limit_wait": "⏳ Aguardar os tokens voltarem",
+    "telegram_limit_wait_when": "⏳ Aguardar voltar (~{when})",
+    "telegram_limit_other_account": "🔄 Outra conta: {label}{pct}",
+    "telegram_limit_stop": "❌ Parar (não retomar)",
+    "telegram_limit_metered": "Pago por uso (API)",
+    "telegram_limit_metered_rate": "Pago por uso (US$ {inp}/{out} por 1M)",
+    "telegram_limit_wk": "sem",
+    "telegram_limit_not_reported": "saldo não informado",
+    "telegram_limit_unknown": "saldo indisponível",
+    "telegram_limit_cached": "em cache",
+    "telegram_limit_step2_header": "🔀 {provider}{account}",
+    "telegram_limit_pick_model": "Escolha o modelo para continuar:",
+    "telegram_limit_back": "⬅ Voltar para empresas",
+    "telegram_limit_preview_failed": "Indisponível no momento ({reason}).",
+    "telegram_limit_settled_wait": "⏳ {agent} — aguardando os tokens voltarem.",
+    "telegram_limit_settled_stop": "❌ {agent} — parado (não vai retomar sozinho).",
+    "telegram_limit_settled_retry": "🔁 {agent} — tentando novamente a cada 30 s.",
+    "telegram_limit_settled_switch": "✅ Trocado para {provider} ({model}). Retomando…",
+    "telegram_quota_back_live": "✅ {company}{account}: os tokens voltaram! Disponível: {available}.",
+    "telegram_quota_back_estimated": "🔓 {company}{account}: janela de limite prevista encerrada — pronto para testar novamente.",
+    "telegram_tokens_title": "📊 Saldo de tokens por empresa:",
+    "telegram_tokens_cooldown": "em limite até ~{when}",
+    "telegram_tokens_empty": "Nenhuma conta de provedor com leitura de uso encontrada."
   },
   "folio": {
     "blocked": {
@@ -724,6 +781,20 @@
       "waits_for_checks": "Aprovado. Será integrado assim que as verificações passarem."
     }
   },
+  "limit_resume": {
+    "question": "O limite de uso de {provider} {model} acabou{when}. Esperar ele voltar e continuar automaticamente?",
+    "resets_suffix": " — volta por volta das {when}",
+    "option_wait": "Sim, retomar automaticamente",
+    "option_wait_desc": "A conversa continua sozinha{when}",
+    "option_never": "Não, deixar parada",
+    "option_never_desc": "Nada retoma até escrever de novo",
+    "option_retry": "Tentar de novo a cada 30 s",
+    "option_retry_desc": "Reenvia a continuação até passar; o cartão mostra cada tentativa",
+    "option_switch_included": "Incluído no plano · outro provedor",
+    "option_switch_metered": "Cobrança por uso · outro provedor",
+    "fired": "Limite de uso zerado — a conversa retomou sozinha em {provider} {model}.",
+    "expired": "Não foi possível retomar automaticamente: {provider} {model} continua limitado ou indisponível."
+  },
   "proactive": {
     "open_day_planner": {
       "title": "O teu calendário está livre hoje",
@@ -791,5 +862,9 @@
     "digest": {
       "header": "Notas silenciosas desde o último resumo"
     }
+  },
+  "build": {
+    "stalled": "Ainda há passos pendentes no plano aprovado. O agente não indicou mais avanços. Revê o último resultado antes de continuar.",
+    "limit": "Ainda há passos pendentes no plano aprovado. Foi atingido o limite de continuações automáticas. Revê o progresso e pede ao agente que continue."
   }
 }

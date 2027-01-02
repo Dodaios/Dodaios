@@ -256,8 +256,7 @@ def migrate_step(store: AgentChatStore) -> bool:
         ).fetchall()
     if len(rows) == _WRITE_ROWS:  # a full batch: resume right after its last row
         end = rows[-1][0]
-    updates: list[tuple[str, int]] = []
-    noted: list[tuple[str, int, dict[str, str]]] = []
+    moves: list[tuple[str, int, str, int, dict[str, str], str]] = []
     for rowid, kind, raw, session_id, seq in rows:
         try:
             payload = json.loads(raw)
@@ -268,13 +267,23 @@ def migrate_step(store: AgentChatStore) -> bool:
             kept: dict[str, str] = {}
             moved = offload(kind, payload, blobs, kept)
             if moved is not payload:
-                updates.append((json.dumps(moved, ensure_ascii=False), rowid))
-                noted.append((session_id, seq, kept))
+                moves.append(
+                    (raw, rowid, session_id, seq, kept, json.dumps(moved, ensure_ascii=False))
+                )
     with store._lock:  # one short transaction: the rows and the cursor together
         store._conn.execute(_TABLE)
-        for session_id, seq, kept in noted:
+        for raw, rowid, session_id, seq, kept, encoded in moves:
+            current = store._conn.execute(
+                "SELECT payload FROM agent_chat_events WHERE rowid = ?", (rowid,)
+            ).fetchone()
+            # The fork's retention sweep may have trimmed this row after the
+            # unlocked read; never resurrect text another writer already cut.
+            if current is None or current[0] != raw:
+                continue
             record(store._conn, session_id, seq, kept, blobs)
-        store._conn.executemany("UPDATE agent_chat_events SET payload = ? WHERE rowid = ?", updates)
+            store._conn.execute(
+                "UPDATE agent_chat_events SET payload = ? WHERE rowid = ?", (encoded, rowid)
+            )
         store._conn.execute(
             "INSERT INTO agent_chat_blob_migration (id, last_rowid) VALUES (1, ?) "
             "ON CONFLICT(id) DO UPDATE SET last_rowid = excluded.last_rowid",

@@ -67,12 +67,14 @@ const FILES = {
 
 let calls: Array<{ url: string; init?: RequestInit }> = [];
 
-function stubFetch() {
+function stubFetch(subjects: unknown = null) {
   calls = [];
   const fetchMock = vi.fn(async (url: string, init?: RequestInit) => {
     calls.push({ url, init });
     const body = url.endsWith("/api/memory/vault")
       ? OVERVIEW
+      : url.endsWith("/subjects")
+        ? subjects ?? { owner: 3, members: [] }
       : url.includes("/files")
         ? FILES
         : url.includes("/history")
@@ -228,5 +230,35 @@ describe("MemoryView", () => {
     const block = await screen.findByTestId("vault-lead-knows-block");
     expect(block.textContent).toContain("Lea is my sister.");
     expect(screen.getByTestId("vault-portable-switch").textContent).toMatch(/switch the model/i);
+  });
+
+  it("shows the speaker filter only once a household member has memories", async () => {
+    stubFetch();
+    renderView();
+    await screen.findByText("Lea is my sister.");
+    expect(screen.queryByTestId("vault-filter-subject")).toBeNull();
+    expect(calls.some((c) => c.url.includes("subject="))).toBe(false);
+  });
+
+  it("filters the owner's view by speaker and asks the server for it", async () => {
+    stubFetch({ owner: 3, members: [{ ref: "subj_a1b2c3d4", count: 2 }] });
+    renderView();
+    await screen.findByText("Lea is my sister.");
+    const filter = await screen.findByTestId("vault-filter-subject");
+    expect(filter.textContent).toContain("Mine");
+    expect(screen.queryByTestId("vault-subject-note")).toBeNull();
+
+    choose("vault-filter-subject", "Everyone");
+    await waitFor(() => expect(calls.some((c) => c.url.includes("subject=everyone"))).toBe(true));
+    expect(screen.getByTestId("vault-subject-note")).toBeTruthy();
+
+    choose("vault-filter-subject", "Member …b2c3d4 (2)");
+    await waitFor(() => expect(calls.some((c) => c.url.includes("subject=subj_a1b2c3d4"))).toBe(true));
+
+    const before = calls.length;
+    choose("vault-filter-subject", "Mine");
+    await waitFor(() => expect(calls.length).toBeGreaterThan(before));
+    expect(calls[calls.length - 1].url.includes("subject=")).toBe(false);
+    expect(screen.queryByTestId("vault-subject-note")).toBeNull();
   });
 });

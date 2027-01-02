@@ -304,7 +304,7 @@ function statusOf(block: ToolBlock, turn: TurnStatus, t: Translate): { status: C
     const rule = refusalReason(block.approval.summary || block.output || "", t);
     return rule ? { status: "blocked", reason: rule } : { status: "declined", reason: "" };
   }
-  if (block.output === null) return turn === "running" ? { status: "running", reason: "" } : { status: "interrupted", reason: "" };
+  if (block.output === null) return turn === "running" && block.abandonedMs === undefined ? { status: "running", reason: "" } : { status: "interrupted", reason: "" };
   if (block.isError) {
     const raw = stripCapMarker(block.output);
     const rule = refusalReason(raw, t);
@@ -531,8 +531,24 @@ function askedDetail(record: Record<string, unknown>): string {
   return oneLine(firstString(first, ["question", "header"]) || firstString(record, ["question", "prompt", "message"]), 100);
 }
 
+/**
+ * The last line made for each block. A running turn lays out every one of its
+ * calls again on each event, and a long turn has hundreds; the reducer keeps
+ * an unchanged block's object, so its line is reused instead of re-derived
+ * (2026-12-09: a long thread's window hung at a full core in this path).
+ */
+const CALL_LINES = new WeakMap<ToolBlock, { turn: TurnStatus; t: Translate; lang: string; call: Call }>();
+
 /** One finished or running call as its line. */
 export function callOf(block: ToolBlock, turn: TurnStatus, t: Translate, lang: string): Call {
+  const held = CALL_LINES.get(block);
+  if (held && held.turn === turn && held.t === t && held.lang === lang) return held.call;
+  const call = makeCall(block, turn, t, lang);
+  CALL_LINES.set(block, { turn, t, lang, call });
+  return call;
+}
+
+function makeCall(block: ToolBlock, turn: TurnStatus, t: Translate, lang: string): Call {
   const view = traceToolIdentity(block);
   const record = inputRecord(block);
   const { status, reason } = statusOf(block, turn, t);

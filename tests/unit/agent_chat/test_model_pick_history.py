@@ -30,35 +30,67 @@ async def test_switch_away_and_back_keeps_both_sides_of_the_chat(tmp_path, monke
         same = client.patch(url, json={"provider": first.provider, "model": "another"})
         assert same.status_code == 200
         assert store.get_session(sid).vendor_session == "active-conversation"
-        for provider, runner in [("openai-codex", "codex-cli"), ("claude-api", "claude-cli")]:
+        runners = {"claude-api": "claude-cli", "openai-codex": "codex-cli"}
+        for provider in ["openai-codex", "claude-api"]:
             previous = store.get_session(sid)
-            text = f"Answer from {previous.provider}"
+            answerer = previous.provider
+            turn_id = f"turn-{answerer}"
             store.append_event(sid, make_event("user_message", {"text": "Which train?"}))
             store.append_event(
-                sid, make_event("assistant_text", {"turn_id": provider, "text": text})
+                sid,
+                make_event(
+                    "turn_started",
+                    {
+                        "turn_id": turn_id,
+                        "runner": runners[answerer],
+                        "provider": answerer,
+                        "account_id": "",
+                    },
+                ),
+            )
+            store.append_event(
+                sid,
+                make_event(
+                    "assistant_text",
+                    {"turn_id": turn_id, "text": f"Answer from {answerer}"},
+                ),
+            )
+            store.append_event(
+                sid, make_event("turn_finished", {"turn_id": turn_id, "status": "done"})
             )
             response = client.patch(url, json={"provider": provider, "model": "picked"})
             assert response.status_code == 200
             # A turn that finishes after the switch cannot claim the new provider's session.
             store.keep_vendor_session(previous, "late-id")
             current = store.get_session(sid)
-            assert current.provider == provider and not current.vendor_session
+            # Each provider keeps its own conversation: coming back to one that
+            # had a session restores it; a provider never seen starts empty.
+            assert current.provider == provider
+            restored = "active-conversation" if provider == "claude-api" else ""
+            assert current.vendor_session == restored
+            account = current.account_id or ""
             identity = await harness.build_identity(
                 session_id=sid,
                 turn_id="test",
                 user_text="And before?",
                 history=store.list_events(sid),
                 resume=current.vendor_session,
-                with_file=runner == "claude-cli",
+                with_file=runners[provider] == "claude-cli",
+                provider=provider,
+                account_id=account,
+                synced_seq=store.get_provider_synced_seq(sid, provider, account),
             )
-            visible = (
-                identity.path.read_text(encoding="utf-8")
-                if identity.path
-                else runner_cli._identity_message(runner, "And before?", identity, None)
-            )
-            assert "Person: Which train?" in visible
-            assert "You: Answer from claude-api" in visible
-            assert f"You: {text}" in visible
+            seen = identity.text + "\n" + identity.catchup
+            if provider == "openai-codex":
+                # A seat that never ran gets the whole transcript.
+                assert "Which train?" in seen
+                assert "You: Answer from claude-api" in seen
+            else:
+                # The restored seat's own session already holds its side; the
+                # catch-up carries only what it missed while away.
+                assert "Which train?" in identity.catchup
+                assert "Agent: Answer from openai-codex" in identity.catchup
+                assert "Answer from claude-api" not in identity.catchup
             store.keep_vendor_session(current, "fresh-id")
     store.close()
 

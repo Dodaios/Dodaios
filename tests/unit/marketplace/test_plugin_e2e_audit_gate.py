@@ -54,6 +54,27 @@ def test_cosmetic_change_does_not_invalidate_evidence(journey):
     assert gate.validate_e2e_audit([plugin], audit) == []
 
 
+def test_instruction_markdown_does_not_invalidate_evidence(journey):
+    plugin, audit = journey
+    plugin["auth"]["instruction_md"] = "1. Open the provider console."
+    plugin["fallback_auth"] = {"mode": "pat_paste", "instruction_md": "Paste a token."}
+    audit["plugins"][0]["config_fingerprint"] = gate.config_fingerprint(plugin)
+    plugin["auth"]["instruction_md"] = "Rewritten connect steps."
+    plugin["fallback_auth"]["instruction_md"] = "Different paste steps."
+    assert gate.validate_e2e_audit([plugin], audit) == []
+
+
+def test_config_fingerprint_ignores_markdown_at_any_depth():
+    base = {
+        "auth": {"mode": "pat_paste", "instruction_md": "old"},
+        "mcp_server": {"url": "https://example.com", "notes_md": "old"},
+    }
+    edited = deepcopy(base)
+    edited["auth"]["instruction_md"] = "new"
+    edited["mcp_server"]["notes_md"] = "new"
+    assert gate.config_fingerprint(base) == gate.config_fingerprint(edited)
+
+
 @pytest.mark.parametrize("stage", gate.E2E_STAGES)
 def test_pass_requires_every_stage(journey, stage):
     plugin, audit = journey

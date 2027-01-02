@@ -68,6 +68,9 @@ export interface AgentChatProvider {
   default_permission_mode: string;
   /** null for the API runner; else whether the vendor binary is on PATH. */
   cli_installed: boolean | null;
+  /** Display-safe identity and sign-in state shared by both Devin entries. */
+  account_label?: string;
+  auth_signed_in?: boolean | null;
   /** Whether this CLI has a login. Absent when the app cannot tell. */
   signed_in?: boolean;
   /**

@@ -159,7 +159,8 @@ describe("the front page's conversation look", () => {
       ev("reasoning", { turn_id: "t1", text: "Agent replies received: Notebooks stay empty (completed)" }),
     ]);
     expect(screen.getByTestId("typing-indicator")).toBeTruthy();
-    expect(screen.getByTestId("lead-face").getAttribute("data-pet")).toBe("working");
+    // The presence model has its thinking row for a reasoning step; working is for tools.
+    expect(screen.getByTestId("lead-face").getAttribute("data-pet")).toBe("thinking");
   });
 
   it("colours the two sides like a messenger: grey for the assistant, the signal hue for the person", () => {

@@ -7,6 +7,8 @@ import { useT } from "@/i18n";
 import { openLink } from "@/components/agentic/sidePanel/browser/ideBrowserLinks";
 import { PetStageContext } from "@/components/pets/petStage";
 import { PetMark } from "@/components/pets/PetMark";
+import { rowForActivity } from "@/lib/presence";
+import { activityOf } from "@/components/agentchat/activity/activityModel";
 import type { PetState } from "@/lib/petStates";
 import { cn } from "@/lib/utils";
 import { ApprovalActionCard, type ApprovalDecide } from "./actionCard/ApprovalActionCard";
@@ -215,6 +217,16 @@ function Node({ children, live = false }: { children: ReactNode; live?: boolean 
 export function livePetState(blocks: TurnBlock[]): PetState {
   const last = blocks[blocks.length - 1];
   return last?.kind === "text" && last.text.trim() ? "talking" : "working";
+}
+
+/**
+ * The row a running turn's face plays, from the same table as every other
+ * face (`lib/presence`): it thinks, searches, works or talks as the
+ * activity line says.
+ */
+export function liveRow(blocks: TurnBlock[]): PetState {
+  const turn = { type: "turn", id: "live", status: "running", blocks } as unknown as TurnItem;
+  return rowForActivity(activityOf(turn)?.family ?? "pending");
 }
 
 /** The words of whatever is happening right now, with a slow light sweep. */
@@ -442,7 +454,7 @@ function TraceToolRow({ block, status }: { block: ToolBlock; status: TurnStatus 
   const rail = useRail();
   const pending = Boolean(block.approval && block.approval.decision === null);
   const denied = block.approval?.decision === "deny";
-  const running = status === "running" && block.output === null && !pending && !denied;
+  const running = status === "running" && block.output === null && block.abandonedMs === undefined && !pending && !denied;
   const elapsed = useClock(block.startedMs, running);
   const view = traceToolIdentity(block);
   const { description, action } = view;
@@ -762,7 +774,7 @@ function WorkTraceBody({ blocks: rawBlocks, status, startedMs, durationMs, error
     // whenever the trace has no reply between it and the work); a finished
     // conversation turn closes with a quiet line under its reply instead.
     const statusOnRail = !fold && (!conversation || live);
-    const petState = (companion || face) && working ? livePetState(blocks) : null;
+    const petState = (companion || face) && working ? liveRow(blocks) : null;
     // In a messenger conversation a turn that answered needs no "Done": the
     // answer says so. A turn at work needs no "Working" either: three dots
     // in a bubble say it, and a reply being written says it by growing. The

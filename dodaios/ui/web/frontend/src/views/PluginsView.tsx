@@ -23,7 +23,7 @@ import { DisconnectConfirmDialog, RemovePluginDialog } from "@/views/plugins/Con
 import { InstanceBrowserDialog, PatConnectDialog } from "@/views/plugins/PatConnectDialog";
 import { PkceConnectDialog } from "@/views/plugins/PkceConnectDialog";
 import { PluginDetail } from "@/views/plugins/PluginDetail";
-import { supportsOwnClient } from "@/views/plugins/oauthClient";
+import { oauthClientFamily, supportsOwnClient } from "@/views/plugins/oauthClient";
 import {
   adapt,
   cachePluginStatus,
@@ -113,6 +113,9 @@ export function PluginsView({
   // True when the pre-connect dialog was opened on purpose to enter an own
   // OAuth client, so the client form starts expanded even for a ready flow.
   const [pkceOwnClient, setPkceOwnClient] = useState(false);
+  // Why the pre-connect dialog opened, when the backend already told us (the
+  // provider stopped accepting the built-in client). Null keeps the default.
+  const [pkceNotice, setPkceNotice] = useState<string | null>(null);
   // Plugin awaiting a "really disconnect?" confirmation. Removing a plugin is
   // destructive (tokens dropped, brain tools re-expanded), so it must ask first.
   const [disconnectingPlugin, setDisconnectingPlugin] = useState<Plugin | null>(null);
@@ -440,6 +443,20 @@ export function PluginsView({
     } catch (e) {
       pendingTab?.cancel();
       const code = e instanceof Error ? e.message : "connect_failed";
+      if (code === "client_rejected") {
+        // The provider no longer knows the built-in client, so retrying the
+        // browser sign-in can never work. Offer what does: the person's own
+        // client, and the token fallback when the plugin has one.
+        if (supportsOwnClient(p) || p.fallbackAuth) {
+          const family = oauthClientFamily(p)?.label ?? translate("plugins_view.provider_fallback");
+          setPkceOwnClient(true);
+          setPkceNotice(fill(translate("plugins_view.client_rejected_notice"), { plugin: p.name, family }));
+          setPkceSetupPlugin({ ...p, browserReady: false, oauthClientConfigured: false });
+        } else {
+          setConnectFailure(translate("plugins_view.err_client_rejected"));
+        }
+        return false;
+      }
       const messages: Record<string, string> = {
         denied: translate("plugins_view.err_denied"),
         timeout: translate("plugins_view.err_timeout"),
@@ -678,13 +695,18 @@ export function PluginsView({
         <PkceConnectDialog
           plugin={pkceSetupPlugin}
           ownClientOpen={pkceOwnClient}
-          onClose={() => setPkceSetupPlugin(null)}
+          notice={pkceNotice}
+          onClose={() => {
+            setPkceSetupPlugin(null);
+            setPkceNotice(null);
+          }}
           onProceed={(tab) => startOAuthFlow(pkceSetupPlugin, undefined, tab)}
           onUseFallback={
             pkceSetupPlugin.fallbackAuth
               ? () => {
                   const cur = pkceSetupPlugin;
                   setPkceSetupPlugin(null);
+                  setPkceNotice(null);
                   openFallback(cur);
                 }
               : null

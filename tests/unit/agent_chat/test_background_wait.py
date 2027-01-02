@@ -153,8 +153,6 @@ def test_overview_wait_does_not_list_a_foreground_shell() -> None:
         _stop("end_turn"),
         _task("task_updated", "bg", patch={"is_backgrounded": False}),
     ]) == [["Test"], []]
-
-
 def test_a_background_agent_names_the_call_that_opens_its_conversation() -> None:
     st = _ClaudeState(turn_id="t1")
     lines = [

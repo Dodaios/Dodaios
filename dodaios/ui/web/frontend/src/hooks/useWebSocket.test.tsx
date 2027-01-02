@@ -137,12 +137,14 @@ describe("useWebSocket VoiceBootStatus handling", () => {
     useEventStore.setState({ activeSection: "chats" });
     useHomeStore.setState({ surface: "chat", agentChatId: null });
     useI18nStore.getState().setUi("en", { push: false });
+    useI18nStore.getState().setSubtitle("same", { push: false });
     setBrowserVoiceInputOwnership(false);
     queryClient.clear();
   });
 
   afterEach(() => {
     cleanup();
+    vi.unstubAllGlobals();
     (globalThis as unknown as { WebSocket: typeof WebSocket }).WebSocket =
       OriginalWS;
     MockWebSocket.last = null;
@@ -155,6 +157,25 @@ describe("useWebSocket VoiceBootStatus handling", () => {
     MockWebSocket.last!.deliver(envelope("VoiceBootStatus", { ready: true, detail: "warm" }));
 
     expect(useEventStore.getState().voiceReady).toBe(true);
+  });
+
+  it("rehydrates the subtitle language when its config key reloads", async () => {
+    vi.stubGlobal("fetch", vi.fn(async (input: unknown) => {
+      if (String(input).includes("/api/settings/subtitle-language")) {
+        return new Response(JSON.stringify({ language: "pt" }), { status: 200 });
+      }
+      return new Response("{}", { status: 200 });
+    }));
+    render(<Harness />);
+    await Promise.resolve();
+
+    act(() => {
+      MockWebSocket.last!.deliver(
+        envelope("ConfigReloaded", { changed_keys: ["speech.subtitle_language"] }),
+      );
+    });
+
+    await waitFor(() => expect(useI18nStore.getState().subtitle).toBe("pt"));
   });
 
   it("follows a session-start frame in the open chat without sending a call", async () => {

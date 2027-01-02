@@ -32,16 +32,26 @@ from pathlib import Path
 from typing import Any, Concatenate, ParamSpec, TypeVar
 
 from dodaios.core.profile_vocabulary import private_topic
+from dodaios.memory.vault import export_hook
+from dodaios.memory.vault.identifiers import (
+    count_identifier_matches,
+    escape_like,
+    exact_identifier_boost,
+    extract_identifiers,
+)
 from dodaios.memory.vault.models import (
     KINDS,
     ORIGINS,
+    OWNER,
     SCOPES,
     SENSITIVITIES,
     Erased,
     Memory,
     SearchHit,
+    Subject,
     WriteResult,
     content_hash,
+    resolve_subject,
     normalize_text,
     places,
 )
@@ -122,7 +132,7 @@ CREATE VIRTUAL TABLE IF NOT EXISTS memory_fts USING fts5(
 _COLUMNS = (
     "id, content_hash, kind, text, scope, valid_from, valid_to, recorded_at, "
     "expired_at, supersedes_id, origin, source, confidence, sensitivity, pinned, "
-    "use_count, last_used_at, due_at"
+    "use_count, last_used_at, due_at, subject_ref"
 )
 
 _CURRENT = "m.expired_at IS NULL AND (m.valid_to IS NULL OR m.valid_to > ?)"
@@ -297,8 +307,18 @@ class MemoryVault:
         valid_from: str | None = None,
         valid_to: str | None = None,
         due_at: str | None = None,
+        subject: Subject | None = None,
         asked: bool = True,
     ) -> WriteResult:
+        """Store one memory, or return the identical one that is already current.
+
+        ``subject`` says whose memory it is (ADR 0006); the same sentence is
+        kept once per subject, and an unknown speaker's turn stores nothing.
+        """
+        subject = resolve_subject(subject)
+        if not subject.personal or subject.everyone:
+            return WriteResult("refused", reason="no personal memory for this speaker")
+        text = " ".join(text.split())
         """Store one memory, or return the identical one that is already current.
 
         ``asked`` is False when a user-origin write is the assistant's own idea:
@@ -312,10 +332,10 @@ class MemoryVault:
         digest = content_hash(kind, text)
         with self._lock:
             now = self.now()
-            existing = self._current_by_hash(digest, scope, now)
+            existing = self._current_by_hash(digest, scope, now, subject)
             if existing is None and scope == "global":
                 # The same sentence the user marked work or private is not new.
-                existing = self._current_by_hash_any_scope(digest, now)
+                existing = self._current_by_hash_any_scope(digest, now, subject)
             if existing is not None:
                 pinned_changed = pinned and not existing.pinned
                 if pinned_changed:
@@ -354,6 +374,7 @@ class MemoryVault:
                 sensitivity=sensitivity,
                 pinned=pinned,
                 due_at=due_at,
+                subject_ref=subject.ref,
             )
             memory = self._insert(memory)
             self._audit("add", memory.id, {"kind": kind, "origin": origin})
@@ -422,6 +443,7 @@ class MemoryVault:
                 sensitivity=sensitivity,
                 pinned=old.pinned,
                 due_at=old.due_at if due_at is None else (due_at or None),
+                subject_ref=old.subject_ref,
             )
             self._close(old.id, valid_to=memory.valid_from, expired_at=now)
             memory = self._insert(memory)
@@ -628,10 +650,12 @@ class MemoryVault:
         scope: str | None = None,
         include_closed: bool = False,
         limit: int | None = None,
+        subject: Subject | None = None,
     ) -> _List[Memory]:
         """Memories, newest first. Current ones only unless asked otherwise."""
-        where: _List[str] = []
-        args: _List[Any] = []
+        clause, subject_args = resolve_subject(subject).sql()
+        where: _List[str] = [clause]
+        args: _List[Any] = list(subject_args)
         if not include_closed:
             where.append(_CURRENT)
             args.append(self.now())
@@ -648,6 +672,17 @@ class MemoryVault:
         if limit:
             sql += f" LIMIT {int(limit)}"
         return [self._row_to_memory(r) for r in self._db.execute(sql, args)]
+
+    @_locked
+    def subject_counts(self) -> tuple[int, dict[str, int]]:
+        """Current memories of the owner, and per household member (ADR 0006)."""
+        rows = self._db.execute(
+            f"SELECT m.subject_ref, COUNT(*) FROM memory m WHERE {_CURRENT} "  # noqa: S608
+            "GROUP BY m.subject_ref",
+            (self.now(),),
+        ).fetchall()
+        members = {ref: count for ref, count in rows if ref is not None}
+        return sum(count for ref, count in rows if ref is None), members
 
     @_locked
     def history(self, memory_id: str) -> _List[Memory]:
@@ -667,14 +702,17 @@ class MemoryVault:
         return sorted(found.values(), key=lambda m: (_depth(m.id), m.recorded_at, m.id))
 
     @_locked
-    def about(self, entity: str, *, include_closed: bool = True) -> _List[Memory]:
+    def about(
+        self, entity: str, *, include_closed: bool = True, subject: Subject | None = None
+    ) -> _List[Memory]:
         """Every memory that names an entity, oldest first ("where did I live before?")."""
+        clause, subject_args = resolve_subject(subject).sql()
         rows = self._db.execute(
             f"SELECT {_prefixed()} FROM memory m "  # noqa: S608
             "JOIN memory_entity me ON me.memory_id = m.id "
-            "JOIN entity e ON e.id = me.entity_id WHERE e.name_key = ? "
+            f"JOIN entity e ON e.id = me.entity_id WHERE e.name_key = ? AND {clause} "
             "ORDER BY m.recorded_at, m.id",
-            (entity.casefold().strip(),),
+            (entity.casefold().strip(), *subject_args),
         )
         memories = [self._row_to_memory(r) for r in rows]
         if include_closed:
@@ -699,50 +737,195 @@ class MemoryVault:
         kinds: Sequence[str] | None = None,
         scope: str | None = None,
         include_closed: bool = False,
+        subject: Subject | None = None,
     ) -> _List[SearchHit]:
-        """Keyword search with entity and recency boosts. Best hit first.
+        """Keyword search with exact-identifier, entity, and recency boosts.
 
-        Each word matches as a prefix, any word may match (OR), and BM25
-        ranks the rows; a hit that names an entity from the query, or that
-        is pinned or recent, moves up.
+        Each word matches as a prefix (OR), and BM25 ranks the rows; technical
+        identifiers (tickets, CVEs, UUIDs, IPs/ports, hashes, code tokens) also
+        fetch and strongly boost exact case-insensitive substring matches so
+        FTS5 tokenization never drops or buries them.
         """
+        subject = resolve_subject(subject)
         tokens = [t for t in _TOKEN.findall(query.casefold()) if len(t) > 1]
-        if not tokens:
+        identifiers = extract_identifiers(query)
+        if not tokens and not identifiers:
             return []
+        now = self.now()
+        fetch_limit = max(limit * int(params.get("recall.fetch_factor")), 20)
+        fts_rows = (
+            self._search_fts_rows(
+                tokens,
+                query,
+                now=now,
+                kinds=kinds,
+                scope=scope,
+                include_closed=include_closed,
+                fetch_limit=fetch_limit,
+                subject=subject,
+            )
+            if tokens
+            else []
+        )
+        ident_rows = (
+            self._search_identifier_rows(
+                identifiers,
+                now=now,
+                kinds=kinds,
+                scope=scope,
+                include_closed=include_closed,
+                fetch_limit=fetch_limit,
+                subject=subject,
+            )
+            if identifiers
+            else []
+        )
+        return self._rank_search_candidates(
+            fts_rows,
+            ident_rows,
+            query_words=set(tokens),
+            identifiers=identifiers,
+            now=now,
+            limit=limit,
+        )
+
+    def _search_fts_rows(
+        self,
+        tokens: Sequence[str],
+        raw_query: str,
+        *,
+        now: str,
+        kinds: Sequence[str] | None,
+        scope: str | None,
+        include_closed: bool,
+        fetch_limit: int,
+        subject: Subject,
+    ) -> _List[sqlite3.Row]:
         match = " OR ".join(f'"{t}"*' for t in dict.fromkeys(tokens))
         where = ["memory_fts MATCH ?"]
         args: _List[Any] = [match]
-        if not include_closed:
-            where.append(_CURRENT)
-            args.append(self.now())
-        if kinds:
-            where.append(f"m.kind IN ({','.join('?' * len(kinds))})")
-            args.extend(kinds)
-        if scope:
-            where.append("m.scope IN ('global', ?)")
-            args.append(scope)
+        self._append_visibility_filters(
+            where,
+            args,
+            now=now,
+            kinds=kinds,
+            scope=scope,
+            include_closed=include_closed,
+            subject=subject,
+        )
         sql = (
             f"SELECT {_prefixed()}, bm25(memory_fts) AS rank FROM memory_fts "  # noqa: S608
             "JOIN memory m ON m.id = memory_fts.id WHERE "
             + " AND ".join(where)
             + " ORDER BY rank LIMIT ?"
         )
-        args.append(max(limit * int(params.get("recall.fetch_factor")), 20))
+        args.append(fetch_limit)
         try:
-            rows = self._db.execute(sql, args).fetchall()
+            return list(self._db.execute(sql, args).fetchall())
         except sqlite3.OperationalError:
-            log.warning("memory vault: search failed for %r", query, exc_info=True)
+            log.warning("memory vault: search failed for %r", raw_query, exc_info=True)
             return []
-        query_words = set(tokens)
+
+    def _search_identifier_rows(
+        self,
+        identifiers: Sequence[str],
+        *,
+        now: str,
+        kinds: Sequence[str] | None,
+        scope: str | None,
+        include_closed: bool,
+        fetch_limit: int,
+        subject: Subject,
+    ) -> _List[sqlite3.Row]:
+        where: _List[str] = []
+        args: _List[Any] = []
+        self._append_visibility_filters(
+            where,
+            args,
+            now=now,
+            kinds=kinds,
+            scope=scope,
+            include_closed=include_closed,
+            subject=subject,
+        )
+        ident_clauses: _List[str] = []
+        for ident in identifiers[:8]:
+            pattern = f"%{escape_like(ident.casefold())}%"
+            ident_clauses.append(
+                "(LOWER(m.text) LIKE ? ESCAPE '\\' OR EXISTS ("
+                "SELECT 1 FROM memory_entity me JOIN entity e ON e.id = me.entity_id "
+                "WHERE me.memory_id = m.id AND LOWER(e.name) LIKE ? ESCAPE '\\'))"
+            )
+            args.extend((pattern, pattern))
+        where.append("(" + " OR ".join(ident_clauses) + ")")
+        sql = (
+            f"SELECT {_prefixed()} FROM memory m WHERE "  # noqa: S608
+            + " AND ".join(where)
+            + " ORDER BY m.recorded_at DESC, m.id DESC LIMIT ?"
+        )
+        args.append(fetch_limit)
+        try:
+            return list(self._db.execute(sql, args).fetchall())
+        except sqlite3.OperationalError:
+            log.warning("memory vault: identifier search failed", exc_info=True)
+            return []
+
+    @staticmethod
+    def _append_visibility_filters(
+        where: _List[str],
+        args: _List[Any],
+        *,
+        now: str,
+        kinds: Sequence[str] | None,
+        scope: str | None,
+        include_closed: bool,
+        subject: Subject,
+    ) -> None:
+        clause, subject_args = subject.sql()
+        where.append(clause)
+        args.extend(subject_args)
+        if not include_closed:
+            where.append(_CURRENT)
+            args.append(now)
+        if kinds:
+            where.append(f"m.kind IN ({','.join('?' * len(kinds))})")
+            args.extend(kinds)
+        if scope:
+            where.append("m.scope IN ('global', ?)")
+            args.append(scope)
+
+    def _rank_search_candidates(
+        self,
+        fts_rows: Sequence[sqlite3.Row],
+        ident_rows: Sequence[sqlite3.Row],
+        *,
+        query_words: set[str],
+        identifiers: Sequence[str],
+        now: str,
+        limit: int,
+    ) -> _List[SearchHit]:
         entity_boost = float(params.get("recall.entity_boost"))
         pinned_boost = float(params.get("recall.pinned_boost"))
         floor = float(params.get("recall.recency_floor"))
         fade_days = float(params.get("recall.recency_days"))
-        now = self.now()
-        hits: _List[SearchHit] = []
-        for row in rows:
+        candidates: dict[str, tuple[Memory, float]] = {}
+        top_fts = 0.0
+        for row in fts_rows:
             memory = self._row_to_memory(row)
-            score = -float(row["rank"])  # bm25 is lower-is-better
+            base = -float(row["rank"])  # bm25 is lower-is-better
+            top_fts = max(top_fts, base)
+            candidates[memory.id] = (memory, base)
+        ident_base = max(top_fts, 1.0)
+        for row in ident_rows:
+            mid = str(row["id"])
+            if mid not in candidates:
+                candidates[mid] = (self._row_to_memory(row), ident_base)
+        hits: _List[SearchHit] = []
+        for memory, base_score in candidates.values():
+            matched_ids = count_identifier_matches(identifiers, memory.text, memory.entities)
+            score = max(base_score, 0.05) if matched_ids else base_score
+            if matched_ids:
+                score *= exact_identifier_boost(matched_ids)
             entity_words = {w for e in memory.entities for w in _TOKEN.findall(e.casefold())}
             if entity_words & query_words:
                 score *= entity_boost
@@ -754,7 +937,7 @@ class MemoryVault:
         return hits[:limit]
 
     def profile_selection(
-        self, *, max_chars: int = 2400, scope: str | None = None
+        self, *, max_chars: int = 2400, scope: str | None = None, subject: Subject | None = None
     ) -> _List[tuple[str, _List[Memory]]]:
         """Which memories the always-on block holds, as ``(section, memories)``.
 
@@ -764,7 +947,7 @@ class MemoryVault:
         """
         current = [
             m
-            for m in self.list(scope=scope)
+            for m in self.list(scope=scope, subject=resolve_subject(subject))
             if m.sensitivity == "normal" and (m.pinned or m.kind in _PROFILE_ORDER)
         ]
         groups: dict[str, _List[Memory]] = {}
@@ -811,10 +994,14 @@ class MemoryVault:
                 budget -= used
         return sections
 
-    def profile_block(self, *, max_chars: int = 2400, scope: str | None = None) -> str:
+    def profile_block(
+        self, *, max_chars: int = 2400, scope: str | None = None, subject: Subject | None = None
+    ) -> str:
         """The always-on summary for the system prompt (see :meth:`profile_selection`)."""
         lines: _List[str] = []
-        for key, memories in self.profile_selection(max_chars=max_chars, scope=scope):
+        for key, memories in self.profile_selection(
+            max_chars=max_chars, scope=scope, subject=resolve_subject(subject)
+        ):
             lines.append(f"{_PROFILE_HEADINGS[key]}:")
             lines.extend(f"- {m.text}" for m in memories)
         return "\n".join(lines)
@@ -876,16 +1063,123 @@ class MemoryVault:
         ]
 
     @_locked
-    def upcoming(self, *, days: int = 14) -> _List[Memory]:
+    def upcoming(self, *, days: int = 14, subject: Subject | None = None) -> _List[Memory]:
         """Current memories that fall due within ``days`` (overdue ones first)."""
         now = self.now()
         horizon = (datetime.fromisoformat(now) + timedelta(days=days)).isoformat(timespec="seconds")
+        clause, subject_args = resolve_subject(subject).sql()
         rows = self._db.execute(
-            f"SELECT {_prefixed()} FROM memory m WHERE {_CURRENT} "  # noqa: S608
+            f"SELECT {_prefixed()} FROM memory m WHERE {_CURRENT} AND {clause} "  # noqa: S608
             "AND m.due_at IS NOT NULL AND m.due_at <= ? ORDER BY m.due_at, m.id",
-            (now, horizon),
+            (now, *subject_args, horizon),
         )
         return [self._row_to_memory(r) for r in rows]
+
+    # -- governed expiry review ---------------------------------------------
+
+    def list_expiring(
+        self, within_hours: float = 48.0, *, subject: Subject | None = None
+    ) -> _List[Memory]:
+        """Current temporary/ephemeral memories whose ``valid_to`` is within ``within_hours``."""
+        if not math.isfinite(within_hours) or within_hours < 0:
+            raise ValueError("within_hours must be a non-negative finite number")
+        now = self.now()
+        horizon = (datetime.fromisoformat(now) + timedelta(hours=float(within_hours))).isoformat(
+            timespec="seconds"
+        )
+        clause, subject_args = resolve_subject(subject).sql()
+        rows = self._db.execute(
+            f"SELECT {_prefixed()} FROM memory m "  # noqa: S608
+            f"WHERE {clause} AND m.expired_at IS NULL AND m.valid_to IS NOT NULL "
+            "AND m.valid_to > ? AND m.valid_to <= ? "
+            "ORDER BY m.valid_to ASC, m.id ASC",
+            (*subject_args, now, horizon),
+        )
+        return [self._row_to_memory(r) for r in rows]
+
+    def extend_validity(self, memory_id: str, new_valid_to: str) -> Memory:
+        """Extend a current memory's ``valid_to`` timestamp with an audit trail."""
+        normalized = _normalize_iso_timestamp(new_valid_to, field_name="new_valid_to")
+        with self._lock:
+            old = self.get(memory_id)
+            if old is None:
+                raise KeyError(memory_id)
+            now = self.now()
+            if not old.is_current(now):
+                raise ValueError(f"{memory_id} is no longer current")
+            if datetime.fromisoformat(normalized) <= datetime.fromisoformat(now):
+                raise ValueError("new_valid_to must be in the future")
+            self._db.execute(
+                "UPDATE memory SET valid_to=? WHERE id=?",
+                (normalized, memory_id),
+            )
+            self._audit(
+                "extend_validity",
+                memory_id,
+                {"previous_valid_to": old.valid_to, "new_valid_to": normalized},
+            )
+            self._db.commit()
+            updated = self.get(memory_id)
+            if updated is None:
+                raise KeyError(memory_id)
+            return updated
+
+    def promote_to_durable(self, memory_id: str, kind: str = "reference") -> WriteResult:
+        """Promote a current temporary/ephemeral memory to a durable kind (no expiry).
+
+        Supersedes the old row so bi-temporal history stays intact and records
+        a ``promote_to_durable`` audit entry.
+        """
+        target_kind = str(kind or "").strip().lower()
+        if target_kind not in KINDS:
+            raise ValueError(f"unknown kind {kind!r}")
+        if target_kind == "ephemeral":
+            raise ValueError("durable kind cannot be 'ephemeral'")
+        with self._lock:
+            old = self.get(memory_id)
+            if old is None:
+                raise KeyError(memory_id)
+            now = self.now()
+            if not old.is_current(now):
+                raise ValueError(f"{memory_id} is no longer current")
+            if old.kind == target_kind and old.valid_to is None:
+                return WriteResult("existing", old)
+            promoted = Memory(
+                id=_new_id(),
+                content_hash=content_hash(target_kind, old.text),
+                kind=target_kind,
+                text=old.text,
+                recorded_at=now,
+                origin=old.origin,
+                entities=old.entities,
+                scope=old.scope,
+                valid_from=old.valid_from or now,
+                valid_to=None,
+                supersedes_id=old.id,
+                source={
+                    **old.source,
+                    "promoted_from": old.id,
+                    "previous_kind": old.kind,
+                },
+                confidence=old.confidence,
+                sensitivity=old.sensitivity,
+                pinned=old.pinned,
+                due_at=old.due_at,
+            )
+            self._close(old.id, valid_to=now, expired_at=now)
+            self._insert(promoted)
+            self._audit(
+                "promote_to_durable",
+                promoted.id,
+                {
+                    "from_id": old.id,
+                    "from_kind": old.kind,
+                    "to_kind": target_kind,
+                    "previous_valid_to": old.valid_to,
+                },
+            )
+            self._db.commit()
+            return WriteResult("promoted", promoted)
 
     # -- learning pause ------------------------------------------------------
 
@@ -920,6 +1214,16 @@ class MemoryVault:
         if "due_at" not in columns:
             self._db.execute("ALTER TABLE memory ADD COLUMN due_at TEXT")
         self._db.execute("CREATE INDEX IF NOT EXISTS memory_due ON memory(due_at)")
+        if "subject_ref" not in columns:
+            # NULL is the owner, so every existing row keeps its meaning (ADR 0006).
+            self._db.execute(
+                "ALTER TABLE memory ADD COLUMN subject_ref TEXT "
+                "CHECK (subject_ref IS NULL OR length(subject_ref) BETWEEN 1 AND 64)"
+            )
+        self._db.execute(
+            "CREATE INDEX IF NOT EXISTS memory_by_subject ON memory(subject_ref) "
+            "WHERE subject_ref IS NOT NULL"
+        )
         self._db.execute(
             "CREATE INDEX IF NOT EXISTS memory_active_kind "
             "ON memory(expired_at, kind, recorded_at)"
@@ -950,8 +1254,8 @@ class MemoryVault:
         """True if the same statement is already here, current or as the same version."""
         row = self._db.execute(
             f"SELECT 1 FROM memory m WHERE m.content_hash=? AND m.scope=? "  # noqa: S608
-            f"AND (m.recorded_at=? OR {_CURRENT})",
-            (memory.content_hash, memory.scope, memory.recorded_at, self.now()),
+            f"AND m.subject_ref IS ? AND (m.recorded_at=? OR {_CURRENT})",
+            (memory.content_hash, memory.scope, memory.subject_ref, memory.recorded_at, self.now()),
         ).fetchone()
         return row is not None
 
@@ -1069,7 +1373,7 @@ class MemoryVault:
             sensitivity="sensitive" if sensitive else "normal",
         )
         self._db.execute(
-            f"INSERT INTO memory({_COLUMNS}) VALUES ({','.join('?' * 18)})",  # noqa: S608
+            f"INSERT INTO memory({_COLUMNS}) VALUES ({','.join('?' * 19)})",  # noqa: S608
             (
                 m.id,
                 m.content_hash,
@@ -1089,6 +1393,7 @@ class MemoryVault:
                 m.use_count,
                 m.last_used_at,
                 m.due_at,
+                m.subject_ref,
             ),
         )
         self._db.execute(
@@ -1205,19 +1510,25 @@ class MemoryVault:
                     frontier.append(other)
         return sorted(seen)
 
-    def _current_by_hash(self, digest: str, scope: str, now: str) -> Memory | None:
+    def _current_by_hash(
+        self, digest: str, scope: str, now: str, subject: Subject = OWNER
+    ) -> Memory | None:
+        clause, subject_args = subject.sql()
         row = self._db.execute(
             f"SELECT {_prefixed()} FROM memory m "  # noqa: S608 - constant columns
-            f"WHERE m.content_hash=? AND m.scope=? AND {_CURRENT}",
-            (digest, scope, now),
+            f"WHERE m.content_hash=? AND m.scope=? AND {_CURRENT} AND {clause}",
+            (digest, scope, now, *subject_args),
         ).fetchone()
         return self._row_to_memory(row) if row else None
 
-    def _current_by_hash_any_scope(self, digest: str, now: str) -> Memory | None:
+    def _current_by_hash_any_scope(
+        self, digest: str, now: str, subject: Subject = OWNER
+    ) -> Memory | None:
+        clause, subject_args = subject.sql()
         row = self._db.execute(
             f"SELECT {_prefixed()} FROM memory m "  # noqa: S608 - constant columns
-            f"WHERE m.content_hash=? AND {_CURRENT} LIMIT 1",
-            (digest, now),
+            f"WHERE m.content_hash=? AND {_CURRENT} AND {clause} LIMIT 1",
+            (digest, now, *subject_args),
         ).fetchone()
         return self._row_to_memory(row) if row else None
 
@@ -1250,37 +1561,57 @@ class MemoryVault:
             "INSERT INTO audit(at, action, memory_id, detail) VALUES (?, ?, ?, ?)",
             (self.now(), action, memory_id, json.dumps(_withheld(detail), ensure_ascii=False)),
         )
+        export_hook.notify_vault_changed(self.path)
 
     def _row_to_memory(self, row: sqlite3.Row) -> Memory:
-        names = [
-            r["name"]
-            for r in self._db.execute(
-                "SELECT e.name FROM memory_entity me JOIN entity e ON e.id = me.entity_id "
-                "WHERE me.memory_id=? ORDER BY e.name",
-                (row["id"],),
-            )
-        ]
-        return Memory(
-            id=row["id"],
-            content_hash=row["content_hash"],
-            kind=row["kind"],
-            text=row["text"],
-            recorded_at=row["recorded_at"],
-            origin=row["origin"],
-            entities=tuple(names),
-            scope=row["scope"],
-            valid_from=row["valid_from"],
-            valid_to=row["valid_to"],
-            expired_at=row["expired_at"],
-            supersedes_id=row["supersedes_id"],
-            source=json.loads(row["source"] or "{}"),
-            confidence=float(row["confidence"]),
-            sensitivity=row["sensitivity"],
-            pinned=bool(row["pinned"]),
-            use_count=int(row["use_count"]),
-            last_used_at=row["last_used_at"],
-            due_at=row["due_at"],
+        return memory_from_row(self._db, row)
+
+
+def memory_from_row(db: sqlite3.Connection, row: sqlite3.Row) -> Memory:
+    """Build a ``Memory`` from a ``memory`` table row, loading its entities."""
+    names = [
+        r["name"]
+        for r in db.execute(
+            "SELECT e.name FROM memory_entity me JOIN entity e ON e.id = me.entity_id "
+            "WHERE me.memory_id=? ORDER BY e.name",
+            (row["id"],),
         )
+    ]
+    return Memory(
+        id=row["id"],
+        content_hash=row["content_hash"],
+        kind=row["kind"],
+        text=row["text"],
+        recorded_at=row["recorded_at"],
+        origin=row["origin"],
+        entities=tuple(names),
+        scope=row["scope"],
+        valid_from=row["valid_from"],
+        valid_to=row["valid_to"],
+        expired_at=row["expired_at"],
+        supersedes_id=row["supersedes_id"],
+        source=json.loads(row["source"] or "{}"),
+        confidence=float(row["confidence"]),
+        sensitivity=row["sensitivity"],
+        pinned=bool(row["pinned"]),
+        use_count=int(row["use_count"]),
+        last_used_at=row["last_used_at"],
+        due_at=row["due_at"],
+        subject_ref=row["subject_ref"] if "subject_ref" in row.keys() else None,
+    )
+
+
+def _normalize_iso_timestamp(value: str, *, field_name: str = "valid_to") -> str:
+    raw = str(value or "").strip()
+    if not raw:
+        raise ValueError(f"{field_name} is required")
+    try:
+        parsed = datetime.fromisoformat(raw.replace("Z", "+00:00"))
+    except ValueError as exc:
+        raise ValueError(f"invalid ISO timestamp for {field_name}: {value!r}") from exc
+    if parsed.tzinfo is None:
+        parsed = parsed.replace(tzinfo=UTC)
+    return parsed.astimezone(UTC).isoformat(timespec="seconds")
 
 
 def _prefixed() -> str:

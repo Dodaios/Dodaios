@@ -382,7 +382,7 @@ class TestLanguageCoverage:
         ack = generate_ack("run_shell", {}, language=hint, picker=_fresh())
         assert ack in _SHELL_ACK["de"]
 
-    @pytest.mark.parametrize("hint", ["fr", "tr", ""])
+    @pytest.mark.parametrize("hint", ["nl", "pl", ""])
     def test_unknown_hints_default_to_en(self, hint: str) -> None:
         # Every system phrase falls back to English (DEFAULT_LOCALE), never German.
         ack = generate_ack("run_shell", {}, language=hint, picker=_fresh())
@@ -461,7 +461,7 @@ class TestFinalSummaryMarker:
         assert final_summary_marker("en") == "Done."
 
     def test_unknown_language_defaults_to_en(self) -> None:
-        assert final_summary_marker("fr") == "Done."
+        assert final_summary_marker("nl") == "Done."
 
 
 class TestShouldPrependMarker:

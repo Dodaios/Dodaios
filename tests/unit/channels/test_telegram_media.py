@@ -28,6 +28,11 @@ _FREEZE = "Kann er das einfrieren?"  # i18n-allow
 _YES_IT_WORKS = "Ja, das geht."  # i18n-allow
 _YES = "Ja."  # i18n-allow
 
+@pytest.fixture(autouse=True)
+def _configured_owner(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("DODAIOS_TELEGRAM_OWNER_ID", "100")
+
+
 # ---------------------------------------------------------------- channel
 
 

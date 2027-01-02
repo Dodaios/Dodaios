@@ -1,7 +1,9 @@
 """Portable context handover across coding-agent runners and models.
 
-When a coding thread switches provider or runner, starts a fresh context
-window, or recovers from a lost native CLI session, the target starts a new
+When a coding thread switches provider or runner mid-conversation (for example,
+moving from Claude Code on Fable 5.2 to Antigravity on Gemini 4 Neon), forks on
+a CLI without headless native fork support, starts a fresh context window, or
+recovers from a lost native CLI session, the target runner starts a brand-new
 native conversation. Without a handover packet, that new session has no memory
 of what happened earlier in the thread.
 
@@ -123,6 +125,7 @@ _MAX_CMD_OUT_CHARS: Final[int] = 240
 _MAX_SUBAGENT_CHARS: Final[int] = 280
 _MAX_FILES_PER_TURN: Final[int] = 12
 _MAX_THREAD_FILES: Final[int] = 30
+_SAFE_FILENAME_RE: Final[re.Pattern[str]] = re.compile(r"[^A-Za-z0-9._-]+")
 _ASK_FENCE_RE: Final[re.Pattern[str]] = re.compile(
     r"```[ \t]*jarvis-ask[ \t]*\r?\n.*?\r?\n?```", re.DOTALL
 )
@@ -747,27 +750,16 @@ def _write_overflow_transcript(session_id: str, turns: list[HandoverTurn]) -> st
     if not session_id:
         return ""
     try:
-        import hashlib
-        import tempfile
-        from pathlib import Path
-
         from dodaios.core.private_tmp import private_temp_folder
 
-        safe = hashlib.sha256(session_id.encode("utf-8")).hexdigest()
+        safe = _SAFE_FILENAME_RE.sub("_", session_id)[:64] or "thread"
         folder = private_temp_folder("dodaios-context-handover")
         target = folder / f"{safe}.md"
+        tmp = folder / f"{safe}.{os.getpid()}.tmp"
         body = "\n\n".join(_render_turn(t, max_user=16_000, max_assistant=16_000) for t in turns)
         header = f"# Full Thread Transcript ({len(turns)} turns)\n\n"
-        stream = tempfile.NamedTemporaryFile(
-            mode="w", encoding="utf-8", dir=folder, suffix=".tmp", delete=False
-        )
-        tmp = Path(stream.name)
-        try:
-            with stream:
-                stream.write(f"{header}{body}\n")
-            os.replace(tmp, target)
-        finally:
-            tmp.unlink(missing_ok=True)
+        tmp.write_text(f"{header}{body}\n", encoding="utf-8")
+        os.replace(tmp, target)
         return str(target)
     except OSError as exc:
         log.warning(
@@ -863,6 +855,9 @@ def build_handover(
         sections.append(summary)
     sections.append(f"## Prior Conversation ({len(selected)}/{len(turns)} turns)\n\n{body}")
     block = f"{HANDOVER_OPEN}\n" + "\n\n".join(sections) + f"\n{HANDOVER_CLOSE}"
+    # Recorded text must not close a history wrapper the caller puts this
+    # block inside (``thread_handoff``'s ``<conversation_so_far>``).
+    block = block.replace("</conversation_so_far>", "</ conversation_so_far>")
     est_tokens = max(1, (len(block) + CHARS_PER_TOKEN - 1) // CHARS_PER_TOKEN)
     return HandoverPacket(
         block=block,

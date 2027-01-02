@@ -1,5 +1,6 @@
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { ChatLinkCwd } from "./chatPaths";
 import { ChatMarkdown, mediaKind, normalizeMediaMarkup, safeMediaUrl } from "./ChatMarkdown";
 import { isRemoteMedia, PictureDisplayContext, PictureLayoutContext } from "./MediaPreview";
 
@@ -321,21 +322,21 @@ describe("shared chat media", () => {
   it("opens a local file link on this computer instead of navigating", () => {
     const fetchMock = vi.fn(async () => ({ ok: true, json: async () => ({ opened: true }) }));
     vi.stubGlobal("fetch", fetchMock);
-    render(<ChatMarkdown text="[Clip](C:/Users/me/Downloads/Clip.mp4)" />);
-    const link = screen.getByRole("link", { name: "Clip" });
-    expect(link.getAttribute("href")).toBe("#jarvis-local=" + encodeURIComponent("C:/Users/me/Downloads/Clip.mp4"));
+    render(<ChatMarkdown text="[Report](C:/Users/me/Downloads/Report.pdf)" />);
+    const link = screen.getByRole("link", { name: "Report" });
+    expect(link.getAttribute("href")).toBe("#jarvis-local=" + encodeURIComponent("C:/Users/me/Downloads/Report.pdf"));
     fireEvent.click(link);
     expect(fetchMock).toHaveBeenCalledWith("/api/settings/open-path", expect.objectContaining({
       method: "POST",
-      body: JSON.stringify({ path: "C:/Users/me/Downloads/Clip.mp4" }),
+      body: JSON.stringify({ path: "C:/Users/me/Downloads/Report.pdf" }),
     }));
     vi.unstubAllGlobals();
   });
 
   it.each([
-    ["[Clip](file:///C:/Users/Administrator/Downloads/Clip.mp4)", "C:/Users/Administrator/Downloads/Clip.mp4"],
     ["[notes.md](notes.md)", "notes.md"],
-    ["[shot.png](shot.png)", "shot.png"],
+    ["[Report](file:///C:/Users/Administrator/Downloads/Report.pdf)", "C:/Users/Administrator/Downloads/Report.pdf"],
+    ["[data.csv](data.csv)", "data.csv"],
   ])("opens %s on this computer", (markdown, path) => {
     const fetchMock = vi.fn(async () => ({ ok: true, json: async () => ({ opened: true }) }));
     vi.stubGlobal("fetch", fetchMock);
@@ -346,6 +347,55 @@ describe("shared chat media", () => {
     expect(fetchMock).toHaveBeenCalledWith("/api/settings/open-path", expect.objectContaining({
       method: "POST",
       body: JSON.stringify({ path }),
+    }));
+    vi.unstubAllGlobals();
+  });
+
+  it("draws a picture, video or sound the answer links on this computer", () => {
+    const { container } = render(<ChatMarkdown text={[
+      "[Clip](clip.mp4)",
+      "![Shot](shot.png)",
+      "[Tune](song.mp3)",
+      "[Vector](logo.svg)",
+    ].join("\n\n")} />);
+    expect(container.querySelector("video")?.getAttribute("src")).toBe("/api/agent-chat/local-media?path=clip.mp4");
+    expect(screen.getByRole("img").getAttribute("src")).toBe("/api/agent-chat/local-media?path=shot.png");
+    expect(container.querySelector("audio")?.getAttribute("src")).toBe("/api/agent-chat/local-media?path=song.mp3");
+    // SVG can carry script: it stays a link that opens on the computer, not a drawn file.
+    const svg = screen.getByRole("link", { name: "Vector" });
+    expect(svg.getAttribute("href")).toBe("#jarvis-local=" + encodeURIComponent("logo.svg"));
+  });
+
+  it("resolves a relative media link inside the chat's folder", () => {
+    const { container } = render(
+      <ChatLinkCwd.Provider value="C:/work/project">
+        <ChatMarkdown text="[Clip](out/clip.mp4)" />
+      </ChatLinkCwd.Provider>,
+    );
+    expect(container.querySelector("video")?.getAttribute("src")).toBe(
+      "/api/agent-chat/local-media?path=out%2Fclip.mp4&cwd=C%3A%2Fwork%2Fproject",
+    );
+  });
+
+  it("plays a Windows drive video linked with a leading slash", () => {
+    const { container } = render(<ChatMarkdown text="[playtest_v2.mp4](</D:/IdeaProjects/project/playtest_v2.mp4>)" />);
+    expect(container.querySelector("video")?.getAttribute("src")).toBe(
+      "/api/agent-chat/local-media?path=D%3A%2FIdeaProjects%2Fproject%2Fplaytest_v2.mp4",
+    );
+  });
+
+  it("sends the chat's folder when a relative link opens on this computer", () => {
+    const fetchMock = vi.fn(async () => ({ ok: true, json: async () => ({ opened: true }) }));
+    vi.stubGlobal("fetch", fetchMock);
+    render(
+      <ChatLinkCwd.Provider value="C:/work/project">
+        <ChatMarkdown text="[docs](docs/)" />
+      </ChatLinkCwd.Provider>,
+    );
+    fireEvent.click(screen.getByRole("link", { name: "docs" }));
+    expect(fetchMock).toHaveBeenCalledWith("/api/settings/open-path", expect.objectContaining({
+      method: "POST",
+      body: JSON.stringify({ path: "docs/", cwd: "C:/work/project" }),
     }));
     vi.unstubAllGlobals();
   });
@@ -613,5 +663,41 @@ describe("a web link's logo and first word", () => {
     expect(kept?.textContent).toBe("Local-first");
     expect(within(kept as HTMLElement).getByTestId("web-link-icon")).toBeTruthy();
     expect(link.textContent).toBe("Local-first open source alternative");
+  });
+});
+
+describe("windows paths written with backslashes", () => {
+  const media = (container: HTMLElement) => container.querySelector("img")?.getAttribute("src");
+
+  it("draws a picture whose path uses backslashes, even before punctuation", () => {
+    const { container } = render(<ChatMarkdown text={"![A](C:\\Users\\me\\repo-wt\\docs\\shot.png)\n\n![B](C:\\Users\\me\\.jarvis\\_evidence\\-run\\shot.png)\n\n![C](<C:\\Users\\My Docs\\.jarvis\\shot.png>)"} />);
+    const sources = Array.from(container.querySelectorAll("img"), img => img.getAttribute("src"));
+    expect(sources).toEqual([
+      "/api/agent-chat/local-media?path=C%3A%2FUsers%2Fme%2Frepo-wt%2Fdocs%2Fshot.png",
+      "/api/agent-chat/local-media?path=C%3A%2FUsers%2Fme%2F.jarvis%2F_evidence%2F-run%2Fshot.png",
+      "/api/agent-chat/local-media?path=C%3A%2FUsers%2FMy+Docs%2F.jarvis%2Fshot.png",
+    ]);
+    expect(screen.queryByRole("status")).toBeNull();
+  });
+
+  it("opens a linked document whose path uses backslashes", () => {
+    const fetchMock = vi.fn(async () => ({ ok: true, json: async () => ({ opened: true }) }));
+    vi.stubGlobal("fetch", fetchMock);
+    render(<ChatMarkdown text={"[Report](C:\\Users\\me\\Downloads\\Report.pdf)"} />);
+    fireEvent.click(screen.getByRole("link", { name: "Report" }));
+    expect(fetchMock).toHaveBeenCalledWith("/api/settings/open-path", expect.objectContaining({
+      body: JSON.stringify({ path: "C:/Users/me/Downloads/Report.pdf" }),
+    }));
+  });
+
+  it("leaves code, shares and escaped parentheses as written", () => {
+    for (const text of [
+      "`![x](C:\\Users\\me\\shot.png)`",
+      "```\n![x](C:\\Users\\me\\shot.png)\n```",
+      "![x](\\\\server\\share\\shot.png)",
+      "![x](docs/img\\(1\\).png)",
+    ]) expect(normalizeMediaMarkup(text)).toBe(text);
+    expect(normalizeMediaMarkup("![x](C:\\Users\\me\\shot.png)")).toBe("![x](C:/Users/me/shot.png)");
+    expect(media(render(<ChatMarkdown text={"![x](\\\\server\\share\\shot.png)"} />).container) ?? "").not.toContain("local-media");
   });
 });

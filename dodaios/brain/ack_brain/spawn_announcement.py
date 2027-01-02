@@ -327,11 +327,11 @@ def _resolve_language(explicit: str | None, utterance: str) -> str:
         raw = str(explicit).strip().lower()
         if raw and raw not in ("auto", "unknown", "und"):
             from dodaios.core.turn_language import normalize_any_language_tag
-            from dodaios.i18n.locales import is_known_language, phrase_locale
+            from dodaios.i18n.locales import is_known_language, phrase_locale_in
 
             norm = normalize_any_language_tag(raw)
             if is_known_language(norm):
-                return phrase_locale(norm)
+                return phrase_locale_in(norm, _FALLBACK_SPAWN)
     detected = detect_text_language(utterance or "")
     return detected if detected in ("de", "en", "es", "pt") else DEFAULT_LOCALE
 

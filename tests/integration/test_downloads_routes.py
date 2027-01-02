@@ -214,3 +214,121 @@ def test_open_reveals_a_program_instead_of_launching_it(
     assert res.status_code == 200, res.text
     assert opened == []
     assert revealed == [f.resolve()]
+
+
+def test_save_from_url_disabled_returns_404(home: Path) -> None:
+    client = _client(native=False, home=home)
+    res = client.post(
+        "/api/downloads/save-from-url",
+        json={"url": "/api/outputs/chat-media-1/files/demo.mp4/download"},
+    )
+    assert res.status_code == 404
+
+
+@pytest.mark.parametrize(
+    "bad_url",
+    [
+        "https://example.com/video.mp4",
+        "//example.com/video.mp4",
+        "/etc/passwd",
+        "/api/settings/something",
+    ],
+)
+def test_save_from_url_rejects_unsupported_urls(home: Path, bad_url: str) -> None:
+    client = _client(native=True, home=home)
+    res = client.post("/api/downloads/save-from-url", json={"url": bad_url})
+    assert res.status_code == 400
+
+
+def test_save_from_url_copies_outputs_video_and_preserves_extension(
+    home: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import dodaios.ui.web.outputs_routes as outputs_routes
+
+    src = home / "archived-demo.mp4"
+    src.write_bytes(b"\x00\x00\x00\x18ftypmp42video-bytes")
+    def _resolve(_req: object, slug: str, rel: str) -> Path | None:
+        return src if (slug == "chat-media-1" and rel == "archived-demo.mp4") else None
+
+    monkeypatch.setattr(outputs_routes, "_resolve_artifact_target", _resolve)
+
+    client = _client(native=True, home=home)
+    url = "/api/outputs/chat-media-1/files/archived-demo.mp4/download?disposition=attachment"
+    res = client.post(
+        "/api/downloads/save-from-url",
+        json={"url": url, "filename": "My Demo Video"},
+    )
+    assert res.status_code == 200, res.text
+    body = res.json()
+    saved = Path(body["saved_path"])
+    assert saved.parent == (home / "Downloads").resolve()
+    assert saved.name == "My Demo Video.mp4"
+    assert saved.read_bytes() == src.read_bytes()
+    assert body["bytes_written"] == len(src.read_bytes())
+
+
+def test_save_from_url_copies_local_media_video_and_rejects_svg(
+    home: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import dodaios.platform.open_path as open_path
+
+    mp4 = home / "clip.mp4"
+    mp4.write_bytes(b"mp4-content")
+    svg = home / "vector.svg"
+    svg.write_text("<svg/>", encoding="utf-8")
+
+    monkeypatch.setattr(
+        open_path,
+        "prepare_chat_open",
+        lambda path, _cwd=None: Path(path),
+    )
+
+    import dodaios.ui.web.surface_security as surface_security
+
+    monkeypatch.setattr(surface_security, "is_loopback_request", lambda _scope: True)
+    client = _client(native=True, home=home)
+    ok = client.post(
+        "/api/downloads/save-from-url",
+        json={"url": f"/api/agent-chat/local-media?path={mp4.as_posix()}"},
+    )
+    assert ok.status_code == 200, ok.text
+    saved = Path(ok.json()["saved_path"])
+    assert saved.name == "clip.mp4"
+    assert saved.read_bytes() == b"mp4-content"
+
+    bad = client.post(
+        "/api/downloads/save-from-url",
+        json={"url": f"/api/agent-chat/local-media?path={svg.as_posix()}"},
+    )
+    assert bad.status_code == 404
+
+
+def test_save_from_url_copies_appshot_library_video(
+    home: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from types import SimpleNamespace
+
+    import dodaios.appshot.media_library as media_library
+
+    rec = home / "recording-123.mp4"
+    rec.write_bytes(b"appshot-mp4")
+    monkeypatch.setattr(
+        media_library,
+        "get_item",
+        lambda shot_id, variant="original": SimpleNamespace(path=rec)
+        if shot_id == "abc123" and variant == "original"
+        else None,
+    )
+
+    client = _client(native=True, home=home)
+    res = client.post(
+        "/api/downloads/save-from-url",
+        json={
+            "url": "/api/appshot/library/abc123/image?variant=original&v=1",
+            "filename": "appshot-2026.mp4",
+        },
+    )
+    assert res.status_code == 200, res.text
+    saved = Path(res.json()["saved_path"])
+    assert saved.name == "appshot-2026.mp4"
+    assert saved.read_bytes() == b"appshot-mp4"

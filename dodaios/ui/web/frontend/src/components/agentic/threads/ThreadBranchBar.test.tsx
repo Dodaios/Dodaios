@@ -168,7 +168,6 @@ describe("ThreadBranchBar", () => {
     const machine = screen.getByTestId("thread-machine") as HTMLButtonElement;
     expect(machine.disabled).toBe(false);
     expect(machine.dataset.working).toBe("true");
-    expect(screen.queryByTestId("thread-handover-chip")).toBeNull();
   });
 });
 

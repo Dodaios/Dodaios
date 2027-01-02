@@ -22,7 +22,7 @@ import "./quickChat.css";
 
 // Start fetching the chat view chunk in parallel with QuickChatWindow mount so
 // the overlay skips the sequential lazy-chunk waterfall without bloating index.js.
-void import("@/components/dodaiosChat/DodaiosChatView");
+void import("@/components/home/ChatStage");
 
 /** The native bar owns the collapsed state. Hide this window through its
  * shell, without a network round trip. Other desktop hosts use the API. */

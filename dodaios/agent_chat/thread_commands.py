@@ -30,6 +30,8 @@ from typing import Any, Final
 
 from dodaios.agent_chat import thread_clear
 from dodaios.agent_chat.effort import ORDER as EFFORT_ORDER
+from dodaios.agent_chat.effort import effort_levels
+from dodaios.agent_chat.speed import SPEED_RUNNERS, normalize_speed
 from dodaios.agent_chat.permissions import allows_more, normalize_permission, permission_ids
 from dodaios.core.git_safe import all_but_args, not_checked, passive_git, unchecked_files
 from dodaios.core.process_utils import NO_WINDOW_CREATIONFLAGS
@@ -67,7 +69,12 @@ _MODEL_RUNNERS: Final[frozenset[str]] = frozenset(
 )
 
 #: Coding-thread runners that accept reasoning effort.
-_EFFORT_RUNNERS: Final[frozenset[str]] = frozenset({"codex-cli", "agy-cli", "grok-cli"})
+_EFFORT_RUNNERS: Final[frozenset[str]] = frozenset(
+    {"codex-cli", "agy-cli", "grok-cli", "opencode-cli", "devin-cli"}
+)
+
+#: Non-Claude coding-thread runners that support a response speed tier.
+_SPEED_RUNNERS: Final[frozenset[str]] = SPEED_RUNNERS - _CLAUDE_NATIVE
 
 #: Coding-thread runners that support a ``plan`` permission mode.
 _PLAN_RUNNERS: Final[frozenset[str]] = frozenset(
@@ -79,6 +86,7 @@ _PLAN_RUNNERS: Final[frozenset[str]] = frozenset(
         "kimi-cli",
         "cursor-cli",
         "devin-cli",
+        "devin-cloud-cli",
     }
 )
 
@@ -91,8 +99,19 @@ _PERMISSION_RUNNERS: Final[frozenset[str]] = frozenset(
         "opencode-cli",
         "cursor-cli",
         "devin-cli",
+        "devin-cloud-cli",
     }
 )
+
+#: Non-Claude runners that can report plan/quota usage through ``/usage``.
+_USAGE_PLATFORMS: Final[dict[str, str]] = {
+    "codex-cli": "codex",
+    "agy-cli": "antigravity",
+    "grok-cli": "grok-build",
+    "devin-cli": "devin",
+    "devin-cloud-cli": "devin",
+}
+_USAGE_RUNNERS: Final[frozenset[str]] = frozenset(_USAGE_PLATFORMS)
 
 #: All non-Claude coding-thread runners handled by this module.
 _SUPPORTED_RUNNERS: Final[frozenset[str]] = frozenset(
@@ -104,6 +123,7 @@ _SUPPORTED_RUNNERS: Final[frozenset[str]] = frozenset(
         "kimi-cli",
         "cursor-cli",
         "devin-cli",
+        "devin-cloud-cli",
         "dsh-cli",
     }
 )
@@ -276,6 +296,17 @@ def suggestions_for(runner: str) -> list[Any]:
                 argument_hint="[low|medium|high|max]",
             )
         )
+    if runner in _SPEED_RUNNERS:
+        rows.append(
+            Suggestion(
+                value="speed",
+                label="speed",
+                hint="Show or set response speed tier for this thread",
+                kind="command",
+                group=GROUP_CLI,
+                argument_hint="[fast|lightning|priority|off]",
+            )
+        )
     if runner in _PLAN_RUNNERS:
         rows.append(
             Suggestion(
@@ -312,12 +343,12 @@ def suggestions_for(runner: str) -> list[Any]:
                 argument_hint="[prompt]",
             )
         )
-    if runner == "grok-cli":
+    if runner in _USAGE_RUNNERS:
         rows.append(
             Suggestion(
                 value="usage",
                 label="usage",
-                hint="Show Grok Build plan and token usage",
+                hint="Show plan and quota usage for the active seat",
                 kind="command",
                 group=GROUP_CLI,
                 localize_hint=True,
@@ -362,10 +393,11 @@ def _runner_allows(runner: str, cmd: str) -> bool:
     gates: dict[str, frozenset[str]] = {
         "model": _MODEL_RUNNERS,
         "effort": _EFFORT_RUNNERS,
+        "speed": _SPEED_RUNNERS,
         "plan": _PLAN_RUNNERS,
         "permissions": _PERMISSION_RUNNERS,
         "ask": frozenset({"cursor-cli"}),
-        "usage": frozenset({"grok-cli"}),
+        "usage": _USAGE_RUNNERS,
         "compact": frozenset({"codex-cli"}),
         "init": frozenset({"codex-cli"}),
     }
@@ -475,7 +507,8 @@ async def _exec_effort(service: Any, session: Any, args: str) -> CommandOutcome:
         await _emit_notice(service, sid, f"Active effort: {current} (choices: {choices}, default)")
         return CommandOutcome(handled=True)
     level = args.split()[0].lower()
-    if level in {"default", "none", "auto"}:
+    provider_levels = effort_levels(getattr(session, "provider", ""))
+    if level in {"default", "auto", "off"} or (level == "none" and "none" not in provider_levels):
         service.store.update_session(sid, effort="")
         await _emit_session_patch(service, sid, {"effort": ""})
         await _emit_notice(service, sid, "Effort reset to default.")
@@ -489,6 +522,37 @@ async def _exec_effort(service: Any, session: Any, args: str) -> CommandOutcome:
     service.store.update_session(sid, effort=level)
     await _emit_session_patch(service, sid, {"effort": level})
     await _emit_notice(service, sid, f"Effort set to {level}.")
+    return CommandOutcome(handled=True)
+
+
+async def _exec_speed(service: Any, session: Any, args: str) -> CommandOutcome:
+    sid = session.session_id
+    if not args:
+        current = getattr(session, "speed", "") or "standard"
+        await _emit_notice(
+            service,
+            sid,
+            f"Active speed: {current} "
+            "(use /speed <tier> such as fast, lightning, priority, or /speed off)",
+        )
+        return CommandOutcome(handled=True)
+    raw = args.split()[0].lower()
+    if raw in {"off", "standard", "default", "normal", "none"}:
+        service.store.update_session(sid, speed="")
+        await _emit_session_patch(service, sid, {"speed": ""})
+        await _emit_notice(service, sid, "Speed reset to standard.")
+        return CommandOutcome(handled=True)
+    tier = normalize_speed(raw)
+    if not tier:
+        await _emit_notice(
+            service,
+            sid,
+            f"Unknown speed '{raw}'. Use a valid tier (e.g. fast, lightning, priority) or 'off'.",
+        )
+        return CommandOutcome(handled=True)
+    service.store.update_session(sid, speed=tier)
+    await _emit_session_patch(service, sid, {"speed": tier})
+    await _emit_notice(service, sid, f"Speed set to {tier}.")
     return CommandOutcome(handled=True)
 
 
@@ -557,23 +621,97 @@ async def _exec_status(service: Any, session: Any, runner: str) -> CommandOutcom
         f"Provider: {session.provider} ({runner})",
         f"Model: {session.model or '(default)'}",
         f"Effort: {session.effort or 'default'}",
-        f"Permissions: {session.permission_mode or 'default'}",
-        f"Folder: {session.cwd or '(none)'}",
-        f"Session: {session.vendor_session or '(new)'}",
     ]
+    speed = getattr(session, "speed", "") or ""
+    if runner in _SPEED_RUNNERS or speed:
+        lines.append(f"Speed: {speed or 'standard'}")
+    lines.extend(
+        [
+            f"Permissions: {session.permission_mode or 'default'}",
+            f"Folder: {session.cwd or '(none)'}",
+            f"Session: {session.vendor_session or '(new)'}",
+        ]
+    )
     await _emit_notice(service, session.session_id, "\n".join(lines))
     return CommandOutcome(handled=True)
 
 
-async def _exec_grok_usage(service: Any, session: Any) -> CommandOutcome:
-    from dodaios.agent_chat.runner_cli import read_grok_usage
+def _format_usage_window(window: Any) -> str:
+    label = (getattr(window, "label", "") or "").strip()
+    if not label:
+        kind = str(getattr(window, "kind", "") or "window")
+        minutes = getattr(window, "window_minutes", None)
+        scope = str(getattr(window, "scope", "") or "").strip()
+        if kind == "session" and isinstance(minutes, int) and minutes > 0:
+            label = f"{minutes // 60}h" if minutes % 60 == 0 else f"{minutes}m"
+        elif kind == "weekly_scoped" and scope:
+            label = f"Weekly ({scope})"
+        else:
+            label = kind.replace("_", " ").title()
+    pct = float(getattr(window, "percent", 0.0))
+    pct_str = f"{pct:.0f}%" if abs(pct - round(pct)) < 0.05 else f"{pct:.1f}%"
+    line = f"- {label}: {pct_str} used"
+    resets = (getattr(window, "resets_at", None) or "").strip()
+    if resets:
+        line += f" (resets {resets})"
+    return line
 
-    folder = _session_folder(session.cwd)
+
+def _read_account_usage_summary(platform: str, account_id: str) -> str:
+    from dodaios import agent_accounts, agent_usage
+
+    account = None
+    if account_id:
+        for candidate in agent_accounts.list_accounts(platform):
+            if candidate.id == account_id:
+                account = candidate
+                break
+    if account is None:
+        account = agent_accounts.active_account(platform)
+    usage = agent_usage.read_usage(account)
+    header = f"Usage ({account.label})"
+    if usage.plan:
+        header += f" — {usage.plan}"
+    if usage.status != "ok":
+        detail = usage.message or f"Status: {usage.status}."
+        return f"{header}\n{detail}"
+    lines = [header]
+    if usage.windows:
+        lines.extend(_format_usage_window(w) for w in usage.windows)
+    elif usage.message:
+        lines.append(usage.message)
+    else:
+        lines.append("No active limit windows reported.")
+    if usage.source:
+        meta = f"Source: {usage.source}"
+        if usage.as_of:
+            meta += f" (as of {usage.as_of})"
+        lines.append(meta)
+    return "\n".join(lines)
+
+
+async def _exec_usage(service: Any, session: Any, runner: str) -> CommandOutcome:
+    if runner == "grok-cli":
+        from dodaios.agent_chat.runner_cli import read_grok_usage
+
+        folder = _session_folder(session.cwd)
+        try:
+            summary = await asyncio.to_thread(read_grok_usage, folder)
+        except (OSError, RuntimeError, ValueError, subprocess.SubprocessError) as exc:
+            log.debug("thread_commands: grok usage failed: %s", exc)
+            summary = f"Could not read Grok Build usage: {exc}"
+        await _emit_notice(service, session.session_id, summary)
+        return CommandOutcome(handled=True)
+
+    platform = _USAGE_PLATFORMS.get(runner)
+    if not platform:
+        return CommandOutcome(handled=False)
+    account_id = getattr(session, "account_id", "") or ""
     try:
-        summary = await asyncio.to_thread(read_grok_usage, folder)
-    except (OSError, RuntimeError, ValueError, subprocess.SubprocessError) as exc:
-        log.debug("thread_commands: grok usage failed: %s", exc)
-        summary = f"Could not read Grok Build usage: {exc}"
+        summary = await asyncio.to_thread(_read_account_usage_summary, platform, account_id)
+    except Exception as exc:  # broad-except: slash command must report cleanly, never crash turn  # noqa: BLE001
+        log.debug("thread_commands: usage read failed for %s: %s", runner, exc)
+        summary = f"Could not read {platform} usage: {exc}"
     await _emit_notice(service, session.session_id, summary)
     return CommandOutcome(handled=True)
 
@@ -597,8 +735,6 @@ async def _exec_provider_specific(
     cmd, args, sid = _canonical_name(parsed.name), parsed.args, session.session_id
     if cmd == "ask" and runner == "cursor-cli":
         return await _exec_ask(service, session, args, text)
-    if cmd == "usage" and runner == "grok-cli":
-        return await _exec_grok_usage(service, session)
     if runner == "codex-cli" and cmd == "compact":
         return await _exec_codex_compact(service, session)
     if runner == "codex-cli" and cmd == "init":
@@ -759,6 +895,8 @@ async def execute(
         return await _exec_model(service, session, args)
     if cmd == "effort":
         return await _exec_effort(service, session, args)
+    if cmd == "speed":
+        return await _exec_speed(service, session, args)
     if cmd == "permissions":
         return await _exec_permissions(service, session, runner, args)
     if cmd == "plan":
@@ -767,6 +905,8 @@ async def execute(
         return await _exec_rename(service, session, args)
     if cmd == "status":
         return await _exec_status(service, session, runner)
+    if cmd == "usage":
+        return await _exec_usage(service, session, runner)
     if cmd == "diff":
         summary = await asyncio.to_thread(_git_diff_summary, session.cwd or "")
         await _emit_notice(service, session.session_id, summary)

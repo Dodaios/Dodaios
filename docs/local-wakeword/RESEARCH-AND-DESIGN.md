@@ -1,5 +1,9 @@
 # Dodaios wake model v2
 
+> In this fork the detector is one engine among several. It runs only when the
+> wake phrase is "Dodaios"; every other phrase uses the engines described in
+> [CUSTOM-WAKE-WORD-DESIGN.md](CUSTOM-WAKE-WORD-DESIGN.md).
+
 The application recognizes one word, **Dodaios**. The CPU detector accepts
 little-endian signed 16-bit mono audio at 16 kHz. It keeps 15,520 samples
 (970 ms), evaluates every 60 ms and requires two consecutive scores of at

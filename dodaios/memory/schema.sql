@@ -64,6 +64,16 @@ CREATE TRIGGER IF NOT EXISTS messages_au AFTER UPDATE ON messages BEGIN
     VALUES (new.id, new.text, coalesce(new.tool_calls, ''), coalesce(new.reasoning, ''));
 END;
 
+-- Whose turn a message was (BL-010, ADR 0006). One optional row per message: no row is
+-- the owner, which is every message written before this table existed, so nothing is
+-- migrated. A side table instead of a messages column because this script runs on every
+-- open and a plain ADD COLUMN would fail when it runs twice.
+CREATE TABLE IF NOT EXISTS message_speaker (
+    message_id  INTEGER PRIMARY KEY,
+    speaker_ref TEXT NOT NULL CHECK (length(speaker_ref) BETWEEN 1 AND 64)
+);
+CREATE INDEX IF NOT EXISTS idx_message_speaker_ref ON message_speaker(speaker_ref);
+
 -- Small-KV-Store für beliebige Namespaces (für MemoryStore.put/get/forget).
 CREATE TABLE IF NOT EXISTS kv_store (
     namespace   TEXT NOT NULL,

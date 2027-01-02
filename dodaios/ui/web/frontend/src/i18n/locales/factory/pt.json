@@ -234,7 +234,7 @@
       },
       "calm": "Menos movimento de câmera",
       "calm_note": "Sem balanço ao andar e sem figuras oscilando; o bonde espera na primeira parada.",
-      "sound_note": "Paisagem sonora industrial opcional; silenciada por padrão e alternável na interface.",
+      "sound_note": "A Fábrica não tem som.",
       "start_over": "Recomeçar a visita"
     },
     "viewer": {

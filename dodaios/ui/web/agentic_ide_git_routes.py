@@ -147,8 +147,18 @@ class PrepareRequest(FolderRequest):
     base: str = Field("", max_length=400, description="Base branch/commit, or worktree path")
 
 
+class PathsRequest(FolderRequest):
+    paths: list[str] = Field(..., min_length=1, max_length=20_000)
+
+
 class CommitRequest(FolderRequest):
     message: str = Field(..., min_length=1, max_length=5000)
+    staged_only: bool = Field(False, description="Commit only already-staged changes")
+    paths: list[str] | None = Field(
+        default=None,
+        max_length=20_000,
+        description="Optional explicit repository-relative paths to commit selectively",
+    )
 
 
 class PullRequestRequest(FolderRequest):
@@ -561,7 +571,7 @@ def _read_thread_commits(session: Any, folder: str, store: Any) -> list[dict]:
     from dodaios.agent_chat.subagent_transcripts import discover_subagents
 
     events = store.commit_events(session.session_id)
-    if session.forked_from:
+    if getattr(session, "forked_from", None):
         # Forks copy earlier tool calls with the original event timestamps.
         events = [event for event in events if event["ts_ms"] >= session.created_ms]
     ids = pane_changes.confirmed_commit_ids(events)
@@ -1091,6 +1101,24 @@ def prepared_checkout(req: PrepareRequest, *, run_setup: bool = True) -> git_ops
         raise _fail(exc) from exc
 
 
+@router.post("/stage", summary="Stage specific repository-relative paths")
+def stage_selected_paths(req: PathsRequest) -> dict:
+    try:
+        staged = git_ops.stage_files(req.folder, req.paths)
+    except GitError as exc:
+        raise _fail(exc) from exc
+    return {"ok": True, "paths": staged}
+
+
+@router.post("/unstage", summary="Unstage specific repository-relative paths")
+def unstage_selected_paths(req: PathsRequest) -> dict:
+    try:
+        unstaged = git_ops.unstage_files(req.folder, req.paths)
+    except GitError as exc:
+        raise _fail(exc) from exc
+    return {"ok": True, "paths": unstaged}
+
+
 @router.post("/prepare", summary="Prepare a checkout for a new workspace or agent")
 def prepare_checkout(req: PrepareRequest, request: Request = None) -> dict:  # type: ignore[assignment]
     """A new worktree runs the setup of the repository's ``dodaios.json``, unless the
@@ -1102,10 +1130,14 @@ def prepare_checkout(req: PrepareRequest, request: Request = None) -> dict:  # t
     return made
 
 
-@router.post("/commit", summary="Stage every change and commit it")
+@router.post("/commit", summary="Commit all changes, or only staged/selected paths")
 def commit_changes(req: CommitRequest) -> dict:
     try:
-        sha = git_ops.commit_all(_repository_folder(req.folder), req.message)
+        folder = _repository_folder(req.folder)
+        if req.staged_only or req.paths is not None:
+            sha = git_ops.commit_staged(folder, req.message, paths=req.paths)
+        else:
+            sha = git_ops.commit_all(folder, req.message)
     except GitError as exc:
         raise _fail(exc) from exc
     return {"ok": True, "commit": sha}

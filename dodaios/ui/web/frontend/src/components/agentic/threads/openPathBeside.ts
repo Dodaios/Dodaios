@@ -1,11 +1,13 @@
 import { openOutsideFile, type OpenedPath } from "@/components/agentic/editor/editorApi";
 import type { ChatDragRef } from "@/components/agentic/paneDrop";
 import { fetchTypeahead } from "@/lib/agentChatApi";
+import { useIdeProjectsStore } from "@/store/ideProjects";
+import { panelWorkspace } from "@/store/ideChat";
 import { absoluteFilePath, chatSideFile, useSideFileStore, type BesideDiffContext } from "@/store/sideFile";
 import { matchProjectPath } from "./projectPathMatch";
 
 /** A path with no drive, no leading slash and no `~`: an answer named it from some folder. */
-function isRelative(path: string): boolean {
+export function isRelative(path: string): boolean {
   return !/^(?:[a-z]:[\\/]|[\\/]|~(?:[\\/]|$))/i.test(path.trim());
 }
 
@@ -44,6 +46,15 @@ async function findInProject(path: string, folder: string): Promise<string | nul
     return null; // The lookup is a second chance; without it the path reads as missing.
   }
 }
+
+/** Where a path an answer names turned out to be. */
+export type LocatedPath =
+  /** A file: `shown` is how the File tab reads it, `target` how the server knows it. */
+  | { kind: "file"; shown: string; workspaceId: string; target: string }
+  /** A folder of the project: the Files tab can show it. */
+  | { kind: "folder"; workspaceId: string; path: string }
+  /** No workspace to read from, or nothing found; `elsewhere` may still be a folder on the computer. */
+  | { kind: "none"; elsewhere: string | null };
 
 function foldCandidate(candidate: string): string {
   const clean = candidate.trim().replace(/\\/g, "/").replace(/\/+$/, "");
@@ -110,6 +121,42 @@ export async function resolveChatPath(
     if (found) return found;
   }
   return open(`~/${path.trim().replace(/^\.[\\/]/, "").replace(/\\/g, "/")}`);
+}
+
+/**
+ * Locate a path an answer names from the thread's folder (for HTML link clicks
+ * and other callers that need to know whether a path is a file or directory
+ * before deciding where to open it).
+ */
+export async function locatePath(path: string, folder: string): Promise<LocatedPath> {
+  const absolute = absoluteFilePath(path, folder);
+  const workspaceId = panelWorkspace()?.id ?? useIdeProjectsStore.getState().activeWorkspaceId;
+  if (!workspaceId) return { kind: "none", elsewhere: null };
+  const lookUp = async (candidate: string) => {
+    try {
+      return await openOutsideFile(workspaceId, candidate);
+    } catch {
+      return null; // Not here: try the next place it may be.
+    }
+  };
+  const as = (answer: { path: string; kind: "file" | "directory" }, shown: string): LocatedPath =>
+    answer.kind === "directory"
+      ? { kind: "folder", workspaceId, path: answer.path }
+      : { kind: "file", shown, workspaceId, target: answer.path };
+
+  const written = await lookUp(absolute);
+  if (written) return as(written, path);
+  let elsewhere = absolute;
+  if (isRelative(path) && folder) {
+    const inProject = await findInProject(path, folder);
+    const found = inProject ? await lookUp(inProject) : null;
+    if (inProject && found) return as(found, inProject);
+    if (inProject) elsewhere = inProject;
+    const home = `~/${path.trim().replace(/^\.[\\/]/, "").replace(/\\/g, "/")}`;
+    const atHome = await lookUp(home);
+    if (atHome) return as(atHome, isRelative(atHome.path) ? home : atHome.path);
+  }
+  return { kind: "none", elsewhere };
 }
 
 /**

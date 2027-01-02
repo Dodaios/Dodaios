@@ -40,11 +40,7 @@ def _fake_app(calls: dict) -> FastAPI:
 
     @app.get("/api/settings/wake-word")
     async def get_wake_word() -> dict:
-        return {"phrase": "Dodaios", "enabled": True}
-
-    @app.post("/api/settings/wake-word/activation")
-    async def activate_wake_word(body: dict) -> dict:
-        return {"enabled": body["enabled"]}
+        return {"phrase": "jarvis", "enabled": True}
 
     @app.post("/api/tts/switch")
     async def tts_switch(body: dict) -> dict:
@@ -151,17 +147,7 @@ async def test_path_param_substitution() -> None:
 async def test_get_command_works() -> None:
     result = await _tools()["wake-word-get"].execute({}, None)
     assert result.success is True
-    assert result.output["response"]["phrase"] == "Dodaios"
-
-
-async def test_wake_set_requires_consent_and_can_only_toggle() -> None:
-    command = _tools()["wake-word-set"]
-    assert command.risk_tier == "ask"
-    assert not (await command.execute({"phrase": "Old"}, None)).success
-    for enabled in (False, True):
-        result = await command.execute({"enabled": enabled}, None)
-        assert result.success
-        assert result.output["response"] == {"enabled": enabled}
+    assert result.output["response"]["phrase"] == "jarvis"
 
 
 async def test_http_error_surfaces_detail() -> None:

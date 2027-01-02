@@ -40,9 +40,46 @@ class SwitchWindowTool:
                 "type": "string",
                 "description": "Substring that must appear in the window title",
             },
+            "move_to_monitor": {
+                "type": "string",
+                "description": (
+                    "Optional target monitor after focusing ('primary', 'largest', "
+                    "'next', 'previous', 'left', 'right', or 1-based index like '2')"
+                ),
+            },
         },
         "required": ["title_contains"],
     }
+
+    async def _maybe_move_focused_window(self, title: str, move_to_monitor: str) -> str:
+        target = move_to_monitor.strip()
+        if not target:
+            return ""
+        from dodaios.platform import window_state  # noqa: PLC0415
+        from dodaios.platform.window_monitor import move_window_to_monitor  # noqa: PLC0415
+
+        def _locate_and_move() -> tuple[bool, str]:
+            win = window_state.foreground_window()
+            if win is None or title.lower() not in (win.title or "").lower():
+                needle = title.lower()
+                win = next(
+                    (
+                        item
+                        for item in window_state.list_windows()
+                        if needle in (item.title or "").lower()
+                    ),
+                    win,
+                )
+            if win is None:
+                return False, "could not identify the focused window to move"
+            return move_window_to_monitor(win, target)
+
+        try:
+            moved, move_msg = await asyncio.to_thread(_locate_and_move)
+        except Exception as exc:  # broad-except: focus already succeeded; report move failure
+            log.warning("switch_window: move_to_monitor failed", exc_info=True)
+            return f" (monitor move failed: {exc})"
+        return f" ({move_msg})" if moved else f" (monitor move skipped: {move_msg})"
 
     async def execute(self, args: dict[str, Any], ctx: ExecutionContext) -> ToolResult:
         title = args.get("title_contains")
@@ -51,10 +88,15 @@ class SwitchWindowTool:
                 success=False, output=None,
                 error="title_contains missing or empty",
             )
+        move_to_monitor = str(args.get("move_to_monitor") or "").strip()
 
         plat = detect_platform()
         if plat != "win32":
-            return await self._execute_non_windows(plat, title)
+            result = await self._execute_non_windows(plat, title)
+            if result.success and move_to_monitor:
+                suffix = await self._maybe_move_focused_window(title, move_to_monitor)
+                return ToolResult(success=True, output=f"{result.output}{suffix}")
+            return result
 
         # --- Windows path (unchanged, AD-7) ---
         try:
@@ -67,7 +109,8 @@ class SwitchWindowTool:
             )
 
         if found:
-            return ToolResult(success=True, output=f"Focused window: {msg}")
+            suffix = await self._maybe_move_focused_window(title, move_to_monitor)
+            return ToolResult(success=True, output=f"Focused window: {msg}{suffix}")
         return ToolResult(success=False, output=None, error=msg)
 
     async def _execute_non_windows(self, plat: str, title: str) -> ToolResult:

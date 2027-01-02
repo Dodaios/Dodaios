@@ -90,6 +90,19 @@ ERROR_MISCONFIGURED = "misconfigured"
 """Publisher client missing/placeholder — admin provisioning required."""
 ERROR_UNKNOWN = "unknown"
 """Anything else; retry may help."""
+ERROR_CLIENT_REJECTED = "client_rejected"
+"""The provider no longer accepts the app's OAuth client (deleted, suspended
+or with the flow turned off). Retrying cannot help; the person needs their own
+OAuth client or the plugin's token fallback."""
+
+
+class ClientRegistrationRejected(RuntimeError):
+    """The provider refused the OAuth client before any user interaction.
+
+    Raised by a handler's ``start()`` when the authorization server answers
+    as if the client id does not exist, so the connect route can send the
+    person to the alternatives instead of a generic "try again".
+    """
 
 
 _CLIENT_ERROR_CODES: tuple[str, ...] = (

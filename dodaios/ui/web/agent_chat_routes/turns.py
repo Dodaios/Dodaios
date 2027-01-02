@@ -9,9 +9,11 @@ from fastapi import (
     APIRouter,
     HTTPException,
     Request,
+    Response,
 )
 
 from dodaios.agent_chat import send_queue
+from dodaios.control.stop_tickets import get_stop_fence
 from dodaios.ui.web import agent_chat_routes as _r
 from dodaios.ui.web.agent_chat_routes.models import (
     PreloadBody,
@@ -110,6 +112,7 @@ async def cancel_turn(session_id: str, request: Request) -> dict[str, Any]:
         # One Stop for the conversation: the answers being written beside the
         # main thread stop with it (the chat shows no control of their own).
         sides = await side_threads.stop_all(svc, session_id)
+    cancelled = await svc.stop_cloud_relay(session_id) or cancelled
     if not cancelled and not sides and svc.parked_work.stop(session_id):
         # Nothing is answering, so the stop means the requests still waiting
         # for their agents: their results no longer continue here. The agents'
@@ -134,7 +137,31 @@ async def cancel_turn(session_id: str, request: Request) -> dict[str, Any]:
     # Closing that turn is what makes the stop button leave the chat.
     if not svc.is_running(session_id):
         cancelled = await svc.seal_stopped_turn(session_id) or cancelled
-    return {"cancelled": cancelled or bool(sides), "session_id": session_id}
+    return {
+        "cancelled": cancelled or bool(sides),
+        "running": svc.reports_running(session_id),
+        "session_id": session_id,
+    }
+
+
+@router.post(
+    "/stop-all",
+    summary="Emergency stop: cancel all active turns across every chat session",
+    openapi_extra={"x-jarvis-dangerous": True},
+)
+async def stop_all_turns(request: Request, response: Response) -> dict[str, Any]:
+    svc = await _r._async_service(request)
+    headers = request.headers
+    via = (headers.get("x-jarvis-stop-via") or "unnamed")[:40]
+    _r.log.info(
+        "agent chat: emergency stop requested over HTTP (via=%s, fetch-site=%s)",
+        via,
+        (headers.get("sec-fetch-site") or "none")[:20],
+    )
+    receipt = get_stop_fence().trigger_stop(reason=f"emergency_stop:{via}")
+    response.headers["X-Stop-Generation"] = str(receipt.generation)
+    stopped = await svc.cancel_all(shutdown=False)
+    return {"stopped": int(stopped or 0)}
 
 
 @router.post(

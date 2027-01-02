@@ -22,6 +22,7 @@ import aiosqlite
 from dodaios.core.sqlite_tuning import tune_async_connection
 
 from .migration_runner import run_migrations
+from .vault.models import Subject, resolve_subject
 
 SCHEMA_FILE = Path(__file__).parent / "schema.sql"
 
@@ -80,13 +81,18 @@ class RecallStore:
         """
         if self._conn is not None:
             return
-        self._conn = await aiosqlite.connect(self._db_path, isolation_level=None)
-        await tune_async_connection(self._conn)
+        conn = await aiosqlite.connect(self._db_path, isolation_level=None)
+        self._conn = conn
+        await tune_async_connection(conn)
         _OPEN_STORES.add(self)
-        self._conn.row_factory = aiosqlite.Row
-        schema = SCHEMA_FILE.read_text(encoding="utf-8")
-        await self._conn.executescript(schema)
-        await run_migrations(self._conn)
+        try:
+            conn.row_factory = aiosqlite.Row
+            schema = SCHEMA_FILE.read_text(encoding="utf-8")
+            await conn.executescript(schema)
+            await run_migrations(conn)
+        except BaseException:  # broad-except: close connection so failed open cannot leak a thread
+            await self.close()
+            raise
 
     async def close(self) -> None:
         if self._conn is not None:
@@ -136,9 +142,17 @@ class RecallStore:
         model: str | None = None,
         tokens_in: int = 0,
         tokens_out: int = 0,
+        subject: Subject | None = None,
     ) -> int:
-        """Writes a message to the log and returns the SQLite rowid."""
+        """Writes a message to the log and returns the SQLite rowid.
+
+        ``subject`` is whose turn it was (ADR 0006); the running turn's when omitted.
+        A turn of an unknown speaker is not logged and returns 0.
+        """
         import time
+        subject = resolve_subject(subject)
+        if not subject.personal or subject.everyone:
+            return 0
         conn = await self._ensure_open()
         ts = timestamp_ns if timestamp_ns is not None else time.time_ns()
         tc_json = json.dumps(tool_calls, ensure_ascii=False) if tool_calls else None
@@ -154,6 +168,11 @@ class RecallStore:
         )
         rowid = cur.lastrowid
         await cur.close()
+        if rowid and subject.ref is not None:
+            await conn.execute(
+                "INSERT INTO message_speaker(message_id, speaker_ref) VALUES (?, ?)",
+                (rowid, subject.ref),
+            )
         return int(rowid or 0)
 
     async def search_messages(
@@ -162,14 +181,18 @@ class RecallStore:
         k: int = 5,
         role: str | None = None,
         thread_id: str | None = None,
+        subject: Subject | None = None,
     ) -> list[dict[str, Any]]:
         """Full-text search via FTS5 BM25. Returns messages with rank score.
+
+        Only the ``subject``'s messages (the running turn's when omitted, ADR 0006).
 
         BM25 weights: text=10, tool_calls=5, reasoning=8 (see plan §20.2).
         """
         safe_query = _sanitize_fts5_query(query)
         if not safe_query:
             return []
+        clause, subject_args = resolve_subject(subject).sql("ms.speaker_ref")
         conn = await self._ensure_open()
         sql = """
             SELECT m.id, m.trace_id, m.thread_id, m.timestamp_ns, m.role, m.text,
@@ -177,9 +200,10 @@ class RecallStore:
                    bm25(messages_fts, 10, 5, 8) AS rank
             FROM messages_fts
             JOIN messages m ON m.id = messages_fts.rowid
-            WHERE messages_fts MATCH ?
-        """
-        params: list[Any] = [safe_query]
+            LEFT JOIN message_speaker ms ON ms.message_id = m.id
+            WHERE messages_fts MATCH ? AND """ + clause + """
+        """  # noqa: S608 - the clause is a constant from Subject.sql, values are bound
+        params: list[Any] = [safe_query, *subject_args]
         if role:
             sql += " AND m.role = ?"
             params.append(role)
@@ -199,21 +223,25 @@ class RecallStore:
         limit: int = 20,
         role: str | None = None,
         thread_id: str | None = None,
+        subject: Subject | None = None,
     ) -> list[dict[str, Any]]:
-        """Returns the N most recent messages (without full-text search)."""
+        """Returns the N most recent messages (without full-text search).
+
+        Only the ``subject``'s messages (the running turn's when omitted, ADR 0006).
+        """
         conn = await self._ensure_open()
-        sql = "SELECT * FROM messages"
-        params: list[Any] = []
-        where: list[str] = []
+        clause, subject_args = resolve_subject(subject).sql("ms.speaker_ref")
+        sql = "SELECT m.* FROM messages m LEFT JOIN message_speaker ms ON ms.message_id = m.id"
+        params: list[Any] = list(subject_args)
+        where: list[str] = [clause]
         if role:
-            where.append("role = ?")
+            where.append("m.role = ?")
             params.append(role)
         if thread_id:
-            where.append("thread_id = ?")
+            where.append("m.thread_id = ?")
             params.append(thread_id)
-        if where:
-            sql += " WHERE " + " AND ".join(where)
-        sql += " ORDER BY timestamp_ns DESC LIMIT ?"
+        sql += " WHERE " + " AND ".join(where)
+        sql += " ORDER BY m.timestamp_ns DESC LIMIT ?"
         params.append(limit)
         cur = await conn.execute(sql, tuple(params))
         rows = await cur.fetchall()
@@ -229,6 +257,10 @@ class RecallStore:
         )
         rowcount = cur.rowcount
         await cur.close()
+        # A trigger would not survive migration 0003 rebuilding ``messages`` on a new file.
+        await conn.execute(
+            "DELETE FROM message_speaker WHERE message_id NOT IN (SELECT id FROM messages)"
+        )
         return rowcount
 
     # ------------------------------------------------------------------

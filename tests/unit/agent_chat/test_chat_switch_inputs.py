@@ -14,6 +14,7 @@ from dodaios import devin_auth
 from dodaios.agent_chat import dodaios_harness as harness
 from dodaios.agent_chat import runner_cli as cli
 from dodaios.agent_chat.events import make_event
+from dodaios.agent_chat.runner_cli import devin as devin_runner
 from dodaios.agent_chat.runner_cli import turn
 from dodaios.agent_chat.runner_cli.plans import CLI_RUNNERS
 from dodaios.workspace import custom_clis
@@ -38,9 +39,10 @@ def planners(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> str:
     monkeypatch.setattr(cli, "_registry_env", lambda name, env: {})
     monkeypatch.setattr(cli, "_which", lambda *names: names[0])
     monkeypatch.setattr(devin_auth, "login_present", lambda: True)
+    monkeypatch.setattr(devin_runner, "resolve_devin_binary", lambda: "devin")
     monkeypatch.setattr(cli, "read_codex_models", lambda **kwargs: [])
     monkeypatch.setattr(cli, "_agy_catalog_cached", lambda: [])
-    for name in CLI_RUNNERS - {"custom-cli", "glm-cli"}:
+    for name in CLI_RUNNERS - {"custom-cli", "devin-cloud-cli", "glm-cli"}:
         monkeypatch.setattr(cli, name.removesuffix("-cli") + "_argv_prefix", lambda: ["test"])
     monkeypatch.setattr(custom_clis, "workspace_clis_dir", lambda: tmp_path / "clis")
     monkeypatch.setattr(custom_clis, "workspace_clis_path", lambda: tmp_path / "clis/custom.json")
@@ -91,7 +93,9 @@ async def test_fresh_chat_input(
         monkeypatch.setattr(harness, "endpoint", lambda: "http://127.0.0.1:1/api/control/mcp/")
         monkeypatch.setattr(harness, "control_key", lambda: "test-only")
     identity = await _identity(runner)
-    extra = {"provider": planners} if runner == "custom-cli" else {}
+    extra: dict[str, Any] = {"provider": planners} if runner == "custom-cli" else {}
+    if runner in {"devin-cli", "devin-cloud-cli"}:
+        extra.update({"turn_id": "switch", "thread": SimpleNamespace(folder=lambda: "")})
     plan = cli._PLANNERS[runner](
         prompt=QUESTION, cwd=tmp_path, identity=identity, resume=None, model="", effort="",
         permission_mode="ask", **extra,

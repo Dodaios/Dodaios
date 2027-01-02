@@ -48,12 +48,24 @@ class CancelMixin(_HostBase):
         )
         if run.task is None and run.setup_task is not None:
             run.setup_task.cancel()
+        self._refuse_waiting_cards(session_id)
+        return True
+
+    def _refuse_waiting_cards(self, session_id: str) -> None:
         for aid in self.pending_approvals(session_id):
             fut = self._approvals.get(aid)
             if fut is not None and not fut.done():
                 fut.set_result("cancel")
         self._cancel_questions(session_id)
-        return True
+
+    async def stop_cloud_relay(self, session_id: str) -> bool:
+        """Stop on a Devin Cloud reply still watched after its turn ended."""
+        from dodaios.agent_chat import devin_watch
+
+        if not devin_watch.is_watched(session_id):
+            return False
+        self._refuse_waiting_cards(session_id)
+        return await devin_watch.stop(session_id)
 
     async def cancel(self, session_id: str, *, expected_turn_id: str | None = None) -> bool:
         run = self._running.get(session_id) or self._preparing.get(session_id)
@@ -83,19 +95,21 @@ class CancelMixin(_HostBase):
             _s.log.debug("agent chat cancel: task ended with %s", exc)
         return True
 
-    async def cancel_all(self) -> None:
-        """App shutdown: stop every turn — except thread turns the turn host keeps.
+    async def cancel_all(self, *, shutdown: bool = True) -> int:
+        """Stop every active turn and return the number of cancelled sessions.
 
-        Those CLIs go on working in the host; their tasks end without closing
-        the turn, and the next app start carries them on (``_reattach_hosted``).
+        With ``shutdown=True`` (the default, used during app exit), closes
+        chat controls and detaches thread turns the turn host or remote runner
+        keeps alive so the next start can carry them on (``_reattach_hosted``).
+        With ``shutdown=False`` (used by the global emergency STOP control),
+        leaves chat controls usable and cancels every active session in place.
         """
+        if not shutdown:
+            return await self._cancel_all_active()
         if hasattr(self, "_controls"):
             await self._controls.close()
-        from dodaios.agent_chat import send_queue, turn_host_client
+        from dodaios.agent_chat import turn_host_client
 
-        # Stop queue drain tasks without dropping persisted waiting messages:
-        # they resume in order after the restart (behind any reattached turn).
-        await send_queue.detach_all(self)
         await self._stop_reattach()
         hosted = turn_host_client.live_turn_ids()
         detached: list[asyncio.Task[None]] = []
@@ -112,13 +126,37 @@ class CancelMixin(_HostBase):
                 "agent chat: %d turn(s) keep running in the turn host or remotely", len(detached)
             )
         turn_host_client.detach_all()
+        stopped = 0
         for sid in list(dict.fromkeys([*self._running, *self._preparing])):
-            if sid in self._held_for_reattach:
-                continue
-            run = self._running.get(sid)
-            if run is not None and getattr(run, "detached", False):
-                continue
-            await self.cancel(sid)
+            if await self.cancel(sid):
+                stopped += 1
+        await self._home_lights.close()
+        return stopped
+
+    async def _cancel_all_active(self) -> int:
+        """Cancel every currently active turn across all sessions without shutting down."""
+        from dodaios.agent_chat import send_queue, side_threads
+
+        active_ids = list(dict.fromkeys([*self._running, *self._preparing]))
+        stopped = 0
+        for sid in active_ids:
+            was_running = self.is_running(sid) or sid in self._preparing
+            session = self.store.get_session(sid)
+            sides = 0
+            if session is not None and session.surface == "jarvis":
+                sides = await side_threads.stop_all(self, sid)
+            cloud_stopped = await self.stop_cloud_relay(sid)
+            send_queue.pause(self, sid)
+            if session is not None and session.surface in ("jarvis", "society"):
+                await self.controls.pause(sid, "Stopped by emergency stop")
+                cancelled = await self.cancel(sid) or was_running
+            else:
+                cancelled = await self.cancel(sid)
+            if not self.is_running(sid):
+                cancelled = await self.seal_stopped_turn(sid) or cancelled
+            if cancelled or cloud_stopped or sides:
+                stopped += 1
+        return stopped
 
     async def _stop_reattach(self) -> None:
         """Shutdown while restart turns are still being reattached: leave them open.

@@ -351,9 +351,10 @@ class TestShellIsToldAboutTheEntry:
         )
         icon_utils._notify_shell_of_shortcut(lnk)
         events = [c[0] for c in calls]
-        assert events == [0x0002, 0x1000], "announce the item, then its folder"
+        assert events == [0x0002, 0x2000, 0x1000], "create, update the item, then its folder"
         assert calls[0][1] == str(lnk)
-        assert calls[1][1] == str(lnk.parent)
+        assert calls[1][1] == str(lnk)
+        assert calls[2][1] == str(lnk.parent)
 
     @windows_only
     def test_never_raises(self, monkeypatch: pytest.MonkeyPatch) -> None:

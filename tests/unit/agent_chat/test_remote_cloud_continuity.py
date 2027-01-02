@@ -27,6 +27,7 @@ from dodaios.agent_chat.runner_cli import (
     cloud_runner,
     codex_cloud_wham,
 )
+from dodaios.agent_chat.runner_cli import cloud as cloud_mod
 from dodaios.agent_chat.service import AgentChatService
 from dodaios.agent_chat.store import AgentChatStore
 from dodaios.computers import identity, remote_os
@@ -35,6 +36,15 @@ from dodaios.computers.probe import PROBE_SCRIPT
 from dodaios.computers.service import ComputerService
 from dodaios.computers.store import ComputerStore
 from tests.fakes.fake_ssh_server import FakeSshServer
+
+
+@pytest.fixture(autouse=True)
+def _no_real_cloud_credentials(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Never read the developer's real Claude or Codex login in unit tests."""
+    monkeypatch.setattr(cloud_runner, "load_claude_cloud_auth", lambda _env=None: None)
+    monkeypatch.setattr(claude_cloud_stream, "load_claude_cloud_auth", lambda _env=None: None)
+    monkeypatch.setattr(cloud_mod, "_codex_auth_tokens", lambda _env=None: ("", ""))
+    monkeypatch.setattr(codex_cloud_wham, "_codex_auth_tokens", lambda _env=None: ("", ""))
 
 
 def _ev_sse(payload: dict[str, Any], seq: int, ts: str = "") -> str:
@@ -134,9 +144,6 @@ async def test_claude_cloud_survives_clean_shutdown_and_cold_reboot_with_traces(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """Closing Dodaios and rebooting keeps Claude Cloud alive and restores all missed traces."""
-    # The fixture has no linked projects. Do not scan unrelated local worktrees
-    # inside the five-second budget for the first stream batch.
-    monkeypatch.setattr("dodaios.agentic_ide.library.list_projects", lambda: [])
     auth = claude_cloud_stream.ClaudeCloudAuth(
         access_token="tok-cloud",  # noqa: S106
         org_uuid="org-cloud",
@@ -1213,7 +1220,7 @@ async def test_legacy_app_restarted_codex_cloud_turn_recovers_on_open(
 
 
 def test_cloud_sync_route_triggers_remote_reattach(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, approved_chat_folder
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """POST /api/agent-chat/sessions/{id}/cloud/sync calls ensure_remote_reattach(force=True)."""
     from dodaios.ui.web.agent_chat_routes import router as agent_chat_router

@@ -1,15 +1,13 @@
 // Dedicated /ws/audio client for browser-owned voice. Separate from the
 // JSON-only WSClient: this socket carries raw mono PCM16 in both directions.
 
-import { browserRealtimeSupportIssue, RealtimeAudioSupportError } from "./realtimeAudioSupport";
-export { browserRealtimeSupportIssue, RealtimeAudioSupportError, type BrowserRealtimeSupportIssue } from "./realtimeAudioSupport";
 import { LevelMeter } from "./levelMeter";
 import { awaitLocalStartup, awaitMicrophone, LOCAL_AUDIO_READY_TIMEOUT_MS, RealtimeStartError } from "./realtimeAudioStartup";
 export { RealtimeStartError, realtimeStartFailure, type RealtimeStartFailure } from "./realtimeAudioStartup";
 import { OutgoingRingback } from "./outgoingRingback";
 import { playListeningCue } from "./listeningCue";
 import { MediaActivity, type MediaLevels } from "./mediaLevels";
-import { prepareLocalConnection } from "./voiceHandoff";
+import { requestConnect } from "./connectBudget";
 import { mintWsTicket } from "./ws";
 import { BrowserSpeechFallback } from "./browserSpeechFallback";
 import { clearSpeechPlayback, setTimedSpeechSession } from "./speechPlayback";
@@ -17,7 +15,8 @@ import { audibleContextTime, DevicePlaybackTimeline, type AudioInterval, type Re
 import { LivePlaybackMarker } from "./livePlaybackMarker";
 import { TimedAudioFrame, TimedTextFrame, TimedSpeechTracker } from "./timedSpeech";
 import { acquireRealtimeAudio, releaseRealtimeAudio, type PreparedRealtimeAudio } from "./realtimeAudioPreparation";
-import { waitForIceGathering } from "./iceGather";
+import { StreamingPcm16Resampler } from "./streamingPcm16Resampler";
+export { StreamingPcm16Resampler };
 import { translate } from "@/i18n";
 
 export function buildAudioSocketUrl(ticket?: string | null): string {
@@ -95,6 +94,13 @@ const STARTUP_PREROLL_SECONDS = 30;
 
 export { BrowserSpeechFallback, type BrowserSpeechOutcome } from "./browserSpeechFallback";
 
+export type BrowserRealtimeSupportIssue =
+  | "secure_context"
+  | "microphone_unavailable"
+  | "audio_worklet_unavailable";
+
+const ICE_GATHER_TIMEOUT_MS = 1_500;
+
 /** Direct browser media for GPT-Live, or signalling-only for legacy PCM peers.
  * API Live uses a session.started datachannel acknowledgement. Subscription
  * Live accepts audio-only SDP and becomes ready when its peer connects.
@@ -114,11 +120,11 @@ export class RealtimeWebRtcTransport {
     private onStartupPhase?: (phase: string) => void,
   ) {}
 
-  async createOffer(stream?: MediaStream, startEventRequired = true, startBudgetMs = 25_000, preparedPeer?: RTCPeerConnection): Promise<string | null> {
+  async createOffer(stream?: MediaStream, startEventRequired = true, startBudgetMs = 25_000): Promise<string | null> {
     this.close();
-    if (!preparedPeer && typeof RTCPeerConnection !== "function") return null;
+    if (typeof RTCPeerConnection !== "function") return null;
 
-    const peer = preparedPeer ?? new RTCPeerConnection();
+    const peer = new RTCPeerConnection();
     this.peer = peer;
     this.onStartupPhase?.("peer_created");
     if (stream) {
@@ -231,69 +237,47 @@ export class RealtimeWebRtcTransport {
   }
 }
 
-/** Stateful linear PCM16 resampler used for provider audio playback.
- *
- * Realtime providers currently emit 24 kHz PCM, while AudioContext commonly
- * runs at 44.1 or 48 kHz. Carrying one sample and the fractional source
- * position across WebSocket frames avoids pitch/speed errors and chunk-edge
- * discontinuities without a native dependency.
- */
-export class StreamingPcm16Resampler {
-  private readonly step: number;
-  private tail: number | null = null;
-  private position = 0;
+async function waitForIceGathering(peer: RTCPeerConnection): Promise<void> {
+  if (peer.iceGatheringState === "complete") return;
+  await new Promise<void>((resolve) => {
+    let settled = false;
+    const finish = () => {
+      if (settled) return;
+      settled = true;
+      globalThis.clearTimeout(timeout);
+      peer.removeEventListener("icegatheringstatechange", onChange);
+      resolve();
+    };
+    const onChange = () => {
+      if (peer.iceGatheringState === "complete") finish();
+    };
+    const timeout = globalThis.setTimeout(finish, ICE_GATHER_TIMEOUT_MS);
+    peer.addEventListener("icegatheringstatechange", onChange);
+  });
+}
 
-  constructor(
-    readonly fromRate: number,
-    readonly toRate: number,
+export class RealtimeAudioSupportError extends Error {
+  constructor(readonly issue: BrowserRealtimeSupportIssue) {
+    super(`Browser Realtime Voice is unavailable: ${issue}`);
+    this.name = "RealtimeAudioSupportError";
+  }
+}
+
+/** Return the first browser capability that prevents microphone streaming. */
+export function browserRealtimeSupportIssue(): BrowserRealtimeSupportIssue | null {
+  if (typeof window === "undefined" || window.isSecureContext === false) {
+    return "secure_context";
+  }
+  if (
+    typeof navigator === "undefined" ||
+    typeof navigator.mediaDevices?.getUserMedia !== "function"
   ) {
-    if (fromRate <= 0 || toRate <= 0) throw new Error("PCM sample rates must be positive");
-    this.step = fromRate / toRate;
+    return "microphone_unavailable";
   }
-
-  process(pcm: ArrayBuffer): ArrayBuffer {
-    if (pcm.byteLength === 0) return new ArrayBuffer(0);
-    if (pcm.byteLength % 2 !== 0) throw new Error("PCM16 input contains a partial sample");
-    if (this.fromRate === this.toRate) return pcm.slice(0);
-
-    const incoming = new Int16Array(pcm);
-    const samples = new Float64Array(incoming.length + (this.tail === null ? 0 : 1));
-    let offset = 0;
-    if (this.tail !== null) {
-      samples[0] = this.tail;
-      offset = 1;
-    }
-    for (let i = 0; i < incoming.length; i++) samples[i + offset] = incoming[i];
-    if (samples.length < 2) {
-      this.tail = samples[0] ?? null;
-      return new ArrayBuffer(0);
-    }
-
-    const limit = samples.length - 1;
-    if (this.position >= limit) {
-      this.position -= limit;
-      this.tail = samples[samples.length - 1];
-      return new ArrayBuffer(0);
-    }
-    const count = Math.ceil((limit - this.position) / this.step);
-    const output = new Int16Array(count);
-    let sourcePosition = this.position;
-    for (let i = 0; i < count; i++) {
-      const left = Math.floor(sourcePosition);
-      const fraction = sourcePosition - left;
-      const value = samples[left] + (samples[left + 1] - samples[left]) * fraction;
-      output[i] = Math.max(-32768, Math.min(32767, Math.round(value)));
-      sourcePosition += this.step;
-    }
-    this.position = sourcePosition - limit;
-    this.tail = samples[samples.length - 1];
-    return output.buffer;
+  if (typeof AudioContext !== "function" || typeof AudioWorkletNode !== "function") {
+    return "audio_worklet_unavailable";
   }
-
-  reset(): void {
-    this.tail = null;
-    this.position = 0;
-  }
+  return null;
 }
 
 export class RealtimeAudioClient {
@@ -353,14 +337,11 @@ export class RealtimeAudioClient {
   private timedEpoch = 0;
   private playbackGeneration = 0;
   private lastTimedAudioEnd = -1;
-  private outputSampleRate = 24_000;
-  private binaryTimelineMs = 0;
   private readonly deviceTimeline = new DevicePlaybackTimeline();
   private readonly speechTimeline = new TimedSpeechTracker();
 
   private flushPlayback(): void {
     this.playbackGeneration += 1;
-    this.binaryTimelineMs = 0;
     this.deviceTimeline.clear();
     this.speechTimeline.clear();
     this.playbackNode?.port.postMessage({ type: "flush", generation: this.playbackGeneration });
@@ -531,6 +512,12 @@ export class RealtimeAudioClient {
       this.startupNode?.port.postMessage({ type: "suspend" });
       this.startupPreroll = [];
       this.startupPrerollBytes = 0;
+      if (changed) {
+        this.inputActivity.reset();
+        this.inputLevel = 0;
+        this.cb.onInputLevel?.(0);
+        this.sendMediaLevels(true);
+      }
     } else if (changed && !this.inputStopped) {
       this.startupNode?.port.postMessage({ type: this.ready ? "start" : "resume" });
     }
@@ -612,19 +599,11 @@ export class RealtimeAudioClient {
       void micReady.then(stream => {
         if (localStartupAbort.signal.aborted) stream.getTracks().forEach(track => track.stop());
       }, () => undefined); // The awaited operation below reports permission errors.
-      const { handoff, ticketReady, turnReady } = prepareLocalConnection(
-        Boolean(this.options.browserAudio), Boolean(this.options.requiresWebRtcOffer),
-        localStartupAbort.signal, markLocalStartup,
-      );
-      if (this.options.ringbackVolume) {
-        try {
-          this.ringback = new OutgoingRingback(this.ctx, until =>
-            this.startupNode?.port.postMessage({ type: "ringback_gate", until }),
-          );
-        } catch (error) {
-          console.debug("Outgoing ringback unavailable", error);
-        }
-      }
+      const ticketReady = mintWsTicket();
+      const turnReady = new Promise<void>((resolve) => {
+        const cancelTurn = requestConnect(resolve);
+        localStartupAbort.signal.addEventListener("abort", cancelTurn, { once: true });
+      });
       this.markStartup("local_requests_dispatched");
       // Native destination/peer construction can block the main thread. Start
       // the independent device and network requests before entering that work.
@@ -644,7 +623,7 @@ export class RealtimeAudioClient {
         sdp: string | null;
         error: unknown | null;
       }> | null = this.options.requiresWebRtcOffer
-        ? this.webRtcTransport.createOffer(this.rtcInput?.stream, this.options.webRtcStartEventRequired, this.options.startBudgetMs, handoff?.peer).then(
+        ? this.webRtcTransport.createOffer(this.rtcInput?.stream, this.options.webRtcStartEventRequired, this.options.startBudgetMs).then(
             (sdp) => {
               if (sdp) markLocalStartup("offer_ready");
               return { sdp, error: null };
@@ -652,7 +631,6 @@ export class RealtimeAudioClient {
             (error: unknown) => ({ sdp: null, error }),
           )
         : null;
-      if (handoff) handoff.peer = undefined; // createOffer now owns cleanup.
       this.stream = await awaitMicrophone(micReady, localStartupAbort.signal);
       if (this.intentionalClose) throw new Error("Voice start cancelled");
       this.markStartup("microphone_ready");
@@ -660,8 +638,9 @@ export class RealtimeAudioClient {
       if (this.intentionalClose) throw new Error("Voice start cancelled");
       const setupMs = Math.round(performance.now() - setupStartedAt);
       let source: AudioNode = this.ctx.createMediaStreamSource(this.stream);
-      if (this.ringback && this.options.ringbackVolume) {
+      if (this.options.ringbackVolume) {
         try {
+          this.ringback = new OutgoingRingback(this.ctx);
           source.connect(this.ringback.mic);
           source = this.ringback.mic;
           this.ringback.setVolume(this.options.ringbackVolume);
@@ -752,13 +731,10 @@ export class RealtimeAudioClient {
       // The ticket was minted concurrently with the microphone setup above,
       // and the budget turn was queued there too, so both are (nearly) free
       // by now instead of two more serial waits on the wake path.
-      // A long permission prompt can outlive the one-use ticket.
-      const refresh = handoff && performance.now() >= handoff.expires;
-      const ticket = await awaitLocalStartup(refresh ? mintWsTicket() : ticketReady, localStartupAbort.signal);
+      const ticket = await awaitLocalStartup(ticketReady, localStartupAbort.signal);
       await awaitLocalStartup(turnReady, localStartupAbort.signal);
       console.info(`Voice start setup took ${setupMs} ms (mic/worklet/ticket).`);
       if (this.intentionalClose) throw new Error("Voice start cancelled");
-      this.markStartup("socket_requested");
       this.ws = new WebSocket(buildAudioSocketUrl(ticket));
       this.ws.binaryType = "arraybuffer";
       await this.waitUntilReady(this.ws);
@@ -823,9 +799,9 @@ export class RealtimeAudioClient {
             type: "audio_start",
             sample_rate: this.ctx?.sampleRate ?? 48_000,
             capture_started_at_ms: this.captureStartedAtMs,
-            ...(this.webRtcOfferSdp ? { webrtc_offer_sdp: this.webRtcOfferSdp } : {}),
-            ...(this.options.browserAudio && !this.cb.onTranscript
-              ? { transcript_via_events: true } : {}),
+            ...(this.webRtcOfferSdp
+              ? { webrtc_offer_sdp: this.webRtcOfferSdp }
+              : {}),
           }),
         );
         this.markStartup("socket_open");
@@ -842,6 +818,8 @@ export class RealtimeAudioClient {
         this.startupNode?.port.postMessage({ type: "suspend" });
         this.stopInput();
         this.webRtcTransport.close();
+        // A server that closed without "audio_closed" will never send it.
+        this.finalized?.();
         fail(new Error(event.reason || "Voice connection closed"));
         if (!this.intentionalClose) {
           this.cb.onStatus?.("disconnected", { code: event.code, reason: event.reason });
@@ -1138,7 +1116,6 @@ export class RealtimeAudioClient {
 
   private setOutputRate(value: unknown): void {
     const providerRate = typeof value === "number" && value > 0 ? value : 24_000;
-    this.outputSampleRate = providerRate;
     const contextRate = this.ctx?.sampleRate ?? 48_000;
     this.playbackResampler = new StreamingPcm16Resampler(providerRate, contextRate);
   }
@@ -1152,16 +1129,10 @@ export class RealtimeAudioClient {
     this.browserSpeech.cancel();
     clearSpeechPlayback();
     if (!this.playbackResampler) this.setOutputRate(24_000);
-    let span = timing;
-    if (!span && this.timedOutput && pcm.byteLength >= 2) {
-      const durMs = (pcm.byteLength / 2) * 1000 / this.outputSampleRate;
-      span = { startMs: this.binaryTimelineMs, endMs: this.binaryTimelineMs + durMs };
-      this.binaryTimelineMs = span.endMs;
-    }
     const converted = this.playbackResampler?.process(pcm) ?? pcm;
     if (converted.byteLength === 0) return;
     const packet = this.timedOutput && this.ctx ? this.marker.arrive(converted.byteLength * 500 / this.ctx.sampleRate) : undefined;
-    this.playbackNode?.port.postMessage({ type: "pcm", data: converted, packet, ...span }, [converted]);
+    this.playbackNode?.port.postMessage({ type: "pcm", data: converted, packet, ...timing }, [converted]);
     this.lastPcmAt = performance.now();
     if (!this.options.browserAudio) this.cb.onAudio?.();
   }

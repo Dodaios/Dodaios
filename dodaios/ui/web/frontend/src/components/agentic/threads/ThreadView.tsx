@@ -22,6 +22,7 @@ import { ThreadGroupIcon } from "./threadGroupIcons";
 import { openSubagentOf, useThreadSubagentsStore, type SubagentRow } from "@/store/threadSubagents";
 import { ThreadBranchBar, type ThreadCheckout } from "./ThreadBranchBar";
 import { ThreadHandoff } from "./ThreadHandoff";
+import { ThreadCloudBar } from "./ThreadCloudBar";
 import { ThreadCallBar, useThreadCall } from "./ThreadCallBar";
 import { ThreadComposer } from "./ThreadComposer";
 import { useAlsoModels } from "./AlsoModels";
@@ -59,7 +60,6 @@ const OVERVIEW_GAP_PX = 12;
 const OVERVIEW_MIN_HEIGHT_PX = 160;
 /** Fallback when an older catalog omits `subagent_discovery` on provider rows. */
 const DISCOVERY_FALLBACK_RUNNERS = new Set(["codex-cli", "agy-cli", "opencode-cli", "grok-cli"]);
-
 /**
  * The IDE's thread layout: one conversation with a coding agent at a time.
  *
@@ -595,6 +595,10 @@ export function ThreadView({ onScreen, column }: {
         <div ref={composerBox} style={overviewInset ? { paddingRight: `calc(1.25rem + ${overviewInset}px)` } : undefined}
           className="selection-text-only pointer-events-none absolute inset-x-0 bottom-0 bg-gradient-to-t from-background from-[length:calc(100%-1.5rem)] to-transparent px-5 pb-4 pt-6">
           <div className="selection-text-only pointer-events-auto">
+            {session && isCloud && activeProvider?.cloud && (
+              <ThreadCloudBar key={session.session_id} session={session} cloud={activeProvider.cloud} running={running}
+                onContinueHere={() => void chatStore.getState().setDraft({ computerId: "" })} />
+            )}
             <ThreadHandoff key={threadKey} sid={session?.computer_id ? "" : selection.sessionId ?? ""} running={running}>
             {call ? <ThreadCallBar {...call} threadId={selection.sessionId ?? ""} title={callTitle} draftKey={threadKey} strip={strip} />
             : <ThreadComposer threadKey={threadKey} prepareDraft={prepareDraft} onSessionCreated={rememberCreated} autoFocusNonce={focusNonce} strip={strip} onScreen={onScreen}

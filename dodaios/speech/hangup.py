@@ -102,6 +102,7 @@ _HANGUP_PATTERNS: Final[tuple[str, ...]] = (
     r"\bdesliga(?:\s+(?:a|esta)\s+chamada)?\b",  # i18n-allow
     r"\bdesligar(?:\s+(?:a|esta)\s+chamada)?\b",  # i18n-allow
     r"\b(?:encerra|termina)\s+(?:a|esta)\s+chamada\b",  # i18n-allow
+    r"\bencerrar(?:\s+(?:a|esta))?\s+chamada\b",  # i18n-allow
     r"\badeus\b",
     r"\bat(?:é|e)\s+(?:logo|j(?:á|a))\b",  # i18n-allow
     r"\btchau\b",
@@ -170,7 +171,7 @@ _MODAL_LEAD_RE: Final[re.Pattern[str]] = re.compile(
     r"ich\s+(?:will|m(?:ö|oe)chte)|"  # i18n-allow
     r"wir\s+k(?:ö|oe)nnen|"  # i18n-allow
     r"puedes|podr(?:í|i)as|"
-    r"podes|podias|"
+    r"pode|podes|podias|"
     r"peux-tu|pouvez-vous|tu\s+peux|"
     r"puoi|potresti|"
     r"kun\s+je|kunt\s+u"
@@ -219,7 +220,7 @@ _EXPLICIT_CLAUSE_RE: Final[re.Pattern[str]] = re.compile(
 _SEMANTIC_CLOSING_BODY: Final[str] = (
     r"(?:we are|we're|i am|i'm)\s+(?:done|finished)(?:\s+(?:here|for now|for today))?"
     r"|(?:that is|that's|that was)\s+all(?:\s+(?:for now|for today|i needed))?"
-    r"|that\s+will\s+be\s+all|nothing\s+else(?:\s+for\s+now)?|no\s+more\s+questions"
+    r"|that\s+will\s+be\s+all|that'?ll\s+be\s+all|nothing\s+else(?:\s+for\s+now)?|no\s+more\s+questions"
     r"|i\s+(?:have|need|gotta)\s+to\s+go|i\s+gotta\s+go|let's\s+stop\s+here|you\s+can\s+go\s+now"
     r"|wir\s+sind\s+(?:durch|fertig)(?:\s+f(?:ü|ue)r\s+heute)?"  # i18n-allow
     r"|ich\s+bin\s+(?:durch|fertig)(?:\s+f(?:ü|ue)r\s+heute)?"  # i18n-allow
@@ -235,6 +236,7 @@ _SEMANTIC_CLOSING_BODY: Final[str] = (
     r"|j(?:á|a)\s+termin(?:á|a)mos|termin(?:á|a)mos"  # i18n-allow
     r"|n(?:ã|a)o\s+preciso\s+de\s+mais\s+nada"  # i18n-allow
     r"|n(?:ã|a)o\s+tenho\s+mais\s+perguntas|tenho\s+(?:de|que)\s+ir"  # i18n-allow
+    r"|por\s+hoje\s+(?:é|e)\s+s[óo]|por\s+agora\s+(?:é|e)\s+s[óo]"  # i18n-allow
     r"|desliga|adeus|at(?:é|e)\s+(?:logo|j(?:á|a))|tchau"  # i18n-allow
     r"|c'est\s+tout(?:\s+pour\s+(?:aujourd'hui|maintenant))?"
     r"|on\s+a\s+fini|j'ai\s+fini|je\s+dois\s+y\s+aller"
@@ -242,6 +244,7 @@ _SEMANTIC_CLOSING_BODY: Final[str] = (
     r"|dat\s+was\s+het(?:\s+voor\s+vandaag)?"
     r"|hepsi\s+bu\s+kadar"
     r"|to\s+wszystko"
+    r"|就这样吧?|今天就到这里|先这样吧?|好了谢谢"  # i18n-allow: zh natural closings
 )
 
 _SEMANTIC_CLOSING_RE: Final[re.Pattern[str]] = re.compile(
@@ -442,7 +445,7 @@ _DECLINE_CLAUSE_RE: Final[re.Pattern[str]] = re.compile(
     r"нет|не\s+отключайся|оставайся|"
     r"いいえ|切らないで|"
     r"아니요|끊지\s*마|"
-    r"不要|别挂"
+    r"不|不用|不要|别挂|取消"  # i18n-allow
     r")\Z",
     re.IGNORECASE,
 )
@@ -517,7 +520,7 @@ _CANCELLED_REPLIES: Final[dict[str, str]] = {
     "ru": "Хорошо, я остаюсь на линии.",
     "ja": "わかりました、通話を続けます。",
     "ko": "알겠습니다, 통화를 계속할게요.",
-    "zh": "好的，我继续保持通话。",
+    "zh": "好的，我继续在线。",  # i18n-allow
 }
 
 

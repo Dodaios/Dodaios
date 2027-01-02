@@ -39,7 +39,9 @@ def test_enable_with_user_id_locks_owner(monkeypatch):
     calls = {}
     monkeypatch.setattr(tc, "set_secret", lambda k, v: True)
     monkeypatch.setattr(tc, "_set_telegram_enabled", lambda on: None)
-    monkeypatch.setattr(tc, "_lock_telegram_to_owner", lambda uid: calls.__setitem__("uid", uid))
+    monkeypatch.setattr(
+        tc, "_set_telegram_owner_id", lambda uid: calls.__setitem__("uid", uid)
+    )
     tc.on_telegram_connected("123:ABC", 7777)
     assert calls["uid"] == 7777
 
@@ -95,7 +97,7 @@ async def test_connect_pat_telegram_fires_the_enable_hook(monkeypatch):
     )
 
     out = await mr.connect_pat(
-        "telegram", mr.PatConnectBody(token="123:ABC"), _fake_request()
+        "telegram", mr.PatConnectBody(token="123:ABC", allowed_user_id=7777), _fake_request()
     )
     assert out["status"] == "connected"
     assert fired["tok"] == "123:ABC"
@@ -143,7 +145,7 @@ async def test_connect_pat_telegram_fails_when_channel_enable_fails(monkeypatch)
 
     with pytest.raises(mr.HTTPException) as exc:
         await mr.connect_pat(
-            "telegram", mr.PatConnectBody(token="123:ABC"), _fake_request()
+            "telegram", mr.PatConnectBody(token="123:ABC", allowed_user_id=7777), _fake_request()
         )
 
     assert exc.value.status_code == 500

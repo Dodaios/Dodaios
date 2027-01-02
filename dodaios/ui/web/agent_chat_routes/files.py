@@ -39,45 +39,6 @@ router = APIRouter()
 # ------------------------------------------------------------------ attachments
 
 
-def _attachment_folder(
-    svc: Any, session_id: str | None, cwd: str | None, surface: str
-) -> str:
-    """Resolve the destination on the worker thread, rechecking persisted folders."""
-    if session_id:
-        session = svc.store.get_session(session_id)
-        if session is None:
-            raise HTTPException(status_code=404, detail="session not found")
-        if session.cwd:
-            return _r._validate_cwd(session.cwd) or _r.chat_default_folder(svc, session.surface)
-    if cwd:
-        try:
-            selected = _r._validate_cwd(cwd)
-            if selected:
-                return selected
-        except HTTPException as exc:
-            if exc.status_code != 400:
-                raise
-            # A missing subfolder within a grant can use the chat workspace.
-    return _r.chat_default_folder(svc, surface if surface in _r.SURFACE_NAMES else "agent")
-
-
-def _attachment_paths(raw: str) -> list[str]:
-    """A raw path from a client is not a user-selected upload."""
-    from dodaios.agentic_ide.thread_folders import approved_chat_roots
-    from dodaios.platform.approved_paths import approved_path
-
-    roots = approved_chat_roots()
-    paths = []
-    for line in raw.splitlines():
-        if not line.strip():
-            continue
-        target = approved_path(line.strip(), roots)
-        if target is None:
-            raise HTTPException(403, "Choose an attachment in an approved folder.")
-        paths.append(str(target))
-    return paths
-
-
 @router.post("/attachments", summary="Drop, paste or pick files into a chat composer")
 async def attach_files(
     request: Request,
@@ -128,8 +89,22 @@ async def attach_files(
         if voice_session is None:
             raise HTTPException(409, "The selected voice call is no longer available.")
         session_id, cwd, surface = None, await _composer_cwd(request, voice_session), "jarvis"
-    folder = await asyncio.to_thread(_attachment_folder, svc, session_id, cwd, surface)
-    checked = await asyncio.to_thread(_attachment_paths, paths) if paths else []
+    folder = ""
+    if session_id:
+        session = svc.store.get_session(session_id)
+        if session is None:
+            raise HTTPException(status_code=404, detail="session not found")
+        folder = session.cwd or ""
+    if not folder:
+        try:
+            folder = _r._validate_cwd(cwd) or ""
+        except HTTPException:
+            # A composer whose remembered folder has gone (a moved checkout, a
+            # detached drive) must still be able to take a file — the surface's
+            # own directory below always exists.
+            folder = ""
+    if not folder:
+        folder = svc.default_cwd(surface if surface in _r.SURFACE_NAMES else "agent")
 
     # The spooled upload file itself, not its bytes: a screen recording streams
     # to disk instead of being read into memory whole.
@@ -138,8 +113,7 @@ async def attach_files(
     try:
         found = await chat_attachments.ingest(
             folder,
-            paths=checked,
-            checked=True,
+            paths=(paths or "").splitlines(),
             uploads=uploads,
             provider=provider,
             always_copy=bool(voice_session_id),
@@ -154,8 +128,40 @@ async def attach_files(
     except chat_attachments.AttachmentError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
 
-    # Each file says where it lies: a new thread can end up in a worktree without it.
-    return {"attachments": [{**item.to_dict(), "folder": folder} for item in found], "cwd": folder}
+    return {"attachments": _attachment_rows(folder, found), "cwd": folder}
+
+
+def _attachment_rows(folder: str, found: list[Any]) -> list[dict[str, Any]]:
+    rows: list[dict[str, Any]] = []
+    for item in found:
+        # Each file says where it lies: a new thread can end up in a worktree without it.
+        row = {**item.to_dict(), "folder": folder}
+        # An image still being read in the background tells the composer to
+        # poll /attachments/analysis for the finished description.
+        status, _reading = chat_attachments.pending_analysis(folder, item.reference)
+        if status != "none":
+            row["pending"] = True
+        rows.append(row)
+    return rows
+
+
+@router.get(
+    "/attachments/analysis",
+    summary="Poll one attachment's background reading",
+    openapi_extra={"x-jarvis-readonly": True},
+)
+def attachment_analysis(cwd: str, reference: str) -> dict[str, Any]:
+    """The vision reading of one attached image, once it finishes.
+
+    ``POST /attachments`` answers as soon as the bytes are stored; the image
+    describe keeps running and this route reports ``running`` until the row
+    is ``ready`` — or ``none`` when there is no reading to wait for.
+    """
+    folder = _r._validate_cwd(cwd)
+    status, row = chat_attachments.pending_analysis(folder, reference)
+    if status == "ready" and row is not None:
+        return {"status": "ready", "analysis": row.to_dict()}
+    return {"status": status}
 
 
 @router.get(
@@ -179,7 +185,7 @@ async def attachment_file(cwd: str, reference: str) -> Any:
     from dodaios.agent_chat.media import MEDIA_TYPES
     from dodaios.agentic_ide import drops
 
-    folder = await asyncio.to_thread(_r._validate_cwd, cwd)
+    folder = _r._validate_cwd(cwd)
     relative = drops.dereference(reference)
     if not folder or not relative:
         raise HTTPException(status_code=404, detail="attachment not found")
@@ -214,6 +220,48 @@ async def attachment_file(cwd: str, reference: str) -> Any:
     )
 
 
+@router.get(
+    "/local-media",
+    summary="Stream a picture, video or sound a chat link names on this computer",
+    openapi_extra={"x-jarvis-readonly": True},
+)
+async def local_media_file(request: Request, path: str, cwd: str = "") -> Any:
+    """Serve the bytes of a media file a chat message links to.
+
+    ``path`` is the link target as the chat wrote it — an absolute path, a
+    ``~/`` one, a ``file:`` URI or a relative name resolved inside ``cwd``
+    (the chat's folder) — resolved by the same rules as ``/open-path``. Only
+    a picture, video or sound is served, never SVG (it can carry script), and
+    only to the app's own window: a request another site started, or one that
+    did not come from this machine, gets a 404.
+    """
+    from fastapi.responses import FileResponse
+
+    from dodaios.agent_chat.media import MEDIA_TYPES
+    from dodaios.platform.open_path import ChatOpenRejected, prepare_chat_open
+    from dodaios.ui.web.surface_security import foreign_site_initiated, is_loopback_request
+
+    if not is_loopback_request(request.scope) or foreign_site_initiated(request.scope):
+        raise HTTPException(status_code=404, detail="local media unavailable")
+    try:
+        target = await asyncio.to_thread(prepare_chat_open, path, cwd or None)
+    except ChatOpenRejected as exc:
+        raise HTTPException(status_code=404, detail="local media unavailable") from exc
+    mime = MEDIA_TYPES.get(target.suffix.lower(), "") if target.is_file() else ""
+    if not mime or mime == "image/svg+xml":
+        raise HTTPException(status_code=404, detail="local media unavailable")
+    return FileResponse(
+        target,
+        media_type=mime,
+        content_disposition_type="inline",
+        headers={
+            "Cache-Control": "private, no-store",
+            "Content-Security-Policy": "default-src 'none'; sandbox",
+            "X-Content-Type-Options": "nosniff",
+        },
+    )
+
+
 # ------------------------------------------------------------------ folders
 
 
@@ -228,19 +276,13 @@ async def pick_folder(body: PickFolderBody, request: Request) -> dict[str, Any]:
     result = await asyncio.to_thread(native_picker.choose_folder, start=body.start)
     if result.error:
         raise HTTPException(status_code=501, detail=result.error)
-    if result.path and not result.cancelled:
-        from dodaios.agentic_ide.thread_folders import remember_picked_folder
-
-        await asyncio.to_thread(remember_picked_folder, result.path)
     return {"path": result.path, "cancelled": result.cancelled}
 
 
 def _folder_check(path: str) -> dict[str, Any]:
-    try:
-        folder = _r._validate_cwd(path)
-    except HTTPException:
-        folder = None  # The picker shows a single unavailable state for all rejected paths.
-    return {"ok": bool(folder), "path": folder or path}
+    p = Path(os.path.expanduser(path.strip())) if path.strip() else None
+    ok = bool(p and p.is_dir())
+    return {"ok": ok, "path": str(p.resolve()) if ok and p else path}
 
 
 @router.get("/check-folder")
@@ -303,25 +345,22 @@ def _restore_preview_frame(session: Any, frame: str) -> str:
 async def _snapshot_events(
     ws: WebSocket, svc: Any, session: Any, after: int
 ) -> tuple[list[dict[str, Any]], int] | None:
-    """Cold coding threads can fold history privately until the final snapshot.
-
-    Freeze the upper bound after subscribing. Concurrent events above it stay
-    in the live queue. Legacy clients and resumed sockets retain one frame.
-    """
-    sid = session.session_id
+    session_id = session.session_id
     if session.surface == "agent" and after == 0 and ws.query_params.get("pages") == "1":
-        through = await asyncio.to_thread(svc.store.last_seq, sid)
-        while after < through:
-            frame, after = await asyncio.to_thread(svc.store.snapshot_page, sid, after, through)
+        through = await asyncio.to_thread(svc.store.last_seq, session_id)
+        cursor = 0
+        while cursor < through:
+            frame, cursor = await asyncio.to_thread(
+                svc.store.snapshot_page, session_id, cursor, through
+            )
             if not frame:
-                # A clear or deletion invalidated our upper bound. Never let a
-                # partial conversation become a resumable snapshot.
+                await ws.close(code=1013, reason="history changed; reconnect")
                 return None
             if ".cache" in frame and "screens" in frame:
                 frame = await asyncio.to_thread(_restore_preview_frame, session, frame)
             await ws.send_text(frame)
-        return [], after
-    events = await asyncio.to_thread(svc.store.list_events, sid, after_seq=after)
+        return [], cursor
+    events = await asyncio.to_thread(svc.store.list_events, session_id, after_seq=after)
     if session.surface == "agent":
         await asyncio.to_thread(restore_preview_images, session, events)
     if session.surface == "jarvis":
@@ -343,15 +382,12 @@ async def _snapshot_events(
 
 
 async def _send_snapshot(ws: WebSocket, svc: Any, session: Any, after: int) -> int | None:
-    """Publish a complete replay and return the cursor for the live queue."""
+    """Send the snapshot frame; return its last seq, or None when the stream ends here."""
     session_id = session.session_id
     snapshot_data = await _snapshot_events(ws, svc, session, after)
     if snapshot_data is None:
-        await ws.close(code=1013, reason="history changed; reconnect")
         return None
     events, last_seq = snapshot_data
-    # Reattachment or paging can overlap a clear. Persisted session_updated
-    # events through last_seq will be skipped when we drain the live queue.
     current = await asyncio.to_thread(svc.store.get_session, session_id)
     if current is None:
         await ws.close(code=4404, reason="session not found")
@@ -365,12 +401,13 @@ async def _send_snapshot(ws: WebSocket, svc: Any, session: Any, after: int) -> i
     d["pending_questions"] = svc.pending_questions(session_id)
     parked = getattr(svc, "parked_work", None)
     d["parked_waiting"] = parked.active_agents(session_id) if parked is not None else {}
-    await asyncio.to_thread(_r._decorate_session_title, svc, current, d)
     # A long history can be many megabytes. Keep the same text frame as
     # send_json, without serializing every tool result on the serving loop.
     snapshot = await asyncio.to_thread(
-        json.dumps, {"type": "snapshot", "session": d, "events": events},
-        separators=(",", ":"), ensure_ascii=False,
+        json.dumps,
+        {"type": "snapshot", "session": d, "events": events},
+        separators=(",", ":"),
+        ensure_ascii=False,
     )
     await ws.send_text(snapshot)
     # A resumed cursor can already include the launch. Deliver tails as live
@@ -386,10 +423,7 @@ async def _send_snapshot(ws: WebSocket, svc: Any, session: Any, after: int) -> i
 async def session_stream(ws: WebSocket, session_id: str) -> None:
     """Snapshot + live events for one session.
 
-    With ?recent=1 the client can show a display-only excerpt while loading.
-    With ?pages=1 a cold conversation can receive ordered history frames
-    before the snapshot. Otherwise the first frame is
-    ``{"type": "snapshot", "session": {...}, "events": [...]}``
+    First frame: ``{"type": "snapshot", "session": {...}, "events": [...]}``
     with every persisted event after ``?after=<seq>`` (default 0 = all).
     Then ``{"type": "event", "event": {...}}`` per live event, and a
     ``{"type": "ping"}`` every 20 s of silence so a proxy keeps the socket.

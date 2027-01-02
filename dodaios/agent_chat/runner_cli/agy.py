@@ -9,11 +9,11 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Final
 
-from dodaios import __version__
-from dodaios.agent_chat import app_tools, dodaios_harness, model_lists
+from dodaios.agent_chat import dodaios_harness, model_lists
 from dodaios.agent_chat import runner_cli as _rc
 from dodaios.agent_chat.cli_catalog import catalog_key
 from dodaios.agent_chat.events import make_event
+from dodaios.agent_chat.model_fallback import LimitSignal, limit_from_agy_result
 from dodaios.agent_chat.permissions import (
     normalize_permission,
 )
@@ -42,7 +42,6 @@ from dodaios.agent_chat.usage_telemetry import (
     normalize_usage,
     usage_context_tokens,
 )
-from dodaios.agent_runtimes.acp import AcpTurn
 from dodaios.core.process_utils import NO_WINDOW_CREATIONFLAGS
 
 #: agy's print mode stops itself after 5 min unless told otherwise.
@@ -50,18 +49,34 @@ _AGY_PRINT_TIMEOUT: Final[str] = f"{365 * 24 * 3600}s"
 
 
 def agy_argv_prefix() -> list[str]:
-    try:
-        from dodaios.google_cli.resolver import resolve_google_cli
+    from dodaios.google_cli.resolver import (
+        GoogleCli,
+        google_cli_compatibility_issue,
+        resolve_google_cli,
+    )
 
+    try:
         cli = resolve_google_cli()
     except Exception:  # noqa: BLE001 — fall back to PATH below
         cli = None
+        google_cli_compatibility_issue = None
+        GoogleCli = None
     if cli is not None and cli.kind == "agy":
-        return list(cli.argv_prefix)
-    binary = _rc._which(*CLI_BINARIES["agy-cli"])
-    if not binary:
-        raise CliUnavailable("Antigravity CLI (agy) is not installed or not on PATH.")
-    return [binary]
+        prefix = list(cli.argv_prefix)
+    else:
+        binary = _rc._which(*CLI_BINARIES["agy-cli"])
+        if not binary:
+            raise CliUnavailable("Antigravity CLI (agy) is not installed or not on PATH.")
+        prefix = [binary]
+        cli = GoogleCli(kind="agy", argv_prefix=prefix) if GoogleCli is not None else None
+    if cli is not None and google_cli_compatibility_issue is not None:
+        # An agy too old for the flags below dies at Go flag parsing with exit 2
+        # before the prompt is read (agy 1.0.8, live 2026-11-30). Fail here with
+        # the update command instead — the turn error shows it verbatim.
+        issue = google_cli_compatibility_issue(cli)
+        if issue:
+            raise CliUnavailable(issue)
+    return prefix
 
 
 #: agy's own model ids as of 1.5.21, for a login whose ``agy models`` has never
@@ -249,87 +264,6 @@ def _nearest_lower(effort: str, ladder: list[str]) -> str:
     return lower[-1] if lower else ladder[0]
 
 
-def _agy_acp_model_and_effort(
-    model: str,
-    effort: str,
-    catalog: list[dict[str, Any]] | None,
-    *,
-    live: bool,
-) -> tuple[str, str]:
-    """Resolve ``(model_id, thought_level)`` for ``agy acp`` configOptions."""
-    rows = catalog or agy_model_catalog(None)
-    by_id = {r["id"]: r for r in rows}
-    if live and catalog and model and not agy_lists(catalog, model):
-        raise CliUnavailable(
-            f"The selected runner does not offer {model!r} for this account. "
-            "Select an available model in the thread."
-        )
-    base, suffix = _split_effort(model)
-    if not base:
-        resolved_effort = _common_effort(effort) if effort in _AGY_EFFORT_SUFFIXES else ""
-        return "", resolved_effort
-    if suffix:
-        return base, suffix
-    entry = by_id.get(base)
-    if entry is None:
-        return base, (effort if effort in _AGY_EFFORT_SUFFIXES else "")
-    ladder = list(entry.get("efforts") or [])
-    if not ladder:
-        return base, ""
-    if not effort:
-        return base, ""
-    return base, (effort if effort in ladder else _nearest_lower(effort, ladder))
-
-
-def _plan_agy_acp(
-    *,
-    prompt: str,
-    work: Path,
-    model: str,
-    effort: str,
-    mode: str,
-    resume: str | None,
-    env: dict[str, str],
-) -> CliPlan:
-    """Drive a local Antigravity coding thread over ``agy acp``.
-
-    Unlike print mode (``--output-format stream-json``), ``agy acp`` runs
-    Antigravity's native conversation title generator (``session_info_update`` +
-    ``annotations/<id>.pbtxt`` + ``conversation_summaries.db``), streams
-    reasoning chunks and supports interactive permission requests.
-    """
-    argv = [*_rc.agy_argv_prefix(), "acp", "--add-dir", str(work)]
-    if mode == "skip-permissions":
-        argv.append("--dangerously-skip-permissions")
-        acp_mode = ""
-    else:
-        argv.append("--dangerously-skip-permissions=false")
-        acp_mode = mode
-    acp_model, acp_effort = _agy_acp_model_and_effort(
-        model, effort, _rc._agy_catalog_cached(), live=_agy_catalog_is_live()
-    )
-    acp = AcpTurn(
-        turn_id="",  # the driver knows it and fills it in
-        cwd=str(work),
-        prompt_text=prompt,
-        resume=resume,
-        mode=acp_mode,
-        model=acp_model,
-        effort=acp_effort,
-        auto_allow=mode == "skip-permissions",
-        auto_deny=mode == "plan",
-        mcp_servers=[
-            *dodaios_harness.acp_mcp_servers(app_tools.session_for(None)),
-            *dodaios_harness.acp_thread_servers(),
-        ],
-        supported_mcp_only=True,
-        idle_limit=False,
-        runner="agy-cli",
-        client_version=__version__,
-    )
-    return CliPlan(argv, env, None, "acp", resume, keep_stdin=True, acp=acp)
-
-
 def plan_agy(
     *,
     prompt: str,
@@ -342,35 +276,15 @@ def plan_agy(
     cloud: bool = False,
     cloud_env: str = "",
 ) -> CliPlan:
-    # Only a coding thread asks before edits ("default"); an assistant's seat has no such mode.
-    source = "agy-cli" if identity is None else ""
-    mode = normalize_permission("agy-cli", permission_mode, source=source)
-    work = _resolved_cwd(cwd)
-    env = dodaios_harness.apply_env(_rc._account_env("antigravity"))
-    env.setdefault("AGY_CLI_HIDE_LOGO", "1")
-    env.setdefault("PYTHONIOENCODING", "utf-8")
-    if identity is None and not cloud and not _REMOTE_PLANNING.get():
-        return _plan_agy_acp(
-            prompt=prompt,
-            work=work,
-            model=model,
-            effort=effort,
-            mode=mode,
-            resume=resume,
-            env=env,
-        )
-    if mode == "default":
-        raise CliUnavailable(
-            "This thread asks before every edit, and Antigravity can only ask on this computer."
-        )
+    mode = normalize_permission("agy-cli", permission_mode)
     # agy has no system-prompt flag: the identity rides in front of the prompt
     # on stdin, on a fresh conversation (a resumed one already knows).
     prompt = _identity_message("agy-cli", prompt, identity, resume)
-    after_turn = None
-    if identity is not None and not cloud and not _REMOTE_PLANNING.get():
+    work = _resolved_cwd(cwd)
+    if identity is not None and not cloud:
         # agy has no --mcp-config; a workspace plugin is how print-mode
         # actually sees Jarvis' tools (gmail, linear, the rest of the gateway).
-        after_turn = dodaios_harness.install_agy_jarvis_plugin(work, identity.session_id)
+        dodaios_harness.install_agy_jarvis_plugin(work, identity.session_id)
     argv = [
         *_rc.agy_argv_prefix(),
         "--output-format",
@@ -406,9 +320,12 @@ def plan_agy(
     )
     if resume:
         argv += ["--conversation", resume]
+    env = dodaios_harness.apply_env(_rc._account_env("antigravity"))
+    env.setdefault("AGY_CLI_HIDE_LOGO", "1")
+    env.setdefault("PYTHONIOENCODING", "utf-8")
     # Prompt on stdin: no argv length limit, and no ``-p`` that could swallow
     # the next flag as its value.
-    return CliPlan(argv, env, prompt, "agy", resume, after_turn=after_turn)
+    return CliPlan(argv, env, prompt, "agy", resume)
 
 
 _AGY_CATALOG: dict[str, Any] = {"at": 0.0, "rows": None}
@@ -565,6 +482,7 @@ def _ask_agy(argv: list[str], env: dict[str, str], timeout_s: float) -> list[dic
 @dataclass(slots=True)
 class _AgyState:
     turn_id: str
+    model: str = ""
     terminals: TerminalActivity = field(default_factory=TerminalActivity, init=False)
     vendor_session: str | None = None
     status: str = "done"
@@ -582,43 +500,54 @@ class _AgyState:
     agents: dict[str, str] = field(default_factory=dict)
     #: text per agent_response step (a DONE step repeats its last delta)
     text_acc: dict[int, str] = field(default_factory=dict)
-    #: reasoning text per thinking step (kept strictly separate from answer text)
-    thinking_acc: dict[int, str] = field(default_factory=dict)
-    #: Active model id (from thread session or stream init).
-    model: str = ""
-    #: Shared live usage/context tracker.
+    #: single-step context window reading from the latest step_update usage
+    context_used: int = 0
+    context_window: int | None = None
+    context_model: str = ""
+    #: What the stream said about a usage / rate limit (``model_fallback``).
+    limit: LimitSignal = field(default_factory=LimitSignal)
     usage_tracker: LiveUsageTracker | None = None
 
 
 def _agy_tracker(st: _AgyState) -> LiveUsageTracker:
     if st.usage_tracker is None:
+        from dodaios.agent_chat.context_window import resolved_window
+
+        model = st.context_model or st.model
         st.usage_tracker = LiveUsageTracker(
-            turn_id=st.turn_id, runner="agy-cli", context_model=st.model
+            st.turn_id, runner="agy-cli", context_model=model,
+            context_window=st.context_window or resolved_window(model),
         )
-    elif st.model and not st.usage_tracker.context_model:
-        st.usage_tracker.context_model = st.model
     return st.usage_tracker
 
 
-def _agy_step_usage_events(su: dict[str, Any], idx: int, st: _AgyState) -> list[dict[str, Any]]:
-    raw_usage = su.get("usage")
-    if not isinstance(raw_usage, dict):
-        return []
-    norm = normalize_usage(raw_usage, input_includes_cache=False)
-    if not norm:
-        return []
+def _agy_step_usage(step_usage: dict[str, Any], idx: int, st: _AgyState) -> list[dict[str, Any]]:
+    _agy_take_context(step_usage, st)
+    norm = normalize_usage(step_usage)
+    used = usage_context_tokens(norm, explicit_total=step_usage.get("total_tokens"))
+    raw_window = step_usage.get("context_window")
+    window = (
+        int(raw_window)
+        if isinstance(raw_window, int | float) and raw_window > 0
+        else None
+    )
     tracker = _agy_tracker(st)
-    ctx_used = usage_context_tokens(norm, explicit_total=raw_usage.get("total_tokens"))
-    raw_win = raw_usage.get("context_window") or su.get("context_window")
-    ctx_win = int(raw_win) if isinstance(raw_win, int | float) and raw_win > 0 else None
     ev = tracker.note_step_usage(
-        f"agy-step-{idx}",
-        norm,
-        model=str(su.get("model") or st.model),
-        context_used=ctx_used or None,
-        context_window=ctx_win,
+        f"agy-step-{idx}", norm, model=st.context_model or st.model,
+        context_used=used or None, context_window=window,
     )
     st.usage.update(tracker.real_usage)
+    return [ev] if ev is not None else []
+
+
+def _agy_result_usage(usage: dict[str, Any], st: _AgyState) -> list[dict[str, Any]]:
+    tracker = _agy_tracker(st)
+    ev = tracker.note_cumulative_usage(
+        normalize_usage(usage), model=st.context_model or st.model
+    )
+    st.usage.update(tracker.real_usage)
+    if st.context_used <= 0 and not st.tool_steps:
+        _agy_take_context(usage, st)
     return [ev] if ev is not None else []
 
 
@@ -747,146 +676,38 @@ def _agy_tool_events(
     return out
 
 
-def _agy_thinking_events(
-    su: dict[str, Any], idx: int, state: str, st: _AgyState, *, fallback_text_delta: bool
-) -> list[dict[str, Any]]:
-    """Translate reasoning deltas on an agy step update without touching answer text."""
-    out: list[dict[str, Any]] = []
-    raw_delta = su.get("thinking_delta") or su.get("thought_delta")
-    if not raw_delta and fallback_text_delta:
-        raw_delta = su.get("text_delta")
-    thought_delta = str(raw_delta or "")
-    if thought_delta and state == "DONE" and st.thinking_acc.get(idx, "").endswith(thought_delta):
-        thought_delta = ""
-    if thought_delta:
-        st.thinking_acc[idx] = st.thinking_acc.get(idx, "") + thought_delta
-        out.append(
-            make_event(
-                "reasoning_delta",
-                {
-                    "turn_id": st.turn_id,
-                    "message_id": f"agy-think-{idx}",
-                    "text": thought_delta,
-                },
-            )
-        )
-        usage_ev = _agy_tracker(st).note_stream_text(thought_delta)
-        if usage_ev is not None:
-            out.append(usage_ev)
-    if state in {"DONE", "ERROR"} and st.thinking_acc.get(idx, "").strip():
-        dur = su.get("duration_seconds") if fallback_text_delta else None
-        duration_ms = int(float(dur) * 1000) if isinstance(dur, int | float) else None
-        out.append(
-            make_event(
-                "reasoning",
-                {
-                    "turn_id": st.turn_id,
-                    "message_id": f"agy-think-{idx}",
-                    "text": st.thinking_acc[idx],
-                    "duration_ms": duration_ms,
-                },
-            )
-        )
-    return out
+def _agy_take_context(raw: dict[str, Any], st: _AgyState) -> dict[str, Any] | None:
+    """Update ``st``'s single-step context reading from an agy ``usage`` dict."""
+    from dodaios.agent_chat.context_window import learn_window, resolved_window
+    from dodaios.agent_chat.context_window import reading as context_reading
 
-
-def _agy_response_events(
-    su: dict[str, Any], idx: int, state: str, st: _AgyState
-) -> list[dict[str, Any]]:
-    out = _agy_thinking_events(su, idx, state, st, fallback_text_delta=False)
-    delta = str(su.get("text_delta") or "")
-    if delta and state == "DONE" and st.text_acc.get(idx, "").endswith(delta):
-        # The DONE step repeats the last delta — do not double it.
-        delta = ""
-    if delta:
-        st.text_acc[idx] = st.text_acc.get(idx, "") + delta
-        st.emitted_text = True
-        out.append(
-            make_event(
-                "text_delta",
-                {"turn_id": st.turn_id, "message_id": f"agy-{idx}", "text": delta},
-            )
-        )
-        usage_ev = _agy_tracker(st).note_stream_text(delta)
-        if usage_ev is not None:
-            out.append(usage_ev)
-    if state in {"DONE", "ERROR"} and st.text_acc.get(idx, "").strip():
-        out.append(
-            make_event(
-                "assistant_text",
-                {
-                    "turn_id": st.turn_id,
-                    "message_id": f"agy-{idx}",
-                    "text": st.text_acc[idx],
-                },
-            )
-        )
-    return out
-
-
-def _agy_result_usage_events(res: dict[str, Any], st: _AgyState) -> list[dict[str, Any]]:
-    usage = res.get("usage")
-    if not isinstance(usage, dict):
-        return []
-    out: list[dict[str, Any]] = []
-    norm = normalize_usage(usage, input_includes_cache=False)
-    for k in (
-        "input_tokens",
-        "output_tokens",
-        "thinking_tokens",
-        "cache_read_tokens",
-        "total_tokens",
-    ):
-        val = usage.get(k)
-        if isinstance(val, int | float) and not isinstance(val, bool):
-            st.usage[k] = int(val)
-    if "cache_read_input_tokens" in norm:
-        st.usage["cache_read_input_tokens"] = norm["cache_read_input_tokens"]
-    tracker = _agy_tracker(st)
-    # ``result.usage`` is turn-cumulative across every tool call; never treat
-    # it as single-step context occupancy. Only explicit context_used (if any)
-    # or an already-captured single-step reading applies.
-    raw_ctx = usage.get("context_used") or res.get("context_used")
-    ctx_used = (
-        int(raw_ctx)
-        if isinstance(raw_ctx, int | float) and not isinstance(raw_ctx, bool) and raw_ctx > 0
-        else None
-    )
-    raw_win = usage.get("context_window") or res.get("context_window")
-    ctx_win = int(raw_win) if isinstance(raw_win, int | float) and raw_win > 0 else None
-    delta_ev = tracker.note_cumulative_usage(
-        norm,
-        model=str(res.get("model") or st.model),
-        context_used=ctx_used,
-        context_window=ctx_win,
-    )
-    if delta_ev is not None:
-        out.append(delta_ev)
-    if not tracker.prefer_watcher_context:
-        ctx_ev = tracker.finish_context_event()
-        if ctx_ev is not None:
-            out.append(ctx_ev)
-    return out
-
-
-def _agy_result_events(obj: dict[str, Any], st: _AgyState) -> list[dict[str, Any]]:
-    raw_res = obj.get("result")
-    res: dict[str, Any] = raw_res if isinstance(raw_res, dict) else obj
-    cid = res.get("conversation_id")
-    if cid:
-        st.vendor_session = str(cid)
-    status = str(res.get("status") or "SUCCESS").upper()
-    st.result_text = str(res.get("response") or "")
-    out = _agy_result_usage_events(res, st)
-    if status == "SUCCESS":
-        st.status = "done"
-    elif status in {"CANCELED", "INTERRUPTED"}:
-        st.status = "error"
-        st.error = str(res.get("error") or f"agy stopped the turn ({status.lower()})")
+    model = str(raw.get("model") or st.context_model or st.model).strip()
+    if model:
+        st.context_model = model
+    for size_key in ("context_window", "contextWindow", "max_context_tokens", "size"):
+        size = raw.get(size_key)
+        if isinstance(size, int | float) and size > 0:
+            st.context_window = int(size)
+            if model:
+                learn_window(model, int(size))
+            break
+    explicit = raw.get("used")
+    if isinstance(explicit, int | float) and explicit > 0:
+        used = int(explicit)
     else:
-        st.status = "error"
-        st.error = str(res.get("error") or f"agy reported {status}")
-    return out
+        raw_inp = raw.get("input_tokens")
+        raw_cached = raw.get("cache_read_tokens")
+        raw_out = raw.get("output_tokens")
+        inp = int(raw_inp) if isinstance(raw_inp, int | float) else 0
+        cached = int(raw_cached) if isinstance(raw_cached, int | float) else 0
+        out = int(raw_out) if isinstance(raw_out, int | float) else 0
+        used = inp + cached + out
+    if used <= 0:
+        return None
+    st.context_used = used
+    return context_reading(
+        used, st.context_model, st.context_window or resolved_window(st.context_model)
+    )
 
 
 def translate_agy_line(obj: dict[str, Any], st: _AgyState) -> list[dict[str, Any]]:
@@ -906,8 +727,15 @@ def translate_agy_line(obj: dict[str, Any], st: _AgyState) -> list[dict[str, Any
         cid = obj.get("conversation_id")
         if cid:
             st.vendor_session = str(cid)
-        if isinstance(obj.get("model"), str) and obj["model"]:
-            st.model = obj["model"]
+        model = str(obj.get("model") or "").strip()
+        if model:
+            st.context_model = model
+            st.model = model
+        for size_key in ("context_window", "contextWindow", "max_context_tokens"):
+            size = obj.get(size_key)
+            if isinstance(size, int | float) and size > 0:
+                st.context_window = int(size)
+                break
         return out
 
     if kind == "step_update":
@@ -917,24 +745,86 @@ def translate_agy_line(obj: dict[str, Any], st: _AgyState) -> list[dict[str, Any
         cid = su.get("conversation_id")
         if cid and not st.vendor_session:
             st.vendor_session = str(cid)
+        model = str(su.get("model") or "").strip()
+        if model:
+            st.context_model = model
+            st.model = model
         try:
             idx = int(su.get("step_index") or 0)
         except (TypeError, ValueError):
             idx = 0
         state = str(su.get("state") or "")
         stype = str(su.get("step_type") or "")
+        step_usage = su.get("usage")
+        if isinstance(step_usage, dict):
+            out.extend(_agy_step_usage(step_usage, idx, st))
 
-        if stype in {"thought", "thinking", "reasoning"}:
-            out.extend(_agy_thinking_events(su, idx, state, st, fallback_text_delta=True))
-        elif stype == "agent_response":
-            out.extend(_agy_response_events(su, idx, state, st))
-        elif stype in {"tool", "subagent", "invoke_subagent"}:
+        if stype == "agent_response":
+            delta = str(su.get("text_delta") or "")
+            if delta:
+                acc = st.text_acc.get(idx, "")
+                # The DONE step repeats the last delta — do not double it.
+                if state == "DONE" and acc.endswith(delta):
+                    delta = ""
+            if delta:
+                st.text_acc[idx] = st.text_acc.get(idx, "") + delta
+                st.emitted_text = True
+                out.append(
+                    make_event(
+                        "text_delta",
+                        {"turn_id": st.turn_id, "message_id": f"agy-{idx}", "text": delta},
+                    )
+                )
+            if state in {"DONE", "ERROR"} and st.text_acc.get(idx, "").strip():
+                out.append(
+                    make_event(
+                        "assistant_text",
+                        {
+                            "turn_id": st.turn_id,
+                            "message_id": f"agy-{idx}",
+                            "text": st.text_acc[idx],
+                        },
+                    )
+                )
+            return out
+
+        if stype in {"tool", "subagent", "invoke_subagent"}:
             out.extend(_agy_tool_events(su, idx, state, st))
-        out.extend(_agy_step_usage_events(su, idx, st))
+            return out
         return out
 
     if kind == "result":
-        return _agy_result_events(obj, st)
+        res = obj.get("result") if isinstance(obj.get("result"), dict) else obj
+        cid = res.get("conversation_id")
+        if cid:
+            st.vendor_session = str(cid)
+        model = str(res.get("model") or "").strip()
+        if model:
+            st.context_model = model
+        status = str(res.get("status") or "SUCCESS").upper()
+        st.result_text = str(res.get("response") or "")
+        usage = res.get("usage") or {}
+        if isinstance(usage, dict):
+            out.extend(_agy_result_usage(usage, st))
+        if st.context_used > 0:
+            _agy_tracker(st).note_context(
+                st.context_used, st.context_window, st.context_model or st.model
+            )
+        final_context = _agy_tracker(st).finish_context_event()
+        if final_context is not None:
+            out.append(final_context)
+        if status == "SUCCESS":
+            st.status = "done"
+            st.error = None
+            st.limit = LimitSignal()
+        elif status in {"CANCELED", "INTERRUPTED"}:
+            st.status = "error"
+            st.error = str(res.get("error") or f"agy stopped the turn ({status.lower()})")
+        else:
+            st.status = "error"
+            st.error = str(res.get("error") or f"agy reported {status}")
+            limit_from_agy_result(st.limit, res)
+        return out
     return out
 
 
@@ -948,11 +838,6 @@ def _agy_model_ladder(model: str) -> list[str] | None:
         if row.get("id") == model and "efforts" in row:
             return list(row["efforts"])
     return None
-
-
-def agy_effort_choices(model: str) -> list[str] | None:
-    """The levels a new thread can pick for ``model``; none when its id carries one."""
-    return [] if _split_effort(model)[1] else _agy_model_ladder(model)
 
 
 def _agy_effective_effort(model: str, effort: str) -> str:

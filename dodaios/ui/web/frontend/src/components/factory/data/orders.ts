@@ -1,6 +1,8 @@
 import { toolDiff, type DiffLine } from "@/components/agentchat/toolDiff";
 import { json } from "@/lib/agentChatApi";
 
+import type { Evidence } from "../line/choreo";
+
 /**
  * A coding thread's current order as the backend reports it
  * (`GET /api/agent-chat/factory/orders`): only what the thread's event log
@@ -128,6 +130,38 @@ export async function fetchOrderFile(sessionId: string, path: string): Promise<O
 
 /** What kind of thing the order's piece is: its line and its machines follow from it. */
 export type PieceKind = "code" | "image" | "model";
+
+/** The produced file that stands for the order when it made a picture or a model. */
+export function leadArtifact(order: FactoryOrder): OrderArtifact | null {
+  return order.artifacts.find((artifact) => artifact.kind === "model")
+    ?? order.artifacts.find((artifact) => artifact.kind === "image")
+    ?? null;
+}
+
+export function pieceKind(order: FactoryOrder): PieceKind {
+  const lead = leadArtifact(order);
+  return lead ? (lead.kind === "model" ? "model" : "image") : "code";
+}
+
+/** A page the order wrote that the bench can run: a self-contained HTML file. */
+export function runnablePage(order: FactoryOrder): OrderArtifact | null {
+  return order.artifacts.find((artifact) => artifact.kind === "page") ?? null;
+}
+
+/** What the line may show of an order: see `choreo` for how it is used. */
+export function evidenceOf(order: FactoryOrder): Evidence | null {
+  if (!order.order) return null;
+  const lead = leadArtifact(order);
+  const stampId = lead ? `a-${lead.id}-${lead.modified_ms}` : order.revision?.id ?? null;
+  return {
+    orderId: `${order.session_id}:${order.order.turn_id}`,
+    stampId,
+    check: order.check
+      ? { id: order.check.id, passed: order.check.passed === true, current: order.check.current ?? order.check.revision >= order.revisions }
+      : null,
+    delivered: order.state === "delivered",
+  };
+}
 
 export interface RevisionDiff {
   path: string;

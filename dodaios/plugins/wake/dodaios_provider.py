@@ -14,7 +14,8 @@ from typing import TYPE_CHECKING
 
 import numpy as np
 
-from dodaios.core.wake_constants import DEFAULT_WAKE_PHRASE, PRODUCTION_WAKE_THRESHOLD
+from dodaios.core.wake_constants import DODAIOS_WAKE_PHRASE as DEFAULT_WAKE_PHRASE
+from dodaios.core.wake_constants import DODAIOS_WAKE_THRESHOLD as PRODUCTION_WAKE_THRESHOLD
 from dodaios.core.wake_model import read_wake_model
 from dodaios.plugins.wake.playback_reference import PlaybackReference
 

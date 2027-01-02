@@ -40,9 +40,10 @@ def _commands(steps: list[dict]) -> list[str]:
 
 
 def _uv_pin() -> str:
-    """The uv version the test jobs install the lock with."""
-    found = re.search(r"\buv==([0-9][0-9.]*)", ACTION.read_text(encoding="utf-8"))
-    assert found, "the install-locked action no longer pins uv"
+    """The uv version the install-locked action bootstraps by hash."""
+    lock = ROOT / "scripts" / "ci" / "requirements-desktop-uv.txt"
+    found = re.search(r"^uv==([0-9][0-9.]*)", lock.read_text(encoding="utf-8"), re.M)
+    assert found, "the uv bootstrap lock no longer pins uv"
     return found.group(1)
 
 

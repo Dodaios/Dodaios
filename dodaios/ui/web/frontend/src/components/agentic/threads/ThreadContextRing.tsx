@@ -21,6 +21,7 @@ export interface ContextBreakdown {
 
 export interface ContextAnswer {
   supported: boolean;
+  /** False for runners that publish live/recorded totals without `/context` categories. */
   breakdown_supported?: boolean;
   reading: ContextReading | null;
   breakdown: ContextBreakdown | null;

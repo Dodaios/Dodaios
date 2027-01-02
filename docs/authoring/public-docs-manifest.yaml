@@ -62,7 +62,7 @@ pages:
     file: docs/product/start-here/first-run-setup.md
     title: Complete First-Run Setup
     diataxis: tutorial
-    summary: Connect detected coding CLIs, an API key, or local Ollama in under a minute, then enter your workspace with optional voice and tour.
+    summary: Your pet explains the app, then you add one key, connect a subscription, pick a wake word and try ten first steps.
     authoritative_sources:
       - dodaios/ui/web/frontend/src/components/onboarding/setup/ConnectStep.tsx
       - dodaios/ui/web/frontend/src/components/onboarding/setup/SetupWizard.tsx
@@ -128,8 +128,7 @@ pages:
     summary: Start a voice conversation, follow each listening and reply state, and end the call safely on desktop or in the browser.
     authoritative_sources:
       - dodaios/speech/pipeline.py
-      - dodaios/live/session.py
-      - dodaios/live/native.py
+      - dodaios/realtime/session.py
       - dodaios/ui/web/voice_runtime.py
     related:
       - voice-conversations
@@ -170,8 +169,7 @@ pages:
     summary: Understand how a realtime voice call handles spoken questions, actions, privacy, interruptions, and failures.
     authoritative_sources:
       - dodaios/speech/pipeline.py
-      - dodaios/live/session.py
-      - dodaios/live/native.py
+      - dodaios/realtime/session.py
       - dodaios/realtime/factory.py
       - dodaios/core/turn_language.py
     related:
@@ -344,12 +342,12 @@ pages:
     file: docs/product/personalize-and-connect/audio-and-wake-word.md
     title: Audio Devices and Wake Word
     diataxis: howto
-    summary: Choose a microphone and speaker, enable offline detection of Dodaios and check the microphone level.
+    summary: Choose a microphone and speaker, set a wake phrase, and tune reliable hands-free listening.
     authoritative_sources:
       - dodaios/ui/web/frontend/src/views/settings/AudioDevicesGroup.tsx
       - dodaios/ui/web/frontend/src/views/SettingsView.tsx
       - dodaios/speech/wake_phrase.py
-      - dodaios/plugins/wake/dodaios_provider.py
+      - dodaios/plugins/wake/openwakeword_provider.py
       - docs/local-wakeword/USER-GUIDE-WAKE-WORD.md
     related:
       - voice-conversations
@@ -371,6 +369,7 @@ pages:
       - dodaios/ui/web/frontend/src/views/settings/LanguagesGroup.tsx
       - dodaios/ui/web/frontend/src/views/ApiKeysView.tsx
       - dodaios/core/turn_language.py
+      - dodaios/plugins/tts/grok_voice_tts.py
       - dodaios/realtime/factory.py
     related:
       - voice-conversations
@@ -392,7 +391,7 @@ pages:
       - dodaios/ui/web/frontend/src/views/settings/AppSettingsGroup.tsx
       - dodaios/ui/overlay_styles.py
       - dodaios/ui/web/frontend/src/views/settings/KeyboardMap.tsx
-      - dodaios/ui/web/settings_routes.py
+      - dodaios/ui/web/settings_routes
     related:
       - desktop-app-tour
       - audio-and-wake-word
@@ -457,6 +456,7 @@ pages:
       - dodaios/speech/local_install.py
       - dodaios/plugins/brain/ollama.py
       - dodaios/plugins/brain/local_openai.py
+      - dodaios/plugins/stt/nemotron_local.py
       - dodaios/plugins/tts/piper_local.py
     related:
       - providers-and-api-keys
@@ -742,6 +742,7 @@ pages:
       - dodaios/agent_chat/permissions.py
       - dodaios/agent_chat/provider_failover.py
       - dodaios/society/thread_spawn.py
+      - dodaios/ui/web/agentic_ide_routes
     related:
       - terminal-grid
       - providers-and-api-keys
@@ -787,6 +788,9 @@ pages:
     authoritative_sources:
       - dodaios/ui/web/frontend/src/views/PluginsView.tsx
       - dodaios/ui/web/marketplace_routes.py
+      - dodaios/marketplace/seed_catalog.json
+      - dodaios/marketplace/usage_cards/home_assistant.md
+      - dodaios/plugins/tool/home_assistant_rest.py
       - dodaios/marketplace/custom_connector.py
       - dodaios/ui/web/frontend/src/views/AddConnectorDialog.tsx
     related:
@@ -882,8 +886,6 @@ pages:
     authoritative_sources:
       - dodaios/ui/web/frontend/src/views/FactoryView.tsx
       - dodaios/ui/web/frontend/src/components/factory/hud/Handheld.tsx
-      - dodaios/ui/web/frontend/src/components/alpine/AlpineBase.tsx
-      - dodaios/ui/web/agent_chat_routes/factory_stream.py
     related:
       - agentic-ide
       - ideas-and-implementation
@@ -1075,7 +1077,8 @@ pages:
     authoritative_sources:
       - dodaios/core/config.py
       - dodaios/core/config_writer.py
-      - dodaios/ui/web/settings_routes.py
+      - pyproject.toml
+      - dodaios/ui/web/settings_routes
       - dodaios/providers/catalog.py
       - dodaios/ui/web/provider_spec.py
     related:

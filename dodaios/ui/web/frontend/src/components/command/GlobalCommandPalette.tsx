@@ -21,7 +21,6 @@ import {
   Terminal,
   type LucideIcon,
 } from "lucide-react";
-import { create } from "zustand";
 import {
   ChatIcon,
   PaneGridIcon,
@@ -29,14 +28,9 @@ import {
   WikiIcon,
 } from "@/components/icons/sectionIcons";
 import { showCodingGrid } from "@/components/agentic/threads/openCodingThread";
+import { useCommandPaletteStore } from "@/components/command/commandPaletteStore";
 import { useT } from "@/i18n";
-import {
-  fetchIdeProjects,
-  fetchWorkspacePanes,
-  type ProjectWorkspace,
-  type WorkspacePaneRow,
-} from "@/lib/agenticIdeApi";
-import { isTextEntryTarget } from "@/lib/shortcutOverlayTrigger";
+import type { ProjectWorkspace, WorkspacePaneRow } from "@/lib/agenticIdeApi";
 import { cn } from "@/lib/utils";
 import { useEventStore, type SectionId } from "@/store/events";
 import { useHomeStore } from "@/store/home";
@@ -44,28 +38,12 @@ import { useIdeProjectsStore } from "@/store/ideProjects";
 import { useIdeSidePanelStore } from "@/store/ideSidePanel";
 import {
   effectiveKeybinding,
-  eventMatchesKeybinding,
   formatKeybindingCaps,
-  isBareKeybinding,
   useKeybindingsStore,
 } from "@/store/keybindings";
 import { useQuickSwitcher } from "@/store/quickSwitcher";
 
-export interface CommandPaletteStore {
-  open: boolean;
-  initialQuery: string;
-  show: (initialQuery?: string) => void;
-  hide: () => void;
-  toggle: () => void;
-}
-
-export const useCommandPaletteStore = create<CommandPaletteStore>((set) => ({
-  open: false,
-  initialQuery: "",
-  show: (initialQuery = "") => set({ open: true, initialQuery }),
-  hide: () => set({ open: false, initialQuery: "" }),
-  toggle: () => set((s) => (s.open ? { open: false, initialQuery: "" } : { open: true, initialQuery: "" })),
-}));
+export { useCommandPaletteStore } from "@/components/command/commandPaletteStore";
 
 type PaletteCategory = "actions" | "views" | "threads" | "projects";
 
@@ -108,11 +86,8 @@ export function GlobalCommandPalette() {
   const open = useCommandPaletteStore((s) => s.open);
   const initialQuery = useCommandPaletteStore((s) => s.initialQuery);
   const hide = useCommandPaletteStore((s) => s.hide);
-  const toggle = useCommandPaletteStore((s) => s.toggle);
 
   const overrides = useKeybindingsStore((s) => s.overrides);
-  const hydrate = useKeybindingsStore((s) => s.hydrate);
-  const loaded = useKeybindingsStore((s) => s.loaded);
 
   const setActiveSection = useEventStore((s) => s.setActiveSection);
   const setSurface = useHomeStore((s) => s.setSurface);
@@ -128,33 +103,9 @@ export function GlobalCommandPalette() {
   const previousFocusRef = useRef<HTMLElement | null>(null);
   const itemRefs = useRef<Array<HTMLButtonElement | null>>([]);
 
-  // Hydrate persisted overrides once on shell mount.
-  useEffect(() => {
-    if (!loaded) {
-      void hydrate();
-    }
-  }, [loaded, hydrate]);
-
-  // Global keyboard listener for Cmd/Ctrl+K (or user's custom override).
-  const paletteCombo = effectiveKeybinding("command_palette", overrides);
   const newChatCombo = effectiveKeybinding("new_chat", overrides);
   const ideCombo = effectiveKeybinding("open_agentic_ide", overrides);
   const settingsCombo = effectiveKeybinding("open_settings", overrides);
-
-  useEffect(() => {
-    if (!paletteCombo) return;
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (event.repeat) return;
-      if (document.querySelector('[data-keybind-recording="true"]')) return;
-      if (!eventMatchesKeybinding(event, paletteCombo)) return;
-      if (isBareKeybinding(paletteCombo) && isTextEntryTarget(event.target)) return;
-      event.preventDefault();
-      event.stopPropagation();
-      toggle();
-    };
-    window.addEventListener("keydown", onKeyDown, true);
-    return () => window.removeEventListener("keydown", onKeyDown, true);
-  }, [paletteCombo, toggle]);
 
   // Sync query, focus management, and lazy IDE data load when palette opens.
   useEffect(() => {
@@ -174,23 +125,32 @@ export function GlobalCommandPalette() {
     window.requestAnimationFrame(() => inputRef.current?.focus());
 
     let alive = true;
-    fetchWorkspacePanes()
-      .then((res) => {
-        if (alive) setPanes((res.panes ?? []).filter((p) => !p.archived));
-      })
-      .catch(() => {
-        if (alive) setPanes([]);
-      });
-    fetchIdeProjects()
-      .then((res) => {
+    void import("@/lib/agenticIdeApi")
+      .then(({ fetchIdeProjects, fetchWorkspacePanes }) => {
         if (!alive) return;
-        const openWorkspaces = (res.projects ?? []).flatMap((project) =>
-          (project.workspaces ?? []).filter((ws) => ws.status === "open"),
-        );
-        setWorkspaces(openWorkspaces.sort((a, b) => b.last_active_at - a.last_active_at));
+        fetchWorkspacePanes()
+          .then((res) => {
+            if (alive) setPanes((res.panes ?? []).filter((pane) => !pane.archived));
+          })
+          .catch(() => {
+            if (alive) setPanes([]);
+          });
+        fetchIdeProjects()
+          .then((res) => {
+            if (!alive) return;
+            const openWorkspaces = (res.projects ?? []).flatMap((project) =>
+              (project.workspaces ?? []).filter((workspace) => workspace.status === "open"),
+            );
+            setWorkspaces(openWorkspaces.sort((a, b) => b.last_active_at - a.last_active_at));
+          })
+          .catch(() => {
+            if (alive) setWorkspaces([]);
+          });
       })
       .catch(() => {
-        if (alive) setWorkspaces([]);
+        if (!alive) return;
+        setPanes([]);
+        setWorkspaces([]);
       });
 
     return () => {

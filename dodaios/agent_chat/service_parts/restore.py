@@ -222,6 +222,10 @@ class RestoreMixin(_HostBase):
         except Exception:  # noqa: BLE001 - the delegates' own reports still arrive
             _s.log.warning("agent chat: parked wait recovery failed", exc_info=True)
         try:
+            await _s.limit_resume.rehydrate(self)
+        except Exception:  # noqa: BLE001  # broad-except: a missed resume fires on the next boot scan
+            _s.log.warning("agent chat: pending resume recovery failed", exc_info=True)
+        try:
             from dodaios.agent_chat import side_threads
 
             await side_threads.recover(self)
@@ -481,32 +485,6 @@ class RestoreMixin(_HostBase):
                 if self.store.turn_terminal(session_id, turn_id) is None:
                     self._publish_event(session_id, _s._orphan_event(turn_id, started_ms, last_ms))
 
-    async def _seal_unreattached_turn(
-        self,
-        session_id: str,
-        turn_id: str,
-        started_ms: int,
-        last_ms: int,
-        held: _Running | None,
-        *,
-        host_reachable: bool,
-    ) -> None:
-        if held is not None and held.turn_id == turn_id and held.task is None:
-            self._running.pop(session_id, None)
-            self._held_for_reattach.discard(session_id)
-            held.ready.set()
-        if self.store.turn_terminal(session_id, turn_id) is None:
-            _s.log.info(
-                "agent chat: turn %s ended by the restart (turn host %s)",
-                turn_id,
-                "does not hold it" if host_reachable else "not reachable",
-            )
-            self._publish_event(session_id, _s._orphan_event(turn_id, started_ms, last_ms))
-            from dodaios.agent_chat import side_threads
-
-            if side_threads.is_side_thread(self, session_id):
-                await side_threads.on_turn_ended(self, session_id)
-
     async def _reattach_hosted_turns(self, orphans: list[tuple[str, str, int, int]]) -> None:
         from dodaios.agent_chat import turn_host_client
 
@@ -542,14 +520,17 @@ class RestoreMixin(_HostBase):
                 _s.log.warning("agent chat: could not reattach turn %s", turn_id, exc_info=True)
                 proc = None
             if proc is None or held is None or held.turn_id != turn_id:
-                await self._seal_unreattached_turn(
-                    session_id,
-                    turn_id,
-                    started_ms,
-                    last_ms,
-                    held,
-                    host_reachable=client is not None,
-                )
+                if held is not None and held.turn_id == turn_id and held.task is None:
+                    self._running.pop(session_id, None)
+                    self._held_for_reattach.discard(session_id)
+                    held.ready.set()
+                if self.store.turn_terminal(session_id, turn_id) is None:
+                    _s.log.info(
+                        "agent chat: turn %s ended by the restart (turn host %s)",
+                        turn_id,
+                        "does not hold it" if client is not None else "not reachable",
+                    )
+                    self._publish_event(session_id, _s._orphan_event(turn_id, started_ms, last_ms))
                 continue
             self._held_for_reattach.discard(session_id)
             self._resume_hosted_turn(session_id, held, proc)
@@ -570,13 +551,7 @@ class RestoreMixin(_HostBase):
             except (ConnectionError, OSError, ValueError, KeyError):
                 _s.log.warning("agent chat: stray hosted turn %s not ended", turn_id, exc_info=True)
         if resumed:
-            # Let each resumed task execute up to its first await so lead turns
-            # register tool_context and arm ChatApprovalBridge before the MCP
-            # proxy unblocks queued requests from detached CLIs.
-            await asyncio.sleep(0)
-            _s.log.info("agent chat: carried on %d hosted turn(s) across a restart", resumed)
-        if client is not None and client.connected:
-            client.sync_mcp_upstream(ready=True)
+            _s.log.info("agent chat: carried on %d thread turn(s) across a restart", resumed)
 
     def _resume_hosted_turn(self, session_id: str, run: _Running, proc: Any) -> None:
         """Run the rest of a reattached thread or lead turn as this session's task."""
@@ -764,9 +739,6 @@ class RestoreMixin(_HostBase):
         await self._finish_resumed_prompts(session_id, turn_id, runner, kit, finished)
         if not run.detached:
             await self._finish_resumed_lead_hooks(session, turn_id, finished=finished)
-            from dodaios.agent_chat import send_queue
-
-            send_queue.wake(self, session_id)
 
     async def _finish_resumed_lead_hooks(
         self, session: Any, turn_id: str, *, finished: bool
@@ -796,7 +768,7 @@ class RestoreMixin(_HostBase):
             except Exception:  # broad-except: a missing card leaves the reply readable
                 _s.log.exception("agent chat: end-of-turn card failed for %s", turn_id)
         try:
-            await self._open_turn_drafts(session_id, turn_id)
+            await self._open_end_of_turn_drafts(session_id, turn_id)
         except Exception:  # broad-except: a missing draft card leaves the reply readable
             _s.log.exception("agent chat: draft card failed for %s", turn_id)
 
@@ -937,7 +909,9 @@ class RestoreMixin(_HostBase):
         if record is None or self.is_running(session_id) or session_id in self._preparing:
             return
         try:
-            reopened = self.store.reopen_restarted_turn(session_id, turn_id)
+            reopened = await asyncio.to_thread(
+                self.store.reopen_restarted_turn, session_id, turn_id
+            )
         except sqlite3.Error as exc:
             _s.log.warning(
                 "agent chat %s: could not reopen cloud turn %s: %s", session_id, turn_id, exc

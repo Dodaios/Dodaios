@@ -40,6 +40,11 @@ def build() -> tuple[AppCommand, ...]:
                 "en": ("which skills do i have", "show me my skills"),
                 "es": ("qué skills tengo", "muéstrame mis skills"),  # i18n-allow: vocab
                 "pt": ("que skills tenho", "mostra-me as minhas skills"),  # i18n-allow: vocab
+                "it": ("quali skill ho", "mostrami le mie skill"),  # i18n-allow: input vocab
+                "fr": ("quelles skills ai-je", "montre-moi mes skills"),  # i18n-allow: input vocab
+                "ru": ("какие у меня скиллы", "покажи мои скиллы"),  # i18n-allow: input vocab
+                "tr": ("hangi skill'lerim var", "skill'lerimi göster"),  # i18n-allow: input vocab
+                "ja": ("どんなスキルがある？", "スキル一覧を見せて"),  # i18n-allow: input vocab
             },
         ),
         AppCommand(
@@ -72,6 +77,11 @@ def build() -> tuple[AppCommand, ...]:
                 "en": ("enable the skill", "switch the skill on"),
                 "es": ("activa el skill",),  # i18n-allow: input vocab
                 "pt": ("ativa a skill",),  # i18n-allow: input vocab
+                "it": ("attiva la skill", "accendi la skill"),  # i18n-allow: input vocab
+                "fr": ("active la skill", "allume la skill"),  # i18n-allow: input vocab
+                "ru": ("включи скилл", "активируй скилл"),  # i18n-allow: input vocab
+                "tr": ("skill'i etkinleştir", "skill'i aç"),  # i18n-allow: input vocab
+                "ja": ("スキルを有効にして", "スキルをオンにして"),  # i18n-allow: input vocab
             },
         ),
         AppCommand(
@@ -100,6 +110,11 @@ def build() -> tuple[AppCommand, ...]:
                 "en": ("disable the skill", "switch the skill off"),
                 "es": ("desactiva el skill",),  # i18n-allow: input vocab
                 "pt": ("desativa a skill",),  # i18n-allow: input vocab
+                "it": ("disattiva la skill", "spegni la skill"),  # i18n-allow: input vocab
+                "fr": ("désactive la skill", "éteins la skill"),  # i18n-allow: input vocab
+                "ru": ("отключи скилл", "выключи скилл"),  # i18n-allow: input vocab
+                "tr": ("skill'i devre dışı bırak", "skill'i kapat"),  # i18n-allow: input vocab
+                "ja": ("スキルを無効にして", "スキルをオフにして"),  # i18n-allow: input vocab
             },
         ),
         AppCommand(
@@ -128,6 +143,11 @@ def build() -> tuple[AppCommand, ...]:
                 "en": ("delete the skill",),
                 "es": ("elimina el skill",),  # i18n-allow: input vocab
                 "pt": ("apaga a skill",),  # i18n-allow: input vocab
+                "it": ("elimina la skill",),  # i18n-allow: input vocab
+                "fr": ("supprime la skill",),  # i18n-allow: input vocab
+                "ru": ("удали скилл",),  # i18n-allow: input vocab
+                "tr": ("skill'i sil",),  # i18n-allow: input vocab
+                "ja": ("スキルを削除して",),  # i18n-allow: input vocab
             },
         ),
     )

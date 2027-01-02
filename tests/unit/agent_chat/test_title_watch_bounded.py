@@ -86,8 +86,33 @@ async def test_the_watcher_stops_after_a_bounded_number_of_misses(tmp_path, monk
         await asyncio.wait_for(task, timeout=2.0)  # ends by itself, not by cancel
     finally:
         tracker.cancel()
+        titles.clear_title_settled(tracker.session.session_id)
     assert len(reads) == 5
     assert tracker.kept[0] == ""
+
+
+async def test_the_watcher_clears_title_pending_when_misses_exhaust(tmp_path, monkeypatch) -> None:
+    reads: list[str] = []
+    emitted: list[dict[str, object]] = []
+    tracker = _tracker(tmp_path, monkeypatch, reads, lambda _n: "")
+
+    async def capture(ev: dict[str, object]) -> None:
+        emitted.append(ev)
+
+    tracker.handle.emit = capture  # type: ignore[misc]
+    tracker.note_vendor_session("oc-sess-exhaust")
+    task = tracker.disk_task
+    assert task is not None
+    try:
+        await asyncio.wait_for(task, timeout=2.0)
+        assert titles.is_title_settled(tracker.session.session_id) is True
+        assert any(
+            ev.get("kind") == "session_updated" and ev.get("payload") == {"title_pending": False}
+            for ev in emitted
+        )
+    finally:
+        tracker.cancel()
+        titles.clear_title_settled(tracker.session.session_id)
 
 
 async def test_the_watcher_stops_once_a_title_is_kept(tmp_path, monkeypatch) -> None:

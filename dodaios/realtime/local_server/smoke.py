@@ -52,10 +52,10 @@ async def probe_voice_roundtrip(
 
     # Import through the plugin loader boundary rather than creating another
     # websocket implementation whose event semantics could drift.
-    from dodaios.plugins.realtime.local_voice import LocalVoiceProvider
+    from dodaios.plugins.realtime.openai_realtime import LocalRealtimeProvider
     from dodaios.realtime.protocol import RealtimeSessionConfig
 
-    provider = LocalVoiceProvider()
+    provider = LocalRealtimeProvider(base_url=base_url)
     started_at = time.monotonic()
     session: Any | None = None
     transcript_parts: list[str] = []

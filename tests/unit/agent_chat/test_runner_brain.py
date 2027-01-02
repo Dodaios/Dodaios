@@ -166,6 +166,76 @@ async def test_a_jarvis_turn_runs_on_the_brain_with_the_sessions_pick(
     assert not svc.is_running(session.session_id)
 
 
+async def test_every_fallback_family_uses_its_own_agents_tab_key(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, no_cli
+):
+    """A fallback into Gemini must not lose Gemini's dedicated agent key."""
+
+    class KeySeeingBrain(FakeBrainManager):
+        def __init__(self) -> None:
+            super().__init__()
+            self.gemini_key = None
+
+        async def generate(self, text: str, **kwargs: Any) -> str:
+            from dodaios.core.config import get_provider_secret
+
+            self.gemini_key = get_provider_secret("gemini")
+            return await super().generate(text, **kwargs)
+
+    fake = KeySeeingBrain()
+    monkeypatch.setattr(runner_brain, "brain_manager", lambda: fake)
+    monkeypatch.setattr(
+        runner_brain,
+        "_agent_secret",
+        lambda _resolver, provider: f"key-{provider}" if provider in {"openai", "gemini"} else None,
+    )
+    svc = _service(None)
+    session = _jarvis_session(svc, tmp_path)
+    q = svc.subscribe(session.session_id)
+
+    await svc.send(session.session_id, "hi")
+    await _drain(q, "turn_finished")
+
+    assert fake.seen_key == "key-openai"
+    assert fake.gemini_key == "key-gemini"
+
+
+async def test_turn_finished_reports_the_seat_that_actually_answered(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, no_cli
+):
+    """A quota fallback into Gemini must surface as Gemini in the finish payload —
+    otherwise the seat ledger credits the seat that just failed."""
+
+    class FallbackBrain(FakeBrainManager):
+        async def generate(self, text: str, **kwargs: Any) -> str:
+            reply = await super().generate(text, **kwargs)
+            override = kwargs.get("turn_override")
+            if override is not None:
+                override.receipt.record(
+                    provider="gemini",
+                    model="gemini-flash",
+                    tokens_in=12,
+                    tokens_out=4,
+                    cost_usd=0.002,
+                    finish_reason="stop",
+                )
+            return reply
+
+    fake = FallbackBrain()
+    monkeypatch.setattr(runner_brain, "brain_manager", lambda: fake)
+    monkeypatch.setattr(runner_brain, "_agent_secret", lambda _r, _p: "k-agent")
+    svc = _service(None)
+    session = _jarvis_session(svc, tmp_path)
+    q = svc.subscribe(session.session_id)
+
+    await svc.send(session.session_id, "hi")
+    events = await _drain(q, "turn_finished")
+
+    finished = [e["payload"] for e in events if e["kind"] == "turn_finished"][-1]
+    assert finished["provider"] == "gemini"
+    assert finished["model"] == "gemini-flash"
+
+
 async def test_what_the_brain_writes_before_a_tool_is_a_message_of_its_own(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, no_cli
 ):

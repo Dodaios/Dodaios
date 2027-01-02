@@ -509,11 +509,23 @@ def test_output_language_validator_does_not_count_repeated_tokens_as_vietnamese(
 def test_output_language_validator_keeps_unknown_target_non_blocking() -> None:
     result = validate_output_language(
         "这是一个很长的中文回答，应当保持安全。",
-        resolved_language="fr",
+        resolved_language="ko",
     )
 
     assert result.status == "indeterminate"
     assert result.resolved_language == "unknown"
+    assert result.should_block is False
+
+
+def test_output_language_validator_matches_japanese_with_kanji_and_kana() -> None:
+    result = validate_output_language(
+        "本日の予定を確認しました。問題ありません。",
+        resolved_language="ja",
+    )
+
+    assert result.status == "match"
+    assert result.resolved_language == "ja"
+    assert result.detected_language == "ja"
     assert result.should_block is False
 
 
@@ -583,9 +595,11 @@ def test_portuguese_pin_wins() -> None:
     assert resolve_output_language(" PT ", None, "What time is it?") == "pt"
 
 
-def test_french_speech_pin_does_not_become_a_catalog_language() -> None:
-    """French can be pinned for speech, but system phrases stay English."""
-    assert resolve_output_language("fr", None, "Quel temps fait-il ?") == DEFAULT_LOCALE
+def test_french_and_japanese_pins_are_catalog_languages_and_korean_is_not() -> None:
+    """French and Japanese have phrase catalogs; a language without one reads English."""
+    assert resolve_output_language("fr", None, "Quel temps fait-il ?") == "fr"
+    assert resolve_output_language("ja", None, "今日の天気は？") == "ja"
+    assert resolve_output_language("ko", None, "오늘 날씨는 어때요?") == DEFAULT_LOCALE
 
 
 @pytest.mark.parametrize("previous", ["de", "en", "es"])
@@ -702,8 +716,10 @@ def test_resolve_conversation_language_honors_french_and_bcp47_pins() -> None:
     assert resolve_conversation_language("fr-FR", "auto", "ok") == "fr"
     assert resolve_conversation_language("pt-PT", "auto", "ok") == "pt"
     assert resolve_conversation_language("de_DE", "auto", "ok") == "de"
-    # Output language still narrows non-catalog pins like 'fr' to DEFAULT_LOCALE ('en')
-    assert resolve_output_language("fr", "auto", "ok") == "en"
+    # Output language still narrows non-catalog pins like 'ko' to DEFAULT_LOCALE ('en')
+    assert resolve_output_language("fr", "auto", "ok") == "fr"
+    assert resolve_output_language("ja", "auto", "ok") == "ja"
+    assert resolve_output_language("ko", "auto", "ok") == "en"
     assert resolve_output_language("pt-PT", "auto", "ok") == "pt"
 
 

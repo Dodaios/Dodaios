@@ -1,5 +1,5 @@
 import { useSpeedConsent, useSpeeds } from "@/components/agentchat/ComposerSpeed";
-import { useCallback, useMemo, useRef, useState } from "react";
+import { lazy, Suspense, useCallback, useMemo, useRef, useState } from "react";
 import { Pause, Plus, Zap } from "lucide-react";
 import { brainValue, shortModelLabel, splitBrainValue } from "@/components/agentchat/brainValue";
 import { ComposerBrainPicker, type BrainSection } from "@/components/agentchat/ComposerBrainPicker";
@@ -10,12 +10,15 @@ import { Combobox, type ComboboxGroup, type ComboboxOption } from "@/components/
 import { useT } from "@/i18n";
 import { defaultHarness } from "./threadModel";
 import { ConnectAgentRow, canConnect } from "./ConnectAgentRow";
+import { ComposerQuotaBar, summarizePlanUsage, usePlanUsages } from "./ThreadPlanUsage";
 import { isApiRunner, type CuratedModel, type ModelSpeed } from "@/lib/agentChatApi";
 import { isCloudTarget } from "@/lib/agentCloudApi";
 import { isProviderEnabled, offeredModels, useSavedDisabledProviders, useSavedHiddenModels } from "@/lib/agentProviderPrefs";
 import { effortLadder } from "@/lib/effortLadder";
 import { noteOfferedModels } from "@/lib/modelPreferences";
 import { rankModels } from "@/lib/modelRanking";
+import { formatModelCost, formatModelUseCase, modelSearchExtras } from "@/lib/modelPresentation";
+import { ModelCostTag } from "@/components/agentchat/ModelCostTag";
 import { planReturnMode, type ComposerDraft, type ProviderOption } from "@/store/agentChat";
 
 /**
@@ -27,6 +30,29 @@ import { planReturnMode, type ComposerDraft, type ProviderOption } from "@/store
 
 /** One quiet control in the composer's toolbar: 28 px, medium weight, a lift on hover. */
 const TRIGGER = "h-7 w-auto max-w-[240px] gap-1.5 rounded-lg bg-transparent px-2.5 py-0 text-sm font-medium text-foreground-secondary hover:bg-secondary hover:text-foreground";
+const AgentInstallDialog = lazy(() => import("@/components/agentic/AgentInstallDialog").then((module) => ({ default: module.AgentInstallDialog })));
+
+/** Existing Devin threads must reach the account gate even after sign-out. */
+export function canSubmitToProvider(provider: ProviderOption | null): boolean {
+  return Boolean(provider && (provider.connected || (provider.agent === "devin" && provider.cli_installed === true)));
+}
+
+/** Both Devin rows share one binary, so one install action serves the picker. */
+export function DevinInstallOffer({ providers, onInstalled }: {
+  providers: ProviderOption[];
+  onInstalled: () => void;
+}) {
+  const t = useT();
+  const [open, setOpen] = useState(false);
+  if (!providers.some((row) => row.id === "devin" && row.cli_installed === false)) return null;
+  return <>
+    <button type="button" data-testid="devin-install-offer" onClick={() => setOpen(true)}
+      className="rounded-md border border-border px-2 py-1 text-xs text-foreground hover:bg-secondary">
+      {t("ide_panes.picker.install")} Devin
+    </button>
+    {open && <Suspense fallback={null}><AgentInstallDialog agent="devin" displayName="Devin" onClose={() => { setOpen(false); onInstalled(); }} /></Suspense>}
+  </>;
+}
 
 /** The hairline between two toolbar controls. */
 function Separator() {
@@ -115,6 +141,8 @@ export function AgentModelPicker({
   const notInstalledHint = t("agent_chat.provider_not_installed");
   const connectFirstHint = t("ide_threads.hint_connect_first");
   const saved = useSavedHiddenModels((state) => state.hidden);
+  const [openCount, setOpenCount] = useState(0);
+  const planUsages = usePlanUsages(openCount, !draft.computerId);
   const savedDisabled = useSavedDisabledProviders((state) => state.disabled);
   const onCloud = isCloudTarget(draft.computerId);
   const selected = listed.find((row) => row.id === draft.provider);
@@ -157,25 +185,32 @@ export function AgentModelPicker({
           : handover
             ? handoverHint
             : undefined;
+    const access = provider.keyless ? "local" : isApiRunner(provider.runner) ? "api" : "subscription";
     const icon = <ProviderMark provider={provider} />;
     // Whose model a row is, on a quiet second line under its name.
-    const owner = (note?: string) => <span className="inline-flex min-w-0 items-center gap-1.5">
+    const owner = (note?: string, tip?: string) => <span className="inline-flex min-w-0 items-center gap-1.5" title={tip}>
       <span className="inline-flex shrink-0 scale-[0.86]">{icon}</span>
-      <span className="truncate">{note ? `${agentName(provider)} · ${note}` : agentName(provider)}</span>
+      <span className="truncate">{[agentName(provider), provider.account_label, note, tip].filter(Boolean).join(" · ")}</span>
     </span>;
     // Models switched off on the API Keys page stay out; the current pick stays.
     const current = provider.id === draft.provider ? draft.model : "";
     const models = offeredModels(provider, modelsOf(provider, liveModels), current, saved).filter((model) => model.id);
-    const toOption = (model: CuratedModel): ComboboxOption => ({
-      value: brainValue(provider.id, model.id),
-      label: model.label || model.id,
-      // The agent's mark sits beside the trigger, so it names only the model.
-      triggerLabel: shortModelLabel(model.label || model.id, agentName(provider)),
-      description: owner(model.note),
-      hint,
-      searchText: `${model.id} ${agentName(provider)}`,
-      disabled,
-    });
+    const toOption = (model: CuratedModel): ComboboxOption => {
+      const useCase = formatModelUseCase(model, t);
+      const cost = !disabled ? formatModelCost(model, { access }, t) : null;
+      const extras = modelSearchExtras(model, { access }, t);
+      return {
+        value: brainValue(provider.id, model.id),
+        label: model.label || model.id,
+        // The agent's mark sits beside the trigger, so it names only the model.
+        triggerLabel: shortModelLabel(model.label || model.id, agentName(provider)),
+        badge: useCase?.badge,
+        description: owner(model.note, useCase?.tip),
+        hint: hint ?? (cost ? <ModelCostTag cost={cost} /> : undefined),
+        searchText: extras ? `${model.id} ${agentName(provider)} ${extras}` : `${model.id} ${agentName(provider)}`,
+        disabled,
+      };
+    };
     if (provider.model_source_id) {
       const shown = offeredModels(provider, inventory ?? [], seat.id === draft.provider ? draft.model : "", saved);
       const options = shown.map((model) => {
@@ -203,19 +238,27 @@ export function AgentModelPicker({
     };
   }), [providers, inventory, seatFor, draft.computerId, liveModels, lockedProvider, handoverFrom, draft.provider, draft.model, onCloud, saved, olderLabel, effectiveLockedHint, handoverHint, notInstalledHint, connectFirstHint, t]);
   // The rail on the panel's left: one mark per coding agent, plus favourites.
-  const sections = useMemo<BrainSection[]>(() => providers.map((provider) => ({
-    id: provider.id,
-    family: provider.family,
-    access: provider.keyless ? "local" : isApiRunner(provider.runner) ? "api" : "subscription",
-    label: agentName(provider),
-    icon: <ProviderMark provider={provider} />,
-    muted: !seatFor(provider).connected || (lockedProvider !== null && seatFor(provider).id !== lockedProvider),
-    installed: provider.cli_installed,
-    // A thread on another SSH computer runs on that computer's login, not on this one's.
-    // A provider-cloud thread still uses this computer's subscription login.
-    connect: (!draft.computerId || isCloudTarget(draft.computerId)) && canConnect(provider)
-      ? <ConnectAgentRow provider={provider} name={agentName(provider)} /> : undefined,
-  })), [providers, lockedProvider, draft.computerId, seatFor]);
+  const sections = useMemo<BrainSection[]>(() => providers.map((provider) => {
+    const reading = !draft.computerId && provider.agent && !isApiRunner(provider.runner)
+      ? planUsages[provider.agent]
+      : undefined;
+    const quota = summarizePlanUsage(reading, t);
+    return {
+      id: provider.id,
+      family: provider.id === "devin-cloud" ? provider.id : provider.family,
+      access: provider.keyless ? "local" : isApiRunner(provider.runner) ? "api" : "subscription",
+      label: agentName(provider),
+      icon: <ProviderMark provider={provider} />,
+      muted: !seatFor(provider).connected || (lockedProvider !== null && seatFor(provider).id !== lockedProvider),
+      installed: provider.cli_installed,
+      // A thread on another SSH computer runs on that computer's login, not on this one's.
+      // A provider-cloud thread still uses this computer's subscription login.
+      connect: (!draft.computerId || isCloudTarget(draft.computerId)) && canConnect(provider)
+        ? <ConnectAgentRow provider={provider} name={agentName(provider)} /> : undefined,
+      quota: quota ? { percent: quota.percent, severity: quota.severity, label: quota.summary } : undefined,
+      quotaHeader: quota && reading ? <ComposerQuotaBar reading={reading} /> : undefined,
+    };
+  }), [providers, lockedProvider, draft.computerId, planUsages, seatFor, t]);
   const picked = selected;
   if (subagentModel) {
     return <span data-testid="thread-model-picker-subagent" role="status" aria-label={t("ide_threads.agent_model_aria")}
@@ -243,7 +286,7 @@ export function AgentModelPicker({
     : t(providers.length ? "ide_threads.choose_agent" : "ide_threads.loading_agents");
   const picker = <>
     <ComposerBrainPicker agentRail testId={testId} ariaLabel={adding || t("ide_threads.agent_model_aria")} chevron={!adding}
-    value={cloudManagedModel ? "" : brainValue(source ?? draft.provider, draft.model)} groups={groups} sections={sections} currentSection={source ?? draft.provider} onOpen={open}
+    value={cloudManagedModel ? "" : brainValue(source ?? draft.provider, draft.model)} groups={groups} sections={sections} currentSection={source ?? draft.provider} onOpen={() => { setOpenCount((count) => count + 1); open(); }}
     onChange={(value) => {
       const [id, model] = splitBrainValue(value);
       const provider = providers.find((row) => row.id === id);

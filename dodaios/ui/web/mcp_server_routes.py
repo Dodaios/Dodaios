@@ -502,14 +502,16 @@ async def _use_tools(manager: Any, scope: dict[str, Any], receive: Any, send: An
             var.reset(token)
 
 
-def build_mcp_asgi_app() -> Any:
-    """The ASGI app to mount at ``/api/control/mcp`` — every surface.
+def build_mcp_asgi_app(*, tools_only: bool = False) -> Any:
+    """Build the original two-surface mount or its tools-only alias.
 
     * ``/api/control/mcp``         — Jarvis' own tools, for a session it spawned.
     * ``/api/control/mcp/agents``  — the agent ecosystem, for any client holding
       the control key: roster, board, rooms, assignments, approvals.
     * ``/api/control/mcp/threads`` — one tool, for a coding thread whose turn runs.
 
+    ``tools_only`` keeps the alias from exposing another agent-ecosystem URL.
+    Authentication is the Control API's for both, and loopback does NOT bypass
     Authentication is the Control API's for all, and loopback does NOT bypass
     it: anything on the machine could otherwise open a socket and start driving
     the person's team.
@@ -522,6 +524,8 @@ def build_mcp_asgi_app() -> Any:
         # credentials are accepted depends on it: scoped MCP tokens open the
         # agent surface, the control key opens both.
         surface = _surface_for(scope)
+        if tools_only and surface is not _TOOLS_SURFACE:
+            surface = None
         if surface is None:
             await _reject(send, 404, _NOT_A_SURFACE_BODY)
             return

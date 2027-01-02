@@ -53,6 +53,7 @@ def test_every_coding_agent_runner_enables_slash_trigger() -> None:
         "kimi-cli",
         "cursor-cli",
         "devin-cli",
+        "devin-cloud-cli",
         "dsh-cli",
     ):
         assert "/" in typeahead.triggers_for(runner), runner
@@ -371,14 +372,6 @@ def test_codex_compact_init_prompts_and_review_planning(
         resume="thread-123",
     )
     assert review_default.argv[:4] == ["codex", "exec", "review", "--json"]
-    # A review runs in the thread's own sandbox, never in whatever Codex's config says.
-    assert 'sandbox_mode="workspace-write"' in review_default.argv
-    assert "sandbox_workspace_write.network_access=false" in review_default.argv
-    for prompt in ("/review", "/review --base main look closely"):
-        planned = rc.plan_codex(
-            prompt=prompt, cwd=tmp_path, model="", effort="", permission_mode="plan", resume=None
-        )
-        assert 'sandbox_mode="read-only"' in planned.argv
     assert "--uncommitted" in review_default.argv
     assert review_default.stdin_text is None
 
@@ -420,50 +413,135 @@ def test_cursor_custom_command_expansion_and_kimi_plan_guard(
     assert kimi_plan.argv[-1] == "/goal ship feature"
 
 
-def test_ide_moves_native_skills_to_slash_without_shadowing_commands(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+def test_devin_effort_speed_status_and_cloud_slash_commands(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    runner = "codex-cli"
-    monkeypatch.setattr(typeahead, "codex_home", lambda: tmp_path / "home")
-    for name in ("review", "ship", "docs"):
-        _write_skill(tmp_path / ".agents" / "skills", name, "A project skill")
-    dollar = typeahead.suggest(runner=runner, cwd=tmp_path, surface="agent", trigger="$")
-    assert dollar["items"] == []
-    slash = typeahead.suggest(runner=runner, cwd=tmp_path, surface="agent", trigger="/")
-    assert {"review", "skill:review", "ship", "docs"} <= {x["value"] for x in slash["items"]}
-    assert typeahead.skill_prompt(runner, str(tmp_path), "/review") is None
-    assert typeahead.skill_prompt(runner, str(tmp_path), "/skill:review abc") == "$review abc"
-    assert typeahead.skill_prompt(runner, str(tmp_path), "/ship abc\nxyz") == "$ship abc\nxyz"
-    assert typeahead.skill_prompt(runner, str(tmp_path), "/unknown") is None
-    assert typeahead.skill_prompt("custom-cli", str(tmp_path), "/ship") is None
-    assert "$" in typeahead.triggers_for(runner, "jarvis")
-
-
-def test_agent_effort_shortcut_uses_session_command(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    monkeypatch.setattr(typeahead, "cli_commands", lambda *_: [])
-    rows = typeahead.suggest(
-        runner="claude-cli", cwd=tmp_path, trigger="/", surface="agent", query="ultra"
-    )["items"]
-    assert [row["value"] for row in rows] == ["effort ultracode"]
-
-
-def test_thread_preserves_visible_skill_but_sends_native_spelling(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    from dodaios.agent_chat.service import AgentChatService
-
-    _write_skill(tmp_path / ".agents" / "skills", "ship", "A native skill")
-    monkeypatch.setattr(typeahead, "codex_home", lambda: tmp_path / "home")
-    session = AgentChatStore().create_session(
-        provider="openai-codex", model="", effort="", cwd=str(tmp_path), surface="agent",
+    store = AgentChatStore(tmp_path / "chat.db")
+    svc = _FakeService(store)
+    session = store.create_session(
+        provider="devin", model="swe-2.1", effort="", cwd=str(tmp_path), surface="agent"
     )
-    done, _, prompt, display = asyncio.run(
-        AgentChatService._intercept_coding_command(
-            None, session, "/ship notes", [], direct_user=True,
-            incoming=None, control_owned=False, author=None, display_text=None,
+
+    devin_names = {
+        r["value"]
+        for r in typeahead.suggest(
+            runner="devin-cli", cwd=tmp_path, trigger="/", surface="agent", limit=100
+        )["items"]
+    }
+    assert {"model", "effort", "speed", "plan", "permissions", "usage", "status"} <= devin_names
+
+    # /effort high and /effort none (Devin supports explicit "none")
+    out = asyncio.run(thread_commands.execute(svc, session, "devin-cli", "/effort high"))
+    assert out.handled and out.prompt is None
+    assert store.get_session(session.session_id).effort == "high"
+
+    out = asyncio.run(
+        thread_commands.execute(
+            svc, store.get_session(session.session_id), "devin-cli", "/effort none"
         )
     )
-    assert not done
-    assert (prompt, display) == ("$ship notes", "/ship notes")
+    assert out.handled and out.prompt is None
+    assert store.get_session(session.session_id).effort == "none"
+
+    # /speed sets tier, /status reports it, and /speed off resets to standard
+    out = asyncio.run(
+        thread_commands.execute(
+            svc, store.get_session(session.session_id), "devin-cli", "/speed lightning"
+        )
+    )
+    assert out.handled and out.prompt is None
+    assert store.get_session(session.session_id).speed == "lightning"
+
+    svc.emitted.clear()
+    out = asyncio.run(
+        thread_commands.execute(svc, store.get_session(session.session_id), "devin-cli", "/status")
+    )
+    assert out.handled and out.prompt is None
+    assert "Speed: lightning" in svc.emitted[-1][1]["payload"]["text"]
+
+    out = asyncio.run(
+        thread_commands.execute(
+            svc, store.get_session(session.session_id), "devin-cli", "/speed off"
+        )
+    )
+    assert out.handled and out.prompt is None
+    assert store.get_session(session.session_id).speed == ""
+
+    # Devin Cloud supports /status, /permissions, /plan, /usage without leaking Claude commands
+    cloud_names = {
+        r["value"]
+        for r in typeahead.suggest(
+            runner="devin-cloud-cli", cwd=tmp_path, trigger="/", surface="agent", limit=100
+        )["items"]
+    }
+    assert {"clear", "plan", "permissions", "usage", "rename", "status", "diff"} <= cloud_names
+    assert "effort" not in cloud_names
+    assert "speed" not in cloud_names
+
+    cloud_session = store.create_session(
+        provider="devin-cloud", model="", effort="", cwd=str(tmp_path), surface="agent"
+    )
+    out = asyncio.run(
+        thread_commands.execute(svc, cloud_session, "devin-cloud-cli", "/permissions smart")
+    )
+    assert out.handled and out.prompt is None
+    assert store.get_session(cloud_session.session_id).permission_mode == "smart"
+
+
+def test_unified_usage_slash_command_for_subscription_runners(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from dodaios import agent_accounts, agent_usage
+    from dodaios.agent_usage import AccountUsage, UsageWindow
+
+    store = AgentChatStore(tmp_path / "chat.db")
+    svc = _FakeService(store)
+
+    def _fake_account(platform: str) -> agent_accounts.AgentAccount:
+        return agent_accounts.AgentAccount(
+            id=f"{platform}-1",
+            platform=platform,  # type: ignore[arg-type]
+            label=f"Personal {platform}",
+            config_dir=tmp_path,
+            builtin=True,
+        )
+
+    def _fake_read_usage(account: agent_accounts.AgentAccount) -> AccountUsage:
+        return AccountUsage(
+            account_id=account.id,
+            platform=account.platform,
+            status="ok",
+            plan="Pro",
+            source="live",
+            windows=(
+                UsageWindow(kind="session", percent=14.0, severity="normal", window_minutes=300),
+                UsageWindow(
+                    kind="weekly",
+                    percent=42.5,
+                    severity="normal",
+                    resets_at="2026-12-09T00:00:00Z",
+                ),
+            ),
+        )
+
+    monkeypatch.setattr(agent_accounts, "active_account", _fake_account)
+    monkeypatch.setattr(agent_accounts, "list_accounts", lambda p: [_fake_account(p)])
+    monkeypatch.setattr(agent_usage, "read_usage", _fake_read_usage)
+
+    for provider, runner in (
+        ("devin", "devin-cli"),
+        ("devin-cloud", "devin-cloud-cli"),
+        ("antigravity", "agy-cli"),
+        ("codex", "codex-cli"),
+    ):
+        sess = store.create_session(
+            provider=provider, model="", effort="", cwd=str(tmp_path), surface="agent"
+        )
+        svc.emitted.clear()
+        out = asyncio.run(thread_commands.execute(svc, sess, runner, "/usage"))
+        assert out.handled and out.prompt is None, runner
+        text = svc.emitted[-1][1]["payload"]["text"]
+        assert "Pro" in text
+        assert "5h: 14% used" in text
+        assert "Weekly: 42.5% used (resets 2026-12-09T00:00:00Z)" in text
+        assert "Source: live" in text

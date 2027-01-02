@@ -86,7 +86,7 @@ def test_missions_coerce_mission_language_accepts_bcp47() -> None:
 
     assert coerce_mission_language("pt-PT") == "pt"
     assert coerce_mission_language("de_DE") == "de"
-    assert coerce_mission_language("fr-FR") == "en"
+    assert coerce_mission_language("fr-FR") == "fr"
 
 
 def test_browser_commit_gate_and_consent_walls_cover_spanish_and_portuguese() -> None:

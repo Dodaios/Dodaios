@@ -1,0 +1,5 @@
+# Minimal PEP 517 build backend for editable local installs in images and CI.
+# Keep the versions aligned with requirements-build.in; regenerate with the
+# command in the header of requirements-python-build.txt.
+setuptools==84.2.1
+wheel==0.48.0

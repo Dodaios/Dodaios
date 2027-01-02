@@ -1,11 +1,14 @@
 """Client side of one Agent Client Protocol (ACP) prompt turn.
 
 ACP is JSON-RPC 2.0 over the agent process' stdio, one JSON object per line
-(https://agentclientprotocol.com). Devin and Antigravity threads run over it:
-an upstream update keeps working as long as the protocol does.
+(https://agentclientprotocol.com). Hermes (``hermes acp``) and OpenClaw
+(``openclaw acp``) both speak it, and it is the interface their projects
+version and document for embedding hosts — which is why Jarvis drives them
+through it instead of their CLI flags or internal APIs: an upstream update
+keeps working as long as the protocol does.
 
 One :class:`AcpTurn` drives one process from handshake to the prompt's
-response:
+response (a warm process, ``warm.Lease``, starts at the session or the prompt):
 
 1. ``initialize`` (protocol version + client capabilities),
 2. ``session/load`` of the stored conversation, or ``session/new``,
@@ -25,14 +28,18 @@ objects, cancellation, remote placement, rollover) in one place.
 
 from __future__ import annotations
 
-import difflib
+import asyncio
+import contextlib
+import hashlib
 import json
 import logging
 import re
 import time
 import uuid
-from collections.abc import Callable, Mapping
-from dataclasses import dataclass, field, replace
+from collections.abc import Awaitable, Callable, Mapping
+from contextvars import ContextVar
+from dataclasses import dataclass, field
+from pathlib import Path
 from typing import Any, Final, Protocol
 
 from dodaios.agent_chat.events import (
@@ -41,6 +48,7 @@ from dodaios.agent_chat.events import (
     plan_update_events,
     prompt_suggestion_event,
 )
+from dodaios.agent_chat.model_fallback import LimitSignal, limit_from_acp_error
 from dodaios.agent_chat.subagent_events import (
     is_spawn_tool,
     make_subagent_finished,
@@ -53,9 +61,17 @@ from dodaios.agent_chat.usage_telemetry import (
     is_plausible_context,
     normalize_usage,
 )
+from dodaios.agent_runtimes._acp_meta import acp_turn_from_hosted_meta
+from dodaios.agent_runtimes.acp_diff import (  # noqa: F401  # noqa: F401  # noqa: F401
+    _ACP_DIFF_MAX_ITEMS,
+    _ACP_DIFF_MAX_SOURCE_CHARS,
+    _ACP_DIFF_PATCH_CAP,
+    _ACP_DIFF_TEXT_CAP,
+    _acp_diff_blocks,
+    _compact_acp_diff,
+)
 from dodaios.core.mcp_names import CLI_TOOL_PREFIX, TOOLS_SERVER_NAMES, cli_tool_name
-from dodaios.trust.hard_limits import may_touch_a_limit
-from dodaios.trust.hooks import refusal_without_card
+from dodaios.core.process_utils import NO_WINDOW_CREATIONFLAGS
 
 log = logging.getLogger(__name__)
 
@@ -65,8 +81,12 @@ PROTOCOL_VERSION: Final[int] = 1
 _INITIALIZE_ID: Final[int] = 1
 _SESSION_ID: Final[int] = 2
 _PROMPT_ID: Final[int] = 3
+#: The id the ``session/new`` / ``session/load`` answer comes back with.
+SESSION_REQUEST_ID: Final[int] = _SESSION_ID
 #: Requests between the session and the prompt (model, mode) count up from here.
 _FIRST_SETUP_ID: Final[int] = 100
+#: Ids from here on are subclass session settings sent around the prompt.
+_SETTING_ID: Final[int] = 1000
 
 #: Error text the CLI runner's resume-lost detection recognises
 #: (``runner_cli._RESUME_LOST_MARKERS``) so a vanished conversation is
@@ -85,7 +105,7 @@ _STOPPED_EARLY: Final[dict[str, str]] = {
     "cancelled": "The turn was cancelled before it finished.",
 }
 
-#: ``mcp_<server>_<tool>``, ``<server>__<tool>`` and
+#: ``mcp_<server>_<tool>`` (Hermes), ``<server>__<tool>`` and
 #: ``<server>.<tool>`` spellings of a tool on this app's own MCP server, per
 #: name that server is registered under. Normalised to the
 #: ``mcp__<server>__<tool>`` form the society checkpoints and quests read.
@@ -97,11 +117,12 @@ _OWN_TOOL_PREFIXES: Final[tuple[tuple[str, str], ...]] = tuple(
 _IDENTIFIER: Final[re.Pattern[str]] = re.compile(r"^[A-Za-z_][\w.:-]{0,120}$")
 
 #: What a ``cancelled`` stop reason means when this client never sent
-#: ``session/cancel``: the runtime ended the run on its own.
+#: ``session/cancel``: the runtime ended the run on its own (OpenClaw does so
+#: for a run that failed before its reply).
 _ENDED_BY_RUNTIME: Final[str] = "The runtime ended the run before it finished."
 
-#: Reasoning effort levels from lightest to deepest, for snapping onto narrower ladders.
-_EFFORT_ORDER: Final[tuple[str, ...]] = ("low", "medium", "high", "xhigh", "max")
+#: Replies a runtime keeps out of the chat on purpose (OpenClaw's silent tokens).
+_SILENT_REPLY: Final[re.Pattern[str]] = re.compile(r"^\W*(NO_REPLY|HEARTBEAT_OK)\W*$")
 
 
 class AcpIO(Protocol):
@@ -112,69 +133,50 @@ class AcpIO(Protocol):
     async def emit(self, event: dict[str, Any]) -> None: ...
 
     async def ask(self, call_id: str, name: str, args: dict[str, Any], summary: str) -> str:
-        """Answer ``allow`` / ``allow_always`` / ``deny`` / ``cancel``."""
+        """Answer ``allow``, ``allow_always``, ``allow_once``, ``deny``,
+        ``deny_once``, or ``cancel``."""
         ...
 
 
-#: Stands for the control key in a hosted turn's record, which can reach the disk
-#: (the turn host's spool); a key in a file is a key in every backup (AP-12).
-_KEY_PLACEHOLDER: Final[str] = "{dodaios-control-key}"
+_permission_option_kinds: ContextVar[frozenset[str] | None] = ContextVar(
+    "_permission_option_kinds", default=None
+)
 
 
-def _swap_key(values: Mapping[str, Any], *, stored: bool) -> dict[str, str]:
-    """``values`` with the control key as its placeholder, or back again."""
-    from dodaios.core.control_key import get_control_key
-
-    key = get_control_key() or ""
-    old, new = (key, _KEY_PLACEHOLDER) if stored else (_KEY_PLACEHOLDER, key)
-    return {str(k): str(v).replace(old, new) if old else str(v) for k, v in values.items()}
+def current_permission_option_kinds() -> frozenset[str] | None:
+    """Option kinds offered by the active ACP ``session/request_permission`` call."""
+    return _permission_option_kinds.get()
 
 
-def _mcp_servers_from_meta(raw_servers: Any) -> list[McpServer]:
-    servers: list[McpServer] = []
-    for raw in raw_servers or ():
-        if not isinstance(raw, Mapping):
-            continue
-        servers.append(
-            McpServer(
-                name=str(raw.get("name") or ""),
-                url=str(raw.get("url") or ""),
-                headers=_swap_key(raw.get("headers") or {}, stored=False),
-                command=str(raw.get("command") or ""),
-                args=[str(a) for a in (raw.get("args") or ())],
-                env=_swap_key(raw.get("env") or {}, stored=False),
-            )
-        )
-    return servers
+def _wanted_permission_kinds(decision: str) -> tuple[str, ...]:
+    """Map a host approval decision to ordered ACP option kinds.
+
+    Desktop ``allow`` / ``deny`` preserve their fallback to permanent options
+    when a runtime omits once-only options. Mobile ``allow_once`` /
+    ``deny_once`` never fall back to permanent grants.
+    """
+    return {
+        "allow_always": ("allow_always", "allow_once"),
+        "allow": ("allow_once", "allow_always"),
+        "allow_once": ("allow_once",),
+        "deny": ("reject_once", "reject_always"),
+        "deny_once": ("reject_once",),
+    }.get(decision, ())
 
 
-def _opt_str(data: Mapping[str, Any], key: str) -> str | None:
-    value = data.get(key)
-    return str(value) if value else None
-
-
-def _acp_turn_from_hosted_meta(
-    cls: type[AcpTurn], turn_id: str, data: Mapping[str, Any]
-) -> AcpTurn:
-    return cls(
-        turn_id=turn_id,
-        cwd=str(data.get("cwd") or ""),
-        prompt_text=str(data.get("prompt_text") or ""),
-        resume=_opt_str(data, "resume"),
-        mcp_servers=_mcp_servers_from_meta(data.get("mcp_servers")),
-        auto_allow=bool(data.get("auto_allow")),
-        auto_deny=bool(data.get("auto_deny")),
-        client_name=str(data.get("client_name") or "dodaios"),
-        client_version=str(data.get("client_version") or ""),
-        mode=str(data.get("mode") or ""),
-        model=str(data.get("model") or ""),
-        effort=str(data.get("effort") or ""),
-        supported_mcp_only=bool(data.get("supported_mcp_only")),
-        idle_limit=bool(data.get("idle_limit", True)),
-        sign_in_hint=str(data.get("sign_in_hint") or ""),
-        runner=str(data.get("runner") or ""),
-        context_model=str(data.get("context_model") or ""),
-    )
+async def _ask_with_option_kinds(
+    io: AcpIO,
+    call_id: str,
+    name: str,
+    args: dict[str, Any],
+    summary: str,
+    option_kinds: frozenset[str],
+) -> str:
+    token = _permission_option_kinds.set(option_kinds)
+    try:
+        return await io.ask(call_id, name, args, summary)
+    finally:
+        _permission_option_kinds.reset(token)
 
 
 @dataclass(slots=True)
@@ -218,23 +220,6 @@ def normalize_tool_name(name: str) -> str:
     return name
 
 
-_ACP_REASONING_TYPES: Final[frozenset[str]] = frozenset(
-    {"think", "thinking", "thought", "reasoning", "redacted_thinking"}
-)
-
-
-def _reasoning_block_text(block: dict[str, Any]) -> str:
-    if str(block.get("type") or "").strip().lower() == "redacted_thinking":
-        return ""
-    return str(
-        block.get("thinking")
-        or block.get("thought")
-        or block.get("reasoning")
-        or block.get("text")
-        or ""
-    )
-
-
 def _content_text(content: Any, *, include_reasoning: bool = False) -> str:
     """Text of an ACP content block, a list of them, or a tool-call content list."""
     if content is None:
@@ -243,18 +228,30 @@ def _content_text(content: Any, *, include_reasoning: bool = False) -> str:
         return content
     if isinstance(content, list):
         return "".join(_content_text(item, include_reasoning=include_reasoning) for item in content)
-    if not isinstance(content, dict):
-        return ""
-    btype = str(content.get("type") or "").strip().lower()
-    if btype in _ACP_REASONING_TYPES:
-        return _reasoning_block_text(content) if include_reasoning else ""
-    if btype == "text":
-        return str(content.get("text") or "")
-    if btype == "content":
-        return _content_text(content.get("content"), include_reasoning=include_reasoning)
-    if btype == "diff":
-        return f"edited {content.get('path') or 'a file'}"
-    return str(content.get("text") or "") if "text" in content else ""
+    if isinstance(content, dict):
+        ctype = content.get("type")
+        if ctype in ("thinking", "reasoning"):
+            if not include_reasoning:
+                return ""
+            return str(content.get("text") or content.get("thinking") or "")
+        if ctype == "text":
+            return str(content.get("text") or "")
+        if ctype == "content":
+            return _content_text(content.get("content"), include_reasoning=include_reasoning)
+        if ctype == "diff":
+            return f"edited {content.get('path') or 'a file'}"
+        if "text" in content:
+            return str(content.get("text") or "")
+    return ""
+
+
+def _is_reasoning_content(content: Any) -> bool:
+    """True when an ACP content block represents model reasoning/thinking."""
+    if isinstance(content, dict):
+        return content.get("type") in ("thinking", "reasoning")
+    if isinstance(content, list) and content:
+        return all(_is_reasoning_content(item) for item in content)
+    return False
 
 
 def _first_text_suggestion(suggestions: Any) -> str:
@@ -269,110 +266,6 @@ def _first_text_suggestion(suggestions: Any) -> str:
                 return text
     return ""
 
-
-_ACP_DIFF_TEXT_CAP: Final[int] = 6_000
-_ACP_DIFF_PATCH_CAP: Final[int] = 16_000
-_ACP_DIFF_MAX_SOURCE_CHARS: Final[int] = 500_000
-_ACP_DIFF_MAX_ITEMS: Final[int] = 8
-
-
-def _normalize_acp_diff_path(raw: Any) -> str:
-    path = str(raw or "")
-    # ACP servers on Windows sometimes emit ``/C:/path/to/file``.
-    if len(path) >= 3 and path[0] == "/" and path[1].isalpha() and path[2] == ":":
-        return path[1:]
-    return path
-
-
-def _compact_acp_diff(path: str, old_text: str, new_text: str) -> dict[str, Any] | None:
-    """Keep small diffs verbatim and emit a unified patch for larger files.
-
-    Slicing ``oldText`` / ``newText`` at a fixed offset drops edits past that
-    offset and invents phantom deletions at the cut; emitting a real unified
-    diff preserves every hunk and exact added/removed line counts.
-    """
-    if len(old_text) <= _ACP_DIFF_TEXT_CAP and len(new_text) <= _ACP_DIFF_TEXT_CAP:
-        return {"path": path, "oldText": old_text, "newText": new_text}
-    if len(old_text) + len(new_text) > _ACP_DIFF_MAX_SOURCE_CHARS:
-        return None
-    label = path or "file"
-    patch_lines = list(
-        difflib.unified_diff(
-            old_text.splitlines(),
-            new_text.splitlines(),
-            fromfile=f"a/{label}",
-            tofile=f"b/{label}",
-            n=3,
-            lineterm="",
-        )
-    )
-    if not patch_lines:
-        return None
-    added = sum(1 for line in patch_lines if line.startswith("+") and not line.startswith("+++ "))
-    removed = sum(1 for line in patch_lines if line.startswith("-") and not line.startswith("--- "))
-    kept: list[str] = []
-    size = 0
-    truncated = 0
-    for index, line in enumerate(patch_lines):
-        step = len(line) + (1 if kept else 0)
-        if size + step > _ACP_DIFF_PATCH_CAP and kept:
-            truncated = len(patch_lines) - index
-            break
-        kept.append(line)
-        size += step
-    entry: dict[str, Any] = {
-        "path": path,
-        "patch": "\n".join(kept),
-        "added": added,
-        "removed": removed,
-    }
-    if not old_text.strip():
-        entry["created"] = True
-    if truncated > 0:
-        entry["truncated"] = truncated
-    return entry
-
-
-def _acp_diff_blocks(content: Any) -> list[dict[str, Any]]:
-    """Extract structured ACP ``diff`` content blocks that carry text changes."""
-    if isinstance(content, list):
-        out: list[dict[str, Any]] = []
-        for item in content:
-            out.extend(_acp_diff_blocks(item))
-            if len(out) >= _ACP_DIFF_MAX_ITEMS:
-                return out[:_ACP_DIFF_MAX_ITEMS]
-        return out
-    if not isinstance(content, dict):
-        return []
-    btype = str(content.get("type") or "").strip().lower()
-    if btype == "content":
-        return _acp_diff_blocks(content.get("content"))
-    if btype != "diff":
-        return []
-    old_text = content.get("oldText")
-    new_text = content.get("newText")
-    if not isinstance(old_text, str) and not isinstance(new_text, str):
-        return []
-    compact = _compact_acp_diff(
-        _normalize_acp_diff_path(content.get("path")),
-        old_text if isinstance(old_text, str) else "",
-        new_text if isinstance(new_text, str) else "",
-    )
-    return [compact] if compact is not None else []
-
-
-def _reasoning_text_only(content: Any) -> str:
-    """Extract only reasoning-typed blocks carried inside an ACP message chunk."""
-    if isinstance(content, list):
-        return "".join(_reasoning_text_only(item) for item in content)
-    if not isinstance(content, dict):
-        return ""
-    btype = str(content.get("type") or "").strip().lower()
-    if btype in _ACP_REASONING_TYPES:
-        return _reasoning_block_text(content)
-    if btype == "content":
-        return _reasoning_text_only(content.get("content"))
-    return ""
 
 
 @dataclass(slots=True)
@@ -389,19 +282,48 @@ class AcpTurn:
     auto_allow: bool = False
     #: Refuse every permission request without asking (Plan mode: read only).
     auto_deny: bool = False
-    #: Tools the person allowed for good on a card while the agent was told "once"
-    #: (:meth:`_always`): answered here for the rest of the turn.
+    #: "Always ask": an "allow always" answer allows this one call only.
+    always_ask: bool = False
+    #: Native tools the person allowed for the rest of the chat ("allow
+    #: always" on a native tool's card, :meth:`native_permission`). Shared
+    #: with the chat, which owns the set.
     native_always: set[str] = field(default_factory=set)
+    #: The answers the model gateway gave this turn, ``(text, tool calls)``
+    #: oldest first (``gateway.turn_replies``). OpenClaw's bridge streams a
+    #: turn's later messages as offsets into the previous one, cutting their
+    #: start off; the shown text is repaired from these.
+    reply_texts: Callable[[], list[tuple[str, int]]] | None = None
     client_name: str = "dodaios"
     client_version: str = ""
+    #: What the chat stores as its vendor session instead of the ACP session
+    #: id (OpenClaw addresses the conversation by a fixed session key).
+    report_session: str | None = None
+    #: A warm process (``warm.Lease``) answered ``initialize`` already: its
+    #: result, so the turn starts at the session instead of the handshake.
+    initialized: dict[str, Any] | None = None
+    #: The ACP session already open in that process with this turn's
+    #: parameters: the turn goes straight to ``session/prompt``.
+    open_session: str = ""
+    #: ``_meta`` of ``session/new`` / ``session/load`` (OpenClaw: which
+    #: Gateway session, and whether to reset it) and of ``session/prompt``
+    #: (OpenClaw: this prompt's thinking level).
+    session_meta: dict[str, Any] | None = None
+    prompt_meta: dict[str, Any] | None = None
+    #: Replies the runtime posts as the assistant's message when the turn
+    #: failed before any model call (OpenClaw: an unsupported thinking level,
+    #: an interruption). The first group of a match is the reason; such a
+    #: reply ends the turn as an error instead of showing as the answer.
+    failure_replies: tuple[re.Pattern[str], ...] = ()
     #: The session mode this turn must run in. It is set, and confirmed by the
     #: agent, before the prompt is sent; otherwise nothing is sent.
     mode: str = ""
     #: The model picked for this turn, checked against the session's own model
     #: option where it has one. A family name ("opus") matches its members.
     model: str = ""
-    #: Reasoning effort picked for this turn (``thought_level`` configOption).
     effort: str = ""
+    runner: str = ""
+    usage_snapshot: Callable[[], tuple[dict[str, int], int, int | None, str]] | None = None
+    usage_tracker: LiveUsageTracker | None = None
     #: Leave out HTTP tool servers the agent did not say it can use.
     supported_mcp_only: bool = False
     #: False: a silent agent is never stopped once its session is open.
@@ -412,12 +334,6 @@ class AcpTurn:
     on_commands: Callable[[list[dict[str, Any]]], None] | None = None
     #: Optional callback receiving native titles from ``session_info_update``.
     on_title: Callable[[str], None] | None = None
-    #: Coding-agent runner name (``agy-cli``, ``devin-cli``).
-    runner: str = ""
-    #: Model id reported in ``context_usage`` when not switching via ACP ``_plan_model``.
-    context_model: str = ""
-    #: Inline ``(mime, base64)`` image blocks attached when ``promptCapabilities.image`` is true.
-    image_blocks: list[tuple[str, str]] = field(default_factory=list)
 
     # --- fields the CLI runner reads after the turn ---
     vendor_session: str | None = None
@@ -427,21 +343,25 @@ class AcpTurn:
     error: str | None = None
     usage: dict[str, int] = field(default_factory=dict)
     cost_usd: float | None = None
+    context_used: int = 0
+    context_window: int | None = None
+    context_model: str = ""
+    #: What ACP error responses said about a usage / rate limit (``model_fallback``).
+    limit: LimitSignal = field(default_factory=LimitSignal)
     emitted_text: bool = False
     result_text: str = ""
     saw_result: bool = False
     stop_reason: str = ""
     emitted_tool_ids: set[str] = field(default_factory=set)
-    #: Shared live usage/context tracker synced with ``UsageWatch`` and stream chunks.
-    usage_tracker: LiveUsageTracker | None = field(default=None, init=False)
+    #: The runtime answered ``session/prompt`` with a result: its process and
+    #: the Gateway behind it work, whatever the turn's own outcome.
+    prompt_answered: bool = False
 
     # --- what the agent announced in ``initialize`` ---
-    initialized: dict[str, Any] | None = field(default=None, init=False)
     agent_name: str = ""
     agent_version: str = ""
     can_load: bool = False
     can_http_mcp: bool = False
-    can_image: bool = False
 
     #: Requests to be confirmed before the prompt: ``(request, what failed)``.
     _setup: list[tuple[dict[str, Any], str]] = field(default_factory=list, init=False)
@@ -454,33 +374,26 @@ class AcpTurn:
     _thought_started: float | None = field(default=None, init=False)
     _terminals: TerminalActivity = field(default_factory=TerminalActivity, init=False)
     _tool_names: dict[str, str] = field(default_factory=dict, init=False)
+    _tool_inputs: dict[str, dict[str, Any]] = field(default_factory=dict, init=False)
+    _tool_titles: dict[str, str] = field(default_factory=dict, init=False)
     _tool_started: dict[str, float] = field(default_factory=dict, init=False)
     _finished_tools: set[str] = field(default_factory=set, init=False)
     _spawn_tools: set[str] = field(default_factory=set, init=False)
+    _failure_reply: str = field(default="", init=False)
     _cancel_sent: bool = field(default=False, init=False)
+    #: Text was shown after the last tool call (``_flush_text``).
+    _text_since_tool: bool = field(default=False, init=False)
     #: The agent's to-do list as it was last told, and how often it was told.
     _plan: list[dict[str, str]] = field(default_factory=list, init=False)
     _plan_calls: int = field(default=0, init=False)
     #: The tag of the CLI process this turn reads (``runner_cli.run_tag``):
     #: a turn run twice must not reuse its first run's to-do list ids.
     run: str = field(default="", init=False)
+    _pending_settings: list[tuple[str, dict[str, Any]]] = field(default_factory=list, init=False)
+    _settings_sent: int = field(default=0, init=False)
+    _prompted: bool = field(default=False, init=False)
 
     # ------------------------------------------------------------------ frames
-
-    def place_remote(self, cwd: str) -> None:
-        """Bind session/new and session/load to the actual host before initialize."""
-        if self.initialized is not None:
-            raise ValueError("A running agent cannot be moved to another computer.")
-        self.cwd = cwd
-        # The local process's stdio commands and loopback URLs are not
-        # transferable. Remote tools have their own authenticated bridge.
-        self.mcp_servers = []
-
-    def opening_frame(self) -> str:
-        """``initialize``, written as soon as the process is there."""
-        return frame_line(
-            initialize_request(_INITIALIZE_ID, self.client_version, self.client_name)
-        )
 
     def to_hosted_meta(self) -> dict[str, Any]:
         """Serializable turn config so a restarted app can rebuild this state."""
@@ -492,17 +405,21 @@ class AcpTurn:
                 {
                     "name": server.name,
                     "url": server.url,
-                    "headers": _swap_key(server.headers, stored=True),
+                    "headers": dict(server.headers),
                     "command": server.command,
                     "args": list(server.args),
-                    "env": _swap_key(server.env, stored=True),
+                    "env": dict(server.env),
                 }
                 for server in self.mcp_servers
             ],
             "auto_allow": self.auto_allow,
             "auto_deny": self.auto_deny,
+            "always_ask": self.always_ask,
             "client_name": self.client_name,
             "client_version": self.client_version,
+            "report_session": self.report_session,
+            "session_meta": dict(self.session_meta) if self.session_meta else None,
+            "prompt_meta": dict(self.prompt_meta) if self.prompt_meta else None,
             "mode": self.mode,
             "model": self.model,
             "effort": self.effort,
@@ -510,18 +427,14 @@ class AcpTurn:
             "idle_limit": self.idle_limit,
             "sign_in_hint": self.sign_in_hint,
             "runner": self.runner,
+            "context_window": self.context_window,
             "context_model": self.context_model,
         }
 
     @classmethod
     def from_hosted_meta(cls, turn_id: str, data: Mapping[str, Any]) -> AcpTurn:
         """Rebuild an ``AcpTurn`` from :meth:`to_hosted_meta` after a restart."""
-        return _acp_turn_from_hosted_meta(cls, turn_id, data)
-
-    @property
-    def acp_session(self) -> str:
-        """The ACP session the turn ran in ("" before it opened)."""
-        return self._acp_session
+        return acp_turn_from_hosted_meta(cls, McpServer, turn_id, data)
 
     @staticmethod
     def is_prompt_response(obj: dict[str, Any]) -> bool:
@@ -531,6 +444,41 @@ class AcpTurn:
             and "method" not in obj
             and ("result" in obj or "error" in obj)
         )
+
+    def place_remote(self, cwd: str) -> None:
+        """Bind session/new and session/load to the actual host before initialize."""
+        if self.initialized is not None or self.open_session:
+            raise ValueError("A warm runtime cannot be moved to another computer.")
+        self.cwd = cwd
+        # The local process's stdio commands and loopback URLs are not
+        # transferable. Remote tools have their own authenticated bridge.
+        self.mcp_servers = []
+
+    def opening_frame(self) -> str:
+        """The first request, written as soon as the process is there.
+
+        ``initialize`` for a fresh process. On a warm one (``initialized``)
+        the session request, or ``session/prompt`` straight away when the
+        session is already open.
+        """
+        if self.initialized is None:
+            return frame_line(
+                initialize_request(_INITIALIZE_ID, self.client_version, self.client_name)
+            )
+        self._take_initialize(self.initialized)
+        if self.open_session:
+            self._acp_session = self.open_session
+            self.vendor_session = self.report_session or self._acp_session
+            self._prompt_sent = True
+            self._prompted = True
+            return frame_line(self._prompt_request())
+        request = self._session_request()
+        return frame_line(request) if request is not None else ""
+
+    @property
+    def acp_session(self) -> str:
+        """The ACP session the turn ran in ("" before it opened)."""
+        return self._acp_session
 
     def cancel_frame(self) -> dict[str, Any] | None:
         """The ``session/cancel`` notification for the running prompt (``None`` when
@@ -556,24 +504,20 @@ class AcpTurn:
 
     def _session_params(self) -> dict[str, Any]:
         servers = self.mcp_servers
-        if self.can_http_mcp:
-            # A server with both transports needs no process of its own here.
-            servers = [replace(s, command="") if s.url and s.command else s for s in servers]
-        elif self.supported_mcp_only:
+        if self.supported_mcp_only and not self.can_http_mcp:
             servers = [server for server in servers if server.command]
-        return {"cwd": self.cwd, "mcpServers": [server.to_acp() for server in servers]}
+        return session_params(self.cwd, servers, self.session_meta)
 
     def _take_initialize(self, res: dict[str, Any]) -> None:
         info = res["agentInfo"] if isinstance(res.get("agentInfo"), dict) else {}
         self.agent_name = str(info.get("name") or "")
         self.agent_version = str(info.get("version") or "")
-        raw_caps = res.get("agentCapabilities")
-        caps: dict[str, Any] = raw_caps if isinstance(raw_caps, dict) else {}
+        caps = (
+            res.get("agentCapabilities") if isinstance(res.get("agentCapabilities"), dict) else {}
+        )
         self.can_load = bool(caps.get("loadSession"))
         mcp = caps.get("mcpCapabilities")
         self.can_http_mcp = isinstance(mcp, dict) and bool(mcp.get("http"))
-        prompt_caps = caps.get("promptCapabilities")
-        self.can_image = isinstance(prompt_caps, dict) and bool(prompt_caps.get("image"))
 
     def _session_request(self) -> dict[str, Any] | None:
         """``session/load`` or ``session/new``; ``None`` when the turn failed instead."""
@@ -589,17 +533,12 @@ class AcpTurn:
         return _request(_SESSION_ID, "session/new", self._session_params())
 
     def _prompt_request(self) -> dict[str, Any]:
-        prompt_blocks: list[dict[str, Any]] = []
-        if self.can_image and self.image_blocks:
-            prompt_blocks.extend(
-                {"type": "image", "mimeType": mime, "data": data}
-                for mime, data in self.image_blocks
-            )
-        prompt_blocks.append({"type": "text", "text": self.prompt_text})
         params: dict[str, Any] = {
             "sessionId": self._acp_session,
-            "prompt": prompt_blocks,
+            "prompt": [{"type": "text", "text": self.prompt_text}],
         }
+        if self.prompt_meta:
+            params["_meta"] = dict(self.prompt_meta)
         return _request(_PROMPT_ID, "session/prompt", params)
 
     def _signed_out(self, error: dict[str, Any] | None) -> bool:
@@ -607,21 +546,23 @@ class AcpTurn:
 
     async def _next_step(self, io: AcpIO) -> None:
         """The next request to be confirmed, or the prompt once all are."""
-        self._prompt_sent = not self._setup
-        await io.write(self._setup[0][0] if self._setup else self._prompt_request())
+        if self.saw_result:
+            return
+        if self._setup:
+            await io.write(self._setup[0][0])
+            return
+        self._prompt_sent = True
+        self._prompted = True
+        await io.write(self._prompt_request())
 
     def _plan_setup(self, session: dict[str, Any]) -> str:
         """Queue what must be set before the prompt; returns why the turn cannot run.
 
-        The model comes first: changing it may reset the effort or mode.
+        The model comes first: changing it may reset the mode.
         """
         problem = self._plan_model(session) if self.model else ""
-        if problem:
+        if problem or not self.mode:
             return problem
-        if self.effort:
-            self._plan_effort(session)
-        if not self.mode:
-            return ""
         reported = session.get("modes")
         modes: dict[str, Any] = reported if isinstance(reported, dict) else {}
         offered = {
@@ -635,40 +576,6 @@ class AcpTurn:
         if self._setup or modes.get("currentModeId") != self.mode:
             self._add_setup("session/set_mode", {"modeId": self.mode}, failed)
         return ""
-
-    def _plan_effort(self, session: dict[str, Any]) -> None:
-        """Queue a reasoning-effort switch when the session exposes ``thought_level``."""
-        options = session.get("configOptions")
-        option = next(
-            (
-                item
-                for item in (options if isinstance(options, list) else [])
-                if isinstance(item, dict)
-                and (item.get("category") == "thought_level" or item.get("id") == "thought_level")
-            ),
-            None,
-        )
-        if option is None:
-            return
-        names = _option_names(option.get("options"))
-        if not names:
-            return
-        by_lower = {value.lower(): value for value in names}
-        wanted = self.effort.strip().lower()
-        chosen = by_lower.get(wanted)
-        if chosen is None and wanted in _EFFORT_ORDER:
-            idx = _EFFORT_ORDER.index(wanted)
-            lower = [by_lower[lvl] for lvl in _EFFORT_ORDER[: idx + 1] if lvl in by_lower]
-            chosen = lower[-1] if lower else None
-        if chosen is None:
-            return
-        current = str(option.get("currentValue") or "")
-        if self._setup or chosen != current:
-            self._add_setup(
-                "session/set_config_option",
-                {"configId": str(option.get("id") or "thought_level"), "value": chosen},
-                f"The agent could not switch to reasoning effort '{self.effort}'.",
-            )
 
     def _plan_model(self, session: dict[str, Any]) -> str:
         """Queue a model switch when the session runs on another one."""
@@ -721,22 +628,14 @@ class AcpTurn:
             if "id" in obj and obj.get("id") is not None:
                 await self._on_agent_request(obj, method, io)
             elif method == "session/update":
-                raw_params = obj.get("params")
-                params: dict[str, Any] = (
-                    raw_params if isinstance(raw_params, dict) else {}
-                )
-                if not self._replaying:
-                    await self._on_update(params, io)
-                else:
-                    sent = params.get("update")
-                    if (
-                        isinstance(sent, dict)
-                        and sent.get("sessionUpdate") == "session_info_update"
-                    ):
-                        self._on_session_info(sent)
+                params = obj.get("params") if isinstance(obj.get("params"), dict) else {}
+                handle = self.on_replayed if self._replaying else self._on_update
+                await handle(params, io)
             return
         if "id" in obj:
-            await self._on_response(obj, io)
+            rid = obj.get("id")
+            setting = isinstance(rid, int) and rid >= _SETTING_ID
+            await (self._on_setting_response if setting else self._on_response)(obj, io)
 
     async def _on_response(self, obj: dict[str, Any], io: AcpIO) -> None:
         rid = obj.get("id")
@@ -744,8 +643,7 @@ class AcpTurn:
         # the same work order again, including while replaying hosted input.
         if self.saw_result or (rid == _INITIALIZE_ID and self.initialized is not None):
             return
-        sent = obj.get("error")  # any non-null value is a refusal, also a bare text
-        error = sent if isinstance(sent, dict) or sent is None else {"message": str(sent)}
+        error = obj.get("error") if isinstance(obj.get("error"), dict) else None
         result = obj.get("result")
         if rid == _INITIALIZE_ID:
             if error is not None:
@@ -767,9 +665,12 @@ class AcpTurn:
     async def _on_session(self, error: dict[str, Any] | None, result: Any, io: AcpIO) -> None:
         """The session is open, or could not be opened."""
         self._replaying = False
-        # An unknown id is answered with null, an error or an empty result;
-        # a real load always describes the session (models, modes, _meta).
+        # Hermes answers an unknown id with an empty result ({}), the
+        # spec with null or an error; a real load always describes the
+        # session (models, modes, _meta).
         if error is not None or (self.resume and not result):
+            if error is not None:
+                limit_from_acp_error(self.limit, error)
             if self._signed_out(error):
                 self._fail(self.sign_in_hint)
             elif self.resume:
@@ -783,8 +684,14 @@ class AcpTurn:
         if not self._acp_session:
             self._fail("ACP session/new returned no session id")
             return
-        self.vendor_session = self._acp_session
-        self._capture_session_model(res)
+        self.vendor_session = self.report_session or self._acp_session
+        self._take_session_model(res)
+        self._pending_settings = list(await self.session_setup(res, io))
+        if self.saw_result:
+            return
+        if self._pending_settings:
+            await self._send_next(io)
+            return
         problem = self._plan_setup(res)
         if problem:
             self._fail(problem)
@@ -808,19 +715,18 @@ class AcpTurn:
         await self._flush_text(io)
         self.saw_result = True
         if error is not None:
+            limit_from_acp_error(self.limit, error)
             hint = self.sign_in_hint if self._signed_out(error) else ""
             self._fail(hint or _error_text(error))
             return
         res = result if isinstance(result, dict) else {}
+        self.prompt_answered = True
         self.stop_reason = str(res.get("stopReason") or "")
-        usage_ev = self._take_usage(res.get("usage"), from_prompt_result=True)
-        if usage_ev is not None:
-            await io.emit(usage_ev)
-        tracker = self._tracker()
-        if not tracker.prefer_watcher_context:
-            ctx_ev = tracker.finish_context_event()
-            if ctx_ev is not None:
-                await io.emit(ctx_ev)
+        await self._emit_prompt_usage(res, io)
+        if self._failure_reply:
+            self._fail(self._failure_reply.strip())
+            return
+        await self._show_lost_final(io)
         early = _STOPPED_EARLY.get(self.stop_reason, "")
         if self.stop_reason == "cancelled" and not self._cancel_sent:
             early = _ENDED_BY_RUNTIME
@@ -842,6 +748,73 @@ class AcpTurn:
                     },
                 )
             )
+
+    async def _emit_prompt_usage(self, res: dict[str, Any], io: AcpIO) -> None:
+        usage_ev = self._take_usage(res.get("usage"), from_prompt_result=True)
+        if usage_ev is not None:
+            await io.emit(usage_ev)
+        if self.usage_snapshot is not None:
+            try:
+                gw_usage, ctx_used, ctx_win, gw_model = self.usage_snapshot()
+            except Exception:  # broad-except: telemetry must not abort a turn
+                log.debug("acp: gateway usage snapshot failed", exc_info=True)
+            else:
+                self.usage.update(gw_usage)
+                ev = self._tracker().note_cumulative_usage(
+                    gw_usage, model=gw_model or self.model,
+                    context_used=ctx_used or None, context_window=ctx_win,
+                )
+                if ev is not None:
+                    await io.emit(ev)
+        tracker = self._tracker()
+        if not tracker.prefer_watcher_context:
+            ctx_ev = tracker.finish_context_event()
+            if ctx_ev is not None:
+                await io.emit(ctx_ev)
+
+    # ------------------------------------------------------- session settings
+
+    async def session_setup(
+        self, result: dict[str, Any], io: AcpIO
+    ) -> list[tuple[str, dict[str, Any]]]:
+        """Settings to apply, in order, between opening the session and the prompt."""
+        return []
+
+    async def on_replayed(self, params: dict[str, Any], io: AcpIO) -> None:
+        """One update of the history ``session/load`` replays; not shown by default."""
+
+    async def sync(self, io: AcpIO) -> None:
+        """Called on every watch tick while the turn runs."""
+
+    async def awaiting_person(self, call_id: str, io: AcpIO) -> None:
+        """Called before a permission request waits on the person."""
+
+    async def send_setting(self, io: AcpIO, method: str, params: dict[str, Any]) -> None:
+        self._settings_sent += 1
+        params = params | {"sessionId": self._acp_session}
+        await io.write(_request(_SETTING_ID + self._settings_sent, method, params))
+
+    async def _send_next(self, io: AcpIO) -> None:
+        """The next pending setting, or the prompt once all are accepted."""
+        if self.saw_result:
+            return
+        if self._pending_settings:
+            await self.send_setting(io, *self._pending_settings.pop(0))
+            return
+        self._prompt_sent = True
+        self._prompted = True
+        await io.write(self._prompt_request())
+
+    async def _on_setting_response(self, obj: dict[str, Any], io: AcpIO) -> None:
+        """A refused setting ends the turn: it must not run under another one."""
+        error = obj.get("error")
+        if isinstance(error, dict):
+            if self._prompted:
+                await self.cancel(io)
+            self._fail(f"The agent refused a session setting: {_error_text(error)}")
+            return
+        if not self._prompted:
+            await self._send_next(io)
 
     async def cancel(self, io: AcpIO) -> None:
         """Abort the upstream session before its stdio bridge is terminated."""
@@ -875,87 +848,154 @@ class AcpTurn:
             kind = str(option.get("kind") or "")
             if kind and kind not in by_kind:
                 by_kind[kind] = str(option.get("optionId") or "")
-        call = params["toolCall"] if isinstance(params.get("toolCall"), dict) else {}
+        raw_call = params.get("toolCall")
+        call: dict[str, Any] = raw_call if isinstance(raw_call, dict) else {}
+        meta = _meta_fields(params, call)
         call_id = str(call.get("toolCallId") or uuid.uuid4().hex)
+        name, args, title = _permission_call(call, meta)
         if call_id not in self.emitted_tool_ids and not (self.auto_allow or self.auto_deny):
-            # The approval card sits on a tool row; give it one.
+            # The approval card sits on a tool row; give it one. The row keeps
+            # the call's own fields (locations, kind) and shows what the card
+            # asks with: the enriched name, arguments and title.
             await self._flush_text(io)
-            await self._tool_start(call | {"toolCallId": call_id}, io)
-        name = self._tool_names.get(call_id) or _tool_name(call)
-        args = call["rawInput"] if isinstance(call.get("rawInput"), dict) else {}
-        summary = str(call.get("title") or name)[:200]
-        decision = self._answer_without_card(name, args)
-        if not decision:
+            shown = dict(call)
+            shown["toolCallId"] = call_id
+            shown["title"] = title or name
+            shown["rawInput"] = args
+            shown_meta = dict(shown.get("_meta") or {})
+            shown_meta.setdefault("toolName", name)
+            shown["_meta"] = shown_meta
+            await self._tool_start(shown, io)
+        name = self._tool_names.get(call_id) or name
+        if not args:
+            args = self._tool_inputs.get(call_id) or {}
+        if not title:
+            title = self._tool_titles.get(call_id) or ""
+        summary = (title or name)[:200]
+        if self.auto_deny:
+            decision = "deny"
+        elif self.auto_allow:
+            decision = "allow"
+        else:
             await self._flush_text(io)
-            decision = await io.ask(call_id, name, args, summary)
-            if decision == "allow_always":
-                decision = self._always(name)
-        for kind in _ANSWER_KINDS.get(decision, ()):
+            await self.awaiting_person(call_id, io)
+            decision = await _ask_with_option_kinds(
+                io, call_id, name, args, summary, frozenset(by_kind)
+            )
+            if decision == "allow_always" and self.always_ask:
+                decision = "allow"
+        wanted = _wanted_permission_kinds(decision)
+        if not wanted:
+            return {"outcome": "cancelled"}
+        for kind in wanted:
             if by_kind.get(kind):
                 return {"outcome": "selected", "optionId": by_kind[kind]}
         return {"outcome": "cancelled"}
 
-    def _always(self, name: str) -> str:
-        """What the agent hears of an "always" on the card.
+    async def native_permission(
+        self,
+        io: AcpIO,
+        call_id: str,
+        name: str,
+        args: dict[str, Any],
+        title: str = "",
+        *,
+        read_only: bool = False,
+    ) -> str:
+        """Decide one native tool call the runtime cannot ask about itself.
 
-        Only this once for a connected tool that may touch a hard limit. The agent would
-        never ask about it again, whatever it is to do next: it is remembered here instead.
+        OpenClaw relays only exec approvals over ACP; its file tools (write,
+        edit, apply_patch) are asked about here instead, by Dodaios' gate
+        plugin in the Gateway (``openclaw_gate``). The chat's stance decides
+        as for ``session/request_permission``: Bypass allows, Plan refuses,
+        anything else shows the approval card on the tool's row. A reading
+        tool (``read_only``) runs freely, also in Plan, and asks in "Always
+        ask" only. Returns ``allow`` / ``allow_always`` / ``deny`` / ``cancel``.
         """
-        if may_touch_a_limit(name):
-            self.native_always.add(name)
+        if read_only and (self.auto_allow or not self.always_ask):
             return "allow"
-        return "allow_always"
-
-    def _answer_without_card(self, name: str, args: dict[str, Any]) -> str:
-        """The stance's own answer, ``""`` when the person is asked. Bypass sends no secret."""
         if self.auto_deny:
             return "deny"
-        if self.auto_allow or name in self.native_always:
-            from dodaios.agent_chat.approval_bridge import rules_never_cover
-
-            if refusal_without_card(name, args):
-                return "deny"
-            if self.auto_allow or not rules_never_cover(name, args, self.cwd):
+        if self.auto_allow:
+            return "allow"
+        if name in self.native_always and not self.always_ask:
+            return "allow"
+        call_id = call_id or uuid.uuid4().hex
+        await self._flush_text(io)
+        if call_id not in self.emitted_tool_ids:
+            # The approval card sits on a tool row; give it one.
+            await self._tool_start(
+                {"toolCallId": call_id, "title": title or name, "rawInput": args,
+                 "_meta": {"toolName": name}},
+                io,
+            )
+        summary = str(title or name)[:200]
+        decision = await io.ask(call_id, self._tool_names.get(call_id) or name, args, summary)
+        if decision == "allow_always":
+            if self.always_ask:
                 return "allow"
-        return ""
+            self.native_always.add(name)
+        return decision
 
     # ----------------------------------------------------------------- updates
 
-    async def _on_message_chunk(self, raw_content: Any, io: AcpIO) -> None:
-        thought = _reasoning_text_only(raw_content)
-        if thought:
-            await self._flush_text(io)
-            await self._emit_thought_delta(thought, io)
-        text = _content_text(raw_content)
+    async def _emit_thought(self, text: str, io: AcpIO) -> None:
         if not text:
             return
-        await self._flush_thought(io)
-        if not self._text_id:
-            self._text_id = f"acp-{self.turn_id}-{uuid.uuid4().hex[:8]}"
-        self._text_parts.append(text)
-        await io.emit(
-            make_event(
-                "text_delta",
-                {"turn_id": self.turn_id, "message_id": self._text_id, "text": text},
+        await self._flush_text(io)
+        if self._thought_started is None:
+            self._thought_started = time.perf_counter()
+            await io.emit(
+                make_event(
+                    "reasoning_started",
+                    {"turn_id": self.turn_id, "message_id": f"think-{self.turn_id}"},
+                )
             )
+        self._thought_parts.append(text)
+        await io.emit(
+            make_event("reasoning_delta", {"turn_id": self.turn_id, "text": text})
         )
-        await self._emit_stream_usage(len(text), io)
 
     async def _on_update(self, params: dict[str, Any], io: AcpIO) -> None:
         sent = params.get("update")
         update: dict[str, Any] = sent if isinstance(sent, dict) else {}
         kind = str(update.get("sessionUpdate") or "")
         if kind == "agent_message_chunk":
-            await self._on_message_chunk(update.get("content"), io)
-        elif kind == "agent_thought_chunk":
-            text = _content_text(update.get("content"), include_reasoning=True)
+            content = update.get("content")
+            if _is_reasoning_content(content):
+                await self._emit_thought(_content_text(content, include_reasoning=True), io)
+                return
+            await self._flush_thought(io)
+            text = _content_text(content)
+            if self._failure_reply:
+                # The rest of a failure notice that arrived in several chunks.
+                self._failure_reply += text
+                return
+            reason = _failure_reason(text, self.failure_replies)
+            if reason:
+                # The runtime's own failure notice, not the model's answer.
+                self._failure_reply = reason
+                return
             if text:
-                await self._flush_text(io)
-                await self._emit_thought_delta(text, io)
-        elif kind in ("tool_call", "tool_call_update"):
+                if not self._text_id:
+                    self._text_id = f"acp-{self.turn_id}-{uuid.uuid4().hex[:8]}"
+                self._text_parts.append(text)
+                await io.emit(
+                    make_event(
+                        "text_delta",
+                        {"turn_id": self.turn_id, "message_id": self._text_id, "text": text},
+                    )
+                )
+            return
+        if kind == "agent_thought_chunk":
+            await self._emit_thought(
+                _content_text(update.get("content"), include_reasoning=True), io
+            )
+            return
+        if kind in ("tool_call", "tool_call_update"):
             await self._on_tool_update(kind, update, io)
-        else:
-            await self._on_meta_update(kind, update, io)
+            return
+        await self._on_meta_update(kind, update, io)
 
     async def _on_tool_update(self, kind: str, update: dict[str, Any], io: AcpIO) -> None:
         if kind == "tool_call":
@@ -976,21 +1016,20 @@ class AcpTurn:
             ev = self._take_usage(update)
             if ev is not None:
                 await io.emit(ev)
-        elif kind == "config_option_update":
-            self._capture_session_model(update)
-            await self._on_mode_option(update, io)
         elif kind == "plan":
             await self._on_todo_list(update, io)
         elif kind == "available_commands_update":
             self._on_available_commands(update)
-        elif kind == "session_info_update":
-            self._on_session_info(update)
-        elif kind == "prompt_suggestions_update":
+        elif kind in ("prompt_suggestions_update", "prompt_suggestion"):
+            # The second name carries one suggestion instead of a list.
+            single = update.get("suggestion") or update.get("text")
             suggestion = prompt_suggestion_event(
-                _first_text_suggestion(update.get("suggestions")), self.turn_id
+                _first_text_suggestion(update.get("suggestions")) or single, self.turn_id
             )
             if suggestion is not None:
                 await io.emit(suggestion)
+        elif kind == "session_info_update":
+            self._on_session_info(update)
         # user_message_chunk: nothing the timeline shows.
 
     def _on_session_info(self, update: dict[str, Any]) -> None:
@@ -1045,18 +1084,6 @@ class AcpTurn:
                 "so Dodaios stopped it."
             )
 
-    async def _on_mode_option(self, update: dict[str, Any], io: AcpIO) -> None:
-        """The newer way to report the mode: a config option of category ``mode``."""
-        sent = update.get("configOptions")
-        for item in sent if isinstance(sent, list) else []:
-            if not isinstance(item, dict) or "mode" not in (item.get("category"), item.get("id")):
-                continue
-            offered = item.get("options")
-            values = [o.get("value") for o in offered or [] if isinstance(o, dict)]
-            if self.mode in values:  # else it names its modes in another way
-                await self._on_mode({"currentModeId": item.get("currentValue")}, io)
-            return
-
     async def _on_todo_list(self, update: dict[str, Any], io: AcpIO) -> None:
         # The agent's to-do list, whole on every update: told as a list
         # call when it changed, so the thread shows it as a checklist.
@@ -1079,18 +1106,21 @@ class AcpTurn:
         if call_id in self.emitted_tool_ids:
             return
         name = normalize_tool_name(_tool_name(update))
-        raw_input = update.get("rawInput")
-        raw_args = update.get("args")
-        args = (
-            raw_input
-            if isinstance(raw_input, dict)
-            else (raw_args if isinstance(raw_args, dict) else {})
-        )
+        raw = _json_arg(update.get("rawInput"))
+        if not isinstance(raw, dict):
+            raw = update.get("args")
+        args = dict(raw) if isinstance(raw, dict) else {}
         if not args and (path := _location_path(update)):
-            # Some agents send no input for their own file tools, only where they act.
+            # Hermes sends no input for its own file tools, only where they act.
             args = {"path": path}
         self.emitted_tool_ids.add(call_id)
+        self._text_since_tool = False
         self._tool_names[call_id] = name
+        if args:
+            self._tool_inputs[call_id] = args
+        title = str(update.get("title") or "").strip()
+        if title:
+            self._tool_titles[call_id] = title[:200]
         self._tool_started[call_id] = time.perf_counter()
         await io.emit(
             make_event(
@@ -1112,14 +1142,24 @@ class AcpTurn:
                     self.turn_id,
                     call_id,
                     args,
-                    background=True if name.strip().lower() == "invoke_subagent" else None,
                     description="" if title.lower() == name.lower() else title,
                 )
             )
 
+    async def _terminal_preview(
+        self, name: str, call_id: str, update: dict[str, Any], io: AcpIO
+    ) -> None:
+        if name.lower() in {"terminal", "exec", "execute", "bash", "shell", "run_command"}:
+            raw = update.get("rawOutput")
+            text = _content_text(update.get("content")) or (raw if isinstance(raw, str) else "")
+            meta = {"status": update.get("status"), **(raw if isinstance(raw, dict) else {})}
+            for event in self._terminals.preview(self.turn_id, call_id, text, metadata=meta):
+                await io.emit(event)
+
     @staticmethod
-    def _tool_output_text(update: dict[str, Any]) -> str:
-        """Prefer complete structured diffs, then the text or raw tool response."""
+    def _format_tool_output(
+        update: dict[str, Any], images: list[dict[str, Any]], is_error: bool
+    ) -> tuple[str, bool]:
         diffs = _acp_diff_blocks(update.get("content"))
         if diffs:
             encoded = json.dumps({"diffs": diffs}, ensure_ascii=False)
@@ -1132,17 +1172,11 @@ class AcpTurn:
         raw = update.get("rawOutput")
         if not output and raw is not None:
             output = raw if isinstance(raw, str) else json.dumps(raw, ensure_ascii=False)
-        return output
-
-    async def _terminal_preview(
-        self, name: str, call_id: str, update: dict[str, Any], io: AcpIO
-    ) -> None:
-        if name.lower() in {"terminal", "exec", "execute", "bash", "shell", "run_command"}:
-            raw = update.get("rawOutput")
-            text = _content_text(update.get("content")) or (raw if isinstance(raw, str) else "")
-            meta = {"status": update.get("status"), **(raw if isinstance(raw, dict) else {})}
-            for event in self._terminals.preview(self.turn_id, call_id, text, metadata=meta):
-                await io.emit(event)
+        truncated = len(output) > 20_000
+        output = output[:20_000]
+        if images and not is_error:
+            output = json.dumps({"text": output, "content": images}, ensure_ascii=False)
+        return output, truncated
 
     async def _tool_finish_if_done(self, update: dict[str, Any], io: AcpIO) -> None:
         call_id = str(update.get("toolCallId") or "")
@@ -1160,13 +1194,8 @@ class AcpTurn:
             return
         self._terminals.clear(call_id)
         self._finished_tools.add(call_id)
-        output = self._tool_output_text(update)
         is_error = status != "completed"
-        truncated = len(output) > 20_000
-        output = output[:20_000]
-        if images and not is_error:
-            # Keep structured images intact until the shared archiver consumes them.
-            output = json.dumps({"text": output, "content": images}, ensure_ascii=False)
+        output, truncated = self._format_tool_output(update, images, is_error)
         started = self._tool_started.get(call_id)
         duration_ms = int((time.perf_counter() - started) * 1000) if started else None
         await io.emit(
@@ -1194,23 +1223,33 @@ class AcpTurn:
             ):
                 await io.emit(event)
         if call_id in self._spawn_tools:
-            is_receipt, child_id = parse_launch_receipt(output)
-            if is_receipt:
-                await io.emit(
-                    make_subagent_started(
-                        self.turn_id, call_id, background=True, thread_id=child_id
-                    )
+            await self._emit_spawn_tool_outcome(call_id, output, is_error, duration_ms, io)
+
+    async def _emit_spawn_tool_outcome(
+        self,
+        call_id: str,
+        output: str,
+        is_error: bool,
+        duration_ms: int | None,
+        io: AcpIO,
+    ) -> None:
+        is_receipt, child_id = parse_launch_receipt(output)
+        if is_receipt:
+            await io.emit(
+                make_subagent_started(
+                    self.turn_id, call_id, background=True, thread_id=child_id
                 )
-            else:
-                await io.emit(
-                    make_subagent_finished(
-                        self.turn_id,
-                        call_id,
-                        is_error=is_error,
-                        summary=output,
-                        duration_ms=duration_ms,
-                    )
-                )
+            )
+            return
+        await io.emit(
+            make_subagent_finished(
+                self.turn_id,
+                call_id,
+                is_error=is_error,
+                summary=output,
+                duration_ms=duration_ms,
+            )
+        )
 
     async def _flush_text(self, io: AcpIO) -> None:
         text = "".join(self._text_parts)
@@ -1219,7 +1258,9 @@ class AcpTurn:
         self._text_id = ""
         if not text.strip():
             return
+        text = self._repaired(text)
         self.emitted_text = True
+        self._text_since_tool = True
         self.result_text = text
         await io.emit(
             make_event(
@@ -1228,18 +1269,62 @@ class AcpTurn:
             )
         )
 
-    async def _emit_thought_delta(self, text: str, io: AcpIO) -> None:
-        if self._thought_started is None:
-            self._thought_started = time.perf_counter()
-            await io.emit(
-                make_event(
-                    "reasoning_started",
-                    {"turn_id": self.turn_id, "message_id": f"think-{self.turn_id}"},
-                )
+    def _replies(self) -> list[tuple[str, int]]:
+        if self.reply_texts is None:
+            return []
+        try:
+            return list(self.reply_texts())
+        except Exception:  # noqa: BLE001 — a repair never decides more than the shown text
+            log.debug("acp: model replies unreadable", exc_info=True)
+            return []
+
+    def _repaired(self, streamed: str) -> str:
+        """``streamed`` with a start the runtime's stream cut off put back.
+
+        OpenClaw's bridge sends each message of a turn as the part beyond the
+        length of the text it sent before, so a later message (after a tool
+        call, or its own "isolated finalization" pass) arrives without its
+        first characters. The model gateway saw the whole answer: a streamed
+        text that is the end of a longer answer of this turn is that answer.
+        """
+        shown = streamed.strip()
+        for text, _calls in reversed(self._replies()):
+            whole = text.strip()
+            if whole == shown:
+                return streamed
+            if len(whole) > len(shown) and whole.endswith(shown):
+                return whole
+        return streamed
+
+    async def _show_lost_final(self, io: AcpIO) -> None:
+        """The turn's final answer when the runtime's stream dropped it whole.
+
+        A final message no longer than the text streamed before it arrives as
+        nothing at all (the same offset fault as :meth:`_repaired`). When the
+        turn's last answer came after the last tool call and nothing was shown
+        since, it is shown here.
+        """
+        if self._text_since_tool or not self.emitted_tool_ids:
+            return
+        final = ""
+        for text, calls in reversed(self._replies()):
+            if calls:
+                return  # the last model call asked for a tool: no answer followed
+            if text.strip():
+                final = text.strip()
+                break
+        if not final or _SILENT_REPLY.match(final):
+            return
+        message_id = f"acp-{self.turn_id}-{uuid.uuid4().hex[:8]}"
+        self.emitted_text = True
+        self._text_since_tool = True
+        self.result_text = final
+        await io.emit(
+            make_event(
+                "assistant_text",
+                {"turn_id": self.turn_id, "message_id": message_id, "text": final},
             )
-        self._thought_parts.append(text)
-        await io.emit(make_event("reasoning_delta", {"turn_id": self.turn_id, "text": text}))
-        await self._emit_stream_usage(len(text), io)
+        )
 
     async def _flush_thought(self, io: AcpIO) -> None:
         if self._thought_started is None:
@@ -1260,80 +1345,27 @@ class AcpTurn:
             )
         )
 
+    def _take_session_model(self, res: dict[str, Any]) -> None:
+        """Record the active model named in ``session/new`` or ``session/load``."""
+        options = res.get("configOptions")
+        if isinstance(options, list):
+            for item in options:
+                if isinstance(item, dict) and item.get("category") == "model":
+                    current = str(item.get("currentValue") or "").strip()
+                    if current:
+                        self.context_model = current
+                        return
+        if not self.context_model and self.model:
+            self.context_model = self.model
+
     def _tracker(self) -> LiveUsageTracker:
-        reported_model = self.context_model or self.model
         if self.usage_tracker is None:
             self.usage_tracker = LiveUsageTracker(
-                turn_id=self.turn_id,
-                runner=self.runner,
-                context_model=reported_model,
+                self.turn_id, runner=self.runner,
+                context_window=self.context_window,
+                context_model=self.context_model or self.model,
             )
-        else:
-            self.usage_tracker.turn_id = self.turn_id
-            if self.runner and not self.usage_tracker.runner:
-                self.usage_tracker.runner = self.runner
-            if reported_model and not self.usage_tracker.context_model:
-                self.usage_tracker.context_model = reported_model
         return self.usage_tracker
-
-    def _capture_session_model(self, payload: dict[str, Any]) -> None:
-        options = payload.get("configOptions")
-        if not isinstance(options, list):
-            return
-        for item in options:
-            if isinstance(item, dict) and item.get("category") == "model":
-                val = str(item.get("currentValue") or "").strip()
-                if val:
-                    self._tracker().context_model = val
-                    if not self.context_model:
-                        self.context_model = val
-                return
-
-    async def _emit_stream_usage(self, chars: int, io: AcpIO) -> None:
-        ev = self._tracker().note_stream_chars(chars)
-        if ev is not None:
-            await io.emit(ev)
-
-    def _record_acp_cost(self, raw: dict[str, Any], source: dict[str, Any]) -> None:
-        cost = raw.get("cost") if isinstance(raw.get("cost"), dict) else source.get("cost")
-        if not isinstance(cost, dict):
-            return
-        amount = cost.get("amount")
-        if isinstance(amount, int | float) and str(cost.get("currency") or "USD") == "USD":
-            self.cost_usd = float(amount)
-
-    def _acp_context_numbers(
-        self,
-        raw: dict[str, Any],
-        source: dict[str, Any],
-        *,
-        from_prompt_result: bool,
-    ) -> tuple[int, int | None]:
-        """Extract single-step context numbers from ACP ``usage_update``.
-
-        ``session/prompt`` response ``usage`` is turn-cumulative across every
-        tool-calling step in the turn, so it must NEVER be treated as current
-        context-window occupancy. Only explicit ``used`` / ``size`` fields from
-        ACP ``usage_update`` (when plausible against ``size``) describe the
-        context window.
-        """
-        if from_prompt_result:
-            return 0, None
-        used_raw = raw.get("used") if "used" in raw else source.get("used")
-        size_raw = raw.get("size") if "size" in raw else source.get("size")
-        ctx_win = (
-            int(size_raw)
-            if isinstance(size_raw, int | float) and not isinstance(size_raw, bool) and size_raw > 0
-            else None
-        )
-        ctx_used = (
-            int(used_raw)
-            if isinstance(used_raw, int | float) and not isinstance(used_raw, bool) and used_raw > 0
-            else 0
-        )
-        if not is_plausible_context(ctx_used, ctx_win):
-            ctx_used = 0
-        return ctx_used, ctx_win
 
     def _take_usage(
         self, raw: Any, *, from_prompt_result: bool = False
@@ -1341,44 +1373,66 @@ class AcpTurn:
         """Read ACP usage (``usage_update`` or the prompt response's ``usage``)."""
         if not isinstance(raw, dict):
             return None
-        nested = raw.get("usage")
-        source = nested if isinstance(nested, dict) else raw
-        norm = normalize_usage(source, input_includes_cache=False)
+        source = raw.get("usage") if isinstance(raw.get("usage"), dict) else raw
+        norm = normalize_usage(source)
+        self._record_usage_fields(source, norm)
+        model = str(raw.get("model") or self.context_model or self.model or "").strip()
+        self._record_context_meta(raw, model, from_prompt_result=from_prompt_result)
+        tracker = self._tracker()
+        model = self.context_model or self.model
+        if norm:
+            return tracker.note_cumulative_usage(
+                norm, model=model, context_used=self.context_used or None,
+                context_window=self.context_window,
+            )
+        if self.context_used:
+            return tracker.note_context(self.context_used, self.context_window, model)
+        return None
+
+    def _record_usage_fields(self, source: dict[str, Any], norm: dict[str, int]) -> None:
         for theirs, ours in (
             ("inputTokens", "input_tokens"),
             ("outputTokens", "output_tokens"),
-            # ACP reports cachedReadTokens separately from uncached inputTokens.
             ("cachedReadTokens", "cache_read_input_tokens"),
             ("cachedWriteTokens", "cache_write_input_tokens"),
             ("thoughtTokens", "reasoning_output_tokens"),
         ):
             value = source.get(theirs)
-            if isinstance(value, int | float) and not isinstance(value, bool):
+            if isinstance(value, int | float):
                 self.usage[ours] = int(value)
         aliases = {
             "cache_creation_input_tokens": "cache_write_input_tokens",
             "thinking_tokens": "reasoning_output_tokens",
         }
-        for key, val in norm.items():
-            alias = aliases.get(key)
-            if key not in self.usage and (alias is None or alias not in self.usage) and val > 0:
-                self.usage[key] = val
-        self._record_acp_cost(raw, source)
-        ctx_used, ctx_win = self._acp_context_numbers(
-            raw, source, from_prompt_result=from_prompt_result
-        )
-        tracker = self._tracker()
-        active_model = self.context_model or self.model
-        if norm:
-            return tracker.note_cumulative_usage(
-                norm,
-                model=active_model,
-                context_used=ctx_used or None,
-                context_window=ctx_win,
-            )
-        if ctx_used > 0:
-            return tracker.note_context(ctx_used, ctx_win, active_model)
-        return None
+        for key, value in norm.items():
+            if key not in self.usage and aliases.get(key) not in self.usage:
+                self.usage[key] = value
+
+    def _record_context_meta(
+        self, raw: dict[str, Any], model: str, *, from_prompt_result: bool
+    ) -> None:
+        if model:
+            self.context_model = model
+        if not from_prompt_result:
+            for size_key in ("size", "contextWindow", "context_window", "maxContextTokens"):
+                size = raw.get(size_key)
+                if isinstance(size, int | float) and size > 0:
+                    self.context_window = int(size)
+                    if model:
+                        from dodaios.agent_chat.context_window import learn_window
+
+                        learn_window(model, int(size))
+                    break
+        used = raw.get("used") if not from_prompt_result else None
+        if isinstance(used, int | float) and is_plausible_context(
+            int(used), self.context_window
+        ):
+            self.context_used = int(used)
+        cost = raw.get("cost")
+        if isinstance(cost, dict):
+            amount = cost.get("amount")
+            if isinstance(amount, int | float) and str(cost.get("currency") or "USD") == "USD":
+                self.cost_usd = float(amount)
 
     def _fail(self, message: str) -> None:
         self.status = "error"
@@ -1386,24 +1440,96 @@ class AcpTurn:
         self.saw_result = True
 
 
-#: A card's answer -> the agent's options that say it, the best one first. An
-#: answer without one cancels the request.
-_ANSWER_KINDS: Final[dict[str, tuple[str, ...]]] = {
-    "allow_always": ("allow_always", "allow_once"),
-    "allow": ("allow_once", "allow_always"),
-    "deny": ("reject_once", "reject_always"),
-}
+#: ``_meta`` prefix Devin's ACP agent namespaces its own fields under.
+_COGNITION_META: Final[str] = "cognition.ai/"
+
+
+def _meta_fields(params: dict[str, Any], call: dict[str, Any]) -> dict[str, Any]:
+    """The ``cognition.ai/*`` fields a permission request carries.
+
+    Devin's ``session/request_permission`` can arrive with a bare ``toolCall``
+    (an id and nothing else): the tool's name, arguments and reason then
+    travel in ``_meta`` blocks on the params or the call. Both spellings —
+    flat keys and nested ``_meta`` — are read, first writer wins.
+    """
+    found: dict[str, Any] = {}
+    for source in (params, call):
+        if not isinstance(source, dict):
+            continue
+        for block in (source, source.get("_meta")):
+            if not isinstance(block, dict):
+                continue
+            for key, value in block.items():
+                if isinstance(key, str) and key.startswith(_COGNITION_META):
+                    found.setdefault(key, value)
+    return found
+
+
+def _json_arg(raw: Any) -> Any:
+    """``raw`` parsed when it is a JSON string; unchanged otherwise."""
+    if not isinstance(raw, str):
+        return raw
+    text = raw.strip()
+    if not text.startswith(("{", "[")):
+        return raw
+    try:
+        return json.loads(text)
+    except ValueError:
+        return raw
+
+
+def _meta_str(meta: dict[str, Any], *keys: str) -> str:
+    for key in keys:
+        value = meta.get(key)
+        if isinstance(value, str) and value.strip():
+            return value.strip()
+    return ""
+
+
+def _permission_call(
+    call: dict[str, Any], meta: dict[str, Any]
+) -> tuple[str, dict[str, Any], str]:
+    """``(name, args, title)`` the approval asks with.
+
+    The ACP ``toolCall`` is the standard source; the ``cognition.ai/*`` meta
+    fills what it leaves out — Devin can send the id alone and put the tool's
+    name, arguments, command and reason beside it instead.
+    """
+    raw = _json_arg(call.get("rawInput"))
+    args = dict(raw) if isinstance(raw, dict) else {}
+    extra = _json_arg(meta.get("cognition.ai/toolArgs"))
+    if isinstance(extra, dict):
+        args = {**extra, **args}
+    command = _meta_str(
+        meta,
+        "cognition.ai/userShellCommand",
+        "cognition.ai/command",
+        "cognition.ai/editableCommand",
+    )
+    if command and not args.get("command"):
+        args["command"] = command
+    reason = _meta_str(meta, "cognition.ai/permissionReason")
+    if reason and not any(
+        isinstance(args.get(key), str) and args[key].strip()
+        for key in ("description", "reason", "justification", "explanation")
+    ):
+        args["reason"] = reason
+    name = _meta_str(meta, "cognition.ai/toolName") or _tool_name(call)
+    title = str(call.get("title") or "").strip() or _meta_str(
+        meta, "cognition.ai/toolTitle", "cognition.ai/title"
+    )
+    return name, args, title
 
 
 def _tool_name(update: dict[str, Any]) -> str:
     """Best tool name an ACP tool call carries.
 
     ACP has no tool-name field; agents put it in ``_meta`` or use it as the
-    ``title`` for tools they do not render specially (some do both for
+    ``title`` for tools they do not render specially (Hermes does both for
     MCP tools). A descriptive title falls back to the tool ``kind``.
     """
-    meta = update["_meta"] if isinstance(update.get("_meta"), dict) else {}
-    for key in ("toolName", "tool_name", "name"):
+    meta = update.get("_meta") if isinstance(update.get("_meta"), dict) else {}
+    for key in ("toolName", "tool_name", "name", "cognition.ai/toolName"):
         value = meta.get(key)
         if isinstance(value, str) and value:
             return value
@@ -1432,9 +1558,34 @@ def _location_path(update: dict[str, Any]) -> str:
     return ""
 
 
+def _failure_reason(text: str, patterns: tuple[re.Pattern[str], ...]) -> str:
+    """The reason in ``text`` when it is one of the runtime's failure replies ("" otherwise)."""
+    stripped = text.strip()
+    for pattern in patterns:
+        match = pattern.match(stripped)
+        if match:
+            return (match.group(1) if match.groups() else stripped).strip()
+    return ""
+
+
 def _error_text(error: dict[str, Any]) -> str:
     message = str(error.get("message") or "error")
     data = error.get("data")
+    if isinstance(data, dict):
+        # Hermes' ACP SDK nests this local configuration failure under
+        # details. Translate only the known numeric contract; never expose
+        # arbitrary upstream details (which may contain provider bodies).
+        detail = str(data.get("details") or "")
+        bounds = re.search(
+            r"context window of ([\d,]+) tokens, which is below the minimum "
+            r"([\d,]+) required by Hermes Agent\.", detail,
+        )
+        if bounds:
+            actual, minimum = bounds.groups()
+            return (
+                f"Hermes requires at least {minimum} context tokens; this model has {actual}. "
+                "Increase the model context in Settings or choose a model with a larger window."
+            )
     if isinstance(data, str) and data:
         return f"{message}: {data}"
     if isinstance(data, dict) and data.get("message"):
@@ -1482,6 +1633,357 @@ def initialize_request(
     }
 
 
+def session_params(
+    cwd: str, mcp_servers: list[McpServer], meta: dict[str, Any] | None = None
+) -> dict[str, Any]:
+    """``session/new`` / ``session/load`` parameters."""
+    params: dict[str, Any] = {"cwd": cwd, "mcpServers": [s.to_acp() for s in mcp_servers]}
+    if meta:
+        params["_meta"] = dict(meta)
+    return params
+
+
 def frame_line(frame: dict[str, Any]) -> str:
     """One frame as the newline-terminated JSON line ACP expects on stdin."""
     return json.dumps(frame, ensure_ascii=False) + "\n"
+
+
+# ------------------------------------------------------- warm ACP process pool
+
+#: Default maximum number of warm ACP processes held concurrently.
+DEFAULT_WARM_ACP_MAX: Final[int] = 8
+#: Default idle eviction TTL (seconds) for warm ACP processes.
+DEFAULT_WARM_ACP_IDLE_TTL_S: Final[float] = 300.0
+#: Default timeout for the ACP ``initialize`` handshake on a fresh process.
+_WARM_HANDSHAKE_TIMEOUT_S: Final[float] = 30.0
+#: Grace period after closing stdin before killing a retiring warm process.
+_WARM_EXIT_GRACE_S: Final[float] = 2.0
+#: Maximum single JSON-RPC line length on warm ACP stdout pipes.
+_WARM_READLINE_LIMIT: Final[int] = 16 * 1024 * 1024
+
+
+@dataclass(frozen=True, slots=True)
+class WarmAcpKey:
+    """Identity of a warm ACP process slot; any change triggers a fresh respawn."""
+
+    runtime: str
+    cwd: str
+    account_id: str = ""
+    signature: str = ""
+
+    @classmethod
+    def make(
+        cls,
+        runtime: str,
+        cwd: Path | str,
+        *,
+        account_id: str = "",
+        signature_parts: tuple[Any, ...] = (),
+    ) -> WarmAcpKey:
+        norm_cwd = str(Path(cwd).expanduser().resolve())
+        digest = ""
+        if signature_parts:
+            blob = json.dumps(signature_parts, sort_keys=True, default=str, ensure_ascii=False)
+            digest = hashlib.sha256(blob.encode("utf-8")).hexdigest()[:24]
+        return cls(
+            runtime=(runtime or "").strip().lower(),
+            cwd=norm_cwd,
+            account_id=(account_id or "").strip(),
+            signature=digest,
+        )
+
+
+@dataclass(slots=True)
+class WarmAcpEntry:
+    """One live warm ACP subprocess held in :class:`_WarmAcpPool`."""
+
+    key: WarmAcpKey
+    proc: Any
+    initialized: dict[str, Any] = field(default_factory=dict)
+    acp_session: str = ""
+    created_at: float = 0.0
+    last_used: float = 0.0
+    in_use: bool = False
+    reuses: int = 0
+
+
+WarmSpawnFn = Callable[[list[str], str, dict[str, str]], Awaitable[Any]]
+
+
+async def _default_warm_spawn(argv: list[str], cwd: str, env: dict[str, str]) -> Any:
+    return await asyncio.create_subprocess_exec(
+        *argv,
+        cwd=cwd,
+        env=env,
+        stdin=asyncio.subprocess.PIPE,
+        stdout=asyncio.subprocess.PIPE,
+        stderr=asyncio.subprocess.PIPE,
+        creationflags=NO_WINDOW_CREATIONFLAGS,
+        limit=_WARM_READLINE_LIMIT,
+    )
+
+
+async def _terminate_proc(proc: Any, *, exit_grace_s: float = _WARM_EXIT_GRACE_S) -> None:
+    """Close stdin cleanly, wait briefly, then kill if still running."""
+    stdin = getattr(proc, "stdin", None)
+    if getattr(proc, "returncode", None) is None and stdin is not None:
+        with contextlib.suppress(OSError, RuntimeError):
+            if not stdin.is_closing():
+                stdin.close()
+        with contextlib.suppress(TimeoutError, OSError, RuntimeError):
+            await asyncio.wait_for(proc.wait(), timeout=exit_grace_s)
+    if getattr(proc, "returncode", None) is None:
+        with contextlib.suppress(ProcessLookupError, OSError, RuntimeError):
+            proc.kill()
+        with contextlib.suppress(TimeoutError, ProcessLookupError, OSError, RuntimeError):
+            await asyncio.wait_for(proc.wait(), timeout=exit_grace_s)
+
+
+async def _handshake_proc(
+    proc: Any,
+    *,
+    client_version: str = "",
+    client_name: str = "dodaios",
+    timeout_s: float = _WARM_HANDSHAKE_TIMEOUT_S,
+) -> dict[str, Any]:
+    """Run one ACP ``initialize`` round-trip over UTF-8 stdio."""
+    stdin = getattr(proc, "stdin", None)
+    stdout = getattr(proc, "stdout", None)
+    if stdin is None or stdout is None:
+        raise RuntimeError("Warm ACP process is missing stdio pipes.")
+    rid = "dodaios-warm-acp-init"
+    frame = frame_line(initialize_request(rid, client_version, client_name))
+    stdin.write(frame.encode("utf-8"))
+    drain = getattr(stdin, "drain", None)
+    if callable(drain):
+        await drain()
+    deadline = time.monotonic() + timeout_s
+    while True:
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            raise TimeoutError("Warm ACP initialize handshake timed out.")
+        raw = await asyncio.wait_for(stdout.readline(), timeout=remaining)
+        if not raw:
+            raise RuntimeError("Warm ACP process exited before answering initialize.")
+        try:
+            obj = json.loads(raw.decode("utf-8", errors="replace"))
+        except ValueError as exc:
+            log.debug("warm acp: ignoring non-JSON stdout line during handshake (%s)", exc)
+            continue
+        if not isinstance(obj, dict) or str(obj.get("id")) != rid:
+            continue
+        if isinstance(obj.get("error"), dict):
+            msg = str(obj["error"].get("message") or "ACP initialize failed")
+            raise RuntimeError(msg)
+        result = obj.get("result")
+        return result if isinstance(result, dict) else {}
+
+
+class _WarmAcpPool:
+    """Bounded warm ACP process pool with idle TTL eviction and health checks.
+
+    Keeps initialized ACP processes (e.g. ``opencode acp`` or other ACP
+    runtimes) alive between consecutive turns for the same ``(runtime, cwd,
+    account_id, signature)``. Automatically evicts expired or dead processes
+    and respawns whenever a process exits or its working folder/account changes.
+    """
+
+    def __init__(
+        self,
+        *,
+        max_entries: int = DEFAULT_WARM_ACP_MAX,
+        idle_ttl_s: float = DEFAULT_WARM_ACP_IDLE_TTL_S,
+        handshake_timeout_s: float = _WARM_HANDSHAKE_TIMEOUT_S,
+        exit_grace_s: float = _WARM_EXIT_GRACE_S,
+        clock: Callable[[], float] = time.monotonic,
+        spawn_fn: WarmSpawnFn | None = None,
+    ) -> None:
+        if max_entries < 1:
+            raise ValueError("max_entries must be >= 1")
+        if idle_ttl_s <= 0:
+            raise ValueError("idle_ttl_s must be > 0")
+        self._max_entries = max_entries
+        self._idle_ttl_s = idle_ttl_s
+        self._handshake_timeout_s = handshake_timeout_s
+        self._exit_grace_s = exit_grace_s
+        self._clock = clock
+        self._spawn_fn: WarmSpawnFn = spawn_fn or _default_warm_spawn
+        self._entries: dict[WarmAcpKey, WarmAcpEntry] = {}
+        self._lock = asyncio.Lock()
+
+    def is_healthy(self, entry: WarmAcpEntry) -> bool:
+        """Return True when ``entry`` is alive, has open stdin, and is within TTL."""
+        if getattr(entry.proc, "returncode", None) is not None:
+            return False
+        stdin = getattr(entry.proc, "stdin", None)
+        if stdin is None:
+            return False
+        is_closing = getattr(stdin, "is_closing", None)
+        if callable(is_closing) and is_closing():
+            return False
+        if not entry.in_use and (self._clock() - entry.last_used) > self._idle_ttl_s:
+            return False
+        return True
+
+    def stats(self) -> dict[str, int]:
+        """Snapshot of current pool occupancy for diagnostics and tests."""
+        in_use = sum(1 for e in self._entries.values() if e.in_use)
+        return {
+            "total": len(self._entries),
+            "in_use": in_use,
+            "idle": len(self._entries) - in_use,
+            "max_entries": self._max_entries,
+        }
+
+    async def evict_idle(self) -> int:
+        """Retire all idle entries whose process exited or exceeded ``idle_ttl_s``."""
+        to_retire: list[WarmAcpEntry] = []
+        async with self._lock:
+            for key, entry in list(self._entries.items()):
+                if entry.in_use:
+                    continue
+                if not self.is_healthy(entry):
+                    self._entries.pop(key, None)
+                    to_retire.append(entry)
+        for entry in to_retire:
+            await _terminate_proc(entry.proc, exit_grace_s=self._exit_grace_s)
+        return len(to_retire)
+
+    async def acquire(
+        self,
+        key: WarmAcpKey,
+        *,
+        argv: list[str],
+        env: dict[str, str],
+        client_version: str = "",
+        client_name: str = "dodaios",
+    ) -> WarmAcpEntry:
+        """Return a healthy warm entry for ``key``, spawning one when needed."""
+        retired: list[WarmAcpEntry] = []
+        async with self._lock:
+            now = self._clock()
+            for existing_key, existing in list(self._entries.items()):
+                if not existing.in_use and not self.is_healthy(existing):
+                    self._entries.pop(existing_key, None)
+                    retired.append(existing)
+
+            cached = self._entries.get(key)
+            if cached is not None and not cached.in_use:
+                if self.is_healthy(cached):
+                    cached.in_use = True
+                    cached.last_used = now
+                    cached.reuses += 1
+                    reuse_entry: WarmAcpEntry | None = cached
+                else:
+                    self._entries.pop(key, None)
+                    retired.append(cached)
+                    reuse_entry = None
+            else:
+                reuse_entry = None
+
+            if reuse_entry is None:
+                while len(self._entries) >= self._max_entries:
+                    idle = [e for e in self._entries.values() if not e.in_use]
+                    if not idle:
+                        break
+                    oldest = min(idle, key=lambda e: e.last_used)
+                    self._entries.pop(oldest.key, None)
+                    retired.append(oldest)
+
+        for entry in retired:
+            await _terminate_proc(entry.proc, exit_grace_s=self._exit_grace_s)
+
+        if reuse_entry is not None:
+            return reuse_entry
+
+        proc = await self._spawn_fn(argv, key.cwd, dict(env))
+        try:
+            initialized = await _handshake_proc(
+                proc,
+                client_version=client_version,
+                client_name=client_name,
+                timeout_s=self._handshake_timeout_s,
+            )
+        except BaseException:
+            await _terminate_proc(proc, exit_grace_s=self._exit_grace_s)
+            raise
+
+        now = self._clock()
+        entry = WarmAcpEntry(
+            key=key,
+            proc=proc,
+            initialized=initialized,
+            created_at=now,
+            last_used=now,
+            in_use=True,
+            reuses=0,
+        )
+        async with self._lock:
+            if key not in self._entries and len(self._entries) < self._max_entries:
+                self._entries[key] = entry
+        return entry
+
+    async def release(
+        self,
+        entry: WarmAcpEntry,
+        *,
+        session_id: str = "",
+        healthy: bool = True,
+    ) -> None:
+        """Return ``entry`` to the idle pool, or terminate it if unhealthy."""
+        retire = False
+        async with self._lock:
+            entry.in_use = False
+            entry.last_used = self._clock()
+            if session_id:
+                entry.acp_session = session_id
+            if not healthy or not self.is_healthy(entry):
+                if self._entries.get(entry.key) is entry:
+                    self._entries.pop(entry.key, None)
+                retire = True
+            elif self._entries.get(entry.key) is not entry:
+                if len(self._entries) < self._max_entries:
+                    self._entries[entry.key] = entry
+                else:
+                    retire = True
+        if retire:
+            await _terminate_proc(entry.proc, exit_grace_s=self._exit_grace_s)
+
+    async def invalidate(self, key: WarmAcpKey) -> bool:
+        """Retire a single warm entry by key."""
+        async with self._lock:
+            entry = self._entries.pop(key, None)
+        if entry is None:
+            return False
+        await _terminate_proc(entry.proc, exit_grace_s=self._exit_grace_s)
+        return True
+
+    async def shutdown(self) -> None:
+        """Cleanly terminate every process in the pool."""
+        async with self._lock:
+            entries = list(self._entries.values())
+            self._entries.clear()
+        for entry in entries:
+            await _terminate_proc(entry.proc, exit_grace_s=self._exit_grace_s)
+
+
+WarmAcpPool = _WarmAcpPool
+
+_WARM_ACP_POOL: _WarmAcpPool | None = None
+
+
+def warm_acp_pool() -> _WarmAcpPool:
+    """Return the process-wide warm ACP pool (created lazily on first call)."""
+    global _WARM_ACP_POOL
+    if _WARM_ACP_POOL is None:
+        _WARM_ACP_POOL = _WarmAcpPool()
+    return _WARM_ACP_POOL
+
+
+async def shutdown_warm_acp_pool() -> None:
+    """Shut down the process-wide warm ACP pool if it was created."""
+    global _WARM_ACP_POOL
+    pool = _WARM_ACP_POOL
+    _WARM_ACP_POOL = None
+    if pool is not None:
+        await pool.shutdown()

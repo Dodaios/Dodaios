@@ -92,6 +92,8 @@ class VoiceTranscriptUpdated(Event):
     revision: int = 1
     attachments: tuple[dict[str, Any], ...] = ()
     estimated_spoken_chars: int | None = None
+    display_text: str | None = None
+    display_language: str | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -787,6 +789,12 @@ class PetChanged(Event):
     """The active pet changed (docs/pets.md); ``pet_id`` is a built-in or custom ``u...`` id."""
     pet_id: str = ""
     source: str = ""
+
+
+@dataclass(frozen=True, slots=True)
+class PetExpressivenessChanged(Event):
+    """The pet expressiveness level changed; open windows update their presence store."""
+    level: str = ""  # "calm" | "normal" | "lively"
 
 
 @dataclass(frozen=True, slots=True)

@@ -760,6 +760,8 @@ def chat_link_path(raw: str) -> str | None:
         text = converted
     if text.startswith("\\\\") or text.startswith("//"):
         return None
+    if re.match(r"^/[A-Za-z]:[\\/]", text):
+        return text[1:]
     if text.startswith("~/") or text.startswith("~\\"):
         return text
     if re.match(r"^[A-Za-z]:[\\/]", text):
@@ -983,7 +985,73 @@ def match_project_path(written: str, folder: Path, entries: Sequence[str]) -> st
     return _unique_or_none(_folders_ending_with(target, file_entries, dir_entries))
 
 
-def _existing_in_cwd(raw: str, cwd: str, roots: tuple[Path, ...]) -> Path | None:
+def _user_file_roots() -> list[Path]:
+    """Folders a bare filename from chat may be found in."""
+    home = Path.home()
+    roots: list[Path] = []
+    for name in ("Downloads", "Desktop", "Documents"):
+        folder = home / name
+        if folder.is_dir():
+            roots.append(folder)
+    return roots
+
+
+def _inside(root: Path, candidate: Path) -> bool:
+    try:
+        resolved_root = root.resolve()
+        resolved = candidate.resolve()
+    except OSError:  # Unresolvable candidates fail the containment check closed.
+        return False
+    return resolved == resolved_root or resolved_root in resolved.parents
+
+
+def _find_in_user_folders(raw: str) -> Path | None:
+    """Newest file of this name under Downloads, Desktop or Documents."""
+    relative = _relative_file_name(raw)
+    if relative is None:
+        return None
+    names = [relative]
+    if len(relative.parts) > 1:
+        names.append(Path(relative.name))
+    found: list[Path] = []
+    for root in _user_file_roots():
+        for name in names:
+            candidate = root / name
+            if _inside(root, candidate) and candidate.is_file():
+                found.append(candidate)
+    if not found:
+        return None
+    found.sort(key=lambda path: path.stat().st_mtime, reverse=True)
+    return found[0]
+
+
+def _existing_absolute(native: str) -> Path | None:
+    """Resolve an absolute local path, or None when it is not on this computer."""
+    if native.startswith("~"):
+        native = str(Path(native).expanduser())
+    drive = re.match(r"^[A-Za-z]:[\\/]", native) is not None
+    if drive and os.name != "nt":
+        return None
+    path = Path(native)
+    if not path.is_absolute():
+        return None
+    try:
+        target = path.resolve()
+    except OSError:  # An unresolvable target is not an openable local path.
+        return None
+    if target.exists() and (target.is_file() or target.is_dir()):
+        return target
+    return None
+
+
+def _granted(raw: str | Path, roots: tuple[Path, ...] | None) -> Path | None:
+    """*raw* inside the approved *roots*; any local path when no roots are set."""
+    from dodaios.platform.approved_paths import approved_path
+
+    return _existing_absolute(str(raw)) if roots is None else approved_path(raw, roots)
+
+
+def _existing_in_cwd(raw: str, cwd: str, roots: tuple[Path, ...] | None) -> Path | None:
     """A working directory narrows a grant and cannot create one."""
     from dodaios.platform.approved_paths import approved_path
 
@@ -991,7 +1059,7 @@ def _existing_in_cwd(raw: str, cwd: str, roots: tuple[Path, ...]) -> Path | None
     parts = _relative_parts(raw)
     if local is None or parts is None:
         return None
-    base = approved_path(local, roots)
+    base = _granted(local, roots)
     if base is None or not base.is_dir():
         return None
     return approved_path(base.joinpath(*parts), (base,))
@@ -1000,7 +1068,7 @@ def _existing_in_cwd(raw: str, cwd: str, roots: tuple[Path, ...]) -> Path | None
 def _lookup_in_cwd(
     raw: str,
     cwd: str,
-    roots: tuple[Path, ...],
+    roots: tuple[Path, ...] | None,
     project_lookup: Callable[[Path, str], Sequence[str]],
 ) -> Path | None:
     """Resolve a bare or shortened project path inside an approved *cwd*."""
@@ -1010,7 +1078,7 @@ def _lookup_in_cwd(
     parts = _relative_parts(raw)
     if local is None or parts is None:
         return None
-    base = approved_path(local, roots)
+    base = _granted(local, roots)
     if base is None or not base.is_dir():
         return None
     entries = project_lookup(base, parts[-1])
@@ -1026,16 +1094,17 @@ def _lookup_in_cwd(
 def _resolve_chat_target(
     raw: str,
     *,
-    roots: tuple[Path, ...],
+    roots: tuple[Path, ...] | None,
     cwd: str | None,
     folders: Sequence[str] | None,
     project_lookup: Callable[[Path, str], Sequence[str]] | None,
 ) -> Path | None:
-    from dodaios.platform.approved_paths import approved_path
-
     native = chat_link_path(raw)
     if native is not None:
-        return approved_path(native, roots)
+        target = _granted(native, roots)
+        if target is None and roots is None:
+            return _find_in_user_folders(Path(native).name)
+        return target
     if cwd:
         target = _existing_in_cwd(raw, cwd, roots)
         if target is not None:
@@ -1048,23 +1117,26 @@ def _resolve_chat_target(
         target = _lookup_in_cwd(raw, cwd, roots, project_lookup)
         if target is not None:
             return target
-    if not cwd:
-        return _find_named_file(raw, roots)
-    return None
+    if roots is None:
+        return _find_in_user_folders(raw)
+    return None if cwd else _find_named_file(raw, roots)
 
 
 def prepare_chat_open(
     raw: str,
-    *,
-    roots: tuple[Path, ...] = (),
     cwd: str | None = None,
+    *,
+    roots: tuple[Path, ...] | None = None,
     folders: Sequence[str] | None = None,
     project_lookup: Callable[[Path, str], Sequence[str]] | None = None,
     allow_programs: bool = False,
 ) -> Path:
-    """Open only the requested file or folder in a caller-approved directory.
+    """Open the file or folder a chat link names.
 
-    Absolute links never fall back to another folder. Relative links resolve
+    Without *roots* a full path opens that exact file wherever it lies on this
+    computer, and a bare name is also looked up in Downloads, Desktop and
+    Documents. With *roots* only approved folders count and an absolute link
+    never falls back to another folder. Relative links resolve
     inside *cwd* (directly, via any approved *folders* named in the answer, or
     via *project_lookup* inside *cwd* when unique). A missing or unapproved
     path has the same response, so probing the route cannot reveal its
@@ -1099,14 +1171,163 @@ def prepare_chat_open(
     return target
 
 
+# --- One local HTML file into a web browser ---------------------------------
+#
+# Separate from ``open_url`` on purpose: that one stays limited to web addresses,
+# so a crafted address can never launch a local file. This path takes a file
+# that was checked here, and never follows the system's file association, which
+# for ``.html`` may be a text or code editor.
+
+_HTML_SUFFIXES = frozenset({".html", ".htm"})
+_DRIVE_REMOTE = 4  # GetDriveTypeW
+_LINUX_CHROME_BINS = ("google-chrome", "google-chrome-stable", "chromium", "chromium-browser")
+
+
+class HtmlOpenRejected(ValueError):
+    """The file is not a local HTML page: not-found, not-html or network-file."""
+
+    def __init__(self, reason: str) -> None:
+        self.reason = reason
+        super().__init__(reason)
+
+
+def _is_share_path(path: Path) -> bool:
+    raw = str(path).replace("\\", "/")
+    if raw.upper().startswith("//?/") and not raw.upper().startswith("//?/UNC/"):
+        return False  # The long-path form of a local drive.
+    return raw.startswith("//")
+
+
+def _on_network_drive(path: Path) -> bool:
+    """True for a Windows drive letter that is mapped to another machine."""
+    if os.name != "nt":
+        return False
+    drive = path.drive.removeprefix("\\?\\")
+    if not re.fullmatch(r"[A-Za-z]:", drive):
+        return False
+    import ctypes
+
+    return ctypes.windll.kernel32.GetDriveTypeW(drive + "\\") == _DRIVE_REMOTE
+
+
+def prepare_html_open(path: Path) -> Path:
+    """The real file behind *path*, if it is a local HTML page.
+
+    Links in the file system are followed before the kind is judged, so a link
+    named ``report.html`` that points at a program is refused. A share path is
+    refused before anything touches it.
+    """
+    if _is_share_path(path):
+        raise HtmlOpenRejected("network-file")
+    try:
+        resolved = path.resolve(strict=True)
+    except (OSError, RuntimeError) as exc:
+        raise HtmlOpenRejected("not-found") from exc
+    if _is_share_path(resolved) or _on_network_drive(resolved):
+        raise HtmlOpenRejected("network-file")
+    if resolved.suffix.lower() not in _HTML_SUFFIXES or not resolved.is_file():
+        raise HtmlOpenRejected("not-html")
+    return resolved
+
+
+def _launch_browser(argv: list[str]) -> bool:
+    try:
+        subprocess.Popen(  # noqa: S603
+            argv, creationflags=NO_WINDOW_CREATIONFLAGS, close_fds=True
+        )
+        return True
+    except OSError as exc:
+        log.warning("open_html: %s failed (%s)", argv[0], type(exc).__name__)
+        return False
+
+
+def _open_html_windows(url: str) -> str:
+    candidates = _windows_browser_candidates()
+    # Chrome first; the rest keeps the default browser at the head.
+    ordered = sorted(candidates, key=lambda exe: not exe.lower().endswith("chrome.exe"))
+    for exe in ordered:
+        if _launch_browser([exe, url]):
+            return "chrome" if exe.lower().endswith("chrome.exe") else "default"
+    return "none"
+
+
+def _open_html_macos(url: str) -> str:
+    for app in _MACOS_BROWSER_APPS:
+        if _run_opener_checked(["open", "-a", app, url]):
+            return "chrome" if app == "Google Chrome" else "default"
+    return "none"
+
+
+def _linux_default_browser_entry() -> str | None:
+    """The desktop entry of the default web browser, e.g. ``firefox.desktop``."""
+    tool = shutil.which("xdg-settings")
+    if not tool:
+        return None
+    try:
+        proc = subprocess.run(  # noqa: S603
+            [tool, "get", "default-web-browser"],
+            creationflags=NO_WINDOW_CREATIONFLAGS,
+            close_fds=True,
+            timeout=_OPENER_TIMEOUT_S,
+            capture_output=True,
+            encoding="utf-8",
+            errors="replace",
+        )
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        log.warning("open_html: no default browser answer (%s)", type(exc).__name__)
+        return None
+    entry = (proc.stdout or "").strip()
+    return entry if proc.returncode == 0 and entry.endswith(".desktop") else None
+
+
+def _open_html_linux(url: str) -> str:
+    for name in _LINUX_CHROME_BINS:
+        exe = shutil.which(name)
+        if exe and _launch_browser([exe, url]):
+            return "chrome"
+    entry, launcher = _linux_default_browser_entry(), shutil.which("gtk-launch")
+    if entry and launcher and _run_opener_checked([launcher, entry, url]):
+        return "default"
+    # Graphical browsers only: a terminal one has no window to show.
+    for name in ("firefox", "brave-browser", "microsoft-edge", "x-www-browser"):
+        exe = shutil.which(name)
+        if exe and _launch_browser([exe, url]):
+            return "default"
+    return "none"
+
+
+def open_html_in_browser(path: Path) -> str:
+    """Show a checked HTML file in Google Chrome, else another web browser.
+
+    *path* comes from :func:`prepare_html_open`. Returns ``"chrome"``,
+    ``"default"`` (another browser took it) or ``"none"``. Never raises.
+    """
+    if not detect_capabilities().display_present:
+        log.info("open_html: no display present — skipping")
+        return "none"
+    url = path.as_uri()
+    plat = detect_platform()
+    if plat == "win32":
+        taken = _open_html_windows(url)
+    elif plat == "darwin":
+        taken = _open_html_macos(url)
+    else:
+        taken = _open_html_linux(url)
+    log.info("open_html: browser=%s", taken)
+    return taken
+
+
 __all__ = [
     "ChatOpenRejected",
+    "HtmlOpenRejected",
     "chat_link_path",
     "is_program_like",
     "match_project_path",
     "open_file",
     "open_file_with",
+    "open_html_in_browser",
     "open_url",
     "prepare_chat_open",
+    "prepare_html_open",
     "reveal_in_folder",
 ]

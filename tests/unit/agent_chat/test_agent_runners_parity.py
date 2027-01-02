@@ -71,6 +71,7 @@ async def test_build_identity_receives_clean_user_text_initially_and_on_resume_l
         resume: str | None,
         with_file: bool,
         prompt_override: str | None = None,
+        **_kwargs: Any,
     ) -> dodaios_harness.Identity:
         seen_queries.append((user_text, resume))
         return _make_identity(tmp_path, session_id)
@@ -323,7 +324,7 @@ def test_local_mcp_wiring_for_opencode_kimi_and_cursor_and_compact_identity(
         assert oc_cfg["theme"] == "dark"
         assert "bash" not in oc_cfg["permission"]
         assert oc_cfg["mcp"]["dodaios"]["type"] == "remote"
-        assert oc_cfg["mcp"]["dodaios"]["url"].endswith("/api/control/mcp/")
+        assert oc_cfg["mcp"]["dodaios"]["url"].endswith("/api/control/assistant-tools/")
         assert oc_cfg["mcp"]["dodaios"]["headers"]["Authorization"] == "Bearer k-local"
         assert oc_cfg["mcp"]["dodaios"]["headers"][dodaios_harness.HEADER_NAME] == "sess-mcp"
         assert oc_cfg["permission"] == {"dodaios_*": "allow", "jarvis_*": "allow"}
@@ -345,7 +346,7 @@ def test_local_mcp_wiring_for_opencode_kimi_and_cursor_and_compact_identity(
         assert mcp_file.is_file()
         kimi_cfg = json.loads(mcp_file.read_text(encoding="utf-8"))
         kimi_srv = kimi_cfg["mcpServers"]["dodaios"]
-        assert kimi_srv["url"].endswith("/api/control/mcp/")
+        assert kimi_srv["url"].endswith("/api/control/assistant-tools/")
         assert kimi_srv["headers"]["Authorization"] == "Bearer k-local"
         assert kimi_srv["headers"][dodaios_harness.HEADER_NAME] == "sess-mcp"
         assert "SHORT IDENTITY" in kimi_plan.argv[-1]
@@ -952,17 +953,17 @@ async def test_delegation_continuation_loads_events_off_loop_with_after_seq_and_
 # --------------- #5.11a & d thread_commands effort + turn_completion prefixes
 
 
-def test_opencode_does_not_advertise_or_handle_effort_command(tmp_path: Path) -> None:
+def test_opencode_advertises_and_handles_effort_command(tmp_path: Path) -> None:
     store = AgentChatStore(":memory:")
     try:
         session = store.create_session(
             provider="opencode", model="", effort="", cwd=str(tmp_path), surface="agent"
         )
-        assert not thread_commands.handles(session, "opencode-cli", "/effort high")
+        assert thread_commands.handles(session, "opencode-cli", "/effort high")
         items = typeahead.suggest(
             runner="opencode-cli", cwd=tmp_path, trigger="/", surface="agent", limit=100
         )["items"]
-        assert "effort" not in {row["value"] for row in items}
+        assert "effort" in {row["value"] for row in items}
     finally:
         store.close()
 

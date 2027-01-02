@@ -12,6 +12,7 @@ import { ScrollArea } from "@/components/ui/scroll-area";
 import { ScrollToEndButton } from "@/components/ui/scroll-to-end-button";
 import { Greeting } from "@/components/home/Greeting";
 import { PetMark } from "@/components/pets/PetMark";
+import { rowForVoice } from "@/lib/presence";
 import { VoiceGlow } from "@/components/home/VoiceGlow";
 import { MovableLookStage } from "@/components/looks/MovableLookStage";
 import { useSpokenCursor } from "@/components/home/useSpokenCursor";
@@ -64,7 +65,7 @@ export function VoiceStage({ onExit }: { onExit?: () => void } = {}) {
   const { connected, warming } = useVoiceReadiness();
   const { active, connecting } = useVoiceCall();
   const { config: wakeConfig } = useWakeWord();
-  const wakePhrase = wakeConfig?.enabled && wakeConfig.wake_available ? wakeConfig.phrase : "";
+  const wakePhrase = wakeConfig?.phrase.trim() || "";
 
   // Steps blocks with nothing to show (a sub-second brain call, no tools)
   // are dropped so an empty block never leaves a blank gap in the lane.
@@ -150,6 +151,8 @@ export function VoiceStage({ onExit }: { onExit?: () => void } = {}) {
                 key={m.id}
                 who={m.who === "user" ? t("home.transcript_you") : assistantName}
                 text={m.text}
+                displayText={m.displayText}
+                displayLanguage={m.displayLanguage}
                 attachments={m.attachments}
                 lineId={m.id}
                 user={m.who === "user"}
@@ -172,7 +175,7 @@ export function VoiceStage({ onExit }: { onExit?: () => void } = {}) {
           )}
           {active && (voiceState === "thinking" || voiceState === "speaking") && !traceShowsPet && (
             <div className="pl-0.5" data-testid="voice-turn-indicator" aria-hidden>
-              <PetMark size={48} state={voiceState === "speaking" ? "talking" : "working"} />
+              <PetMark size={48} state={rowForVoice(voiceState)} />
             </div>
           )}
         </div>
@@ -200,6 +203,8 @@ export function VoiceStage({ onExit }: { onExit?: () => void } = {}) {
 export function TranscriptLine({
   who,
   text,
+  displayText,
+  displayLanguage,
   user,
   live = false,
   playbackEligible = false,
@@ -209,6 +214,8 @@ export function TranscriptLine({
 }: {
   who: string;
   text: string;
+  displayText?: string;
+  displayLanguage?: string;
   user: boolean;
   live?: boolean;
   playbackEligible?: boolean;
@@ -218,6 +225,10 @@ export function TranscriptLine({
 }) {
   const spoken = useSpokenCursor(text, !user && playbackEligible, lineId) ?? estimatedSpokenChars ?? null;
   const reading = !user && spoken !== null;
+  const secondarySubtitle =
+    displayText && displayText.trim() && displayText.trim() !== text.trim()
+      ? displayText.trim()
+      : null;
   return (
     <div
       className={cn("flex", user ? "justify-end" : "justify-start")}
@@ -244,6 +255,15 @@ export function TranscriptLine({
           </>
         ) : (
           text
+        )}
+        {secondarySubtitle && (
+          <p
+            data-testid="transcript-subtitle"
+            lang={displayLanguage || undefined}
+            className="mt-1 border-t border-border/50 pt-1 text-sm text-muted-foreground not-italic"
+          >
+            {secondarySubtitle}
+          </p>
         )}
         {user && attachments.length > 0 && (
           <Suspense fallback={null}>

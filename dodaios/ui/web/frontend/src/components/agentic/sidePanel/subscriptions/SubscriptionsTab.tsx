@@ -141,14 +141,15 @@ function UsageBar({ window, now }: { window: UsageWindow; now: number }) {
   const t = useT();
   const lang = useRunLocale();
   const percent = Math.round(Math.min(100, Math.max(0, window.percent)));
+  const exhausted = percent >= 100;
   const label = windowLabel(t, window);
   const reset = resetText(window.resets_at, now, lang);
   return (
-    <li data-testid="subscription-window" data-kind={window.kind} className="space-y-1">
+    <li data-testid="subscription-window" data-kind={window.kind} data-exhausted={exhausted ? "true" : undefined} className="space-y-1">
       <div className="flex items-baseline justify-between gap-2 text-[11.5px]">
         <span className="truncate text-foreground">{label}</span>
-        <span className={cn("shrink-0 tabular-nums", TEXT_TONE[window.severity] ?? TEXT_TONE.normal)}>
-          {fill(t("ide_side_panel.subscriptions.used"), { percent })}
+        <span className={cn("shrink-0 tabular-nums", exhausted ? TEXT_TONE.critical : (TEXT_TONE[window.severity] ?? TEXT_TONE.normal))}>
+          {fill(t(exhausted ? "ide_side_panel.subscriptions.exhausted" : "ide_side_panel.subscriptions.used"), { percent })}
         </span>
       </div>
       <div
@@ -269,6 +270,7 @@ function SubscriptionLine({ row, now, revision, onUsage }: { row: SubscriptionRo
           {tightest && (
             <span
               data-testid="subscription-peak"
+              data-exhausted={tightest.percent >= 100 ? "true" : undefined}
               className={cn("shrink-0 text-[11px] tabular-nums", TEXT_TONE[tightest.severity] ?? TEXT_TONE.normal)}
             >
               {Math.round(tightest.percent)}%

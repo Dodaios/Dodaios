@@ -1,11 +1,11 @@
 {
   "folio": {
-    "title": "Ideas y desarrollo",
+    "title": "Folio",
     "subtitle": "Lo que {name} propone y construye en tus proyectos de código. Aquí decides qué puede ejecutarse y qué se fusiona.",
-    "loading": "Cargando Ideas y desarrollo",
+    "loading": "Cargando Folio",
     "error": {
-      "unavailable": "Ideas y desarrollo todavía no funciona en esta aplicación. Reinicia la aplicación. Si este mensaje sigue, el registro de la aplicación dice por qué.",
-      "load": "No se pudo cargar Ideas y desarrollo ({detail}). Comprueba que la aplicación está en marcha y vuelve a intentarlo.",
+      "unavailable": "Folio todavía no funciona en esta aplicación. Reinicia la aplicación. Si este mensaje sigue, el registro de la aplicación dice por qué.",
+      "load": "No se pudo cargar Folio ({detail}). Comprueba que la aplicación está en marcha y vuelve a intentarlo.",
       "retry": "Reintentar"
     },
     "status": {
@@ -127,7 +127,8 @@
         "pending": "aún en curso",
         "running": "aún en curso",
         "none": "ninguna"
-      }
+      },
+      "ready": "listo para fusionar"
     },
     "local": {
       "note": "No está en GitHub. El trabajo espera en la rama local"
@@ -205,11 +206,19 @@
       "label": "Tu idea para este proyecto",
       "placeholder": "Describe una idea para este proyecto…",
       "added": "Tu idea está en la lista.",
-      "send": "Añadir la idea"
+      "send": "Añadir la propuesta",
+      "open": "Añadir mi propia idea",
+      "title_label": "¿Qué hay que hacer?",
+      "title_placeholder": "Una línea, por ejemplo: el botón de exportar no hace nada con una lista vacía",
+      "prompt_label": "El encargo para el agente de código",
+      "prompt_placeholder": "Di qué debe ser distinto después. Bastan palabras sencillas.",
+      "cancel": "Cancelar",
+      "missing": "Escribe una línea como título y unas palabras como encargo."
     },
     "building": {
       "empty": "No se está construyendo nada. Una propuesta aprobada empieza en unos minutos.",
-      "empty_paused": "No se está construyendo nada. Todo está en pausa."
+      "empty_paused": "No se está construyendo nada. Todo está en pausa.",
+      "title": "En curso"
     },
     "loop": {
       "title": "En qué punto está el trabajo",
@@ -357,7 +366,8 @@
     "chronicle": {
       "title": "Historial",
       "empty": "El trabajo terminado y el abandonado se anotan aquí, el más reciente primero.",
-      "declined": "El agente no cambió nada y explicó por qué:"
+      "declined": "El agente no cambió nada y explicó por qué:",
+      "more": "Mostrar {n} entradas más antiguas"
     },
     "visual": {
       "agent": "El agente de código que lo construyó",
@@ -386,7 +396,7 @@
       "watching": "Vigilando tus proyectos",
       "paused": "En pausa",
       "open_pr": "Abrir en GitHub",
-      "status_title": "Lo último que hizo Ideas y desarrollo",
+      "status_title": "Lo último que hizo Folio",
       "pr": {
         "draft": "borrador",
         "open": "abierto",
@@ -407,7 +417,15 @@
       "all_kinds": "Todo",
       "view_all": "Ver todo",
       "view_fewer": "Ver menos",
-      "kind_empty": "Aún no hay nada de este tipo de trabajo aquí."
+      "kind_empty": "Aún no hay nada de este tipo de trabajo aquí.",
+      "next": "A continuación",
+      "learned_row": "Comprobaciones y lecciones",
+      "learned_meta": "{checks} comprobaciones, {lessons} lecciones",
+      "review_meta": "Espera tu revisión",
+      "queued_meta": "Aprobada, esperando a un agente de código",
+      "select": "Elige una entrada a la izquierda para leerla aquí.",
+      "goals_meta": "{open} abiertos, {done} evaluados",
+      "record_meta": "{n} ejecuciones terminadas contadas"
     },
     "outcome": {
       "merged": "fusionado",
@@ -422,7 +440,10 @@
       "when": "se aplica: {trigger}",
       "tally": "superada {passes}, fallida {fails}",
       "origin": "de: {origin}",
-      "archived": "archivada"
+      "archived": "archivada",
+      "title": "Comprobaciones y lecciones",
+      "checks": "Comprobaciones",
+      "empty": "Cuando un error vuelve, {name} escribe una comprobación para él. Las comprobaciones aparecen aquí."
     },
     "goals": {
       "title": "Metas que {name} se ha puesto",
@@ -462,7 +483,9 @@
       "row": {
         "runs": "{counted} de {span} ejecuciones",
         "proposals": "{counted} de {span} propuestas"
-      }
+      },
+      "about": "{name} escribe estas metas a partir de su propio historial. Una meta se evalúa cuando ya están sus ejecuciones, con las cifras, y su objetivo no se cambia nunca después.",
+      "empty": "Todavía no hay ninguna meta. {name} pone la primera la próxima vez que mire este proyecto."
     },
     "record": {
       "title": "Lo que sabe de su propio trabajo",
@@ -483,7 +506,6 @@
       },
       "nudges": "encargos de seguimiento por ejecución, mediana: {value}",
       "mastered_title": "Al menos cuatro de sus últimas cinco ejecuciones se fusionaron sin cambios, también la más reciente.",
-      "mastered_title_at": "Al menos {clean} de sus últimas {of} ejecuciones se fusionaron sin cambios, también la más reciente.",
       "sources": "De dónde vienen las propuestas",
       "source": {
         "proposed": "propuestas: {n}",
@@ -516,7 +538,12 @@
         "losing_at": "Pierde terreno: estaba dominado antes de una de sus últimas {n} ejecuciones, y ya no lo está."
       },
       "last_one": "Su última ejecución",
-      "last": "Sus últimas {n} ejecuciones, la más reciente primero"
+      "last": "Sus últimas {n} ejecuciones, la más reciente primero",
+      "cells": "Por tipo de trabajo",
+      "empty": "Aquí todavía no ha terminado ninguna ejecución, así que no hay nada que contar.",
+      "mastered": "dominado",
+      "sources_empty": "Aquí todavía no se ha escrito ninguna propuesta.",
+      "mastered_title_at": "Al menos {clean} de sus últimas {of} ejecuciones se fusionaron sin cambios, también la más reciente."
     },
     "research": {
       "scope": "Delimitando la pregunta",
@@ -569,6 +596,10 @@
       "collapse_all": "Contraer todo",
       "expand_all": "Expandir todo",
       "viewed": "Revisado"
+    },
+    "lessons": {
+      "title": "Lecciones",
+      "empty": "Aquí se escribe lo que {name} aprende del trabajo que falló o que hubo que cambiar."
     },
     "worth": {
       "state": "Una pregunta para ti",

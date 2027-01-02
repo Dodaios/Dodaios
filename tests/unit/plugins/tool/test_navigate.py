@@ -127,6 +127,14 @@ def test_phone_means_the_phone_page_for_the_tool_and_the_intent_matcher() -> Non
     assert _resolve("telefonie") == "telephony"
 
 
+def test_two_word_sections_resolve_from_their_spoken_name() -> None:
+    from dodaios.plugins.tool.navigate import _resolve
+
+    assert _resolve("code review") == "code-review"
+    assert _resolve("Learning Book") == "learning-book"
+    assert _resolve("command center") == "command-center"
+
+
 def test_removed_sections_are_unknown() -> None:
     """Contacts and Local models left the app; neither is a navigable target."""
     for section in ("contacts", "local-models"):

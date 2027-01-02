@@ -36,6 +36,8 @@ export interface VaultMemory {
   use_count: number;
   last_used_at: string | null;
   current: boolean;
+  /** Whose memory it is: `null` for the owner, a household member's reference otherwise. */
+  subject_ref?: string | null;
   score?: number;
 }
 
@@ -122,6 +124,7 @@ export const VAULT_KEYS = {
   all: ["memory-vault"] as const,
   overview: ["memory-vault", "overview"] as const,
   items: (q: string, history: boolean) => ["memory-vault", "items", q, history] as const,
+  subjects: ["memory-vault", "subjects"] as const,
   history: (id: string) => ["memory-vault", "history", id] as const,
   activity: ["memory-vault", "activity"] as const,
   files: ["memory-vault", "files"] as const,
@@ -145,12 +148,14 @@ export interface VaultItemFilters {
   since?: string;
   sort?: "newest" | "";
   limit?: number;
+  /** Whose memories: empty is the owner's own, `everyone` every row, else a member reference. */
+  subject?: string;
 }
 
 export function useVaultItems(q: string, history: boolean, filters: VaultItemFilters = {}) {
-  const { origin = "", since = "", sort = "", limit = 0 } = filters;
+  const { origin = "", since = "", sort = "", limit = 0, subject = "" } = filters;
   return useQuery({
-    queryKey: [...VAULT_KEYS.items(q, history), origin, since, sort, limit],
+    queryKey: [...VAULT_KEYS.items(q, history), origin, since, sort, limit, subject],
     queryFn: () => {
       const params = new URLSearchParams();
       if (q.trim()) params.set("q", q.trim());
@@ -159,11 +164,26 @@ export function useVaultItems(q: string, history: boolean, filters: VaultItemFil
       if (since) params.set("since", since);
       if (sort) params.set("sort", sort);
       if (limit) params.set("limit", String(limit));
+      if (subject) params.set("subject", subject);
       return request<{ items: VaultMemory[]; count: number; total?: number; has_more?: boolean }>(
         `${BASE}/items?${params}`,
       );
     },
     placeholderData: (previous) => previous,
+  });
+}
+
+export interface VaultSubjects {
+  owner: number;
+  members: Array<{ ref: string; count: number }>;
+}
+
+/** Who has current memories; the speaker filter shows only when a member does. */
+export function useVaultSubjects() {
+  return useQuery({
+    queryKey: VAULT_KEYS.subjects,
+    queryFn: () => request<Partial<VaultSubjects>>(`${BASE}/subjects`),
+    select: (data): VaultSubjects => ({ owner: data.owner ?? 0, members: data.members ?? [] }),
   });
 }
 
@@ -263,10 +283,10 @@ export interface ImportReading {
   model_missing: boolean;
 }
 
-export const readForeignExport = (name: string, text: string) =>
+export const readForeignExport = (name: string, text: string, dataB64 = "") =>
   request<ImportReading>(`${BASE}/import/read`, {
     method: "POST",
-    body: JSON.stringify({ name, text }),
+    body: JSON.stringify({ name, text, data_b64: dataB64 }),
   });
 
 export const saveForeignImport = (name: string, items: ImportCandidate[]) =>

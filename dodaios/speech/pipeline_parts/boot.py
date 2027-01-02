@@ -9,7 +9,6 @@ from __future__ import annotations
 
 import asyncio
 import time
-from collections.abc import Callable
 from typing import TYPE_CHECKING
 
 from dodaios.speech import pipeline as _pl
@@ -32,9 +31,6 @@ class BootWarmupMixin(_HostBase):
     # ------------------------------------------------------------------
     # Lifecycle
     # ------------------------------------------------------------------
-
-    hotkey_feedback: Callable[[str, float], None] | None = None
-    hotkey_meter: Callable[[float, float], None] | None = None
 
     async def run(self) -> None:
         # Capture the loop that owns ``_call_event`` / ``_hangup_event`` before
@@ -63,17 +59,18 @@ class BootWarmupMixin(_HostBase):
         hotkey_bindings, ptt_events = self._build_hotkey_bindings()
         _pl.log.info(
             "Pipeline ready. CALL=[%s] HANGUP=[%s] DICTATE=[%s/%s] "
-            "DICTATE-TOGGLE=[%s] PASTE-LAST=[%s] LISTEN=%s "
-            "WAKE=%s (threshold=%.2f) TURN-MODE=%s",
+            "DICTATE-TOGGLE=[%s] PASTE-LAST=[%s] OWW=%s "
+            "WAKE=%s (threshold=%.2f) WHISPER-WAKE=%s TURN-MODE=%s",
             ", ".join(self._call_hotkeys),
             ", ".join(self._hangup_hotkeys),
             ", ".join(self._dictate_hotkeys) or "off",
             self._dictate_mode,
             ", ".join(getattr(self, "_dictate_toggle_hotkeys", None) or []) or "off",
             ", ".join(getattr(self, "_paste_last_hotkeys", None) or []) or "off",
-            "on" if self._wake_enabled else "off",
+            "on" if self._openwakeword_enabled else "off",
             list(self._wake._keywords),
             self._wake._threshold,
+            "on" if self._whisper_wake_enabled else "off",
             # Observability for the single-turn vs conversation pendulum: the
             # mode was previously invisible in the log, which made it impossible
             # to tell from telemetry whether a `turn_complete` hangup was the
@@ -102,7 +99,6 @@ class BootWarmupMixin(_HostBase):
             # Kept for the hold-key watchdog (``_watch_dictation_hold_key``),
             # which asks the live trigger whether the chord is physically down.
             self._hotkey_trigger = trigger
-            trigger.edge_feedback = self.hotkey_feedback
             hotkey_task = asyncio.create_task(self._hotkey_loop(trigger), name="hotkey")
             hotkey_task.add_done_callback(_log_task_exit)
             # Live keybind re-arm: set_keybinds() flips _hotkey_reload_event and
@@ -111,16 +107,19 @@ class BootWarmupMixin(_HostBase):
                 self._hotkey_reload_loop(trigger), name="hotkey-reload"
             )
             hotkey_reload_task.add_done_callback(_log_task_exit)
-            # The task parks without opening capture until the user opts in.
-            wake_task = asyncio.create_task(self._wake_loop(), name="wake")
-            wake_task.add_done_callback(_log_task_exit)
+            wake_task = (
+                asyncio.create_task(self._wake_loop(), name="wake")
+                if self._wake_listening_enabled()
+                else None
+            )
+            if wake_task is not None:
+                wake_task.add_done_callback(_log_task_exit)
+            else:
+                _pl.log.info(
+                    "Wake listener disabled; microphone stays closed until a hotkey call."
+                )
             main_task = asyncio.create_task(self._state_loop(), name="state")
             main_task.add_done_callback(_log_task_exit)
-            # Calls on the Google subscription find their client ready; it is
-            # started well after this point, never on the way to being ready.
-            from dodaios.speech.google_call_standby import standby
-
-            standby.keep(self)
 
             try:
                 await main_task
@@ -145,15 +144,36 @@ class BootWarmupMixin(_HostBase):
                 # Phase-B confirmation-audio render is fire-and-forget; cancel it
                 # here so it is never orphaned past pipeline shutdown.
                 await self._cancel_warmup_background()
-                history = getattr(self, "_dictation_history_task", None)
-                if history is not None and not history.done():
-                    _, pending = await asyncio.wait({history}, timeout=2.0)
-                    if pending:
-                        _pl.log.warning("Dictation history still busy at shutdown")
-                try:
-                    await standby.close()
-                except Exception as exc:  # broad-except: shutdown goes on; logged
-                    _pl.log.warning("Closing the Google client held ready failed: %s", exc)
+                # Close the brain's recorder/store and any leftover RecallStore
+                # connections so non-daemon aiosqlite threads never block exit.
+                await self._close_recall_stores()
+
+    async def _close_recall_stores(self, *, timeout_s: float = 2.0) -> int:
+        """Close the pipeline brain's recall store and any open RecallStores.
+
+        Bounded and best-effort so shutdown never blocks interpreter exit on a
+        lingering non-daemon ``aiosqlite`` worker thread.
+        """
+        closed = 0
+        brain = getattr(self, "_brain", None)
+        aclose = getattr(brain, "aclose", None)
+        if callable(aclose):
+            try:
+                await asyncio.wait_for(aclose(), timeout=timeout_s)
+            except Exception as exc:  # noqa: BLE001  # broad-except: shutdown continues best-effort
+                _pl.log.warning("Pipeline brain recall shutdown failed: %s", exc)
+        try:
+            from dodaios.memory.recall import close_open_recall_stores  # noqa: PLC0415
+
+            closed = await close_open_recall_stores(timeout_s=timeout_s)
+        except Exception as exc:  # noqa: BLE001  # broad-except: shutdown continues best-effort
+            _pl.log.warning("Pipeline recall-store cleanup failed: %s", exc)
+        return closed
+
+    async def aclose(self) -> None:
+        """Cancel background warmup tasks and close open recall stores cleanly."""
+        await self._cancel_warmup_background()
+        await self._close_recall_stores()
 
     async def _emit_boot_status(self, *, ready: bool, detail: str = "") -> None:
         """Publish a VoiceBootStatus on the bus (guarded — never breaks boot).
@@ -229,7 +249,20 @@ class BootWarmupMixin(_HostBase):
         await self._warmup_phase_a()
         phase_a_ms = (time.monotonic() - phase_a_start) * 1000.0
         _pl.log.info("Warm-up Phase A (critical listening path) done in %.0f ms.", phase_a_ms)
-        # Report readiness only when the conversation providers are also ready.
+        # Honest readiness (2026-06-29): Phase A only starts the wake LOOP — it
+        # does NOT mean the user can hold a conversation yet (VAD + TTS, and the
+        # custom-wake Whisper model, are still loading in
+        # _warmup_deferred_loaders below). Readiness is therefore NOT signalled
+        # here. BOTH the VoiceBootStatus(ready=True) and the audible "you can
+        # speak" cue now fire at the END of _warmup_deferred_loaders — the first
+        # moment wake (model) + VAD + TTS are ALL genuinely up. Previously the
+        # openWakeWord path flipped ready in Phase A and the custom-phrase path
+        # flipped it right after the wake model alone — either way the UI said
+        # "ready" while TTS was still loading, so the user spoke and nothing came
+        # back ("it says ready but I can't talk"). ready=False was already
+        # emitted at warmup_start above, so the UI stays in its honest
+        # "starting up / preparing to listen" state until the deferred loaders
+        # complete.
 
         # --- Phase B: confirmation audio, off the critical path -----------
         # Pre-rendering the ACK + ~20 task-ack phrases used to dominate warm-up
@@ -258,9 +291,27 @@ class BootWarmupMixin(_HostBase):
             _pl.log.warning("Warm-up ready cue failed: %s", exc)
 
     async def _warmup_phase_a(self) -> None:
-        """Warm the bundled CPU model only for users who opted in."""
+        """Bring up ONLY the wake-critical listening path, then return.
+
+        The wake loop is started the moment this returns, so it must block on
+        the absolute minimum: the audio-device table settling (BUG-014 guard)
+        and the OpenWakeWord model starting. That is everything the wake path
+        needs to hear "Hey Jarvis" and spawn the orb.
+
+        The heavy VAD / STT / TTS-client loads are deliberately NOT here. Each
+        of them lazy-imports a large C-extension (onnxruntime for the wake model
+        and Silero-VAD, ctranslate2 for local Whisper); run concurrently inside
+        the boot storm they serialize on the Python import lock and starve to
+        7-24 s (measured: ``wake-start=14187, vad-load=12672``). Because the wake
+        loop used to start only after the WHOLE warm-up finished, gating it on
+        those loads left the wake word dead for that entire window — the
+        "~10 s delay / nothing spawns" regression. They are only needed AFTER a
+        wake and are lazy-safe (each object re-ensures its model on first use),
+        so they move to a background deferred task (``_warmup_deferred_loaders``)
+        that never gates wake readiness.
+        """
         async def _start_wake() -> None:
-            if self._wake_enabled:
+            if self._openwakeword_enabled:
                 await self._wake.start()
 
         # return_exceptions=True (inside _gather_timed): a slow/failing loader
@@ -281,8 +332,6 @@ class BootWarmupMixin(_HostBase):
         )
         for name, res in zip(("audio-stabilize", "wake-start"), results, strict=True):
             if isinstance(res, Exception):
-                if name == "wake-start":
-                    self._wake_enabled = False
                 _pl.log.warning("Warm-up Phase A task '%s' failed: %s", name, res)
 
         # Heavy model loads move off the wake-ready path — fire-and-forget so a
@@ -326,6 +375,14 @@ class BootWarmupMixin(_HostBase):
 
         tts_task = asyncio.create_task(_init_tts(), name="warmup-tts-init")
         try:
+            # PRIORITY: pre-warm the WAKE model FIRST and ALONE. For a custom wake
+            # phrase (stt_match / rolling-whisper) ``self._stt`` IS the wake model,
+            # and until it is in memory + warmed the wake loop cannot transcribe.
+            # Prime with one REAL inference (not just the model load): the first
+            # transcribe is cold (CUDA kernel JIT / cuDNN algo search), and that
+            # cost used to land on the user's first "Hey Jarvis" (swallowed wake,
+            # forensic 2026-06-28). ``warm_up`` pays it here; falls back to
+            # ``_ensure_model``.
             if self._stt is not None:
                 _wake_t0 = time.monotonic()
                 try:
@@ -334,11 +391,11 @@ class BootWarmupMixin(_HostBase):
                         _prime if callable(_prime) else self._stt._ensure_model
                     )
                     _pl.log.info(
-                        "Transcription pre-warm done in %.0f ms (priority, no GIL race).",
+                        "Wake-model pre-warm done in %.0f ms (priority, no GIL race).",
                         (time.monotonic() - _wake_t0) * 1000.0,
                     )
                 except Exception as exc:  # noqa: BLE001 — lazy load on first use still works
-                    _pl.log.warning("Transcription pre-warm failed (will lazy-load): %s", exc)
+                    _pl.log.warning("Wake-model pre-warm failed (will lazy-load): %s", exc)
 
             # Join the concurrently-running TTS init (started before the wake warm).
             tts_err: Exception | None = None

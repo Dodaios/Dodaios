@@ -26,8 +26,6 @@ export function DictationTab() {
   const {
     status,
     settings,
-    soundMaster,
-    saveSettings,
     entries,
     loading,
     error,
@@ -41,74 +39,43 @@ export function DictationTab() {
     refetch,
     refetchStatus,
     refetchHistory,
-    refetchStats,
   } = useDictation();
   const pushToast = useEventStore((s) => s.pushToast);
   const setActiveSection = useEventStore((s) => s.setActiveSection);
-  const [pending, setPending] = useState<"start" | "stop" | null>(null);
+  const [toggling, setToggling] = useState(false);
 
   const active = Boolean(status?.active);
-  const starting = status?.capture_phase === "starting" || (pending === "start" && !active);
 
   // A dictation can end without this button: the shortcut stops it, or it
   // runs into its time limit. Keep asking while one runs, so the headline
   // does not go on saying it listens.
   useEffect(() => {
-    if (!active && !starting) return;
-    // On a missing socket, report first-frame readiness promptly as well.
-    // Keep at most one poll in flight even on older, slow servers.
-    let cancelled = false;
-    const delay = starting || pending === "stop" ? 250 : ACTIVE_POLL_MS;
-    async function poll() {
-      await refetchStatus();
-      if (!cancelled) timer = window.setTimeout(poll, delay);
-    }
-    let timer = window.setTimeout(poll, delay);
-    return () => {
-      cancelled = true;
-      window.clearTimeout(timer);
-    };
-  }, [active, starting, pending, refetchStatus]);
-
-  // The socket or a quick snapshot can confirm Stop before the POST returns.
-  // If both responses are lost, let the user retry the idempotent stop.
-  useEffect(() => {
-    if (pending !== "stop") return;
-    if (!active || status?.capture_phase === "transcribing") {
-      setPending(null);
-      return;
-    }
-    const timer = window.setTimeout(() => setPending(null), ACTIVE_POLL_MS);
-    return () => window.clearTimeout(timer);
-  }, [pending, active, status?.capture_phase]);
+    if (!active) return;
+    const timer = window.setInterval(() => void refetchStatus(), ACTIVE_POLL_MS);
+    return () => window.clearInterval(timer);
+  }, [active, refetchStatus]);
 
   // When one has ended, its text is in the history.
   const wasActive = useRef(false);
   useEffect(() => {
-    if (wasActive.current && !active) {
-      void refetchHistory();
-      void refetchStats();
-    }
+    if (wasActive.current && !active) void refetchHistory();
     wasActive.current = active;
-  }, [active, refetchHistory, refetchStats]);
+  }, [active, refetchHistory]);
 
   async function toggle() {
-    const action = active ? "stop" : "start";
-    setPending(action);
+    setToggling(true);
     try {
       // "auto": the backend decides on delivery whether the text goes into
       // the app in front or into this app's own input.
       if (active) await stop();
       else await start("auto");
     } catch {
-      // The command may have arrived even if its response was lost.
-      void refetchStatus();
       pushToast(
         "error",
         t(active ? "voiceui.dictation.stop_failed" : "voiceui.dictation.start_failed"),
       );
     } finally {
-      setPending((request) => request === action ? null : request);
+      setToggling(false);
     }
   }
 
@@ -127,16 +94,9 @@ export function DictationTab() {
       {(loading || status !== null) && (
         <DictateRow
           status={status}
-          loading={loading && !status}
-          pending={pending}
+          loading={loading}
+          busy={toggling}
           onToggle={() => void toggle()}
-          sound={settings ? settings.sound !== false : undefined}
-          soundMuted={!soundMaster}
-          onSoundChange={(sound) =>
-            void saveSettings({ sound }).catch(() =>
-              pushToast("error", t("voiceui.dictation.action_failed")),
-            )
-          }
         />
       )}
 

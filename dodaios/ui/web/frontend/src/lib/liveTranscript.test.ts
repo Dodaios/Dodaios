@@ -57,4 +57,39 @@ describe("continuous voice conversation", () => {
     expect(useHomeStore.getState().transcript.map(line => line.text)).toEqual(["Hello"]);
     home.resetTranscript();
   });
+
+  it("preserves optional translated display subtitles alongside the spoken caption", () => {
+    let lines = reduceTranscript([], "VoiceTranscriptUpdated", caption("a1", "assistant", "Good morning!"), 1);
+    lines = reduceTranscript(
+      lines,
+      "VoiceTranscriptUpdated",
+      { ...caption("a1", "assistant", "Good morning!", 2), display_text: "Bom dia!", display_language: "pt" },
+      2,
+    );
+    expect(lines).toHaveLength(1);
+    const line = lines[0];
+    expect(line.who === "assistant" && line.text).toBe("Good morning!");
+    expect(line.who === "assistant" && line.displayText).toBe("Bom dia!");
+    expect(line.who === "assistant" && line.displayLanguage).toBe("pt");
+  });
+
+  it("clears a translated display subtitle when a revision carries an explicit empty translation", () => {
+    let lines = reduceTranscript([], "VoiceTranscriptUpdated", caption("a1", "assistant", "Good morning!"), 1);
+    lines = reduceTranscript(
+      lines,
+      "VoiceTranscriptUpdated",
+      { ...caption("a1", "assistant", "Good morning!", 2), display_text: "Bom dia!", display_language: "pt" },
+      2,
+    );
+    lines = reduceTranscript(
+      lines,
+      "VoiceTranscriptUpdated",
+      { ...caption("a1", "assistant", "Good morning! How are you?", 3), display_text: null, display_language: null },
+      3,
+    );
+    const line = lines[0];
+    expect(line.who === "assistant" && line.text).toBe("Good morning! How are you?");
+    expect(line.who === "assistant" && line.displayText).toBeUndefined();
+    expect(line.who === "assistant" && line.displayLanguage).toBeUndefined();
+  });
 });

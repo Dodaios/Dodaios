@@ -238,7 +238,7 @@ ROWS = [
 
 
 @pytest.fixture
-def client(monkeypatch: pytest.MonkeyPatch, approved_chat_folder) -> TestClient:
+def client(monkeypatch: pytest.MonkeyPatch) -> TestClient:
     async def seats() -> list[dict]:
         return [dict(row) for row in ROWS]
 

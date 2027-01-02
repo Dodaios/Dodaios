@@ -135,7 +135,7 @@ async def test_late_cli_title_recheck_tracks_pending_and_clears_on_empty(
         ("openai-codex", True),
         ("grok-build", True),
         ("opencode", True),
-        ("antigravity", True),
+        ("antigravity", False),
         ("cursor", True),
         ("devin", True),
         ("deepseek-harness", False),
@@ -249,3 +249,236 @@ async def test_mid_turn_disk_watcher_emits_title_while_turn_is_still_running(
         and ev.get("payload") == {"cli_title": "Auth Audit Summary", "title_pending": False}
         for ev in emitted
     )
+
+
+def test_title_pending_never_hides_resumed_multi_turn_thread_title() -> None:
+    svc = _make_svc(auto=True)
+    for provider in ("claude-api", "openai-codex", "devin", "antigravity", "opencode"):
+        session = _make_session(
+            session_id=f"sess-multi-{provider}", provider=provider, message_count=20
+        )
+        assert _title_pending(svc, session, cli_title="", running=True) is False
+        titles._mark_title_pending(session.session_id)
+        try:
+            assert _title_pending(svc, session, cli_title="", running=True) is False
+        finally:
+            titles._clear_title_pending(session.session_id)
+
+
+def test_title_pending_stays_false_when_settled_even_if_in_flight_hangs() -> None:
+    svc = _make_svc(auto=True)
+    session = _make_session(session_id="sess-hung-native", provider="openai-codex")
+    titles._mark_title_pending(session.session_id)
+    try:
+        assert _title_pending(svc, session, cli_title="", running=True) is True
+        titles.mark_title_settled(session.session_id)
+        assert _title_pending(svc, session, cli_title="", running=True) is False
+    finally:
+        titles._clear_title_pending(session.session_id)
+        titles.clear_title_settled(session.session_id)
+
+
+@pytest.mark.asyncio
+async def test_pending_timeout_settles_skeleton_when_no_title_arrives(
+    tmp_path: object, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from pathlib import Path
+
+    from dodaios.agent_chat import runner_cli as rc
+    from dodaios.agent_chat.events import make_event
+    from dodaios.agent_chat.runner_api import TurnHandle
+    from dodaios.agent_chat.store import AgentChatStore
+
+    store = AgentChatStore(Path(str(tmp_path)) / "chat.sqlite")
+    session = store.create_session(
+        provider="devin",
+        model="",
+        effort="",
+        cwd=str(tmp_path),
+        permission_mode="auto",
+        surface="agent",
+    )
+    store.append_event(session.session_id, make_event("user_message", {"text": "Audit LAN"}))
+    fresh = store.get_session(session.session_id)
+    assert fresh is not None
+
+    monkeypatch.setattr(titles, "_TITLE_PENDING_TIMEOUT_S", 0.02)
+    emitted: list[dict[str, object]] = []
+
+    async def emit(ev: dict[str, object]) -> None:
+        emitted.append(ev)
+
+    async def ask(*_a: object, **_k: object) -> str:
+        return "allow"
+
+    handle = TurnHandle(
+        session=fresh,
+        turn_id="t-timeout-1",
+        emit=emit,
+        request_approval=ask,
+        cancel=asyncio.Event(),
+        history=[],
+        control_service=SimpleNamespace(store=store),
+    )
+    plan = rc.CliPlan(argv=["devin"], env={}, stdin_text=None, shape="acp", vendor_session=None)
+    tracker = titles._CliTitleTracker(
+        handle,
+        fresh,
+        plan,
+        "devin-cli",
+        title_prompt="Audit LAN",
+        is_identity=False,
+        local=True,
+    )
+    tracker.start()
+    try:
+        assert _title_pending(_make_svc(auto=True), fresh, cli_title="", running=True) is True
+        await asyncio.sleep(0.06)
+        assert titles.is_title_settled(fresh.session_id) is True
+        assert _title_pending(_make_svc(auto=True), fresh, cli_title="", running=True) is False
+        assert any(
+            ev.get("kind") == "session_updated" and ev.get("payload") == {"title_pending": False}
+            for ev in emitted
+        )
+    finally:
+        tracker.cancel()
+        titles.clear_title_settled(fresh.session_id)
+
+
+@pytest.mark.asyncio
+async def test_claude_empty_title_control_response_settles_pending(
+    tmp_path: object,
+) -> None:
+    from pathlib import Path
+
+    from dodaios.agent_chat import runner_cli as rc
+    from dodaios.agent_chat.events import make_event
+    from dodaios.agent_chat.runner_api import TurnHandle
+    from dodaios.agent_chat.store import AgentChatStore
+
+    store = AgentChatStore(Path(str(tmp_path)) / "chat.sqlite")
+    session = store.create_session(
+        provider="claude-api",
+        model="",
+        effort="",
+        cwd=str(tmp_path),
+        permission_mode="auto",
+        surface="agent",
+    )
+    store.append_event(session.session_id, make_event("user_message", {"text": "Fix sidebar"}))
+    fresh = store.get_session(session.session_id)
+    assert fresh is not None
+
+    emitted: list[dict[str, object]] = []
+
+    async def emit(ev: dict[str, object]) -> None:
+        emitted.append(ev)
+
+    async def ask(*_a: object, **_k: object) -> str:
+        return "allow"
+
+    handle = TurnHandle(
+        session=fresh,
+        turn_id="t-claude-empty",
+        emit=emit,
+        request_approval=ask,
+        cancel=asyncio.Event(),
+        history=[],
+        control_service=SimpleNamespace(store=store),
+    )
+    plan = rc.CliPlan(
+        argv=["claude"],
+        env={},
+        stdin_text=None,
+        shape="claude",
+        vendor_session=None,
+        control_init="{}",
+        keep_stdin=True,
+    )
+    tracker = titles._CliTitleTracker(
+        handle,
+        fresh,
+        plan,
+        "claude-cli",
+        title_prompt="Fix sidebar",
+        is_identity=False,
+        local=True,
+    )
+    tracker.start()
+    try:
+        state = SimpleNamespace(cli_title="")
+        err_resp = {
+            "type": "control_response",
+            "response": {
+                "subtype": "error",
+                "request_id": tracker.req_id,
+                "error": "title generation failed",
+            },
+        }
+        handled = await tracker.on_control_response(
+            err_resp, state, handle, fresh, lambda: None
+        )
+        assert handled is True
+        assert titles.is_title_settled(fresh.session_id) is True
+        assert any(
+            ev.get("kind") == "session_updated" and ev.get("payload") == {"title_pending": False}
+            for ev in emitted
+        )
+    finally:
+        tracker.cancel()
+        titles.clear_title_settled(fresh.session_id)
+
+
+@pytest.mark.asyncio
+async def test_finish_cli_title_skips_late_recheck_for_non_auto_title_agent(
+    tmp_path: object, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from pathlib import Path
+
+    from dodaios.agent_chat import runner_cli as rc
+    from dodaios.agent_chat.events import make_event
+    from dodaios.agent_chat.runner_api import TurnHandle
+    from dodaios.agent_chat.store import AgentChatStore
+    from dodaios.agentic_ide import cli_title as _cli_title
+
+    store = AgentChatStore(Path(str(tmp_path)) / "chat.sqlite")
+    session = store.create_session(
+        provider="antigravity",
+        model="",
+        effort="",
+        cwd=str(tmp_path),
+        permission_mode="auto",
+        surface="agent",
+    )
+    store.append_event(session.session_id, make_event("user_message", {"text": "Fix bug"}))
+    fresh = store.get_session(session.session_id)
+    assert fresh is not None
+
+    monkeypatch.setattr(rc, "_LATE_TITLE_RECHECK_S", 0.05)
+    monkeypatch.setattr(_cli_title, "read_session_title_now", lambda *_a, **_k: "")
+
+    emitted: list[dict[str, object]] = []
+
+    async def emit(ev: dict[str, object]) -> None:
+        emitted.append(ev)
+
+    async def svc_emit(_sid: str, ev: dict[str, object]) -> None:
+        emitted.append(ev)
+
+    async def ask(*_a: object, **_k: object) -> str:
+        return "allow"
+
+    handle = TurnHandle(
+        session=fresh,
+        turn_id="t-agy-end",
+        emit=emit,
+        request_approval=ask,
+        cancel=asyncio.Event(),
+        history=[],
+        control_service=SimpleNamespace(store=store, _emit=svc_emit),
+    )
+    await titles._finish_cli_title(
+        handle, fresh, [""], SimpleNamespace(cli_title=""), "agy-conv-1", local=True
+    )
+    assert titles.is_title_pending(fresh.session_id) is False
+    assert emitted == []

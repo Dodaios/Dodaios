@@ -26,6 +26,8 @@ Pitfalls handled:
 
 from __future__ import annotations
 
+import ipaddress
+
 import logging
 import time
 from collections.abc import Mapping
@@ -188,6 +190,43 @@ def _validate_oauth_url(url: object, *, label: str, allow_loopback_http: bool) -
     if parts.scheme == "https":
         if not allow_loopback_http and not names_public_host(host):
             raise RuntimeError(f"OAuth {label} points to a non-public address")
+        return cleaned
+    if parts.scheme == "http" and allow_loopback_http and _is_loopback_url(cleaned):
+        return cleaned
+    raise RuntimeError(f"OAuth {label} must use https:// (got {parts.scheme!r})")
+
+
+def _is_loopback_url(url: str) -> bool:
+    parts = urlsplit(url)
+    host = (parts.hostname or "").lower()
+    if host == "localhost":
+        return True
+    try:
+        return ipaddress.ip_address(host).is_loopback
+    except ValueError:  # hostname rather than IP literal
+        return False
+
+
+def _validate_oauth_url(url: object, *, label: str, allow_loopback_http: bool) -> str:
+    """Ensure a discovered OAuth endpoint uses HTTPS (or loopback HTTP for local servers)."""
+    if not isinstance(url, str) or not url.strip():
+        raise RuntimeError(f"OAuth metadata missing valid {label}")
+    cleaned = url.strip()
+    parts = urlsplit(cleaned)
+    host = (parts.hostname or "").lower()
+    if not host or parts.username is not None or parts.password is not None:
+        raise RuntimeError(f"OAuth {label} has an invalid host")
+    if parts.scheme == "https":
+        if not allow_loopback_http:
+            try:
+                ip = ipaddress.ip_address(host)
+                if isinstance(ip, ipaddress.IPv6Address) and ip.ipv4_mapped is not None:
+                    ip = ip.ipv4_mapped
+                if not ip.is_global or ip.is_multicast:
+                    raise RuntimeError(f"OAuth {label} points to a non-public address")
+            except ValueError:
+                if host == "localhost":
+                    raise RuntimeError(f"OAuth {label} points to localhost") from None
         return cleaned
     if parts.scheme == "http" and allow_loopback_http and _is_loopback_url(cleaned):
         return cleaned

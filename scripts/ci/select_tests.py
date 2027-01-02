@@ -102,6 +102,26 @@ def _name_stem(path: str) -> str | None:
     return Path(path).parent.name if stem == "__init__" else stem
 
 
+def _grouped_import_pattern(path: str) -> re.Pattern[str] | None:
+    """Match ``from <parent> import a, b, <leaf>`` — the grouped spelling.
+
+    ``_needles`` covers ``from parent import leaf`` only when the module is
+    the FIRST name on the line; tests that import several siblings on one
+    line (``from dodaios.memory.vault import models, store``) slipped through.
+    """
+    if not (path.startswith("dodaios/") and path.endswith(".py")):
+        return None
+    dotted = path[:-3].replace("/", ".")
+    if dotted.endswith(".__init__"):
+        dotted = dotted[: -len(".__init__")]
+    parent, _, leaf = dotted.rpartition(".")
+    if not parent or not leaf or leaf == "__init__":
+        return None
+    return re.compile(
+        rf"from\s+{re.escape(parent)}\s+import\s+[^\n#]*\b{re.escape(leaf)}\b"
+    )
+
+
 def _needles(path: str) -> list[str]:
     stem = Path(path).stem
     if path.startswith("dodaios/") and path.endswith(".py"):
@@ -138,8 +158,9 @@ def select(changed: list[str], tests: list[str], texts: dict[str, str]) -> tuple
         if path.startswith("dodaios/"):
             touches_product = True
         facades = _facade_paths(path)
-        own = Path(path).stem
-        for named in [path if own != "__init__" else None, *facades]:
+        # Only a product package's __init__.py stands for its package name.
+        own = path.startswith("dodaios/") or Path(path).stem != "__init__"
+        for named in [path if own else None, *facades]:
             stem = _name_stem(named) if named else None
             if stem:
                 pattern = re.compile(rf"(^|/)test_{re.escape(stem)}(_[^/]*)?\.py$")
@@ -147,8 +168,15 @@ def select(changed: list[str], tests: list[str], texts: dict[str, str]) -> tuple
         needles = _needles(path)
         for facade in facades:
             needles += _needles(facade)
+        patterns = [p for p in (_grouped_import_pattern(path),) if p is not None]
+        for facade in facades:
+            extra = _grouped_import_pattern(facade)
+            if extra is not None:
+                patterns.append(extra)
         for test, text in texts.items():
-            if any(needle in text for needle in needles):
+            if any(needle in text for needle in needles) or any(
+                pattern.search(text) for pattern in patterns
+            ):
                 chosen.add(test)
     if touches_product:
         chosen.update(t for t in SMOKE if t in test_set)

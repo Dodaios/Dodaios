@@ -110,6 +110,7 @@ class FromTerminalBody(BaseModel):
 class PatchSessionBody(BaseModel):
     title: str | None = None
     provider: str | None = None
+    account_id: str | None = None
     model: str | None = None
     effort: str | None = None
     speed: str | None = Field(default=None, max_length=32)
@@ -237,6 +238,18 @@ class QuestionSkipBody(BaseModel):
 class QuestionReplyBody(BaseModel):
     #: The chat message the person sent while a question card was open.
     text: str = Field(default="", max_length=20000)
+
+
+class LimitResumePreviewBody(BaseModel):
+    pending_id: str = Field(min_length=1, max_length=80)
+    provider: str = Field(min_length=1, max_length=120)
+    account_id: str = Field(default="", max_length=160)
+
+
+class LimitResumeDecisionBody(BaseModel):
+    pending_id: str = Field(min_length=1, max_length=80)
+    #: ``wait`` | ``never`` | ``switch`` (switch names provider/account/model).
+    decision: dict[str, Any] = Field(default_factory=dict)
 
 
 class PlanBody(BaseModel):
@@ -388,5 +401,25 @@ class PreloadBody(BaseModel):
     model: str = Field(default="", max_length=256)
 
 
+class SwitchBody(BaseModel):
+    enabled: bool
+
+
 class QueuedEditBody(BaseModel):
     text: str = Field(max_length=200_000)
+
+
+class TopicCreateBody(BaseModel):
+    name: str = Field(min_length=1, max_length=120)
+    provider: str = Field(default="", max_length=120)
+    model: str = Field(default="", max_length=200)
+
+
+class TopicUpdateBody(BaseModel):
+    name: str | None = Field(default=None, max_length=120)
+    provider: str | None = Field(default=None, max_length=120)
+    model: str | None = Field(default=None, max_length=200)
+
+
+class TurnTopicBody(BaseModel):
+    topic_id: str | None = Field(default=None, max_length=80)

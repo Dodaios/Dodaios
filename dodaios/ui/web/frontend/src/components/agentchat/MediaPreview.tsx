@@ -4,9 +4,12 @@ import { createContext, lazy, Suspense, useContext, useEffect, useMemo, useRef, 
 import { AlertCircle, ChevronLeft, ChevronRight, Download, Image as ImageIcon, Maximize2, X } from "lucide-react";
 import * as Dialog from "@radix-ui/react-dialog";
 
+import { useCapabilities } from "@/hooks/useCapabilities";
 import { fill, useT } from "@/i18n";
+import { saveAppUrlOrDownload } from "@/lib/clipboard";
 import { openExternalUrl } from "@/lib/openExternal";
 import { cn } from "@/lib/utils";
+import { useEventStore } from "@/store/events";
 
 /** `page` is a self-contained HTML file an answer shows: drawn in the visual frame, never loaded as a page of the app. */
 export type MediaKind = "image" | "video" | "audio" | "page";
@@ -21,6 +24,9 @@ const PagePreview = lazy(() => import("@/components/outputs/PagePreview").then(m
 
 /** Where the chat keeps the files an answer showed (`dodaios/agent_chat/media.py`). */
 const CHAT_MEDIA_PREFIX = "/api/outputs/chat-media-";
+
+/** The route that streams a media file a chat link names on this computer (`agent_chat_routes/files.py`). */
+export const LOCAL_MEDIA_PATH = "/api/agent-chat/local-media";
 
 /**
  * How a transcript draws its pictures: the picture itself, or only its name
@@ -91,6 +97,25 @@ export function isRemoteMedia(url: string): boolean {
   } catch {
     return true; // An address nobody can read is not one of the app's.
   }
+}
+
+/**
+ * Whether a local path names a file the local-media route serves: a picture,
+ * video or sound, never SVG (it can carry script). The extension list is
+ * `MEDIA_TYPES` in `dodaios/agent_chat/media.py`.
+ */
+export function localMediaKind(path: string): "image" | "video" | "audio" | null {
+  const extension = path.split(".").pop()?.toLowerCase() ?? "";
+  if (extension === "svg") return null;
+  const kind = EXTENSIONS[extension];
+  return kind === "image" || kind === "video" || kind === "audio" ? kind : null;
+}
+
+/** The local-media URL for a chat link's file target, resolved inside `cwd` (the chat's folder) when given. */
+export function localMediaFileUrl(path: string, cwd = ""): string {
+  const query = new URLSearchParams({ path });
+  if (cwd) query.set("cwd", cwd);
+  return `${LOCAL_MEDIA_PATH}?${query.toString()}`;
 }
 
 export function isSvgMedia(src: string): boolean {
@@ -484,6 +509,7 @@ export function MediaPreview({
   thumbClassName?: string;
 }) {
   const t = useT();
+  const native = useCapabilities().data?.native_file_actions === true;
   const display = useContext(PictureDisplayContext);
   const layout = useContext(PictureLayoutContext);
   const contextGallery = useContext(MediaGalleryContext);
@@ -650,6 +676,7 @@ export function MediaPreview({
             src={safe!}
             aria-label={label}
             controls
+            controlsList={native ? "nodownload" : undefined}
             playsInline
             preload="metadata"
             onError={() => { setFailedSource(src); setExpanded(false); }}
@@ -662,6 +689,7 @@ export function MediaPreview({
             src={safe!}
             aria-label={label}
             controls
+            controlsList={native ? "nodownload" : undefined}
             preload="metadata"
             onError={() => { setFailedSource(src); setExpanded(false); }}
             className="w-full"
@@ -702,20 +730,35 @@ function absoluteAddress(href: string): string {
  */
 export function MediaDownloadLink({ href, label }: { href: string; label: string }) {
   const t = useT();
-  return (
-    <a
-      href={href}
-      download={href.startsWith("/api/outputs/") ? true : undefined}
-      title={isRemoteMedia(href) ? absoluteAddress(href) : undefined}
-      onClick={event => {
-        if (!href.startsWith("/api/outputs/")) {
-          event.preventDefault();
-          void openExternalUrl(absoluteAddress(href));
-        }
-      }}
-      className="mt-1 inline-flex items-center gap-1.5 text-xs text-muted-foreground underline underline-offset-2"
-    >
-      <Download aria-hidden className="h-3 w-3" />{t(href.startsWith("/api/outputs/") ? "chat_media.download" : "chat_media.open_file")} · {label}
-    </a>
-  );
+  const native = useCapabilities().data?.native_file_actions === true;
+  const pushToast = useEventStore(s => s.pushToast);
+  // A file the app itself serves — an archived answer file or a local media
+  // link — downloads; any other address opens outside the app.
+  const downloadable = href.startsWith("/api/outputs/") || href.startsWith(LOCAL_MEDIA_PATH);
+  return <a href={href} download={downloadable ? true : undefined}
+    title={isRemoteMedia(href) ? absoluteAddress(href) : undefined}
+    onClick={event => {
+      if (!downloadable) {
+        event.preventDefault();
+        void openExternalUrl(absoluteAddress(href));
+        return;
+      }
+      if (native) {
+        event.preventDefault();
+        void saveAppUrlOrDownload({ url: href, filename: label, native: true, strict: true })
+          .then(saved => {
+            if (saved) {
+              pushToast("success", `${t("session_detail.saved_to_downloads")} ${saved.savedPath}`, {
+                filePath: saved.savedPath,
+                filename: saved.filename,
+              });
+            }
+          })
+          .catch(() => {
+            pushToast("error", t("common.error"));
+          });
+      }
+    }} className="mt-1 inline-flex items-center gap-1.5 text-xs text-muted-foreground underline underline-offset-2">
+    <Download aria-hidden className="h-3 w-3" />{t(downloadable ? "chat_media.download" : "chat_media.open_file")} · {label}
+  </a>;
 }

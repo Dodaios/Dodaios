@@ -1,26 +1,14 @@
 import { act, cleanup, render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+const motion = vi.hoisted(() => ({ reduced: false }));
+vi.mock("@/lib/windowActivity", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/lib/windowActivity")>()),
+  usePrefersReducedMotion: () => motion.reduced,
+}));
+
 import { PetSprite, integerScaleFor, spriteFrameAt } from "@/components/pets/PetSprite";
 import { resolvePetAnimation, type PetAnimation } from "@/lib/petStates";
-
-let reducedMotion = false;
-
-function installMatchMedia() {
-  Object.defineProperty(window, "matchMedia", {
-    configurable: true,
-    value: vi.fn((query: string) => ({
-      matches: query.includes("prefers-reduced-motion") ? reducedMotion : false,
-      media: query,
-      onchange: null,
-      addEventListener: vi.fn(),
-      removeEventListener: vi.fn(),
-      addListener: vi.fn(),
-      removeListener: vi.fn(),
-      dispatchEvent: vi.fn(),
-    })),
-  });
-}
 
 const ANIMATIONS: Record<string, PetAnimation> = {
   idle: { row: 0, frames: 4, fps: 4, loop: true },
@@ -35,8 +23,7 @@ function cell(): HTMLElement {
 }
 
 beforeEach(() => {
-  reducedMotion = false;
-  installMatchMedia();
+  motion.reduced = false;
   vi.useFakeTimers();
 });
 
@@ -68,95 +55,36 @@ describe("PetSprite", () => {
     render(<PetSprite pet={PET} state="listening" scale={2.6} label="Gigi" />);
     const box = screen.getByRole("img", { name: "Gigi" });
     expect(box.style.width).toBe("144px");
-    expect(cell().style.transform).toBe("scale(3) translate3d(0px, 0px, 0)");
+    expect(cell().style.transform).toBe("scale(3)");
     expect(cell().style.backgroundPosition).toBe("0px -48px");
     expect(cell().style.backgroundImage).toContain("/api/pets/gigi/sheet.png");
   });
 
-  it("steps a looping row at the manifest's fps and wraps via GPU transform", () => {
+  it("steps a looping row at the manifest's fps and wraps", () => {
     render(<PetSprite pet={PET} state="idle" scale={1} />);
-    expect(cell().style.transform).toBe("scale(1) translate3d(0px, 0px, 0)");
+    expect(cell().style.backgroundPosition).toBe("0px 0px");
     act(() => vi.advanceTimersByTime(250));
-    expect(cell().style.transform).toBe("scale(1) translate3d(-48px, 0px, 0)");
+    expect(cell().style.backgroundPosition).toBe("-48px 0px");
     act(() => vi.advanceTimersByTime(750));
-    expect(cell().style.transform).toBe("scale(1) translate3d(0px, 0px, 0)");
+    expect(cell().style.backgroundPosition).toBe("0px 0px");
   });
 
   it("holds the last frame of a one-shot row", () => {
     render(<PetSprite pet={PET} state="success" scale={1} />);
     act(() => vi.advanceTimersByTime(1000));
-    expect(cell().style.backgroundPosition).toBe("0px -192px");
-    expect(cell().style.transform).toBe("scale(1) translate3d(-96px, 0px, 0)");
+    expect(cell().style.backgroundPosition).toBe("-96px -192px");
   });
 
   it("shows frame 0 still under reduced motion", () => {
-    reducedMotion = true;
+    motion.reduced = true;
     render(<PetSprite pet={PET} state="idle" scale={1} />);
     act(() => vi.advanceTimersByTime(1000));
-    expect(cell().style.transform).toBe("scale(1) translate3d(0px, 0px, 0)");
-  });
-
-  it("synchronizes looping frames across sprites mounted at different times", () => {
-    const { rerender } = render(<PetSprite pet={PET} state="idle" scale={1} />);
-    expect(screen.getByTestId("pet-sprite-cell").style.transform).toBe(
-      "scale(1) translate3d(0px, 0px, 0)",
-    );
-
-    // Advance by 2 frames (500ms at 4 fps) before mounting a second sprite.
-    act(() => vi.advanceTimersByTime(500));
-    expect(screen.getByTestId("pet-sprite-cell").style.transform).toBe(
-      "scale(1) translate3d(-96px, 0px, 0)",
-    );
-
-    rerender(
-      <>
-        <PetSprite pet={PET} state="idle" scale={1} />
-        <PetSprite pet={PET} state="idle" scale={1} />
-      </>,
-    );
-
-    const cells = screen.getAllByTestId("pet-sprite-cell");
-    expect(cells).toHaveLength(2);
-    expect(cells[0].style.transform).toBe("scale(1) translate3d(-96px, 0px, 0)");
-    expect(cells[1].style.transform).toBe("scale(1) translate3d(-96px, 0px, 0)");
-
-    // Next tick moves both sprites to frame 3 in lockstep.
-    act(() => vi.advanceTimersByTime(250));
-    expect(cells[0].style.transform).toBe("scale(1) translate3d(-144px, 0px, 0)");
-    expect(cells[1].style.transform).toBe("scale(1) translate3d(-144px, 0px, 0)");
+    expect(cell().style.backgroundPosition).toBe("0px 0px");
   });
 
   it("is decorative without a label", () => {
     render(<PetSprite pet={PET} state="idle" scale={1} />);
     expect(screen.getByTestId("pet-sprite").getAttribute("aria-hidden")).toBe("true");
-  });
-
-  it("plays a one-shot act from acts_sheet_url and notifies onActComplete", () => {
-    const onActComplete = vi.fn();
-    const petWithActs = {
-      ...PET,
-      acts_sheet_url: "/api/pets/dodaios/acts.png",
-      acts: {
-        work_turbo: { row: 2, frames: 3, fps: 10, loop: false },
-      },
-    };
-    render(<PetSprite pet={petWithActs} state="working" act="work_turbo" onActComplete={onActComplete} scale={1} />);
-    expect(screen.getByTestId("pet-sprite").dataset.act).toBe("work_turbo");
-    expect(cell().style.backgroundImage).toContain("/api/pets/dodaios/acts.png");
-    expect(cell().style.backgroundPosition).toBe("0px -96px");
-
-    act(() => vi.advanceTimersByTime(100));
-    expect(cell().style.transform).toBe("scale(1) translate3d(-48px, 0px, 0)");
-    expect(onActComplete).not.toHaveBeenCalled();
-
-    act(() => vi.advanceTimersByTime(200));
-    expect(onActComplete).toHaveBeenCalledTimes(1);
-  });
-
-  it("falls back cleanly to the base state sheet when act is unknown or acts_sheet_url is absent", () => {
-    render(<PetSprite pet={PET} state="idle" act="work_turbo" scale={1} />);
-    expect(screen.getByTestId("pet-sprite").dataset.act).toBeUndefined();
-    expect(cell().style.backgroundImage).toContain("/api/pets/gigi/sheet.png");
   });
 });
 

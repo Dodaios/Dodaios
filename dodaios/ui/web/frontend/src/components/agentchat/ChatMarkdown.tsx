@@ -21,9 +21,12 @@ import {
   InlineImageLink,
   VisualPreviewButton,
   isRemoteMedia,
+  localMediaFileUrl,
+  localMediaKind,
   MediaGalleryContext,
   MediaPreview,
   mediaKind,
+  PictureDisplayContext,
   PictureLayoutContext,
   safeMediaUrl,
 } from "./MediaPreview";
@@ -31,11 +34,13 @@ import { MediaImageStrip } from "./MediaImageStrip";
 import { extractMarkdownImages, parseMediaStrip, remarkMediaStrips } from "./mediaStrips";
 import {
   ChatFileStat,
+  ChatLinkCwd,
   ChatPathDrag,
   ChatPathOpener,
   ChatPathPrefetch,
   fileRefInCode,
   isAbsoluteChatPath,
+  isHtmlPath,
   splitLocation,
   startChatPathDrag,
   type ChatDragInfo,
@@ -63,6 +68,41 @@ function assetKey(raw: string): string {
   } catch { return raw; }
 }
 
+function normalizeWindowsLinkDestination(raw: string): string {
+  if (!raw.includes("\\")) return raw;
+  const angled = raw.length >= 2 && raw.startsWith("<") && raw.endsWith(">");
+  const trimmed = (angled ? raw.slice(1, -1) : raw).trim();
+  // Never rewrite UNC shares or host-confusion paths into local paths.
+  if (trimmed.startsWith("\\\\") || trimmed.startsWith("//")) return raw;
+  const isDrive = /^[A-Za-z]:[\\/]/.test(trimmed);
+  const isHome = /^~[\\/]/.test(trimmed);
+  const isFileUri = /^file:\/\/\/?[A-Za-z]:[\\/]/i.test(trimmed);
+  const isRelativeWindows =
+    !/^[a-z][a-z0-9+.-]*:/i.test(trimmed) &&
+    !trimmed.startsWith("/") &&
+    !trimmed.startsWith("#") &&
+    (/^\.\.?\\/.test(trimmed) || !trimmed.includes("/"));
+  if (!isDrive && !isHome && !isFileUri && !isRelativeWindows) return raw;
+  const normalized = trimmed.replace(/\\/g, "/");
+  return angled ? `<${normalized}>` : normalized;
+}
+
+/**
+ * Normalize Windows backslash link/image destinations before CommonMark parsing.
+ * CommonMark consumes `\` before ASCII punctuation (e.g. `\.jarvis`, `\_dir`)
+ * even inside `<...>`, and remark-rehype percent-encodes remaining `\` to `%5C`.
+ */
+function normalizeLocalBackslashLinks(prose: string): string {
+  return prose.replace(
+    /(`+)[\s\S]*?\1|(\]\(\s*)(<[^>\r\n]+>|[^\s()\r\n]+(?:\([^\s()\r\n]*\)[^\s()\r\n]*)*)((?:\s+(?:"[^"\r\n]*"|'[^'\r\n]*'))?\s*\))/g,
+    (whole, codeTicks: string | undefined, open: string | undefined, dest: string | undefined, close: string | undefined) => {
+      if (codeTicks || open === undefined || dest === undefined || close === undefined) return whole;
+      const normalized = normalizeWindowsLinkDestination(dest);
+      return normalized === dest ? whole : `${open}${normalized}${close}`;
+    },
+  );
+}
+
 /** Recognize media tags without executing arbitrary model-authored HTML. */
 export function normalizeMediaMarkup(text: string): string {
   const attr = (markup: string, name: string) => markup.match(new RegExp(`\\b${name}\\s*=\\s*["']([^"']*)["']`, "i"))?.[1];
@@ -85,7 +125,7 @@ export function normalizeMediaMarkup(text: string): string {
       parts[parts.length - 1] += line;
     }
   }
-  return parts.map((part, i) => i % 2 ? part : part
+  return parts.map((part, i) => i % 2 ? part : normalizeLocalBackslashLinks(part
     .replace(/<(video|audio)\b([^>]*)>([\s\S]*?)<\/\1>/gi, (original, kind: string, head: string, body: string) => {
       const source = attr(head, "src") ?? attr(body.match(/<source\b[^>]*>/i)?.[0] ?? "", "src");
       if (!source || !safeMediaUrl(source)) return original;
@@ -97,7 +137,7 @@ export function normalizeMediaMarkup(text: string): string {
       if (!src || !safeMediaUrl(src)) return original;
       const alt = (attr(original, "alt") ?? "image").replace(/[\[\]\r\n]/g, " ");
       return `![${alt}](<${src}>)`;
-    })).join("");
+    }))).join("");
 }
 
 const ImageKeysContext = createContext<ReadonlySet<string>>(new Set());
@@ -143,19 +183,19 @@ function ChartBlock({ code }: { code: string }) {
 
 // A file or folder address must not be loaded in this window: an empty href
 // reloads the page, and a relative name is served back as the app itself.
-function onChatLinkClick(event: { preventDefault(): void }, href: string, label = "") {
+function onChatLinkClick(event: { preventDefault(): void }, href: string, label = "", cwd = "") {
   const action = chatLinkAction(href, label);
   if (action.type === "allow") return;
   event.preventDefault();
-  if (action.type === "local") void openLocalPath(action.path);
+  if (action.type === "local") void openLocalPath(action.path, { cwd });
   else if (action.type === "external") void openLink(action.url);
 }
 
 /** A local link opens beside the conversation when a thread offers that, else on the computer. */
-function openLocal(event: { preventDefault(): void }, href: string, label: string, openBeside: ((path: string, line?: number) => void) | null) {
-  if (!openBeside) return onChatLinkClick(event, href, label);
+function openLocal(event: { preventDefault(): void }, href: string, label: string, openBeside: ((path: string, line?: number) => void) | null, cwd = "") {
+  if (!openBeside) return onChatLinkClick(event, href, label, cwd);
   const action = chatLinkAction(href, label);
-  if (action.type !== "local") return onChatLinkClick(event, href, label);
+  if (action.type !== "local") return onChatLinkClick(event, href, label, cwd);
   event.preventDefault();
   const { path, line } = splitLocation(localPathFromChatHref(href) ?? action.path);
   if (line) openBeside(path, line);
@@ -173,6 +213,18 @@ function namesItsTarget(words: string, target: string): boolean {
   const named = fileRefKey(label.path).replace(/^\.\//, "");
   const linked = fileRefKey(destination.path).replace(/^\.\//, "");
   return Boolean(named) && (linked === named || linked.endsWith(`/${named}`));
+}
+
+/**
+ * A picture, video or sound the answer links to on this computer, drawn by
+ * the local-media route. Shown even where a transcript lists its pictures as
+ * files: a linked file is the person asking to see it, not an answer's own
+ * picture (#1528 lists those).
+ */
+function LocalMediaPreview({ path, cwd, label, kind }: { path: string; cwd: string; label: string; kind: "image" | "video" | "audio" }) {
+  return <PictureDisplayContext.Provider value="shown">
+    <MediaPreview src={localMediaFileUrl(path, cwd)} label={label} kind={kind} />
+  </PictureDisplayContext.Provider>;
 }
 
 function fallbackDragInfo(path: string): ChatDragInfo | null {
@@ -215,16 +267,20 @@ const MARKDOWN_COMPONENTS: Components = {
   img: function ChatImage({ src = "", alt = "" }) {
     const t = useT();
     const openBeside = useContext(ChatPathOpener);
+    const cwd = useContext(ChatLinkCwd);
     const local = localPathFromChatHref(src);
     if (local) {
       const localPath = splitLocation(local).path;
-      return <a href={src} title={local} data-file-path={localPath} data-open-in-editor={openBeside ? "" : undefined} onClick={event => openLocal(event, src, alt || local, openBeside)}>{alt || local}</a>;
+      const kind = localMediaKind(localPath);
+      if (kind) return <LocalMediaPreview path={localPath} cwd={cwd} label={alt || localPath} kind={kind} />;
+      return <a href={src} title={local} data-file-path={localPath} data-open-in-editor={openBeside ? "" : undefined} onClick={event => openLocal(event, src, alt || local, openBeside, cwd)}>{alt || local}</a>;
     }
     return <MediaPreview src={src} label={alt || t("chat_media.image_fallback")} kind={mediaKind(src) ?? "image"} />;
   },
   a: function MediaLink({ href = "", children }) {
     const imageKeys = useContext(ImageKeysContext);
     const openBeside = useContext(ChatPathOpener);
+    const cwd = useContext(ChatLinkCwd);
     const prefetch = useContext(ChatPathPrefetch);
     const pathDrag = useContext(ChatPathDrag);
     const fileStat = useContext(ChatFileStat);
@@ -248,6 +304,11 @@ const MARKDOWN_COMPONENTS: Components = {
     const page = pageRefFromChatHref(href);
     if (page) return <PageLink pageRef={page} label={Children.toArray(children).filter(child => typeof child === "string").join("")} />;
     const local = localPathFromChatHref(href);
+    if (local) {
+      const file = splitLocation(local).path;
+      const media = localMediaKind(file);
+      if (media) return <LocalMediaPreview path={file} cwd={cwd} label={label} kind={media} />;
+    }
     // A GitHub pull request: live status icon in GitHub's state colour, opening the PR side panel.
     const pullRequest = local ? null : pullRequestOfUrl(href);
     if (pullRequest) {
@@ -255,7 +316,7 @@ const MARKDOWN_COMPONENTS: Components = {
     }
     // A web page: its site's logo and a short name; the full address is on the hover card.
     const web = local ? null : webLinkInfo(href, Children.toArray(children).every(child => typeof child === "string") ? label : null);
-    if (web) return <WebLink info={web} onOpen={event => onChatLinkClick(event, href, label)}>{children}</WebLink>;
+    if (web) return <WebLink info={web} onOpen={event => onChatLinkClick(event, href, label, cwd)}>{children}</WebLink>;
     const words = Children.toArray(children).every(child => typeof child === "string") ? label : "";
     if (local && openBeside && words && namesItsTarget(words, local)) {
       const fileRef = splitLocation(local);
@@ -265,11 +326,13 @@ const MARKDOWN_COMPONENTS: Components = {
       return <FileRefChip fileRef={fileRef} written={local} stat={fileStat?.(fileRef.path)} dragInfo={dragInfo} onOpen={open} onIntent={intend} />;
     }
     const localPath = local ? splitLocation(local).path : undefined;
+    // An HTML file in a thread carries its path, so a right-click can offer its other view.
+    const htmlPage = localPath && openBeside && isHtmlPath(localPath) ? localPath : undefined;
     const dragInfo = localPath ? (pathDrag?.(localPath) ?? fallbackDragInfo(localPath)) : null;
-    return <a href={href} title={local || undefined} data-file-path={localPath} data-open-in-editor={local && openBeside ? "" : undefined}
+    return <a href={href} title={local || undefined} data-file-path={localPath} data-html-page={htmlPage} data-open-in-editor={local && openBeside ? "" : undefined}
       draggable={dragInfo ? true : undefined}
       onDragStart={dragInfo ? (event) => startChatPathDrag(event, dragInfo) : undefined}
-      onClick={event => openLocal(event, href, label, openBeside)}>{children}</a>;
+      onClick={event => openLocal(event, href, label, openBeside, cwd)}>{children}</a>;
   },
   // A file or folder the answer names in code (`todo.md`, `C:\…\clip.mp4`)
   // opens beside the conversation, where a thread offers that.
@@ -357,12 +420,19 @@ export const ChatMarkdown = memo(function ChatMarkdown({ text, className }: { te
   const fallbackLabel = t("chat_media.image_fallback");
   const gallery = useMemo(() => extractMarkdownImages(body, fallbackLabel), [body, fallbackLabel]);
   const openFrom = useMemo(() => /```|~~~/.test(body) && endsInOpenFence(body) ? body.trimEnd().length : -1, [body]);
+  // Kept while the text stands: a running turn changes the contexts below on
+  // its own events, and only the file references reading them may draw again.
+  // Parsing every answer of the turn on each event hung the desktop window.
+  const drawn = useMemo(
+    () => <ReactMarkdown remarkPlugins={REMARK_PLUGINS} urlTransform={markdownUrlTransform} components={MARKDOWN_COMPONENTS}>{body}</ReactMarkdown>,
+    [body],
+  );
   return <div className={cn("min-w-0 [overflow-wrap:anywhere]", className)} data-file-folders={folders.length ? JSON.stringify(folders) : undefined}>
     <ChatPathOpener.Provider value={openFromAnswer}><ChatPathPrefetch.Provider value={prefetchFromAnswer}><ChatPathDrag.Provider value={dragFromAnswer}><ChatFileStat.Provider value={statFromAnswer}><ImageKeysContext.Provider value={imageKeys}>
       <MediaGalleryContext.Provider value={gallery}>
         <OpenFenceContext.Provider value={openFrom}>
           <FileRefSuffixContext.Provider value={suffixes}>
-            <ReactMarkdown remarkPlugins={REMARK_PLUGINS} urlTransform={markdownUrlTransform} components={MARKDOWN_COMPONENTS}>{body}</ReactMarkdown>
+            {drawn}
           </FileRefSuffixContext.Provider>
         </OpenFenceContext.Provider>
       </MediaGalleryContext.Provider>

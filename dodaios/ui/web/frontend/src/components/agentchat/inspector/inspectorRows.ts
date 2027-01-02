@@ -110,7 +110,7 @@ function helperRow(block: ToolBlock, turn: TurnStatus, t: Translate): InspectorR
   const reported = sub?.status;
   const status: RowStatus = reported === "running" ? "running" : reported === "failed" ? "failed" : reported === "stopped" ? "stopped"
     : reported === "done" ? "done"
-    : block.output === null ? (turn === "running" ? "running" : "stopped") : block.isError ? "failed" : "done";
+    : block.output === null ? (turn === "running" && block.abandonedMs === undefined ? "running" : "stopped") : block.isError ? "failed" : "done";
   return {
     id: block.callId, kind: "helper", status, label: t("run_view.row.helper"), preview: previewOf(title),
     added: 0, removed: 0, durationMs: sub?.durationMs ?? block.durationMs, block,

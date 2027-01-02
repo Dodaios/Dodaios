@@ -71,6 +71,7 @@ _LADDERS: Final[dict[str, tuple[tuple[str, ...], str]]] = {
     "openrouter": (("", "none", "low", "medium", "high", "xhigh"), ""),
     # Same gateway shape as OpenRouter: the model behind the alias decides.
     "litellm": (("", "none", "low", "medium", "high", "xhigh"), ""),
+    "omniroute": (("", "none", "low", "medium", "high", "xhigh"), ""),
     # xAI reasoning_effort: grok-4.7 and grok-4.6 take low..xhigh (their own
     # default is high). grok-4.5 stops at high and treats xhigh as high.
     # "" leaves the model's own default alone.
@@ -87,7 +88,10 @@ _LADDERS: Final[dict[str, tuple[tuple[str, ...], str]]] = {
     "deepseek-harness": (("",), ""),
     "deepseek": (("",), ""),
     "cursor": (("",), ""),
-    "devin": (("",), ""),
+    # Devin models encode reasoning effort in variant UIDs (low..max, none on
+    # GPT-6 Sol/5.x); ``read_devin_models`` narrows the ladder per family and
+    # leaves single-variant families (Adaptive) empty.
+    "devin": (("", "none", "low", "medium", "high", "xhigh", "max"), ""),
     "nvidia": (("", "none", "low", "medium", "high"), ""),
     "ollama": (("", "none", "low", "medium", "high", "max"), ""),
     "local-openai": (("", "none", "low", "medium", "high"), ""),

@@ -73,6 +73,15 @@ _RUNNER_SPECS: dict[str, dict[str, Any]] = {
         "acp": True,
         "close_on": "acp_prompt",
     },
+    "devin-cloud-cli": {
+        "shape": "acp",
+        "keep_stdin": True,
+        "control_init": None,
+        "stdin_text": None,
+        "env": {},
+        "acp": True,
+        "close_on": "acp_prompt",
+    },
     "opencode-cli": {
         "shape": "opencode",
         "keep_stdin": False,

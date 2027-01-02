@@ -137,48 +137,11 @@ class EventsMixin(_HostBase):
         return session is not None and str(getattr(session, "surface", "") or "") == SURFACE
 
     def _refresh_picture_handoffs(self, session: Any) -> None:
-        """Register the Dodaios chat's earlier pictures again (off the event loop).
-
-        A lead conversation and all of its side threads are one chat to the
-        person, so earlier screenshots from both the parent session and its
-        recent side threads are refreshed under the canonical conversation
-        scope.
-        """
+        """Register the Dodaios chat's earlier pictures again (off the event loop)."""
         try:
-            from dodaios.agent_chat.side_threads import conversation_of
-            from dodaios.core.image_references import register_chat_parent
-
-            canonical_id = conversation_of(self, session.session_id)
-            if canonical_id != session.session_id:
-                register_chat_parent(session.session_id, canonical_id)
-            events = list(
-                self.store.list_events(
-                    canonical_id, tail=_s.chat_attachments.EARLIER_PICTURES_EVENTS
-                )
+            events = self.store.list_events(
+                session.session_id, tail=_s.chat_attachments.EARLIER_PICTURES_EVENTS
             )
-            list_sides = getattr(self.store, "side_threads", None)
-            if callable(list_sides):
-                try:
-                    side_rows = list(list_sides(canonical_id))[-20:]
-                except (
-                    _s.sqlite3.Error,
-                    OSError,
-                    RuntimeError,
-                    ValueError,
-                    KeyError,
-                    AttributeError,
-                ):
-                    _s.log.debug(
-                        "chat: side thread rows not listed for picture refresh", exc_info=True
-                    )
-                    side_rows = []
-                for row in side_rows:
-                    side_id = str(row.get("session_id") or "")
-                    if not side_id:
-                        continue
-                    register_chat_parent(side_id, canonical_id)
-                    events.extend(self.store.list_events(side_id, tail=20))
-                events.sort(key=lambda ev: int(ev.get("ts_ms") or 0))
             _s.chat_attachments.refresh_handoffs(session.cwd, events, session_id=session.session_id)
         except Exception:  # noqa: BLE001 - only the earlier pictures go unoffered; the turn runs
             _s.log.warning("chat: earlier pictures not re-registered", exc_info=True)
@@ -186,25 +149,6 @@ class EventsMixin(_HostBase):
     def _restore_field_save(self, session_id: str, spec: CredentialSpec) -> Callable | None:
         owner = spec.agent or self._vault_owner(session_id)
         return self._restore_credential_save(session_id, spec, owner)
-
-    @staticmethod
-    def _media_key(session_id: str, payload: dict[str, Any]) -> tuple[str, ...]:
-        keys = ("turn_id", "agent_id", "call_id")
-        return (session_id, *(str(payload.get(k) or "") for k in keys))
-
-    def _image_event(
-        self, session_id: str, event: dict[str, Any]
-    ) -> dict[str, Any] | None:
-        if event.get("kind") not in {
-            "tool_call", "tool_result", "image_preview", "turn_finished",
-            "conversation_cleared", "user_message",
-        }:
-            return event
-        from dodaios.agent_chat.image_activity import ImageActivity
-
-        if not hasattr(self, "_image_activity"):
-            self._image_activity = ImageActivity()
-        return self._image_activity.apply(session_id, event)
 
     def _vault_owner(self, session_id: str) -> str | None:
         """Whose credential vault masks this chat's events, or ``None``.
@@ -235,54 +179,19 @@ class EventsMixin(_HostBase):
         owners[session_id] = owner
         return owner
 
-    def _maybe_cancel_voice_draft(self, event: dict[str, Any], payload: dict[str, Any]) -> None:
-        if event.get("kind") != "draft_resolved":
-            return
-        draft_id = str(payload.get("draft_id") or "")
-        if not draft_id:
-            return
-        from dodaios.agent_chat.voice_chat_cards import (
-            cancel_linked_voice_confirm,
-            has_linked_voice_confirm,
-        )
+    def _image_event(
+        self, session_id: str, event: dict[str, Any]
+    ) -> dict[str, Any] | None:
+        if event.get("kind") not in {
+            "tool_call", "tool_result", "image_preview", "turn_finished",
+            "conversation_cleared", "user_message",
+        }:
+            return event
+        from dodaios.agent_chat.image_activity import ImageActivity
 
-        if not has_linked_voice_confirm(draft_id):
-            return
-        task = asyncio.create_task(
-            cancel_linked_voice_confirm(draft_id), name=f"voice-draft-cancel-{draft_id[:8]}"
-        )
-        tasks: set[asyncio.Task[Any]] = self.__dict__.setdefault("_voice_draft_tasks", set())
-        tasks.add(task)
-        task.add_done_callback(tasks.discard)
-
-    @staticmethod
-    def _media_normalizable(kind: Any, payload: dict[str, Any]) -> tuple[bool, bool]:
-        is_call_msg = kind == "notice" and payload.get("kind") == "call_message"
-        is_queued_attachments = (
-            kind == "notice"
-            and payload.get("kind") == "message_queued"
-            and bool(payload.get("attachments"))
-        )
-        should = (
-            kind in {"assistant_text", "tool_result", "user_message"}
-            or is_call_msg
-            or is_queued_attachments
-        )
-        return should, is_call_msg
-
-    def _remember_media_tool(
-        self, kind: Any, call_key: tuple[str, ...], payload: dict[str, Any]
-    ) -> None:
-        if not hasattr(self, "_media_calls"):
-            self._media_calls: dict[tuple[str, ...], tuple[str, bool]] = {}
-        if kind == "tool_call" and call_key[-1]:
-            from dodaios.agent_chat.media import is_node_inspection
-
-            # Keep only the delivery decision, never the whole node spec.
-            if len(self._media_calls) > 4096:
-                self._media_calls.clear()
-            name = str(payload.get("name") or "")
-            self._media_calls[call_key] = name, is_node_inspection(name, payload.get("input"))
+        if not hasattr(self, "_image_activity"):
+            self._image_activity = ImageActivity()
+        return self._image_activity.apply(session_id, event)
 
     async def _emit(self, session_id: str, event: dict[str, Any]) -> None:
         # Every runner's reply passes here, so no reader sees the raw block.
@@ -308,29 +217,23 @@ class EventsMixin(_HostBase):
             return
         event = selected
         payload = event.get("payload") or {}
-        call_key = self._media_key(session_id, payload)
-        self._remember_media_tool(event.get("kind"), call_key, payload)
-        self._maybe_cancel_voice_draft(event, payload)
-        should_norm, is_call_msg = self._media_normalizable(event.get("kind"), payload)
-        if should_norm:
-            from dodaios.agent_chat.media import (
-                node_inspection_log,
-                normalize_media_event,
-                temp_roots,
-            )
+        call_key = (session_id, str(payload.get("call_id") or ""))
+        if not hasattr(self, "_tool_call_names"):
+            self._tool_call_names: dict[tuple[str, str], str] = {}
+        if event.get("kind") == "tool_call" and call_key[1]:
+            # Media delivery needs to know which tool a result came from: what
+            # a Read or a web search merely saw is not a picture for the chat.
+            if len(self._tool_call_names) > 4096:
+                self._tool_call_names.clear()
+            self._tool_call_names[call_key] = str(payload.get("name") or "")
+        if event.get("kind") in {"assistant_text", "tool_result", "user_message"}:
+            from dodaios.agent_chat.media import normalize_media_event, temp_roots
 
-            tool_name, inspection = (
-                self._media_calls.pop(call_key, ("", False))
+            tool_name = (
+                self._tool_call_names.pop(call_key, "")
                 if event.get("kind") == "tool_result"
-                else ("", False)
+                else ""
             )
-            if inspection:
-                # The runner has already seen the pictures. Only the textual
-                # result goes to history and subscribers, with no media import.
-                await self._publish_event_off_loop(
-                    session_id, await asyncio.to_thread(node_inspection_log, event)
-                )
-                return
             from dodaios.core.paths import repo_root, resolve_outputs_root
 
             session = await asyncio.to_thread(self.store.get_session, session_id)
@@ -343,17 +246,12 @@ class EventsMixin(_HostBase):
                         outputs_root=resolve_outputs_root(repo_root()),
                         scope=session_id,
                         tool_name=tool_name,
-                        # A coding agent (or an in-call graphic) saves what it only
-                        # wants to show outside the person's repository, and cites
-                        # workspace image assets inline without auto-embedding blocks
-                        # unless written with explicit ``![...](...)`` syntax.
-                        extra_roots=(
-                            temp_roots()
-                            if (session.surface == "agent" or is_call_msg)
-                            else ()
-                        ),
+                        # A coding agent saves what it only wants to show
+                        # outside the person's repository, and often works in
+                        # another worktree of the thread's repository.
+                        extra_roots=temp_roots() if session.surface == "agent" else (),
+                        allow_worktrees=session.surface == "agent",
                         preview_images=session.surface == "agent",
-                        prose_images=session.surface != "agent" and not is_call_msg,
                     )
                 except (OSError, ValueError):
                     _s.log.warning("agent chat: media normalization failed", exc_info=True)
@@ -387,8 +285,9 @@ class EventsMixin(_HostBase):
         time: the Dodaios Bar stopped mid-dictation, the key release waited and
         nothing was pasted. The write now runs beside the loop; a lock per
         session keeps the events of a chat in the order they were sent.
-        Finishing a turn reads its history, which can wait on the same
-        store lock. Keep that read and the final commit on a worker too.
+        Transient events (no write) keep the inline path. Finishing a turn reads
+        its history, which can wait on the same store lock; keep that read and
+        the final commit on a worker too.
         """
         async with self._publish_lock(session_id):
             if event.get("kind") in {"turn_finished", "error"}:
@@ -439,29 +338,11 @@ class EventsMixin(_HostBase):
                 return None
             # The raw error, before it is made readable: seat health reads its words.
             _s.seat_outcomes.observe_turn_finished(self, session_id, event, loop=loop)
+            _s.limit_resume.observe_turn_finished(self, session_id, event, loop=loop)
             event = _s.token_efficiency.annotate_turn_finished(self.store, session_id, event)
-            payload = event["payload"]
-            if payload.get("status") == "error" and "usage_limit" not in payload:
-                # A runner without a limit signal of its own: its words decide.
-                from dodaios.agent_chat.limit_resume import usage_limit
-
-                if limit := usage_limit(payload.get("error")):
-                    event = {**event, "payload": {**payload, "usage_limit": limit}}
         if event.get("kind") in {"turn_finished", "error"}:
             event = self._readable_error(session_id, event)
         stored = self.store.append_event(session_id, event)
-        if event.get("kind") == "turn_finished":
-            finished_id = str((event.get("payload") or {}).get("turn_id") or "")
-            if finished_id:
-                try:
-                    self.store.delete_remote_turn(session_id, finished_id)
-                except _s.sqlite3.Error as exc:
-                    _s.log.debug(
-                        "agent chat %s: remote turn cleanup failed for %s: %s",
-                        session_id,
-                        finished_id,
-                        exc,
-                    )
         return event, stored
 
     def _finish_publication(
@@ -480,6 +361,16 @@ class EventsMixin(_HostBase):
             # must already read the turn as over (``reports_running``).
             run = self._running.get(session_id)
             finished_id = str((event.get("payload") or {}).get("turn_id") or "")
+            if finished_id:
+                try:
+                    self.store.delete_remote_turn(session_id, finished_id)
+                except _s.sqlite3.Error as exc:
+                    _s.log.debug(
+                        "agent chat %s: remote turn cleanup failed for %s: %s",
+                        session_id,
+                        finished_id,
+                        exc,
+                    )
             if run is not None and run.turn_id == finished_id:
                 run.finished = True
         self._deliver_event(session_id, stored)

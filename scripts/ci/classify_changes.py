@@ -150,6 +150,7 @@ _BROWSER_FILES = {
 # diagnosis, the screen-context routes, the CLI relay and the bundle-id constants
 # are consumers too and are listed by file.
 _MACOS_PREFIXES = (
+    "dodaios/ui/web/settings_routes/",
     "install/",
     "dodaios/appshot/",
     "dodaios/audio/",
@@ -195,7 +196,6 @@ _MACOS_FILES = {
     "dodaios/tasks/event_catalog.py",
     "dodaios/ui/web/permissions_routes.py",
     "dodaios/ui/web/screen_context_routes.py",
-    "dodaios/ui/web/settings_routes.py",
     "tests/contract/test_permission_service_contract.py",
     "tests/fakes/fake_permission_service.py",
     "tests/fakes/fake_tcc.py",
@@ -216,6 +216,7 @@ _INSTALLER_FILES = {
     "dodaios/__main__.py",
     "dodaios/setup/prefetch.py",
     "dodaios/setup/model_report.py",
+    "dodaios/speech/wake_model_fetch.py",
     "dodaios/core/wake_model.py",
     "dodaios/plugins/wake/dodaios_provider.py",
     "dodaios/assets/wakeword/dodaios.npz",
@@ -228,6 +229,7 @@ _INSTALLER_FILES = {
 # helper that finishes it, and the installer scripts it hands over to. Each
 # OS replaces a running app differently, so this lane runs on all three.
 _UPDATER_PREFIXES = (
+    "dodaios/ui/web/settings_routes/",
     "dodaios/core/installer_update",
     "dodaios/core/frozen",
     "dodaios/desktop_shell/relauncher",
@@ -247,7 +249,6 @@ _UPDATER_FILES = {
     "dodaios/__main__.py",
     "dodaios/ui/desktop_app.py",
     "dodaios/ui/web/launcher.py",
-    "dodaios/ui/web/settings_routes.py",
     ".github/workflows/desktop-installers.yml",
 } | _DEPS_FILES
 

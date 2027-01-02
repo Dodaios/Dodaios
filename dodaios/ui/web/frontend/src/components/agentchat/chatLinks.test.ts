@@ -4,6 +4,7 @@ import { chatLinkAction, chatUrlTransform, nativePathFromMarkdownUrl, pageRefFro
 describe("chat file links", () => {
   it.each([
     ["C:/Users/me/Clip.mp4", "C:/Users/me/Clip.mp4"],
+    ["/D:/IdeaProjects/project/clip.mp4", "D:/IdeaProjects/project/clip.mp4"],
     ["C:\\Users\\me\\Clip.mp4", "C:\\Users\\me\\Clip.mp4"],
     ["file:///C:/Users/me/My%20Clip.mp4", "C:/Users/me/My Clip.mp4"],
     ["file://C:/Users/me/Clip.mp4", "C:/Users/me/Clip.mp4"],
@@ -94,5 +95,18 @@ describe("chat page links", () => {
   ])("leaves %s alone", (raw) => {
     expect(pageRefFromMarkdownUrl(raw)).toBeNull();
     expect(pageRefFromChatHref(chatUrlTransform(raw))).toBeNull();
+  });
+});
+
+describe("percent-encoded backslashes in a link", () => {
+  it.each([
+    ["C:%5CUsers%5Cme%5CClip.mp4", "C:\\Users\\me\\Clip.mp4"],
+    ["~%5CDownloads%5Cclip.mp4", "~\\Downloads\\clip.mp4"],
+  ])("reads %s as a local path", (raw, expected) => {
+    expect(chatUrlTransform(raw)).toBe("#jarvis-local=" + encodeURIComponent(expected));
+  });
+
+  it("still refuses a network share written that way", () => {
+    expect(chatUrlTransform("%5C%5Cserver%5Cshare%5Cclip.mp4").startsWith("#jarvis-local=")).toBe(false);
   });
 });

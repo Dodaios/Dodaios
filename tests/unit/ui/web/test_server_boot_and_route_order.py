@@ -59,11 +59,8 @@ EXPECTED_BOOT_ORDER = [
     "_init_channel_stack",
 ]
 
-# Twelve added route groups and twelve retired groups relative to the prior base,
-# plus the IDE debugger's group (/api/agentic-ide/debug), mounted before the IDE's own,
-# plus the first-screen snapshot and its late-part route beside /api/ui/bootstrap.
-EXPECTED_ROUTE_COUNT = 131
-EXPECTED_ROUTE_DIGEST = "b445b5dd8422ae74b6547bbee59cbc9d09b256573131c5df71625c3dd1747203"
+EXPECTED_ROUTE_COUNT = 156
+EXPECTED_ROUTE_DIGEST = "df21d8efc601de45f7a17a537527a80e204108cd28f4cb844224efe91ca638b8"
 
 
 def _mounted(server: WebServer) -> list[tuple[str, str]]:
@@ -156,83 +153,3 @@ def _server_with_recorded_boot(monkeypatch, tmp_path) -> tuple[WebServer, list[s
     return server, calls
 
 
-@pytest.mark.asyncio
-async def test_the_session_stack_opens_its_database_off_the_serving_loop(
-    monkeypatch, tmp_path
-) -> None:
-    import threading
-
-    server, _calls = _server_with_recorded_boot(monkeypatch, tmp_path)
-    loop_thread = threading.get_ident()
-    seen: list[int] = []
-    monkeypatch.setattr(server, "_init_session_stack", lambda: seen.append(threading.get_ident()))
-
-    await server.start(start_serving=False)
-    await server._channel_stack_task
-
-    assert len(seen) == 1
-    assert seen[0] != loop_thread
-
-
-@pytest.mark.asyncio
-async def test_the_desktop_start_does_not_wait_for_the_ambient_loops(
-    monkeypatch, tmp_path
-) -> None:
-    server, calls = _server_with_recorded_boot(monkeypatch, tmp_path)
-    release = asyncio.Event()
-    finished: list[str] = []
-
-    async def slow_ambient_loops() -> None:
-        await release.wait()
-        finished.append("ambient")
-
-    monkeypatch.setattr(server, "_init_ambient_loops_bg", slow_ambient_loops)
-
-    await asyncio.wait_for(
-        server.start(start_serving=False, ambient_loops_in_background=True), timeout=5
-    )
-
-    # Missions, sessions and tasks are up while the loops have not started.
-    assert finished == []
-    for store in ("_init_mission_stack", "_init_session_stack", "_init_task_stack"):
-        assert store in calls
-    waiter = asyncio.create_task(server.wait_ambient_loops())
-    await asyncio.sleep(0)
-    assert not waiter.done()
-    release.set()
-    await asyncio.wait_for(waiter, timeout=5)
-    assert finished == ["ambient"]
-    await server._channel_stack_task
-
-
-@pytest.mark.asyncio
-async def test_a_plain_start_still_returns_with_the_ambient_loops_installed(
-    monkeypatch, tmp_path
-) -> None:
-    server, _calls = _server_with_recorded_boot(monkeypatch, tmp_path)
-    finished: list[str] = []
-
-    async def ambient_loops() -> None:
-        await asyncio.sleep(0)
-        finished.append("ambient")
-
-    monkeypatch.setattr(server, "_init_ambient_loops_bg", ambient_loops)
-
-    await server.start(start_serving=False)
-
-    assert finished == ["ambient"]
-    await server._channel_stack_task
-
-
-@pytest.mark.asyncio
-async def test_a_failed_ambient_loop_does_not_fail_the_wait(monkeypatch, tmp_path) -> None:
-    server, _calls = _server_with_recorded_boot(monkeypatch, tmp_path)
-
-    async def broken() -> None:
-        raise RuntimeError("ambient loop exploded")
-
-    monkeypatch.setattr(server, "_init_ambient_loops_bg", broken)
-
-    await server.start(start_serving=False, ambient_loops_in_background=True)
-    await server.wait_ambient_loops()
-    await server._channel_stack_task

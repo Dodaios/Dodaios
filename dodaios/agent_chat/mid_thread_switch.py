@@ -1,7 +1,7 @@
 """In-place mid-thread runner and model switching for agent-chat sessions.
 
-Allows a coding thread (or society/agent chat) to switch coding-agent runners
-or models mid-conversation while preserving the same
+Allows a coding thread (or society/agent chat) to switch coding-agent runners,
+ACP runtimes, or models mid-conversation while preserving the same
 ``session_id``, working directory / worktree, and event timeline.
 
 When switching across CLI families, the previous CLI's native resume id
@@ -14,25 +14,24 @@ A ``runner_switched`` timeline event records the transition.
 from __future__ import annotations
 
 import logging
-from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Any
 
 from dodaios.agent_chat import context_handover, thread_sessions
 from dodaios.agent_chat.catalog import PROVIDER_ROWS, provider_row
 from dodaios.agent_chat.events import make_event
-from dodaios.agent_chat.permissions import ladder_key
+from dodaios.agent_chat.permissions import PLAN_MODES, ladder_key, normalize_permission
 from dodaios.agent_chat.runner_cli.plans import CLI_RUNNERS
+EXTERNAL_RUNTIME_RUNNERS: frozenset[str] = frozenset()
+
 from dodaios.agent_chat.service import (
     NoSuchSession,
     SessionBusy,
-    access_raised,
-    folded_access,
-    picked_access,
     resolve_runner,
     session_runner,
 )
 from dodaios.agent_chat.store import AgentChatSession
+RUNNER_RUNTIMES: dict[str, str] = {}
 
 log = logging.getLogger(__name__)
 
@@ -73,7 +72,10 @@ class SwitchResult:
 
 
 def _current_runner(session: AgentChatSession) -> str:
-    """Resolve the session's active runner."""
+    """Resolve the session's active runner, including ACP external runtimes."""
+    runtime = str(getattr(session, "runtime", "") or "").strip().lower()
+    if runtime in EXTERNAL_RUNTIME_RUNNERS:
+        return EXTERNAL_RUNTIME_RUNNERS[runtime]
     resolved = session_runner(session)
     if resolved != "unknown":
         return resolved
@@ -81,26 +83,52 @@ def _current_runner(session: AgentChatSession) -> str:
     return row.runner if row is not None else session.provider
 
 
-def _resolve_target(session: AgentChatSession, target: str) -> tuple[str, str]:
-    """Map a requested runner id or provider id to ``(provider, runner)``."""
+def _resolve_target(session: AgentChatSession, target: str) -> tuple[str, str, str]:
+    """Map a requested runner id, ACP runtime, or provider id to ``(provider, runner, runtime)``."""
     raw = (target or "").strip().lower()
     if not raw:
         raise ValueError("Target runner is required.")
 
-    # 1. Registered CLI runner id from runner_cli/plans.py
+    # 1. ACP runtime runner id (e.g. from RUNNER_RUNTIMES)
+    if raw in RUNNER_RUNTIMES:
+        return session.provider, raw, RUNNER_RUNTIMES[raw]
+
+    # 2. ACP runtime name (e.g. value in RUNNER_RUNTIMES)
+    for runner_id, runtime_name in RUNNER_RUNTIMES.items():
+        if raw == runtime_name:
+            return session.provider, runner_id, runtime_name
+
+    # 3. Registered CLI runner id from runner_cli/plans.py
     if raw in CLI_RUNNERS:
         matched = next((r for r in PROVIDER_ROWS if r.runner == raw), None)
-        return (matched.id if matched is not None else raw), raw
+        return (matched.id if matched is not None else raw), raw, ""
 
-    # 2. Catalog provider id (CLI-backed or API-backed)
+    # 4. Catalog provider id (CLI-backed or API-backed)
     row = provider_row(raw)
     if row is not None:
         resolved = resolve_runner(row.id, surface=session.surface)
         if resolved == "unknown":
             resolved = row.runner
-        return row.id, resolved
+        return row.id, resolved, ""
 
     raise ValueError(f"Unsupported runner or provider: {target!r}")
+
+
+def carried_permissions(
+    session: AgentChatSession, from_runner: str, to_runner: str
+) -> tuple[str, str]:
+    """Map the session's permission_mode and build_mode onto the target runner's ladder."""
+    before_ladder = ladder_key(session.surface, from_runner)
+    target_ladder = ladder_key(session.surface, to_runner)
+    permission = normalize_permission(target_ladder, session.permission_mode, source=before_ladder)
+    build = (
+        normalize_permission(target_ladder, session.build_mode, source=before_ladder)
+        if session.build_mode and permission in PLAN_MODES
+        else ""
+    )
+    if build in PLAN_MODES:
+        build = ""
+    return permission, build
 
 
 def _count_carried_messages(history: list[dict[str, Any]]) -> int:
@@ -159,7 +187,6 @@ def switch_session_runner(
         model=model,
         reason="runner_switch",
         publish_event=getattr(service, "_publish_event", None),
-        access=picked_access,  # somebody orders it; the app's own failover only goes on
     )
     # Manual switch supersedes any previously recorded automatic-failover home runner.
     try:
@@ -171,6 +198,55 @@ def switch_session_runner(
     return result
 
 
+def _switch_update_fields(
+    session: Any,
+    *,
+    from_provider: str,
+    to_provider: str,
+    to_model: str,
+    to_runtime: str,
+    permission: str,
+    build: str,
+    cross_family: bool,
+    active_turn_id: str,
+    pending_handover: str,
+) -> dict[str, Any]:
+    fields: dict[str, Any] = {
+        "provider": to_provider,
+        "model": to_model,
+        "runtime": to_runtime,
+        "permission_mode": permission,
+        "build_mode": build,
+    }
+    if not cross_family:
+        return fields
+    fields["vendor_session"] = ""
+    existing_cli_title = str(getattr(session, "cli_title", "") or "")
+    if existing_cli_title:
+        fields["cli_title"] = existing_cli_title
+    # A live failover consumes this packet immediately. Only an idle
+    # switch needs to keep it for the next turn.
+    fields["pending_handover"] = "" if active_turn_id else pending_handover
+    if to_provider != from_provider:
+        fields["account_id"] = ""
+    return fields
+
+
+def _switch_session_patch(updated: Any, *, cross_family: bool) -> dict[str, Any]:
+    patch: dict[str, Any] = {
+        "provider": updated.provider,
+        "model": updated.model,
+        "runtime": updated.runtime,
+        "permission_mode": updated.permission_mode,
+        "build_mode": updated.build_mode,
+    }
+    if cross_family:
+        patch["vendor_session"] = ""
+        if updated.cli_title:
+            patch["cli_title"] = updated.cli_title
+    return patch
+
+
 def switch_session_runner_internal(
     store: Any,
     session_id: str,
@@ -180,7 +256,6 @@ def switch_session_runner_internal(
     reason: str = "runner_switch",
     publish_event: Any = None,
     active_turn_id: str = "",
-    access: Callable[[Any, str], dict[str, str]] = folded_access,
 ) -> SwitchResult:
     """Switch a session's runner/model in place without checking ``is_running``.
 
@@ -194,7 +269,7 @@ def switch_session_runner_internal(
     from_runner = _current_runner(session)
     from_provider = session.provider
     from_model = session.model
-    to_provider, to_runner = _resolve_target(session, runner)
+    to_provider, to_runner, to_runtime = _resolve_target(session, runner)
     to_model = model.strip()
     if not to_model and to_provider != from_provider:
         target_row = provider_row(to_provider)
@@ -228,37 +303,31 @@ def switch_session_runner_internal(
         if packet is not None:
             pending_handover = packet.block
 
-    fields: dict[str, Any] = {
-        "provider": to_provider,
-        "model": to_model,
-        **access(session, ladder_key(session.surface, to_runner)),
-    }
-    if cross_family:
-        fields["vendor_session"] = ""
-        # A live failover consumes this packet immediately. Only an idle
-        # switch needs to keep it for the next turn.
-        fields["pending_handover"] = "" if active_turn_id else pending_handover
-        if to_provider != from_provider:
-            fields["account_id"] = ""
+    permission, build = carried_permissions(session, from_runner, to_runner)
+    fields = _switch_update_fields(
+        session,
+        from_provider=from_provider,
+        to_provider=to_provider,
+        to_model=to_model,
+        to_runtime=to_runtime,
+        permission=permission,
+        build=build,
+        cross_family=cross_family,
+        active_turn_id=active_turn_id,
+        pending_handover=pending_handover,
+    )
 
     updated = store.update_session(session_id, **fields)
     if updated is None:
         raise NoSuchSession(session_id)
 
-    def _emit(*events: dict[str, Any] | None) -> None:
-        publish = publish_event if callable(publish_event) else store.append_event
-        for event in filter(None, events):
-            publish(session_id, event)
+    def _emit(event: dict[str, Any]) -> None:
+        if callable(publish_event):
+            publish_event(session_id, event)
+        else:
+            store.append_event(session_id, event)
 
-    session_patch = {
-        "provider": updated.provider,
-        "model": updated.model,
-        "permission_mode": updated.permission_mode,
-        "build_mode": updated.build_mode,
-    }
-    if cross_family:
-        session_patch["vendor_session"] = ""
-    _emit(make_event("session_updated", session_patch))
+    _emit(make_event("session_updated", _switch_session_patch(updated, cross_family=cross_family)))
 
     switch_payload: dict[str, Any] = {
         "from_runner": from_runner,
@@ -270,7 +339,7 @@ def switch_session_runner_internal(
         "carried_messages": carried,
         "reason": reason,
     }
-    _emit(make_event(RUNNER_SWITCHED_EVENT, switch_payload), access_raised(session, updated))
+    _emit(make_event(RUNNER_SWITCHED_EVENT, switch_payload))
 
     log.info(
         "agent chat %s: mid-thread switch (%s) %s (%s) -> %s (%s), carried=%d, cleared_vendor=%s",

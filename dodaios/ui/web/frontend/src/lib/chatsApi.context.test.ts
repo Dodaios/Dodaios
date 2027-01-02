@@ -1,5 +1,5 @@
 import { afterEach, expect, it, vi } from "vitest";
-import { resumeConversation, startNewVoiceRun } from "./chatsApi";
+import { detailToMessages, resumeConversation, startNewVoiceRun } from "./chatsApi";
 
 afterEach(() => vi.unstubAllGlobals());
 
@@ -20,4 +20,23 @@ it("finishes an old resume before applying the next selection or a fresh context
   expect(requests).toEqual([
     "/api/chats/voice/first/resume", "/api/chats/voice/second/resume", "/api/chats/voice/new",
   ]);
+});
+
+it("carries a stored voice caption's display translation into history messages", () => {
+  const [message] = detailToMessages({
+    kind: "voice",
+    id: "call",
+    title: "",
+    messages: [{
+      role: "assistant",
+      text: "Good morning!",
+      ts_ms: 10,
+      display_text: " Bom dia! ",
+      display_language: "pt",
+    }],
+  });
+
+  expect(message.content).toBe("Good morning!");
+  expect(message.displayText).toBe("Bom dia!");
+  expect(message.displayLanguage).toBe("pt");
 });

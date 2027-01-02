@@ -64,8 +64,10 @@ export interface SplitThread {
   projectId: string;
 }
 
-/** How many threads can sit side by side, the main column included. */
-export const MAX_THREAD_COLUMNS = 4;
+/** How many threads may sit side by side, the main column included: the choices in Settings. */
+export const THREAD_COLUMN_LIMITS: readonly number[] = [2, 3, 4, 5, 6, 7, 8];
+export const DEFAULT_THREAD_COLUMNS = 4;
+const MOST_THREAD_COLUMNS = Math.max(...THREAD_COLUMN_LIMITS);
 
 /** One column of the thread layout: the main one (`null`) or a side thread. */
 export type ThreadColumn = SplitThread | null;
@@ -89,6 +91,7 @@ const PINNED_KEY = "jarvis.agenticIde.threadPinned.v1";
 const ORDER_KEY = "jarvis.agenticIde.threadOrder.v1";
 const ORDER_AT_KEY = "jarvis.agenticIde.threadOrderAt.v1";
 const SPLIT_KEY = "jarvis.agenticIde.threadSplit.v1";
+const MAX_COLUMNS_KEY = "jarvis.agenticIde.threadMaxColumns.v1";
 /** Bounds on the two maps kept in storage — oldest entries go first. */
 const MAX_REMEMBERED = 400;
 /**
@@ -146,6 +149,11 @@ const parseThreadOrder = (raw: unknown): Record<string, string[]> | null => {
   }));
 };
 
+const parseMaxColumns = (raw: unknown): number | null =>
+  typeof raw === "number" && THREAD_COLUMN_LIMITS.includes(raw) ? raw : null;
+
+const readMaxColumns = (): number => read(MAX_COLUMNS_KEY, parseMaxColumns, DEFAULT_THREAD_COLUMNS);
+
 const parseSplit = (raw: unknown): { split: SplitThread[]; mainAt: number } | null => {
   if (!raw || typeof raw !== "object" || Array.isArray(raw)) return null;
   const row = raw as Record<string, unknown>;
@@ -155,7 +163,8 @@ const parseSplit = (raw: unknown): { split: SplitThread[]; mainAt: number } | nu
     const { sessionId, projectId } = entry as Record<string, unknown>;
     if (typeof sessionId !== "string" || !sessionId || split.some((thread) => thread.sessionId === sessionId)) continue;
     split.push({ sessionId, projectId: typeof projectId === "string" ? projectId : "" });
-    if (split.length >= MAX_THREAD_COLUMNS - 1) break;
+    // Not the person's own limit: lowering that never closes a column already open.
+    if (split.length >= MOST_THREAD_COLUMNS - 1) break;
   }
   const mainAt = typeof row.mainAt === "number" && Number.isInteger(row.mainAt) ? Math.max(0, Math.min(row.mainAt, split.length)) : 0;
   return { split, mainAt };
@@ -200,7 +209,10 @@ interface IdeThreadsState {
   split: SplitThread[];
   /** Where the main column sits among the side ones: 0 is the far left. */
   mainAt: number;
+  /** The person's limit on columns, the main one included; it only stops new ones from opening. */
+  maxColumns: number;
 
+  setMaxColumns: (limit: number) => void;
   setLayout: (layout: IdeLayout) => void;
   /** Show a terminal agent where the main column's thread is; nothing else on screen changes. */
   openPane: (pane: OpenPane) => void;
@@ -278,6 +290,14 @@ export const useIdeThreadsStore = create<IdeThreadsState>((set, get) => ({
   focusNonce: 0,
   beforeTeamDraft: null,
   ...read(SPLIT_KEY, parseSplit, { split: [], mainAt: 0 }),
+  maxColumns: readMaxColumns(),
+
+  setMaxColumns: (limit) => {
+    const maxColumns = parseMaxColumns(limit);
+    if (maxColumns === null) return;
+    write(MAX_COLUMNS_KEY, maxColumns);
+    set({ maxColumns });
+  },
 
   setLayout: (layout) => {
     if (get().layout === layout) return;
@@ -415,7 +435,7 @@ export const useIdeThreadsStore = create<IdeThreadsState>((set, get) => ({
       if (from >= 0) {
         columns.splice(from, 1);
         if (from < at) at -= 1;
-      } else if (columns.length >= MAX_THREAD_COLUMNS) {
+      } else if (columns.length >= state.maxColumns) {
         return;
       }
       columns.splice(at, 0, thread);
@@ -435,6 +455,14 @@ export const useIdeThreadsStore = create<IdeThreadsState>((set, get) => ({
     get().openThread(heir.sessionId, heir.projectId);
   },
 }));
+
+// Settings may be open in another window of the app: take its new limit over.
+if (typeof window !== "undefined") {
+  window.addEventListener("storage", (event) => {
+    if (event.key === MAX_COLUMNS_KEY) useIdeThreadsStore.setState({ maxColumns: readMaxColumns() });
+  });
+}
+
 
 /** The backend's marks replace the copies here; a thread archived elsewhere leaves the screen as if archived here. */
 onThreadMarks(({ pinned, archived, order }) => {

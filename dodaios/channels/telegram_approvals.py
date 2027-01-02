@@ -66,25 +66,11 @@ class Sent:
 
 
 def owner_chat_id(cfg: Any) -> int | None:
-    """The owner's private chat under a whole config (see ``telegram_owner``)."""
-    return telegram_owner(getattr(getattr(cfg, "integrations", None), "telegram", None))
+    """The configured owner's private chat, never a legacy allowlist entry."""
+    from dodaios.channels.telegram_access import owner_user_id
 
-
-def telegram_owner(telegram: Any) -> int | None:
-    """The owner's private chat: the first allowed user, else the configured chat id."""
-    if telegram is None:
-        return None
-    users = list(getattr(telegram, "allowed_user_ids", None) or [])
-    if users:
-        try:
-            return int(users[0])
-        except (TypeError, ValueError):  # an unreadable id means no owner is known
-            return None
-    try:
-        chat = int(str(getattr(telegram, "chat_id", "") or "0").strip())
-    except ValueError:  # an unreadable id means no owner is known
-        return None
-    return chat if chat > 0 else None  # a group's id is negative, and a group is not the owner
+    telegram = getattr(getattr(cfg, "integrations", None), "telegram", None)
+    return owner_user_id(telegram)
 
 
 def callback_data(decision: str, approval_id: str) -> str:
@@ -209,7 +195,10 @@ class TelegramApprovalBridge:
         if self._source == "slack":
             return slack_owner(channel)
         live = getattr(channel, "telegram_config", None)
-        return telegram_owner(live) if live is not None else owner_chat_id(self._config())
+        if live is not None:
+            from dodaios.channels.telegram_access import owner_user_id
+            return owner_user_id(live)
+        return owner_chat_id(self._config())
 
     def _text(self, payload: dict[str, Any], lang: str = "en", session_id: str = "") -> str:
         """The request in plain words, whole, in ``lang``."""
@@ -401,7 +390,11 @@ class TelegramApprovalBridge:
         sent = self._sent.get(approval_id)
         lang = sent.lang if sent else notification_language("")
         owner = self._owner(self._channel())
-        if owner is None or from_user is None or str(from_user) != str(owner):
+        if self._source == "telegram" and (type(from_user) is not int or from_user != owner):
+            return phrase("telegram_expired", lang)
+        if self._source != "telegram" and (
+            owner is None or from_user is None or str(from_user) != str(owner)
+        ):
             return phrase("telegram_expired", lang)
         if sent is None:
             return phrase("telegram_expired", lang)

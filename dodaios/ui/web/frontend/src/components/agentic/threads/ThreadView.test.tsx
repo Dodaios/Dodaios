@@ -25,6 +25,7 @@ const api = vi.hoisted(() => ({
   createAgentChatSession: vi.fn(),
   sendAgentChatMessage: vi.fn(),
   patchAgentChatSession: vi.fn(),
+  switchAgentChatRunner: vi.fn(),
   searchAgentChatSessions: vi.fn(),
   sendQueuedNow: vi.fn(),
   editQueuedMessage: vi.fn(),
@@ -50,6 +51,19 @@ vi.mock("@/lib/chatLibraryApi", async (importOriginal) => ({
 }));
 
 import { inspectGit, prepareGit } from "@/lib/gitApi";
+// The model picker as it is, noting what the composer hands it.
+const picker = vi.hoisted(() => ({ props: null as null | { lockedProvider: string | null; onPick: (provider: string, model: string) => void } }));
+vi.mock("./ThreadPickers", async (importOriginal) => {
+  const real = await importOriginal<typeof import("./ThreadPickers")>();
+  return {
+    ...real,
+    AgentModelPicker: (props: Parameters<typeof real.AgentModelPicker>[0]) => {
+      picker.props = props;
+      return <real.AgentModelPicker {...props} />;
+    },
+  };
+});
+
 import { ThreadView } from "./ThreadView";
 import { ProjectChatFrame, projectAt } from "./ProjectChat";
 import { setProjectChatHost } from "@/store/threadActionsHost";
@@ -268,6 +282,22 @@ describe("Project chat", () => {
 });
 
 describe("ThreadView", () => {
+  it("keeps a Devin message when no project folder is selected", async () => {
+    const devin = { ...CATALOG.providers[0], id: "devin", label: "Devin", family: "devin", agent: "devin", runner: "devin-cli", keyless: true, auth_signed_in: true };
+    api.fetchAgentChatCatalog.mockResolvedValue({ ...CATALOG, providers: [devin] });
+    useIdeProjectsStore.setState({ projects: [{ ...project, path: "" }] });
+    useThreadChatStore.getState().newChat();
+    render(<ThreadView onScreen />);
+    await waitFor(() => expect(useThreadChatStore.getState().draft.provider).toBe("devin"));
+    expect(useThreadChatStore.getState().draft.cwd).toBe("");
+    const box = screen.getByTestId("thread-composer-input") as HTMLTextAreaElement;
+    fireEvent.change(box, { target: { value: "Fix the build" } });
+    await act(async () => { fireEvent.keyDown(box, { key: "Enter" }); });
+    expect(screen.getByRole("alert").textContent).toContain("Choose a project folder");
+    expect(box.value).toBe("Fix the build");
+    expect(api.createAgentChatSession).not.toHaveBeenCalled();
+  });
+
   it("opens a saved session before project discovery and keeps typed text when it completes", async () => {
     useIdeProjectsStore.setState({ projects: [], loaded: false });
     useIdeThreadsStore.getState().openThread("restored", "p1");
@@ -802,6 +832,14 @@ describe("ThreadView", () => {
     expect(screen.getByText(/What should we build in/)).toBeTruthy();
   });
 
+  it("refreshes the thread picker after the shared Devin sign-in changes", async () => {
+    render(<ThreadView onScreen />);
+    await waitFor(() => expect(api.fetchAgentChatCatalog).toHaveBeenCalled());
+    const before = api.fetchAgentChatCatalog.mock.calls.length;
+    act(() => window.dispatchEvent(new Event("jarvis:devin-account-changed")));
+    await waitFor(() => expect(api.fetchAgentChatCatalog.mock.calls.length).toBeGreaterThan(before));
+  });
+
   it("opens the box while a Claude turn only waits for its background tasks, and sends straight to it", async () => {
     useIdeThreadsStore.setState({ selection: { projectId: "p1", sessionId: "s1" } });
     api.fetchAgentChatSessions.mockResolvedValue([sessionRow()]);
@@ -815,11 +853,13 @@ describe("ThreadView", () => {
       store.ingest({ seq: 4, ts_ms: 1600, kind: "background_wait", payload: { turn_id: "t1", tasks: ["Watch the build"] } });
     });
     const box = screen.getByTestId("thread-composer-input");
-    // Nothing to do but wait: the box reads as between turns, with the send arrow and no Stop.
-    await waitFor(() => expect(screen.queryByTestId("thread-stop")).toBeNull());
-    expect(box.getAttribute("placeholder")).not.toBe("Queue a follow-up for when the agent is done");
-    expect(screen.getByTestId("thread-send").getAttribute("aria-label")).toBe("Send message");
+    // Only waiting on background tasks: empty box keeps Stop so the turn can
+    // always end, while typing switches directly to Send (not Queue).
+    await waitFor(() => expect(box.getAttribute("placeholder")).not.toBe("Queue a follow-up for when the agent is done"));
+    expect(screen.getByTestId("thread-stop")).toBeTruthy();
     fireEvent.change(box, { target: { value: "also run the linter" } });
+    expect(screen.queryByTestId("thread-stop")).toBeNull();
+    expect(screen.getByTestId("thread-send").getAttribute("aria-label")).toBe("Send message");
     await act(async () => { fireEvent.keyDown(box, { key: "Enter" }); });
     await waitFor(() => expect(api.sendAgentChatMessage.mock.calls[0]?.[1]).toBe("also run the linter"));
     // Straight to the agent, never behind the turn.
@@ -836,12 +876,12 @@ describe("ThreadView", () => {
     expect(steered.textContent).toBe("also run the linter");
     expect(within(steered).getByAltText("shot.png").getAttribute("src")).toBe("/files/shot.png");
 
-    // The agent wakes and works again: Stop is back and the next message waits.
+    // The agent wakes and works again: Stop stays available and the next message waits.
     act(() => {
       store.ingest({ seq: 6, ts_ms: 1800, kind: "background_wait", payload: { turn_id: "t1", tasks: [] } });
     });
-    await waitFor(() => expect(screen.getByTestId("thread-stop")).toBeTruthy());
-    expect(box.getAttribute("placeholder")).toBe("Queue a follow-up for when the agent is done");
+    await waitFor(() => expect(box.getAttribute("placeholder")).toBe("Queue a follow-up for when the agent is done"));
+    expect(screen.getByTestId("thread-stop")).toBeTruthy();
   });
 
   it("queues a message typed while the agent works, with no pick to make", async () => {
@@ -1374,7 +1414,7 @@ describe("ThreadTree", () => {
     render(<ThreadTree />);
     await waitFor(() => expect(own().getByText("Fix login test")).toBeTruthy());
     const rows = own().getAllByTestId("thread-tree-subagent");
-    expect(rows.map((row) => row.textContent)).toEqual(["Explore the auth code", "Read the tests"]);
+    expect(rows.map((row) => row.textContent)).toEqual(["Explore the auth codeWorking", "Read the testsDone"]);
     expect(rows.map((row) => row.getAttribute("data-status"))).toEqual(["running", "done"]);
     expect(rows[1].style.paddingLeft).toBe("46px");
 
@@ -1436,16 +1476,21 @@ describe("ThreadTree", () => {
     expect(mark("s3").queryByText("Needs answer")).toBeNull();
   });
 
-  it("lists threads newest first and folds the rest behind Show more after 20", async () => {
+  it("lists threads newest first and folds the rest behind Show more in stages", async () => {
     // Stamps 0..22 in a shuffled order, so the list has to sort them itself.
     api.fetchAgentChatSessions.mockResolvedValue(Array.from({ length: 23 }, (_, index) =>
       sessionRow({ session_id: `s${index}`, cli_title: `Thread ${index}`, updated_ms: (index * 7) % 23 })));
     render(<ThreadTree />);
     const stamps = () => screen.queryAllByTestId(/^thread-row-s\d+$/)
       .map((row) => (Number(row.getAttribute("data-testid")?.slice("thread-row-s".length)) * 7) % 23);
-    await waitFor(() => expect(stamps()).toEqual(Array.from({ length: 20 }, (_, index) => 22 - index)));
-    fireEvent.click(screen.getByRole("button", { name: "Show 3 more" }));
-    expect(stamps()).toEqual(Array.from({ length: 23 }, (_, index) => 22 - index));
+    const all = Array.from({ length: 23 }, (_, index) => 22 - index);
+    await waitFor(() => expect(stamps()).toEqual(all.slice(0, 3)));
+    fireEvent.click(screen.getByRole("button", { name: "Show 20 more" }));
+    expect(stamps()).toEqual(all.slice(0, 5));
+    fireEvent.click(screen.getByRole("button", { name: "Show 18 more" }));
+    expect(stamps()).toEqual(all.slice(0, 15));
+    fireEvent.click(screen.getByRole("button", { name: "Show 8 more" }));
+    expect(stamps()).toEqual(all);
   });
 
   it("draws a day line where the threads cross into an earlier day, and none over today's", async () => {
@@ -1467,6 +1512,56 @@ describe("ThreadTree", () => {
     expect(before(lines[0], screen.getByTestId("thread-row-s2"))).toBe(true);
   });
 });
+
+describe("changing the coding agent of a started thread", () => {
+  const second = {
+    ...CATALOG.providers[0], id: "openai-codex", label: "Second agent", runner: "codex-cli", agent: "codex",
+    permission_modes: [{ id: "full-access", label: "Full access", description: "" }], default_permission_mode: "full-access",
+  };
+
+  async function openStartedThread(row: Partial<AgentChatSession> = {}) {
+    api.fetchAgentChatCatalog.mockResolvedValue({ ...CATALOG, providers: [CATALOG.providers[0], second] });
+    api.fetchAgentChatSessions.mockResolvedValue([sessionRow(row)]);
+    useThreadChatStore.getState().newChat();
+    useIdeThreadsStore.setState({ selection: { projectId: "p1", sessionId: "s1" } });
+    render(<ThreadView onScreen />);
+    await waitFor(() => expect(useThreadChatStore.getState().activeSession?.session_id).toBe("s1"));
+    await waitFor(() => expect(useThreadChatStore.getState().providerById("openai-codex")).toBeTruthy());
+    act(() => {
+      const store = useThreadChatStore.getState();
+      store.ingest({ seq: 1, ts_ms: 1000, kind: "user_message", payload: { text: "fix the login test" } });
+      store.ingest({ seq: 2, ts_ms: 1000, kind: "turn_started", payload: { turn_id: "t1", provider: "claude-api", model: "", effort: "high", runner: "claude-cli" } });
+    });
+  }
+
+  const finishTurn = () => act(() => {
+    useThreadChatStore.getState().ingest({ seq: 3, ts_ms: 2000, kind: "turn_finished", payload: { turn_id: "t1", status: "done", duration_ms: 1000, usage: null, error: null } });
+  });
+
+  it("offers every agent once the turn is over, and only the thread's own while it runs", async () => {
+    await openStartedThread();
+    expect(picker.props?.lockedProvider).toBe("claude-api");
+    finishTurn();
+    expect(picker.props?.lockedProvider).toBeNull();
+  });
+
+  it("keeps a team member on the agent its team runs it on", async () => {
+    await openStartedThread({ team_id: "team-1" });
+    finishTurn();
+    expect(picker.props?.lockedProvider).toBe("claude-api");
+  });
+
+  it("leaves the access mode to the app, so the pick never widens it", async () => {
+    await openStartedThread();
+    finishTurn();
+    api.switchAgentChatRunner.mockResolvedValue({ session: sessionRow({ provider: "openai-codex", permission_mode: "default" }) });
+    await act(async () => { picker.props?.onPick("openai-codex", ""); });
+    // The switch names the agent and the model, never an access mode.
+    await waitFor(() => expect(api.switchAgentChatRunner).toHaveBeenCalledWith("s1", "openai-codex", expect.any(String)));
+    expect(api.patchAgentChatSession).not.toHaveBeenCalled();
+  });
+});
+
 
 describe("ThreadView switching smoothness", () => {
   it("swaps between cached threads before paint and preserves overview layout when hidden at 0x0", async () => {

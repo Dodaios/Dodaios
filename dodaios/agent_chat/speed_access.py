@@ -16,6 +16,8 @@ from dodaios.core.process_utils import NO_WINDOW_CREATIONFLAGS
 log = logging.getLogger(__name__)
 Choices = list[dict[str, str]]
 PLATFORMS = {"codex-cli": "codex", "claude-cli": "claude", "grok-cli": "grok-build"}
+#: These pick their tier through their own protocol, from the plan's allowance.
+OWN_TIER_RUNNERS = frozenset({"devin-cli", "devin-cloud-cli"})
 
 
 def _choice(model: str, tier: str, identity: list[str], *, extra: bool = False) -> dict[str, str]:
@@ -177,7 +179,7 @@ async def available(runner: str, model: str, env: dict[str, str]) -> Choices:
 
 def require_speed_runner(runner: str, speed: str) -> None:
     """A changed subscription must never redirect a speed request to an API seat."""
-    if speed and runner not in PLATFORMS:
+    if speed and runner not in PLATFORMS and runner not in OWN_TIER_RUNNERS:
         raise ValueError("This runner cannot use the selected speed. Select standard speed.")
 
 

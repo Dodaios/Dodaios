@@ -76,7 +76,8 @@ _URL_RE = re.compile(r"https://[^\s\"'<>\\`]+")
 _AUTH_URL_HINT = re.compile(r"oauth|authorize|auth\.|login|device", re.IGNORECASE)
 #: The CLI is asking for the code from the browser.
 _CODE_PROMPT_RE = re.compile(
-    r"paste\s+(?:the\s+)?code|code\s+here|authorization\s+code|enter\s+(?:the\s+)?code",
+    r"paste\s+(?:the\s+)?code|code\s+here|authorization\s+code|enter\s+(?:the\s+)?code"
+    r"|(?:paste|enter)[^\n]{0,40}token",
     re.IGNORECASE,
 )
 
@@ -105,11 +106,14 @@ class _Flow:
     self_contained: bool = False
     message: str = ""
     tail: str = ""
+    #: A pasted long-lived token was handed over: no more output is shown.
+    hide_output: bool = False
     created_at: float = field(default_factory=time.monotonic)
     handle: Any = None
     tree: Any = None
     stop: threading.Event = field(default_factory=threading.Event)
     _raw: str = ""
+    initial_devin_identity: tuple[str, str] | None = None
     #: Matches the code the person pasted, for hiding what the CLI repeats of it.
     _code: re.Pattern[str] | None = field(default=None, repr=False)
 
@@ -176,6 +180,20 @@ def _connected(account: AgentAccount) -> bool:
         return False
 
 
+def _connected_for_flow(flow: _Flow) -> bool:
+    """A Devin account change must not pass on the previous login's status."""
+    if flow.account.platform != "devin":
+        return _connected(flow.account)
+    from dodaios.workspace import devin_cli
+
+    devin_cli.forget_cached_answers()
+    current = devin_cli.auth_status()
+    if current is None or not current.signed_in:
+        return False
+    identity = (current.name, current.email)
+    return flow.initial_devin_identity is None or identity != flow.initial_devin_identity
+
+
 def _mark_onboarded(account: AgentAccount) -> None:
     """Record in the account's own config that first-run setup is behind it.
 
@@ -219,6 +237,10 @@ def _finish(flow: _Flow, status: str, message: str) -> None:
     # next poll, a pane respawn — must already find the marker on disk.
     if status == "success":
         _mark_onboarded(flow.account)
+        if flow.account.platform == "devin":
+            from dodaios.workspace import devin_cli
+
+            devin_cli.forget_cached_answers()
     with flow.lock:
         if flow.status in _FINISHED:
             return
@@ -266,7 +288,7 @@ def _ingest(flow: _Flow, data: str) -> None:
             flow.code_expected = True
         if flow.status == "starting" and (flow.url or flow.code_expected):
             flow.status = "awaiting_input"
-        flow.tail = _visible_tail(cleaned)
+        flow.tail = "" if flow.hide_output else _visible_tail(cleaned)
 
 
 def _reader(flow: _Flow) -> None:
@@ -303,13 +325,13 @@ def _reader(flow: _Flow) -> None:
         # directory, not the process, is what says "done".
         if not flow.self_contained and now - last_verify >= _VERIFY_EVERY_S:
             last_verify = now
-            if _connected(flow.account):
+            if _connected_for_flow(flow):
                 _finish(flow, "success", "Signed in.")
                 return
     if flow.stop.is_set():
         return
     # The child exited by itself — the directory has the last word.
-    if _connected(flow.account):
+    if _connected_for_flow(flow):
         _finish(flow, "success", "Signed in.")
         return
     with flow.lock:
@@ -360,6 +382,15 @@ def start_flow(account: AgentAccount) -> dict[str, Any]:
     for flow in running:
         cancel_flow(flow.flow_id)
 
+    initial_devin_identity: tuple[str, str] | None = None
+    if account.platform == "devin":
+        from dodaios.workspace import devin_cli
+
+        devin_cli.forget_cached_answers()
+        current = devin_cli.auth_status()
+        if current and current.signed_in:
+            initial_devin_identity = (current.name, current.email)
+
     try:
         handle = make_pty_backend().spawn(
             argv=tuple(argv),
@@ -377,10 +408,12 @@ def start_flow(account: AgentAccount) -> dict[str, Any]:
     flow = _Flow(
         flow_id=uuid4().hex,
         account=account,
-        self_contained=single_logins.get(account.platform) is not None,
+        initial_devin_identity=initial_devin_identity,
     )
     flow.handle = handle
     flow.message = "Starting the sign-in…"
+    # The manual token flow always ends with a paste, however the CLI words it.
+    flow.code_expected = "--force-manual-token-flow" in argv
     flow.tree = make_process_tree(f"login:{account.id}")
     try:
         flow.tree.assign(int(getattr(handle, "pid", 0) or 0))
@@ -425,13 +458,10 @@ def submit_code(flow_id: str, code: str) -> dict[str, Any] | None:
         if flow.status in _FINISHED:
             return flow.to_dict()
         handle = flow.handle
-        # The whole code or either half of ``code#state``; a terminal may wrap it.
-        parts = {value, *(part for part in value.split("#") if len(part) >= 6)}
-        flow._code = re.compile(
-            "|".join(
-                r"\s*".join(map(re.escape, part)) for part in sorted(parts, key=len, reverse=True)
-            )
-        )
+        if flow.account.platform == "devin":
+            # The terminal may echo it, in pieces no replacement would catch.
+            flow.hide_output = True
+            flow.tail = ""
     try:
         handle.write(value + "\r")
     except Exception as exc:  # noqa: BLE001 — the child died under the write

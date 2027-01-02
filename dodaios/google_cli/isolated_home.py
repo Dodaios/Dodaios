@@ -20,6 +20,7 @@ from __future__ import annotations
 import json
 import logging
 import os
+import sys
 import threading
 from contextlib import suppress
 from pathlib import Path
@@ -80,6 +81,55 @@ def real_gemini_dir() -> str:
 def iso_home_root() -> str:
     """Stable dir hosting the isolated, hook/mcp-free CLI home (HOME points here)."""
     return os.path.join(str(DATA_DIR), "agy_cli_home")
+
+
+def real_keychains_dir() -> str:
+    """The user's macOS login keychains, found through the real home."""
+    return os.path.join(os.path.expanduser("~"), "Library", "Keychains")
+
+
+def _link_macos_keychains(dest_root: str) -> None:
+    """Make the login Keychain visible under the redirected HOME (macOS only).
+
+    agy 1.4+ keeps its login in the Keychain, and `security` looks for the
+    default keychain under $HOME/Library/Keychains. With HOME pointed here it
+    finds none (exit 44), so a real turn would run logged out. A symlink to the
+    real folder fixes that; nothing is copied, the secret never leaves the
+    Keychain.
+    """
+    if sys.platform != "darwin":
+        return
+    target = real_keychains_dir()
+    link = os.path.join(dest_root, "Library", "Keychains")
+    if os.path.islink(link) and os.readlink(link) == target:
+        return
+    if os.path.lexists(link):
+        log.warning("isolated CLI home: %s exists and is not our keychain link; left alone", link)
+        return
+    os.makedirs(os.path.dirname(link), exist_ok=True)
+    os.symlink(target, link)
+
+
+def _copy_private_file(src: str, dst: str) -> None:
+    """Copy a credential file atomically so it is never world-readable on POSIX."""
+    os.makedirs(os.path.dirname(dst), mode=0o700, exist_ok=True)
+    tmp = f"{dst}.{os.getpid()}.tmp"
+    with suppress(OSError):
+        os.remove(tmp)
+    data = Path(src).read_bytes()
+    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+    committed = False
+    try:
+        with os.fdopen(fd, "wb") as fh:
+            fh.write(data)
+        if os.name == "posix":
+            os.chmod(tmp, 0o600)
+        os.replace(tmp, dst)
+        committed = True
+    finally:
+        if not committed:
+            with suppress(OSError):
+                os.remove(tmp)
 
 
 def _copy_private_file(src: str, dst: str) -> None:

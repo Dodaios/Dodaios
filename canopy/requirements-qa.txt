@@ -1,3 +1,5 @@
+# QA tools for canopy.yml, compiled with hashes into requirements-qa.lock.
+# Regenerate it with the command in its header after any change here.
 -r requirements.txt
 aiortc==1.15.0
 # Match the host's tested DTLS runtime. The 51.0.1 pairing stalls before
@@ -7,3 +9,4 @@ av>=14,<18
 ifaddr==0.2.0
 psutil>=5.9,<8
 ruff>=0.12
+playwright==1.62.0

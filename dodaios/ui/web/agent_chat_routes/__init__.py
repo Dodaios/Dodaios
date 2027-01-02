@@ -17,6 +17,9 @@ Prefix ``/api/agent-chat``:
                                              attachments} -> the same first message for
                                              one more model, in a worktree of its own
     POST   /sessions/{id}/cancel
+    GET    /sessions/{id}/devin              gates and cloud state of a Devin thread
+    PUT    /sessions/{id}/devin/folder-trust   trust the folder settings shown
+    PUT    /sessions/{id}/devin/cloud-consent  what a Devin Cloud send may include
     POST   /sessions/{id}/activities/stop
     POST   /sessions/{id}/approvals/{aid}    {decision: allow | allow_always | deny,
                                              scope?: agent | chat, breadth?: action | app}
@@ -34,6 +37,7 @@ Prefix ``/api/agent-chat``:
                                              a coding agent's plan card
     WS     /sessions/{id}/ws?after=<seq>     snapshot, then live events
     POST   /attachments                      drop/paste/pick files for the next message
+    GET    /local-media?path=&cwd=           stream a media file a chat link names locally
     POST   /pick-folder                      the system folder dialog (desktop only)
     GET    /check-folder?path=               does the folder exist / is it a directory
     GET    /typeahead?trigger=&surface=&provider=&cwd=&q=
@@ -41,7 +45,6 @@ Prefix ``/api/agent-chat``:
     GET    /factory/orders?limit=            each coding thread's current order (Factory)
     GET    /factory/orders/{id}/artifacts/{aid}  one file an order produced
     GET    /factory/orders/{id}/file?path=   one file an order changed
-    WS     /factory/stream?limit=            multiplexed live Factory token/tool stream
 
 The service lives on ``app.state.agent_chat`` (built in ``server.py``); a
 missing service answers 503 like every other optional subsystem.
@@ -58,8 +61,8 @@ from dodaios.agent_chat.service import resolve_runner  # noqa: E402,F401
 from dodaios.ui.web.agent_chat_routes import (  # noqa: E402
     catalog,
     cloud,
+    devin,
     factory,
-    factory_stream,
     files,
     groups,
     handoff,
@@ -71,6 +74,7 @@ from dodaios.ui.web.agent_chat_routes import (  # noqa: E402
     sessions,
     siblings,
     threads,
+    topics,
     turns,
     voice,
 )
@@ -83,6 +87,7 @@ from dodaios.ui.web.agent_chat_routes.catalog import (  # noqa: E402,F401
     get_catalog,
     get_composer_tools,
     get_provider_health,
+    get_smart_model,
     get_typeahead,
 )
 from dodaios.ui.web.agent_chat_routes.common import (  # noqa: E402,F401
@@ -111,6 +116,7 @@ from dodaios.ui.web.agent_chat_routes.files import (  # noqa: E402,F401
     attach_files,
     attachment_file,
     check_folder,
+    local_media_file,
     pick_folder,
     session_stream,
 )
@@ -124,7 +130,6 @@ from dodaios.ui.web.agent_chat_routes.helpers import (  # noqa: E402,F401
     _validate_computer,
     _validate_cwd,
     _ws_service,
-    chat_default_folder,
     chat_working_folder,
     schedule_turn_reattach,
 )
@@ -195,6 +200,9 @@ from dodaios.ui.web.agent_chat_routes.models import (  # noqa: E402,F401
     QuestionSubmitBody,
     QueuedEditBody,
     SurfaceName,
+    TopicCreateBody,
+    TopicUpdateBody,
+    TurnTopicBody,
     VoiceChatBody,
     VoiceChatResponse,
 )
@@ -251,12 +259,20 @@ from dodaios.ui.web.agent_chat_routes.threads import (  # noqa: E402,F401
     post_message,
     thread_from_terminal,
 )
+from dodaios.ui.web.agent_chat_routes.topics import (  # noqa: E402,F401
+    assign_turn_topic,
+    create_session_topic,
+    delete_session_topic,
+    list_session_topics,
+    update_session_topic,
+)
 from dodaios.ui.web.agent_chat_routes.turns import (  # noqa: E402,F401
     _preload_local_model,
     _preload_provider_model,
     cancel_turn,
     preload_model,
     stop_activity,
+    stop_all_turns,
     warm_session,
 )
 
@@ -267,13 +283,14 @@ router.include_router(groups.router)
 router.include_router(marks.router)
 router.include_router(lead.router)
 router.include_router(threads.router)
+router.include_router(topics.router)
 router.include_router(siblings.router)
 router.include_router(turns.router)
 router.include_router(queue.router)
 router.include_router(prompts.router)
 router.include_router(files.router)
+router.include_router(devin.router)
 router.include_router(factory.router)
-router.include_router(factory_stream.router)
 router.include_router(cloud.router)
 router.include_router(handoff.router)
 router.include_router(voice.router)

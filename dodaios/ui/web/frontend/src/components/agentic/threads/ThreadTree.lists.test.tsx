@@ -135,7 +135,7 @@ it("reveals an older review without persisting the folder change or mounting eve
   review("r57");
   expect(screen.getByTestId("thread-row-r57").getAttribute("data-review-current")).toBe("thread:r57");
   expect(screen.queryByTestId("thread-row-r58")).toBeNull();
-  expect(screen.getByText("Show 39 more")).toBeTruthy();
+  expect(screen.getByText("Show 56 more")).toBeTruthy();
   expect(scroll).toHaveBeenCalledWith({ block: "nearest", inline: "nearest" });
   scroll.mockRestore();
   review("r58");
@@ -195,7 +195,7 @@ it("opens every folder that has threads until the person shuts it, and remembers
   expect(ids(screen.getByTestId("thread-project-p2"), "thread-row-")).toEqual(["busy", "asks"]);
 });
 
-it("shows twenty threads of a folder, the rest behind Show more, and cuts a long title with the full one on hover", () => {
+it("folds a folder's threads in stages — three, five, fifteen, all — and cuts a long title with the full one on hover", () => {
   const long = "A very long thread title that would never fit into a sidebar row of any sensible width at all";
   useThreadChatStore.setState({ sessions: [
     session("long", long, "p1", 1),
@@ -203,14 +203,18 @@ it("shows twenty threads of a folder, the rest behind Show more, and cuts a long
   ] });
   render(<ThreadTree />);
   const folder = screen.getByTestId("thread-project-p1");
-  expect(ids(folder, "thread-row-")).toHaveLength(20);
+  expect(ids(folder, "thread-row-")).toHaveLength(3);
   const title = within(screen.getByTestId("thread-row-long")).getByText(long);
   expect(title.className).toContain("truncate");
   expect(title.getAttribute("title")).toBe(long);
-  fireEvent.click(within(folder).getByText("Show 21 more"));
+  fireEvent.click(within(folder).getByText("Show 38 more"));
+  expect(ids(folder, "thread-row-")).toHaveLength(5);
+  fireEvent.click(within(folder).getByText("Show 36 more"));
+  expect(ids(folder, "thread-row-")).toHaveLength(15);
+  fireEvent.click(within(folder).getByText("Show 26 more"));
   expect(ids(folder, "thread-row-")).toHaveLength(41);
   fireEvent.click(within(folder).getByText("Show less"));
-  expect(ids(folder, "thread-row-")).toHaveLength(20);
+  expect(ids(folder, "thread-row-")).toHaveLength(3);
 });
 
 it("shows on each row what the thread is doing, from the session itself", () => {
@@ -247,6 +251,9 @@ it("writes out at a row's end only what waits for the person; work keeps its spi
   ] });
   useIdeThreadsStore.setState({ seen: { fresh: NOW - 60 * 60_000, rest: NOW, fail: NOW } });
   render(<ThreadTree />);
+  // The folder opens in stages; two clicks show all nine.
+  fireEvent.click(screen.getByText(/^Show \d+ more$/));
+  fireEvent.click(screen.getByText(/^Show \d+ more$/));
   const mark = (id: string) => screen.getByTestId(`thread-row-${id}`).querySelector("[data-status]");
   const words = (id: string) => [mark(id)?.getAttribute("data-status"), mark(id)?.textContent];
   expect(words("approve")).toEqual(["approval", "Needs approval"]);
@@ -306,7 +313,37 @@ it("surfaces older deferred questions and marks a collapsed project until answer
   useThreadChatStore.setState({ sessions: [...recent, waiting] });
   render(<ThreadTree />);
   expect(screen.getByTestId("thread-row-older").querySelector('[data-status="question"]')).toBeTruthy();
-  expect(screen.getByText("Show 2 more")).toBeTruthy();
+  expect(screen.getByText("Show 19 more")).toBeTruthy();
+  fireEvent.click(screen.getByRole("button", { name: "Collapse App" }));
+  const header = screen.getByTestId("thread-project-header-p1");
+  expect(header.querySelector('[data-status="question"]')).toBeTruthy();
+  act(() => useThreadChatStore.setState({ sessions: [...recent, { ...waiting, needs: "" }] }));
+  expect(header.querySelector('[data-status="question"]')).toBeNull();
+});
+
+it("keeps a pinned question visible alongside actions until it is answered", () => {
+  const waiting = session("ask", "Choose a name", "p1", 1, { running: true, pending_questions: ["q"] });
+  useThreadChatStore.setState({ sessions: [waiting] });
+  useIdeThreadsStore.setState({ pinned: { ask: 1 } });
+  render(<ThreadTree />);
+  const row = screen.getByTestId("thread-pinned-row-ask");
+  fireEvent.mouseEnter(row);
+  const mark = row.querySelector('[data-status="question"]');
+  expect(mark).toBeTruthy();
+  expect(mark?.parentElement?.className).not.toContain("hidden");
+  expect(row.querySelector('[data-status="running"]')).toBeNull();
+  act(() => useThreadChatStore.setState({ sessions: [{ ...waiting, pending_questions: [] }] }));
+  expect(row.querySelector('[data-status="question"]')).toBeNull();
+  expect(row.querySelector('[data-status="running"]')).toBeTruthy();
+});
+
+it("surfaces older deferred questions and marks a collapsed project until answered", () => {
+  const recent = Array.from({ length: 22 }, (_, i) => session("r" + i, "Recent " + i, "p1", i));
+  const waiting = session("older", "Choose a file", "p1", 90, { needs: "question" });
+  useThreadChatStore.setState({ sessions: [...recent, waiting] });
+  render(<ThreadTree />);
+  expect(screen.getByTestId("thread-row-older").querySelector('[data-status="question"]')).toBeTruthy();
+  expect(screen.getByText("Show 19 more")).toBeTruthy();
   fireEvent.click(screen.getByRole("button", { name: "Collapse App" }));
   const header = screen.getByTestId("thread-project-header-p1");
   expect(header.querySelector('[data-status="question"]')).toBeTruthy();

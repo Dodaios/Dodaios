@@ -367,7 +367,9 @@ class RegistryCommandTool:
                 if tier == "block":
                     from dodaios.app_actions import history
 
-                    history.record(entry.id, "blocked", "Blocked by the action policy", via=self.name)
+                    history.record(
+                        entry.id, "blocked", "Blocked by the action policy", via=self.name
+                    )
                 return tier
         return base
 

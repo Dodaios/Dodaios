@@ -125,7 +125,7 @@ When the active/selected provider lacks a needed capability — e.g. a text-only
 
 Ack-Brain (`dodaios/brain/ack_brain/`) emits short acknowledgments; the speculative preamble before the deep brain replies is off by default (`[ack_brain].preamble_enabled`). Suppress-if-fast gate at 2000ms keeps it out of the way when the deep brain is already fast.
 
-**Persona / custom system prompt:** the live persona comes from `dodaios/brain/persona_loader.py`. `load_effective_persona_prompt()` is what the brains call: it returns the editable override (`data/custom_system_prompt.md`, written atomically via the Settings UI / `settings_routes.py`) when present, else the packaged `DODAIOS_PERSONA.md` (or its compact block). Edits apply on the **next turn** (no restart); `invalidate_cache()` clears the in-process cache of the packaged text. Never hardcode the persona string elsewhere.
+**Persona / custom system prompt:** the live persona comes from `dodaios/brain/persona_loader.py`. `base_persona_prompt()` returns an editable override (`data/custom_system_prompt.md`, written atomically via the Settings UI / `settings_routes/`) when present, else the packaged `DODAIOS_PERSONA.md`. `load_effective_persona_prompt()` is what the brains call: the base **plus the active mode's character block** (or its compact block). Edits apply on the **next turn** (no restart); `invalidate_cache()` clears the in-process cache of the packaged text. Never hardcode the persona string elsewhere.
 
 ### The typed chat: surfaces and runners
 
@@ -310,7 +310,7 @@ Only **Dodaios** activates voice by name. A single bundled NumPy classifier
 processes mono PCM in the idle loop. The switch is opt-in. A call or dictation
 can take over the same microphone. Recognition requires no per-language files,
 network, account or transcription provider. See the [training recipe and model
-card](local-wakeword/RESEARCH-AND-DESIGN.md).
+card](local-wakeword/LIGHTWEIGHT-WAKE-HISTORY.md).
 
 ## Screenshots & scratch captures
 

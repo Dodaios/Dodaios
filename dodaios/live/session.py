@@ -33,6 +33,7 @@ from dodaios.live.media import handle_device_report
 from dodaios.live.playback import TimedPlayout, has_signal, source_interval
 from dodaios.live.playback_marker import PlaybackMarker
 from dodaios.live.state import LiveLedger, TranscriptFragment
+from dodaios.live.subtitle_session import LiveSubtitleSessionMixin
 from dodaios.live.tasks import BackgroundTask, report_prompt
 from dodaios.live.timing import ReplyTiming, StartupTimings
 from dodaios.live.tools import ANSWER_SILENCE_S, LiveTools, take_images
@@ -102,7 +103,7 @@ def _summary_index(event: dict) -> int:
         return 0
 
 
-class LiveVoiceSession:
+class LiveVoiceSession(LiveSubtitleSessionMixin):
     """Browser route facade, with no dependency on the legacy turn planner."""
 
     is_realtime = True
@@ -246,6 +247,7 @@ class LiveVoiceSession:
         self._hangup_suppress_output = False
         self._last_hangup_turn: object = None
         self._conversation_language = ""
+        self._init_subtitle_bridge(config)
         self._update_user_language("")
 
     def _update_user_language(self, text: str) -> bool:
@@ -2040,6 +2042,7 @@ class LiveVoiceSession:
         )
         if self._bus is not None:
             await self._bus.publish(caption)
+            self._observe_subtitle_caption(caption)
         await self._send_json({
             "type": "transcript", "role": "user", "text": caption.text,
             "fragment": text, "event_id": identifier, "is_final": True,
@@ -2047,12 +2050,7 @@ class LiveVoiceSession:
         })
 
     async def attach_appshot(self, image: bytes, mime: str, note: str) -> bool:
-        """Put an appshot into the thinking backend's context, silently.
-
-        The voice model only hears that it exists; the picture itself goes to
-        the backend conversation, which answers every question about it. No
-        response is requested: the user's next words are the question.
-        """
+        """Silently put an appshot in backend context; the next user turn asks about it."""
         if not self.is_active or self._recovering or self._resume_needs_input:
             return False
         from dodaios.core.image_references import appshot_context
@@ -2100,6 +2098,7 @@ class LiveVoiceSession:
 
         unregister(self.session_id, owner=self)
         self._closing = True
+        await self._close_subtitle_bridge()
         from dodaios.live.chat_handoff import flush_undelivered_tasks_to_chat
 
         flush_undelivered_tasks_to_chat(self)

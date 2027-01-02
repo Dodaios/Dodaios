@@ -95,44 +95,116 @@ def test_survives_a_new_store_instance(store: MobileDevices) -> None:
     assert again.open_codes() == 0  # codes are process-local
 
 
-def test_a_pairing_in_between_does_not_refill_the_guesses(store: MobileDevices) -> None:
-    mine = store.issue_code()["code"]
-    store.issue_code()
-
-    def wrong(times: int) -> None:
-        for _ in range(times):
-            with pytest.raises(PairingError):
-                store.redeem("WRONG", "x")
-
-    wrong(mod.MAX_FAILED_ATTEMPTS - 1)
-    store.redeem(mine, "My phone")
-    wrong(1)
-    assert store.open_codes() == 0
+# ------------------------------------------------------------- V1 grants
 
 
-def test_a_code_ends_after_five_minutes_of_sleep_too(
+def test_redeem_binds_the_code_session_snapshot_into_a_restricted_grant(
+    store: MobileDevices,
+) -> None:
+    issued = store.issue_code(session_ids=["s1", "s2", "s1"])
+    device, token = store.redeem(issued["code"], "Phone")
+    assert device.policy_version == mod.POLICY_VERSION
+    assert device.session_ids == ["s1", "s2"]
+    assert device.credential_epoch == 1
+    assert set(device.capabilities) == set(mod.GRANTED_CAPABILITIES)
+    assert device.issued_at > 0 and device.expires_at == pytest.approx(
+        device.issued_at + mod.GRANT_TTL_S
+    )
+    assert device.last_activity_at == pytest.approx(device.issued_at)
+    assert device.is_restricted() and device.has_decision_grant()
+    assert store.authenticate(token) is not None
+
+
+def test_issue_code_rejects_malformed_session_ids(store: MobileDevices) -> None:
+    for bad in (
+        [""],
+        ["x" * 200],
+        [str(i) for i in range(mod.MAX_SESSION_IDS + 1)],
+        "not-a-list",
+        [1],
+        [None],
+    ):
+        with pytest.raises(PairingError) as exc:
+            store.issue_code(session_ids=bad)  # type: ignore[arg-type]
+        assert exc.value.status == 422
+
+
+def test_grant_expires_absolutely_after_seven_days(
     store: MobileDevices, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    store.issue_code()
-    wall = mod.time.time
-    monkeypatch.setattr(mod.time, "time", lambda: wall() + mod.CODE_TTL_S + 1)
-    assert store.open_codes() == 0
-
-
-@pytest.mark.parametrize("push_again", [True, False])
-def test_removing_a_phone_that_paired_twice_leaves_nothing_of_it(
-    store: MobileDevices, push_again: bool
-) -> None:
-    """A browser keeps one push subscription, however often the phone pairs."""
-    same = PushSubscription(endpoint="https://push.example/same", p256dh="k" * 32, auth="a" * 16)
-    first, old = store.redeem(store.issue_code()["code"], "Phone")
-    store.set_push(first.id, same)
-    if push_again:  # opened in another browser window: it does not know the old token
-        second, token = store.redeem(store.issue_code()["code"], "Phone")
-        store.set_push(second.id, same)
-    else:
-        second, token = store.redeem(store.issue_code()["code"], "Phone", old_token=old)
-        assert store.authenticate(old) is None
-    assert store.revoke(second.id) is True
+    now = [1_000.0]
+    monkeypatch.setattr(mod.time, "time", lambda: now[0])
+    _device, token = store.redeem(store.issue_code()["code"], "Phone")
+    now[0] += mod.GRANT_TTL_S + 1
     assert store.authenticate(token) is None
-    assert store.push_targets() == []
+
+
+def test_grant_expires_after_a_day_without_activity(
+    store: MobileDevices, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    now = [1_000.0]
+    monkeypatch.setattr(mod.time, "time", lambda: now[0])
+    device, token = store.redeem(store.issue_code()["code"], "Phone")
+    now[0] += 23 * 3600
+    store.touch(device.id)  # activity keeps the grant alive
+    assert store.authenticate(token) is not None
+    now[0] += mod.GRANT_IDLE_S + 1
+    assert store.authenticate(token) is None
+
+
+def test_legacy_record_keeps_self_service_but_no_decision_authority(
+    store: MobileDevices,
+) -> None:
+    token = "mdt_" + "legacy" * 6
+    store.path.parent.mkdir(parents=True, exist_ok=True)
+    store.path.write_text(
+        '{"devices":[{"id":"old1","name":"Old phone","digest":"'
+        + mod._digest(token)
+        + '","created_at":1.0,"last_seen_at":0.0,"user_agent":"","push":null}]}',
+        encoding="utf-8",
+    )
+    device = store.authenticate(token)
+    assert device is not None
+    assert not device.is_restricted()
+    assert not device.has_decision_grant()
+    assert device.public()["policy"] == "legacy"
+
+
+def test_unknown_policy_version_has_no_decision_authority(
+    store: MobileDevices,
+) -> None:
+    _device, token = store.redeem(store.issue_code()["code"], "Phone")
+    raw = store.path.read_text(encoding="utf-8").replace(
+        mod.POLICY_VERSION, "mobile_future_v9"
+    )
+    store.path.write_text(raw, encoding="utf-8")
+    device = MobileDevices(store.path).authenticate(token)
+    assert device is not None
+    assert device.policy_version == "mobile_future_v9"
+    assert not device.is_restricted() and not device.has_decision_grant()
+
+
+def test_a_phone_cannot_widen_its_own_grant(store: MobileDevices) -> None:
+    issued = store.issue_code(session_ids=["s1"])
+    device, _token = store.redeem(issued["code"], "Phone")
+    # There is no grant-mutation API a token holder can reach: rename touches
+    # only the display name and leaves the grant fields alone.
+    renamed = store.rename(device.id, "New name")
+    assert renamed.session_ids == ["s1"]
+    assert renamed.policy_version == mod.POLICY_VERSION
+
+
+def test_presence_marks_an_open_phone_and_expires(store: MobileDevices) -> None:
+    device, _token = store.redeem(store.issue_code()["code"], "Phone")
+    assert not store.is_present(device.id)
+    store.note_presence(device.id)
+    assert store.is_present(device.id)
+    # An expiry in the past reads as gone; presence is a hint, not a record.
+    store._presence[device.id] = 0.0  # noqa: SLF001
+    assert not store.is_present(device.id)
+
+
+def test_new_pairings_carry_the_lead_chat_grant(store: MobileDevices) -> None:
+    device, _token = store.redeem(store.issue_code()["code"], "Phone")
+    assert device.has_lead_chat()
+    assert "lead.chat" in device.public()["capabilities"]

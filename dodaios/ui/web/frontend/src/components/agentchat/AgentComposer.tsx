@@ -24,6 +24,8 @@ import { planReturnMode, type ProviderOption } from "@/store/agentChat";
 import { useEventStore } from "@/store/events";
 import { folderLeaf } from "@/lib/folderPath";
 import { rankModels } from "@/lib/modelRanking";
+import { formatModelCost, formatModelUseCase, modelSearchExtras } from "@/lib/modelPresentation";
+import { ModelCostTag } from "@/components/agentchat/ModelCostTag";
 import { isApiRunner, pickAgentChatFolder, preloadLocalModel, type CuratedModel } from "@/lib/agentChatApi";
 import { isProviderEnabled, offeredModels, useSavedDisabledProviders, useSavedHiddenModels } from "@/lib/agentProviderPrefs";
 import { runningTurn, sideThreadOf } from "@/components/agentchat/reduce";
@@ -525,23 +527,33 @@ export function AgentComposer({ autoFocus = false }: { autoFocus?: boolean }) {
           ? t("agent_chat.provider_not_installed")
           : t("agent_chat.provider_connect")
         : undefined;
-      const owner = (note?: string) => (
-        <span className="inline-flex min-w-0 items-center gap-1.5">
-          <span className="inline-flex shrink-0 scale-[0.86]">{providerMark(p)}</span>
-          <span className="truncate">{note ? `${p.label} · ${note}` : p.label}</span>
-        </span>
-      );
-      const toOption = (m: CuratedModel): ComboboxOption => ({
-        value: brainValue(p.id, m.id),
-        label: m.label || m.id,
-        // The provider's mark stands before the name on the composer, so the
-        // name drops the family word the mark already says ("Opus 5.5").
-        triggerLabel: shortModelLabel(m.label || m.id, p.label),
-        description: owner(m.note),
-        hint,
-        disabled,
-        searchText: `${p.label} ${m.id}`,
-      });
+      const access = p.keyless ? "local" : isApiRunner(p.runner) ? "api" : "subscription";
+      const owner = (note?: string, tip?: string) => {
+        const meta = [p.label, note, tip].filter(Boolean).join(" · ");
+        return (
+          <span className="inline-flex min-w-0 items-center gap-1.5" title={tip}>
+            <span className="inline-flex shrink-0 scale-[0.86]">{providerMark(p)}</span>
+            <span className="truncate">{meta}</span>
+          </span>
+        );
+      };
+      const toOption = (m: CuratedModel): ComboboxOption => {
+        const useCase = formatModelUseCase(m, t);
+        const cost = !disabled ? formatModelCost(m, { access }, t) : null;
+        const extras = modelSearchExtras(m, { access }, t);
+        return {
+          value: brainValue(p.id, m.id),
+          label: m.label || m.id,
+          // The provider's mark stands before the name on the composer, so the
+          // name drops the family word the mark already says ("Opus 5.5").
+          triggerLabel: shortModelLabel(m.label || m.id, p.label),
+          badge: useCase?.badge,
+          description: owner(m.note, useCase?.tip),
+          hint: hint ?? (cost ? <ModelCostTag cost={cost} /> : undefined),
+          disabled,
+          searchText: extras ? `${p.label} ${m.id} ${extras}` : `${p.label} ${m.id}`,
+        };
+      };
       // Newest of each model line first; earlier versions fold away.
       const { current, older } = rankModels(models.filter((m) => m.id));
       return {
@@ -567,12 +579,21 @@ export function AgentComposer({ autoFocus = false }: { autoFocus?: boolean }) {
 
   const modelGroups = useMemo<ComboboxGroup[]>(() => {
     if (!provider) return [];
-    const toOption = (m: CuratedModel): ComboboxOption => ({
-      value: m.id,
-      label: m.label || m.id,
-      hint: m.note || (m.label && m.label !== m.id ? m.id : undefined),
-      searchText: m.id,
-    });
+    const access = provider.keyless ? "local" : isApiRunner(provider.runner) ? "api" : "subscription";
+    const toOption = (m: CuratedModel): ComboboxOption => {
+      const useCase = formatModelUseCase(m, t);
+      const cost = formatModelCost(m, { access }, t);
+      const extras = modelSearchExtras(m, { access }, t);
+      const subline = [m.note, useCase?.tip].filter(Boolean).join(" · ");
+      return {
+        value: m.id,
+        label: m.label || m.id,
+        badge: useCase?.badge,
+        description: subline ? <span className="truncate" title={useCase?.tip}>{subline}</span> : undefined,
+        hint: cost ? <ModelCostTag cost={cost} /> : (m.note || (m.label && m.label !== m.id ? m.id : undefined)),
+        searchText: extras ? `${m.id} ${extras}` : m.id,
+      };
+    };
     // Models switched off on the API Keys page stay out; the current pick stays.
     const { current, older } = rankModels(offeredModels(provider, modelList, draft.model, savedHidden).filter((m) => m.id));
     // Strongest model first, no "default" row; a provider that lists none is picked as itself.

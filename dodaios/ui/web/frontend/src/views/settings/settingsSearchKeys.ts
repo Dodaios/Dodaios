@@ -18,7 +18,7 @@ export type SettingsSearchLanguage = (typeof SETTINGS_SEARCH_LANGUAGES)[number];
  */
 export const SEARCH_GROUPS = [
   { id: "languages", keys: ["language", "languages_group_title"] },
-  { id: "app", keys: ["app_settings_group_title", "autostart", "appearance"] },
+  { id: "app", keys: ["app_settings_group_title", "autostart", "appearance", "thread_columns"] },
   { id: "wake-word", keys: ["wake_word"] },
   { id: "volume", keys: ["volume"] },
   { id: "audio-devices", keys: ["audio_devices"] },
@@ -57,6 +57,7 @@ export const SEARCH_PAGES = [
       "appshots.recording_microphone", "appshots.recording_system_audio", "appshots.recording_start",
     ],
   },
+  { id: "pets", keys: ["pets"] },
   { id: "notifications", keys: ["notify"] },
   { id: "trust", keys: ["trust", "settings_view.approvals"] },
   { id: "costs", keys: ["costs_view"] },

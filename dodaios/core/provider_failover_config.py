@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+from pathlib import Path
 
 from pydantic import BaseModel, Field, field_validator
 
@@ -13,7 +14,7 @@ class ProviderFailoverConfigMixin(BaseModel):
     """Mixin adding ``provider_failover*`` fields to :class:`AgenticIdeConfig`."""
 
     provider_failover: bool = Field(
-        default=False,
+        default=True,
         description=(
             "Automatically switch a coding thread to another signed-in subscription "
             "provider via context handover when its current provider reaches its "
@@ -111,3 +112,45 @@ class ProviderFailoverConfigMixin(BaseModel):
     def _usable_return_policy(cls, value: object) -> str:
         text = str(value or "").strip().lower()
         return text if text in {"stay", "return_on_reset"} else "stay"
+
+
+def set_agentic_ide_provider_failover(
+    *,
+    enabled: bool | None = None,
+    order: list[str] | None = None,
+    thresholds: dict[str, float] | None = None,
+    weekly_thresholds: dict[str, float] | None = None,
+    return_policy: str | None = None,
+    wait_if_reset_under_s: int | None = None,
+    path: Path | None = None,
+) -> None:
+    """Persist ``[agentic_ide] provider_failover*`` settings atomically."""
+    from dodaios.core.config_writer import DEFAULT_CONFIG_FILE, _patch_table  # noqa: PLC0415
+
+    path = path or DEFAULT_CONFIG_FILE
+    if enabled is not None:
+        _patch_table(path, "agentic_ide", "provider_failover", bool(enabled))
+    if order is not None:
+        clean_order = [str(item).strip().lower() for item in order if str(item).strip()]
+        _patch_table(path, "agentic_ide", "provider_failover_order", clean_order)
+    if thresholds is not None:
+        clean_t = {
+            str(k).strip().lower(): max(50.0, min(100.0, float(v)))
+            for k, v in thresholds.items()
+            if str(k).strip()
+        }
+        _patch_table(path, "agentic_ide", "provider_failover_thresholds", clean_t)
+    if weekly_thresholds is not None:
+        clean_w = {
+            str(k).strip().lower(): max(50.0, min(100.0, float(v)))
+            for k, v in weekly_thresholds.items()
+            if str(k).strip()
+        }
+        _patch_table(path, "agentic_ide", "provider_failover_weekly_thresholds", clean_w)
+    if return_policy is not None:
+        policy = str(return_policy).strip().lower()
+        if policy in {"stay", "return_on_reset"}:
+            _patch_table(path, "agentic_ide", "provider_failover_return_policy", policy)
+    if wait_if_reset_under_s is not None:
+        clamped = max(0, min(1800, int(wait_if_reset_under_s)))
+        _patch_table(path, "agentic_ide", "provider_failover_wait_if_reset_under_s", clamped)

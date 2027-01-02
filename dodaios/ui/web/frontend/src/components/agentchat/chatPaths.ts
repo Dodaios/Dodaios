@@ -61,6 +61,13 @@ export function isAbsoluteChatPath(path: string): boolean {
 }
 
 /**
+ * The folder a chat's file links are relative to: a thread's project folder,
+ * the chat's working directory. "" when the chat has none — a relative link
+ * then resolves the way `/open-path` always did (Downloads, Desktop, Documents).
+ */
+export const ChatLinkCwd = createContext("");
+
+/**
  * The coloured file-type glyph a thread draws in front of a file an answer
  * names. The thread hands it in, so the glyph sheet loads with the IDE and not
  * with every chat that shows Markdown; without it a plain file mark stands in.
@@ -190,4 +197,9 @@ export function pathInCode(raw: string): string | null {
     return /[a-z]/i.test(extension) && extension.length <= 10 ? path : null;
   }
   return FILE_EXTENSIONS.has(extension) || DOT_FILES.test(name) ? path : null;
+}
+
+/** A page to look at rather than code to read: its link opens in a browser. */
+export function isHtmlPath(path: string): boolean {
+  return /\.html?$/i.test(path.trim());
 }

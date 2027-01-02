@@ -12,7 +12,14 @@ from uuid import UUID
 
 from dodaios.core.events import VoiceTranscriptUpdated
 from dodaios.core.redact import redact_secrets
-from dodaios.core.speech_sync import merge_live_user_transcript
+
+
+def _display_translation_for_revision(
+    old: VoiceTranscriptUpdated, next_text: str
+) -> tuple[str | None, str | None]:
+    if next_text == old.text:
+        return old.display_text, old.display_language
+    return None, None
 
 
 class LiveTranscript:
@@ -61,50 +68,6 @@ class LiveTranscript:
         # A line the person sent with the call's composer already has its boundary.
         return segment_id in self._final_user_segments or segment_id.startswith("typed-")
 
-    def _resolve_target(
-        self, role: Literal["user", "assistant"], start_ms: int,
-    ) -> tuple[VoiceTranscriptUpdated | None, bool]:
-        old = self._current.get(role)
-        late = old is not None and start_ms < old.start_ms
-        if not late:
-            return old, False
-        matched = next(
-            (
-                item
-                for item in reversed(self._recent[role])
-                if item.start_ms <= start_ms <= item.end_ms + 1500
-            ),
-            None,
-        )
-        return matched, True
-
-    def _opens_new_segment(
-        self,
-        *,
-        role: Literal["user", "assistant"],
-        old: VoiceTranscriptUpdated | None,
-        late: bool,
-        event_id: str,
-        start_ms: int,
-        text: str,
-        snapshot: bool,
-    ) -> bool:
-        if old is None:
-            return True
-        same_segment = bool(event_id) and old.segment_id == event_id
-        if same_segment:
-            return not snapshot and len(old.text) + len(text) > 32000
-        if not late and role in self._finished:
-            return True
-        other = self._current.get("assistant" if role == "user" else "user")
-        if other is not None and old.end_ms <= other.start_ms <= start_ms:
-            return True
-        if role == "user" and snapshot and not late:
-            return False
-        if start_ms - old.end_ms > 1500:
-            return True
-        return not snapshot and len(old.text) + len(text) > 32000
-
     def feed(
         self,
         *,
@@ -118,17 +81,25 @@ class LiveTranscript:
         snapshot: bool = False,
         attachments: tuple[dict, ...] = (),
     ) -> VoiceTranscriptUpdated:
-        if role == "assistant" and self.on_assistant is not None:
-            self.on_assistant()
-        old, late = self._resolve_target(role, start_ms)
-        new = self._opens_new_segment(
-            role=role,
-            old=old,
-            late=late,
-            event_id=event_id,
-            start_ms=start_ms,
-            text=text,
-            snapshot=snapshot,
+        old = self._current.get(role)
+        late = old is not None and start_ms < old.start_ms
+        if late:
+            old = next(
+                (
+                    item
+                    for item in reversed(self._recent[role])
+                    if item.start_ms <= start_ms <= item.end_ms + 1500
+                ),
+                None,
+            )
+        other = self._current.get("assistant" if role == "user" else "user")
+        crossed = old is not None and other is not None and old.end_ms <= other.start_ms <= start_ms
+        new = (
+            old is None
+            or (not late and role in self._finished)
+            or crossed
+            or start_ms - old.end_ms > 1500
+            or (not snapshot and len(old.text) + len(text) > 32000)
         )
         if not late:
             self._finished.discard(role)
@@ -146,23 +117,49 @@ class LiveTranscript:
             )
         else:
             assert old is not None
-            merged = (
-                merge_live_user_transcript(old.text, text)
-                if snapshot and role == "user"
-                else (text if snapshot else old.text + text)
-            )
+            next_text = redact_secrets(text if snapshot else old.text + text)
+            display_text, display_language = _display_translation_for_revision(old, next_text)
             result = replace(
                 old,
-                text=redact_secrets(merged),
+                text=next_text,
                 end_ms=max(old.end_ms, end_ms),
                 revision=old.revision + 1,
                 timestamp_ns=time.time_ns(),
                 attachments=attachments or old.attachments,
+                display_text=display_text,
+                display_language=display_language,
             )
         self._keep_recent(role, old if not new else None, result)
         if not late:
             self._current[role] = result
         return result
+
+    def attach_display_translation(
+        self,
+        *,
+        role: Literal["user", "assistant"],
+        segment_id: str,
+        display_text: str,
+        display_language: str,
+    ) -> VoiceTranscriptUpdated | None:
+        """Attach a translated display caption without mutating spoken ``text``."""
+        target = next(
+            (item for item in reversed(self._recent[role]) if item.segment_id == segment_id),
+            None,
+        )
+        if target is None:
+            return None
+        updated = replace(
+            target,
+            display_text=redact_secrets(display_text),
+            display_language=display_language,
+            revision=target.revision + 1,
+            timestamp_ns=time.time_ns(),
+        )
+        self._keep_recent(role, target, updated)
+        if self._current.get(role) is target:
+            self._current[role] = updated
+        return updated
 
     def _keep_recent(
         self, role: str, old: VoiceTranscriptUpdated | None, updated: VoiceTranscriptUpdated,

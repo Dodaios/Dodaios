@@ -1,7 +1,7 @@
 {
   "agent_brief_rule": {
-    "approx_tokens": 418,
-    "chars": 1670
+    "approx_tokens": 434,
+    "chars": 1736
   },
   "agent_brief_skill": {
     "approx_tokens": 1098,
@@ -12,20 +12,20 @@
     "chars": 392
   },
   "chat_coding_preamble": {
-    "approx_tokens": 238,
-    "chars": 954
+    "approx_tokens": 121,
+    "chars": 484
   },
   "chat_society_preamble": {
-    "approx_tokens": 297,
-    "chars": 1189
+    "approx_tokens": 280,
+    "chars": 1122
   },
   "chat_system_preamble": {
-    "approx_tokens": 2113,
-    "chars": 8452
+    "approx_tokens": 2107,
+    "chars": 8429
   },
   "lead_doctrine": {
-    "approx_tokens": 688,
-    "chars": 2753
+    "approx_tokens": 687,
+    "chars": 2748
   },
   "lead_message_lines": {
     "approx_tokens": 548,
@@ -36,16 +36,16 @@
     "chars": 4477
   },
   "lead_system_prompt": {
-    "approx_tokens": 3204,
-    "chars": 12815
+    "approx_tokens": 3195,
+    "chars": 12781
   },
   "lead_tool_descriptions": {
-    "approx_tokens": 13464,
-    "chars": 53854
+    "approx_tokens": 13661,
+    "chars": 54644
   },
   "lead_tool_schemas": {
-    "approx_tokens": 19610,
-    "chars": 78442
+    "approx_tokens": 20192,
+    "chars": 80770
   },
   "line_brief": {
     "approx_tokens": 122,

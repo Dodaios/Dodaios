@@ -11,11 +11,6 @@ Kinds (``payload`` keys in brackets):
 ``agent_message``      [IncomingMessage fields] — trusted internal sender, initially queued
 ``agent_message_status`` [message_id, status, turn_id, error] — durable delivery receipt
 ``user_message``       [text]                          — the person's turn
-``memories_used``      [turn_id, lines]                — the long-term memory lines
-                        that were in the prompt for this message, exactly as
-                        sent (``"- ..."``). ``lines`` is empty when the lookup
-                        attached nothing. Absent on messages from before this
-                        was recorded, and on turns that do not recall.
 ``turn_started``       [turn_id, provider, model, effort, runner]
 ``text_delta``         [turn_id, message_id, text]     — live only, never stored
 ``assistant_text``     [turn_id, message_id, text, from_error?] — the finished block;
@@ -60,18 +55,8 @@ Kinds (``payload`` keys in brackets):
                         needs (credential_requests.py); the value never appears in any event
 ``credential_resolved`` [turn_id, request_id, env, status]   status: saved | declined |
                         timeout | cancelled | superseded (a later turn shows it again)
-``prompt_suggestion``  [text, turn_id?]                — the coding agent's own guess at
-                        the person's next message, shown greyed in the empty composer
-                        until the next message or turn. Sent by a runner whose CLI
-                        predicts one (:func:`prompt_suggestion_event`); it may arrive
-                        after ``turn_finished``, and a runner that never sends it shows none
 ``plan_ready``         [turn_id, build_mode]           — a coding agent's plan card
 ``plan_resolved``      [turn_id, decision]             decision: build | keep
-``draft_required``     [turn_id, draft_id, kind, channel, tool_name, input, summary,
-                        preview, hard_limit?, checks?, copy_only?] — a standalone draft card
-                        (draft_cards.py) from a ``jarvis-draft`` fence
-``draft_resolved``     [turn_id, draft_id, decision, edited?, url?, note?]
-                        decision: send | save_draft | discard | superseded
 ``subagent_started``   [turn_id, agent_id, description, agent_type, prompt, background,
                         task_id?, thread_id?] — a coding agent spawned a sub-agent;
                         ``agent_id`` is the spawning tool call's id
@@ -98,12 +83,8 @@ Kinds (``payload`` keys in brackets):
                         duration_ms?, error?] — the coding agent compacts its own
                         conversation: ``phase`` is started | done | failed, ``trigger``
                         auto | manual; one ``call_id`` per compaction
-``turn_finished``      [turn_id, status, duration_ms, usage, error, cost_usd, usage_limit?]
-                        status: done | cancelled | error. ``usage_limit`` is
-                        {resets_at} (epoch seconds or null) when a spent allowance ended it
-``limit_resume``       [turn_id, state, at_ms?, attempt?] — the turn a usage limit ended
-                        goes on by itself (limit_resume.py). state: scheduled (at ``at_ms``) |
-                        started | cancelled
+``turn_finished``      [turn_id, status, duration_ms, usage, error, cost_usd]
+                        status: done | cancelled | error
 ``turn_files``         [turn_id, files, undone, partial] — the files the finished turn
                         changed, read from Git just after ``turn_finished``
                         (turn_file_report.py); none when it changed nothing. ``files`` is
@@ -113,8 +94,6 @@ Kinds (``payload`` keys in brackets):
 ``session_updated``    [title?, provider?, model?, effort?, cwd?, permission_mode?,
                         build_mode?, reported?] — ``reported``: the CLI named the model it
                         already runs on (``thread_model.py``); the thread did not switch
-``runner_switched``    [from_runner, to_runner, from_model, to_model, carried_messages] —
-                        in-place mid-thread runner/model switch (``mid_thread_switch.py``)
 ``conversation_cleared`` []                            — ``/clear`` in a coding thread: the
                         conversation starts over here. The events before it stay stored,
                         but no reader gets them any more (``store.list_events``), and the
@@ -155,6 +134,7 @@ TRANSIENT_KINDS: Final[frozenset[str]] = frozenset(
         "reasoning_started",
         "usage_delta",
         "subagent_progress",
+        "network_probe",
         "turn_resumed",
         # What a voice call in the thread is doing now; nothing once it ended.
         "voice_call",
@@ -175,8 +155,6 @@ def make_event(kind: str, payload: dict[str, Any] | None = None, *, seq: int = 0
     return {"seq": seq, "ts_ms": now_ms(), "kind": kind, "payload": dict(payload or {})}
 
 
-#: The longest suggested next message a composer shows; a longer one is no
-#: short next step any more and is dropped, never cut mid-sentence.
 PROMPT_SUGGESTION_MAX: Final[int] = 400
 
 

@@ -239,6 +239,31 @@ describe("browser sign-in dialog", () => {
     );
   });
 
+  it("offers the own client and the token when the provider rejects the built-in client", async () => {
+    const DEVICE: Entry = {
+      ...BASE,
+      id: "github",
+      display_name: "GitHub",
+      status: "needs_reauth",
+      oauth_client_family: "github",
+      oauth_client_configured: true,
+      auth_standard: { ready: true },
+      auth: { mode: "oauth_device_flow", client_id: "gone" },
+      fallback_auth: { mode: "pat_paste", token_prefix: "ghp", instruction_md: "Make a token" },
+    };
+    setup(DEVICE, (url, init) =>
+      init?.method === "POST" && url.endsWith("/connect/start")
+        ? json({ detail: "client_rejected" }, 409)
+        : undefined,
+    );
+    fireEvent.click(await screen.findByRole("button", { name: /^(Connect|Reconnect)/ }));
+    const dialog = await screen.findByRole("dialog");
+    await within(dialog).findByText(/GitHub no longer accepts the app's built-in sign-in/);
+    expect(screen.queryByRole("alertdialog")).toBeNull();
+    fireEvent.click(within(dialog).getByRole("button", { name: "Paste a token instead" }));
+    await waitFor(() => expect(screen.getByRole("dialog").textContent).toContain("Make a token"));
+  });
+
   it("shows the waiting state with the callback address when the browser could not be opened", async () => {
     vi.mocked(openExternalUrl).mockResolvedValueOnce(false);
     setup(DCR, (url, init) => {

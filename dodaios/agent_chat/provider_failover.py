@@ -1,6 +1,6 @@
-"""Automatic cross-provider failover for Agentic IDE coding threads.
+"""Automatic cross-provider failover for subscription-backed CLI seats.
 
-When a coding thread's current provider exhausts its usage quota (either by
+When a chat or coding thread's current provider exhausts its usage quota (either by
 crossing a per-provider reserve threshold or by returning a usage-limit
 refusal), and neither same-seat model fallback (:mod:`.model_fallback`) nor a
 second subscription seat of the same CLI (:mod:`dodaios.agentic_ide.seat_switch`)
@@ -19,9 +19,8 @@ Core invariants:
   mid-turn failover nor pre-turn switching or reset-resume runs until the
   person sends a new message.
 * **Circuit breaker & hysteresis.** A single turn visits each provider at most
-  once (capped at :data:`MAX_HOPS_PER_TURN`), and a provider left at its
-  threshold is not re-entered until its window resets or its usage drops by at
-  least :data:`HYSTERESIS_PERCENT`.
+  once, and a provider left at its threshold is not re-entered until its
+  window resets or its usage drops by at least :data:`HYSTERESIS_PERCENT`.
 * **Stale-cache protection.** Cached usage readings older than
   :data:`MAX_CACHED_AGE_S` never trigger a blind preemptive switch.
 * **Wait-vs-switch amortization.** If a provider hits a limit whose reset is
@@ -61,11 +60,10 @@ WAITING_NOTICE_KIND: Final[str] = "provider_failover_waiting"
 #: Timeline notice emitted when every configured provider is exhausted.
 EXHAUSTED_NOTICE_KIND: Final[str] = "provider_failover_exhausted"
 
-#: Surfaces eligible for automatic cross-provider failover (coding threads only).
-ELIGIBLE_SURFACES: Final[frozenset[str]] = frozenset({"agent"})
-
-#: Hard cap on cross-provider switches within one turn (circuit breaker).
-MAX_HOPS_PER_TURN: Final[int] = 2
+#: Surfaces eligible for automatic cross-provider failover. Every surface that
+#: seats a subscription CLI for a local conversation is covered; ``local-models``
+#: cannot seat one, and remote-computer sessions stay excluded below.
+ELIGIBLE_SURFACES: Final[frozenset[str]] = frozenset({"agent", "jarvis", "side", "society"})
 
 #: Usage drop below threshold required before re-entering a previously left provider
 #: if its window has not yet reset (anti-flapping hysteresis).
@@ -74,8 +72,11 @@ HYSTERESIS_PERCENT: Final[float] = 5.0
 #: Maximum age (seconds) of a cached usage snapshot trusted for preemptive switches.
 MAX_CACHED_AGE_S: Final[float] = 30 * 60.0
 
-#: Fallback cooldown (seconds) when a limit refusal carries no reset timestamp.
+#: Fallback cooldown (seconds) when a usage-limit refusal carries no reset timestamp.
 DEFAULT_EXHAUSTED_S: Final[float] = 3600.0
+
+#: Shorter cooldown (seconds) when a burst rate-limit refusal carries no reset timestamp.
+RATE_EXHAUSTED_S: Final[float] = 120.0
 
 #: Recent failover events kept in memory and persisted for the UI digest.
 MAX_EVENTS: Final[int] = 25
@@ -105,14 +106,22 @@ FAILOVER_CONTINUE_PROMPT: Final[str] = (
 _RUNNER_PLATFORM_ALIASES: Final[dict[str, str]] = {
     "claude-cli": "claude",
     "codex-cli": "codex",
-    "grok-cli": "grok",
+    "grok-cli": "grok-build",
     "agy-cli": "antigravity",
     "cursor-cli": "cursor",
     "kimi-cli": "kimi",
+    "glm-cli": "glm",
     "opencode-cli": "opencode",
     "devin-cli": "devin",
 }
 _PLATFORM_TO_RUNNER: Final[dict[str, str]] = {v: k for k, v in _RUNNER_PLATFORM_ALIASES.items()}
+#: Legacy or shorthand platform names normalized onto the registry platform id.
+_PLATFORM_SYNONYMS: Final[dict[str, str]] = {"grok": "grok-build"}
+#: Subscription CLIs that hold a single login outside ``agent_accounts.platforms()``.
+_SINGLE_LOGIN_SUBSCRIPTION_PLATFORMS: Final[tuple[str, ...]] = ("antigravity", "glm")
+#: Surfaces where same-runner model fallback handles family-scoped limits before
+#: cross-provider failover (kept in sync with ``runner_cli.turn._MODEL_FALLBACK_SURFACES``).
+_MODEL_FALLBACK_SURFACES: Final[frozenset[str]] = frozenset({"agent"})
 
 _SAFE_REF_RE: Final[re.Pattern[str]] = re.compile(r"[^A-Za-z0-9._-]+")
 
@@ -308,7 +317,7 @@ def _ide_config() -> Any:
 def enabled() -> bool:
     """Whether automatic cross-provider failover is enabled in ``[agentic_ide]``."""
     ide = _ide_config()
-    return bool(getattr(ide, "provider_failover", False)) if ide is not None else False
+    return bool(getattr(ide, "provider_failover", True)) if ide is not None else True
 
 
 def configured_order() -> list[str]:
@@ -397,6 +406,7 @@ def platform_for_id(runner_or_platform: str) -> str:
     key = (runner_or_platform or "").strip().lower()
     if not key:
         return ""
+    key = _PLATFORM_SYNONYMS.get(key, key)
     if key in _RUNNER_PLATFORM_ALIASES:
         return _RUNNER_PLATFORM_ALIASES[key]
     if key in _PLATFORM_TO_RUNNER:
@@ -407,7 +417,7 @@ def platform_for_id(runner_or_platform: str) -> str:
             return _RUNNER_PLATFORM_ALIASES[row.runner]
         return row.id
     if key.endswith("-cli"):
-        return key[:-4]
+        return _PLATFORM_SYNONYMS.get(key[:-4], key[:-4])
     return key
 
 
@@ -418,6 +428,7 @@ def runner_for_platform(platform_or_runner: str) -> str:
         return ""
     if key in CLI_RUNNERS:
         return key
+    key = _PLATFORM_SYNONYMS.get(key, key)
     if key in _PLATFORM_TO_RUNNER and _PLATFORM_TO_RUNNER[key] in CLI_RUNNERS:
         return _PLATFORM_TO_RUNNER[key]
     for row in PROVIDER_ROWS:
@@ -457,7 +468,9 @@ def _model_tier(model: str) -> str:
     low = (model or "").strip().lower()
     if not low:
         return "flagship"
-    if any(tok in low for tok in ("haiku", "mini", "nano", "flash", "lite", "terra", "small")):
+    if any(
+        tok in low for tok in ("haiku", "mini", "nano", "flash", "lite", "terra", "luna", "small")
+    ):
         return "fast"
     if any(tok in low for tok in ("sonnet", "astra", "medium", "balanced")):
         return "balanced"
@@ -466,18 +479,35 @@ def _model_tier(model: str) -> str:
     return "balanced"
 
 
+def _pick_target_from_pool(target_runner: str, pool: list[str], source_model: str) -> str:
+    """Choose the best non-limited model from *pool*, matching *source_model*'s peer tier."""
+    available = [
+        model for model in pool if mf.limited_until(target_runner, "", model) is None
+    ] or list(pool)
+    if source_model and mf.tier_of(source_model) is not None:
+        return mf.by_peer_tier(available, source_model)[0]
+    tier = _model_tier(source_model)
+    return next((model for model in available if _model_tier(model) == tier), available[0])
+
+
 def target_model_for(target_runner: str, source_model: str = "") -> str:
     """Pick a tier-matched model on *target_runner* for *source_model*."""
-    tier = _model_tier(source_model)
     chain = mf.chain_for(target_runner)
+    if target_runner == "codex-cli":
+        from dodaios.agent_chat import runner_cli
+
+        try:
+            models = runner_cli.read_codex_models()
+        except (OSError, RuntimeError, ValueError) as exc:
+            log.debug("provider_failover: target catalog unavailable (%s)", type(exc).__name__)
+            return ""
+        if not models:
+            return ""
+        offered = [str(row["id"]) for row in models]
+        preferred = [model for model in chain if model in offered] or offered
+        return _pick_target_from_pool(target_runner, preferred, source_model)
     if chain:
-        if tier == "flagship":
-            return chain[0]
-        if tier == "fast":
-            return chain[-1]
-        if len(chain) >= 2:
-            return chain[1]
-        return chain[0]
+        return _pick_target_from_pool(target_runner, list(chain), source_model)
     for row in PROVIDER_ROWS:
         if row.runner == target_runner and row.default_model:
             return row.default_model
@@ -561,6 +591,16 @@ def mark_exhausted(
         return _STATE.exhausted[platform]
 
 
+def clear_exhausted(platform_or_runner: str) -> None:
+    """Allow an explicit provider selection to retry a previously refused seat."""
+    platform = platform_for_id(platform_or_runner)
+    with _LOCK:
+        _ensure_loaded_locked()
+        if platform in _STATE.exhausted:
+            _STATE.exhausted.pop(platform)
+            _save_state_locked()
+
+
 def is_exhausted(platform_or_runner: str, *, now: float | None = None) -> bool:
     """Whether *platform_or_runner* is currently marked exhausted."""
     platform = platform_for_id(platform_or_runner)
@@ -625,7 +665,7 @@ def _is_reading_fresh(usage: Any, *, now: float) -> bool:
 
 
 def _seat_usage_summary(
-    usage: Any, *, moment: float
+    usage: Any, *, moment: float, platform: str = ""
 ) -> tuple[float, float | None, float | None] | None:
     """Return ``(overall_pct, weekly_pct, earliest_reset)`` for one fresh seat reading."""
     if not _is_reading_fresh(usage, now=moment):
@@ -633,22 +673,29 @@ def _seat_usage_summary(
     windows = getattr(usage, "windows", None) or ()
     if not windows:
         return None
-    seat_overall = 0.0
+    seat_overall: float | None = None
     seat_weekly: float | None = None
     earliest_reset: float | None = None
     for win in windows:
         kind = str(getattr(win, "kind", "") or "")
         if kind == "weekly_scoped":
             continue
+        # Antigravity emits secondary vendor-group 5h buckets as ``other`` while
+        # its primary Gemini Models quota uses ``session``/``weekly``; a spent
+        # secondary group must not hide a healthy primary Gemini seat.
+        if platform == "antigravity" and kind == "other":
+            continue
         resets = _window_resets_epoch(win)
         if resets is not None and resets <= moment:
             continue
         pct = float(getattr(win, "percent", 0.0) or 0.0)
-        seat_overall = max(seat_overall, pct)
+        seat_overall = pct if seat_overall is None else max(seat_overall, pct)
         if kind == "weekly":
             seat_weekly = pct if seat_weekly is None else max(seat_weekly, pct)
         if resets is not None and (earliest_reset is None or resets < earliest_reset):
             earliest_reset = resets
+    if seat_overall is None:
+        return None
     return seat_overall, seat_weekly, earliest_reset
 
 
@@ -663,14 +710,14 @@ def evaluate_platform_usage(
     Returns ``(best_session_or_worst_pct, best_weekly_pct, earliest_reset_epoch)``
     across all fresh readings on *platform*. Lower spent percent is healthier.
     """
-    del platform
+    canonical = platform_for_id(platform)
     moment = _now() if now is None else now
     best_overall: float | None = None
     best_weekly: float | None = None
     earliest_reset: float | None = None
 
     for usage in usages:
-        summary = _seat_usage_summary(usage, moment=moment)
+        summary = _seat_usage_summary(usage, moment=moment, platform=canonical)
         if summary is None:
             continue
         seat_overall, seat_weekly, seat_reset = summary
@@ -686,62 +733,112 @@ def evaluate_platform_usage(
 
 def _subscription_platforms() -> list[str]:
     """All subscription-capable platforms in deterministic order."""
+    platforms: list[str] = []
     try:
         from dodaios import agent_accounts
 
-        return list(agent_accounts.platforms())
+        platforms.extend(agent_accounts.platforms())
     except (ImportError, OSError, RuntimeError):
         log.debug("provider_failover: agent_accounts platforms unavailable", exc_info=True)
-        return []
+    for platform in _SINGLE_LOGIN_SUBSCRIPTION_PLATFORMS:
+        if platform not in platforms:
+            platforms.append(platform)
+    return platforms
+
+
+def _single_login_subscription_seat(platform: str) -> Any | None:
+    """Return the read-only subscription snapshot for single-login CLIs outside agent_accounts."""
+    if platform == "antigravity":
+        from dodaios.google_cli import usage as google_usage
+
+        return google_usage.seat()
+    return None
+
+
+def _single_login_subscription_connected(platform: str) -> bool:
+    """Whether a single-login subscription CLI outside ``agent_accounts`` is ready to run."""
+    if platform == "antigravity":
+        seat = _single_login_subscription_seat(platform)
+        return bool(seat is not None and seat.connected and seat.mode == "subscription")
+    if platform == "glm":
+        from dodaios.agent_chat.runner_cli import cli_installed
+        from dodaios.workspace.agents import glm_spawn_env
+
+        return glm_spawn_env() is not None and cli_installed("glm-cli")
+    return False
 
 
 def _has_connected_subscription(platform: str) -> bool:
     """Billing safety: True only when *platform* has a signed-in subscription seat."""
+    canonical = platform_for_id(platform)
     try:
         from dodaios import agent_accounts
 
-        if platform not in agent_accounts.platforms():
+        if canonical in agent_accounts.platforms():
+            for snap in agent_accounts.snapshots(canonical):
+                if snap.connected and snap.mode == "subscription":
+                    return True
             return False
-        for snap in agent_accounts.snapshots(platform):
-            if snap.connected and snap.mode == "subscription":
-                return True
-        return False
+        return _single_login_subscription_connected(canonical)
     except (ImportError, OSError, ValueError, RuntimeError):
         log.debug("provider_failover: subscription check failed for %s", platform, exc_info=True)
         return False
 
 
-def _collect_usage_for_platforms(platforms: list[str]) -> dict[str, list[Any]]:
-    """Read cached/live usage for connected subscription seats of *platforms*."""
-    out: dict[str, list[Any]] = {}
+def _usage_accounts_for_platforms(platforms: list[str]) -> list[Any]:
+    """Resolve connected subscription accounts whose usage ``agent_usage`` can read."""
     try:
         from dodaios import agent_accounts, agent_usage
     except ImportError:
         log.debug("provider_failover: usage modules unavailable", exc_info=True)
-        return out
-    accounts = []
+        return []
+    account_platforms = set(agent_accounts.platforms())
+    accounts: list[Any] = []
     for platform in platforms:
-        if not agent_usage.supports_usage(platform):
+        canonical = platform_for_id(platform)
+        if not agent_usage.supports_usage(canonical):
+            continue
+        if canonical not in account_platforms:
+            try:
+                seat = _single_login_subscription_seat(canonical)
+            except (ImportError, OSError, ValueError, RuntimeError):
+                log.debug(
+                    "provider_failover: single-login seat unavailable for %s",
+                    canonical,
+                    exc_info=True,
+                )
+                seat = None
+            if seat is not None and seat.connected and seat.mode == "subscription":
+                accounts.append(seat.account)
             continue
         try:
-            snaps = agent_accounts.snapshots(platform)
+            snaps = agent_accounts.snapshots(canonical)
         except (OSError, ValueError, RuntimeError):
-            log.debug("provider_failover: snapshots unavailable for %s", platform, exc_info=True)
+            log.debug("provider_failover: snapshots unavailable for %s", canonical, exc_info=True)
             continue
         for snap in snaps:
             if snap.connected and snap.mode == "subscription":
                 accounts.append(snap.account)
+    return accounts
+
+
+def _collect_usage_for_platforms(platforms: list[str]) -> dict[str, list[Any]]:
+    """Read cached/live usage for connected subscription seats of *platforms*."""
+    out: dict[str, list[Any]] = {}
+    accounts = _usage_accounts_for_platforms(platforms)
     if not accounts:
         return out
     try:
+        from dodaios import agent_usage
+
         readings = agent_usage.collect(accounts)
-    except (OSError, ValueError, RuntimeError):
+    except (ImportError, OSError, ValueError, RuntimeError):
         log.debug("provider_failover: usage collection failed", exc_info=True)
         return out
     for acct in accounts:
         reading = readings.get(acct.id)
         if reading is not None:
-            out.setdefault(acct.platform, []).append(reading)
+            out.setdefault(platform_for_id(acct.platform), []).append(reading)
     return out
 
 
@@ -915,6 +1012,10 @@ def check_preemptive_switch(
         current_platform, usages.get(current_platform, []), now=moment
     )
     over = _exceeds_threshold(current_platform, overall, weekly, hysteresis=0.0)
+    if over is None and overall is not None and is_exhausted(current_platform, now=moment):
+        # A fresh healthy seat reading supersedes a persisted platform-wide refusal.
+        # A model-specific refusal is handled after the runner actually responds.
+        clear_exhausted(current_platform)
     if over is None and not is_exhausted(current_platform, now=moment):
         return None
 
@@ -967,6 +1068,40 @@ def _imminent_wait_decision(
     )
 
 
+def _record_reactive_limit(
+    session: Any,
+    *,
+    current_runner: str,
+    current_platform: str,
+    current_model: str,
+    hit: mf.LimitHit,
+    moment: float,
+    allow_wait: bool,
+    seat: str,
+) -> tuple[bool, FailoverDecision | None]:
+    """Record a mid-turn limit and return ``(stop, optional_wait_decision)``."""
+    surface = str(getattr(session, "surface", "") or "")
+    family_only = mf.switch_helps(hit) and bool(
+        mf.candidates(current_runner, current_model, hit=hit, seat=seat)
+    )
+    if family_only:
+        mf.note_limited(current_runner, seat, current_model, hit)
+        return (surface in _MODEL_FALLBACK_SURFACES and mf.enabled()), None
+    if allow_wait:
+        wait_decision = _imminent_wait_decision(
+            current_runner, current_platform, hit.resets_at, moment=moment
+        )
+        if wait_decision is not None:
+            return True, wait_decision
+    exhaust_until = (
+        hit.resets_at
+        if hit.resets_at is not None
+        else (moment + RATE_EXHAUSTED_S if hit.kind == "rate" else None)
+    )
+    mark_exhausted(current_platform, exhaust_until, now=moment)
+    return False, None
+
+
 def choose_reactive_target(
     session: Any,
     *,
@@ -976,28 +1111,34 @@ def choose_reactive_target(
     visited_runners: set[str] | None = None,
     usage_by_platform: dict[str, list[Any]] | None = None,
     now: float | None = None,
+    allow_wait: bool = True,
+    seat: str = "",
     takes_over: Callable[[str], bool] = _any_runner,
 ) -> FailoverDecision | None:
     """Decide how to recover when *current_runner* fails mid-turn with a usage limit. A runner
     that ``takes_over`` refuses is passed over."""
     if not _session_eligible(session):
         return None
-    hit = mf.detect(error, signal, model=str(getattr(session, "model", "") or ""))
+    current_model = str(getattr(session, "model", "") or "")
+    hit = mf.detect(error, signal, model=current_model)
     current_platform = platform_for_id(current_runner)
-    if hit is None or hit.kind != "usage" or not current_platform:
+    if hit is None or hit.kind not in {"usage", "rate"} or not current_platform:
         return None
 
     moment = _now() if now is None else now
-    wait_decision = _imminent_wait_decision(
-        current_runner, current_platform, hit.resets_at, moment=moment
+    stop, wait_decision = _record_reactive_limit(
+        session,
+        current_runner=current_runner,
+        current_platform=current_platform,
+        current_model=current_model,
+        hit=hit,
+        moment=moment,
+        allow_wait=allow_wait,
+        seat=seat,
     )
-    if wait_decision is not None:
+    if stop:
         return wait_decision
-
-    mark_exhausted(current_platform, hit.resets_at, now=moment)
     visited = set(visited_runners or ()) | {current_runner}
-    if len(visited) - 1 >= MAX_HOPS_PER_TURN:
-        return None
 
     exclude_platforms = {platform_for_id(r) for r in visited if platform_for_id(r)}
     order = _order_of(takes_over)
@@ -1239,12 +1380,12 @@ __all__ = [
     "FailoverEvent",
     "HYSTERESIS_PERCENT",
     "MAX_CACHED_AGE_S",
-    "MAX_HOPS_PER_TURN",
     "NOTICE_KIND",
     "WAITING_NOTICE_KIND",
     "capture_git_checkpoint",
     "check_preemptive_switch",
     "choose_reactive_target",
+    "clear_exhausted",
     "clear_home_runner",
     "clear_user_stopped",
     "configured_order",

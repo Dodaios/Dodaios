@@ -100,8 +100,10 @@ class MobilePushNotifier:
         ref = str(getattr(event, "ref_id", "") or "")
         kind = str(getattr(event, "kind", "") or "")
         who = str(getattr(event, "agent_name", "") or "") or self._assistant_name()
-        summary = _line(getattr(event, "summary", ""))
-        body = summary or {
+        # T8: the payload is generic on purpose — no summaries, previews or
+        # action text ever reach the lock screen (NFR-05). Opening /m/ shows
+        # the authoritative state.
+        body = {
             "approval": "An action waits for your approval.",
             "question": "A question waits for your answer.",
             "credential": "A login is needed to continue.",
@@ -114,6 +116,9 @@ class MobilePushNotifier:
             kind=kind or "needs_input",
             url="/m/",
             urgency="high",
+            session_id=str(getattr(event, "session_id", "") or ""),
+            require_grant=True,
+            revision=ref,
         )
 
     def attach_service(self, service: Any) -> None:
@@ -193,10 +198,18 @@ class MobilePushNotifier:
         kind: str = "",
         url: str = "/m/",
         urgency: str = "normal",
+        session_id: str = "",
+        require_grant: bool = False,
+        revision: str = "",
     ) -> int:
-        """Send one note to every subscribed phone; returns how many were sent."""
-        if not self._fresh(tag):
-            return 0
+        """Send one note to every subscribed phone; returns how many were sent.
+
+        ``require_grant`` limits delivery to live V1 decision grants and
+        ``session_id`` further limits it to phones enrolled on that session —
+        authority is rechecked per device at send time (AC-10). ``revision``
+        is part of the per-device dedupe key so a changed decision may notify
+        again while an unchanged one stays quiet.
+        """
         try:
             targets = await asyncio.to_thread(self.devices.push_targets)
         except Exception:  # noqa: BLE001 — an unreadable device file means no phones
@@ -213,6 +226,16 @@ class MobilePushNotifier:
         }
         sent = 0
         for device in targets:
+            if require_grant and not device.has_decision_grant():
+                continue
+            if session_id and session_id not in (device.session_ids or []):
+                continue
+            if self.devices.is_present(device.id):
+                # The phone is open and polling: the screen shows the same
+                # state the push would only repeat on the lock screen.
+                continue
+            if not self._fresh(f"{device.id}:{tag}:{revision}"):
+                continue
             assert device.push is not None
             try:  # a slow push service: the phone may have been removed meanwhile
                 current = await asyncio.to_thread(self.devices.push_targets)

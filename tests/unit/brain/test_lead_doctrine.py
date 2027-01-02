@@ -59,6 +59,13 @@ def test_the_doctrine_is_short_and_says_what_the_lead_must_do() -> None:
     assert "voice companion" not in text
 
 
+def test_the_doctrine_names_the_mcp_skill_loading_tool() -> None:
+    assert "agent-brief guide" in LEAD_DOCTRINE
+    assert "Dodaios MCP server's run-skill tool" in LEAD_DOCTRINE
+    assert "skill:agent-brief" not in LEAD_DOCTRINE
+    assert "load skill:agent-brief" not in LEAD_DOCTRINE
+
+
 def test_the_lead_conversation_gets_the_doctrine_after_the_persona_and_the_map() -> None:
     m = _manager()
     plain = _prompt(m)

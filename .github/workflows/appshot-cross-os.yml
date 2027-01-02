@@ -66,7 +66,9 @@ jobs:
             libxcb-keysyms1 libxcb-shape0 libxcb-xinerama0 libxcb-randr0 \
             libxcb-render-util0 libxcb-image0 libportaudio2 ffmpeg
       - name: Install
-        run: python -m pip install -e ".[dev,desktop,desktop-linux]"
+        uses: ./.github/actions/install-locked
+        with:
+          extras: dev desktop desktop-linux
       - name: Unit tests (no display, Qt offscreen)
         env:
           QT_QPA_PLATFORM: offscreen
@@ -116,7 +118,7 @@ jobs:
         with:
           persist-credentials: false
       - name: Base install only (no desktop extras)
-        run: python -m pip install -e .
+        uses: ./.github/actions/install-locked
       - name: Smoke — the appshot code degrades without a display or extras
         run: python scripts/ci/appshot_desktop_smoke.py --headless --report out/smoke-base.json
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -148,7 +150,9 @@ jobs:
           cache: pip
           cache-dependency-path: pyproject.toml
       - name: Install
-        run: python -m pip install -e ".[dev,desktop,desktop-macos]"
+        uses: ./.github/actions/install-locked
+        with:
+          extras: dev desktop desktop-macos
       - name: Unit tests
         env:
           QT_QPA_PLATFORM: offscreen
@@ -178,7 +182,9 @@ jobs:
           cache: pip
           cache-dependency-path: pyproject.toml
       - name: Install
-        run: python -m pip install -e ".[dev,desktop]"
+        uses: ./.github/actions/install-locked
+        with:
+          extras: dev desktop
       - name: Unit tests
         shell: bash
         run: python -m pytest -q -p no:cacheprovider $APPSHOT_TESTS --junitxml=out/junit-windows.xml

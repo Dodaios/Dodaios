@@ -1,11 +1,11 @@
 {
   "folio": {
-    "title": "Ideas & Implementation",
+    "title": "Folio",
     "subtitle": "What {name} proposes and builds in your coding projects. You decide here what may run and what is merged.",
-    "loading": "Loading Ideas & Implementation",
+    "loading": "Loading Folio",
     "error": {
-      "unavailable": "Ideas & Implementation is not running in this app yet. Restart the app. If this message stays, the app log says why.",
-      "load": "Ideas & Implementation could not be loaded ({detail}). Check that the app is running, then try again.",
+      "unavailable": "Folio is not running in this app yet. Restart the app. If this message stays, the app log says why.",
+      "load": "Folio could not be loaded ({detail}). Check that the app is running, then try again.",
       "retry": "Try again"
     },
     "status": {
@@ -127,7 +127,8 @@
         "pending": "still running",
         "running": "still running",
         "none": "none"
-      }
+      },
+      "ready": "ready to merge"
     },
     "local": {
       "note": "Not on GitHub. The work waits on the local branch"
@@ -205,11 +206,19 @@
       "label": "Your idea for this project",
       "placeholder": "Describe an idea for this project…",
       "added": "Your idea is on the list.",
-      "send": "Add the idea"
+      "send": "Add the proposal",
+      "open": "Add my own idea",
+      "title_label": "What should be done?",
+      "title_placeholder": "One line, for example: the export button does nothing on an empty list",
+      "prompt_label": "The order for the coding agent",
+      "prompt_placeholder": "Say what should be different afterwards. Plain words are enough.",
+      "cancel": "Cancel",
+      "missing": "Write a line for the title and a few words for the order."
     },
     "building": {
       "empty": "Nothing is being built. An approved proposal starts within a few minutes.",
-      "empty_paused": "Nothing is being built. Everything is paused."
+      "empty_paused": "Nothing is being built. Everything is paused.",
+      "title": "In work"
     },
     "loop": {
       "title": "Where the work stands",
@@ -357,7 +366,8 @@
     "chronicle": {
       "title": "History",
       "empty": "Finished and abandoned work is recorded here, the newest first.",
-      "declined": "The agent changed nothing and said why:"
+      "declined": "The agent changed nothing and said why:",
+      "more": "Show {n} older entries"
     },
     "visual": {
       "agent": "The coding agent that built it",
@@ -386,7 +396,7 @@
       "watching": "Watching your projects",
       "paused": "Paused",
       "open_pr": "Open on GitHub",
-      "status_title": "What Ideas & Implementation did last",
+      "status_title": "What Folio did last",
       "pr": {
         "draft": "draft",
         "open": "open",
@@ -407,7 +417,15 @@
       "all_kinds": "All",
       "view_all": "View all",
       "view_fewer": "Show fewer",
-      "kind_empty": "Nothing of this kind of work here yet."
+      "kind_empty": "Nothing of this kind of work here yet.",
+      "next": "Up next",
+      "learned_row": "Checks and lessons",
+      "learned_meta": "{checks} checks, {lessons} lessons",
+      "review_meta": "Waiting for your review",
+      "queued_meta": "Approved, waiting for a coding agent",
+      "select": "Choose an entry on the left to read it here.",
+      "goals_meta": "{open} open, {done} judged",
+      "record_meta": "{n} finished runs counted"
     },
     "outcome": {
       "merged": "merged",
@@ -422,7 +440,10 @@
       "when": "applies: {trigger}",
       "tally": "passed {passes}, failed {fails}",
       "origin": "from: {origin}",
-      "archived": "archived"
+      "archived": "archived",
+      "title": "Checks and lessons",
+      "checks": "Checks",
+      "empty": "When a mistake comes back, {name} writes a check for it. The checks appear here."
     },
     "goals": {
       "title": "Goals {name} set itself",
@@ -462,7 +483,9 @@
       "row": {
         "runs": "{counted} of {span} runs",
         "proposals": "{counted} of {span} proposals"
-      }
+      },
+      "about": "{name} writes these goals from its own record. A goal is judged once its runs are in, with the numbers, and its target is never changed afterwards.",
+      "empty": "No goal yet. {name} sets the first one the next time it looks at this project."
     },
     "record": {
       "title": "What it knows about its work",
@@ -483,7 +506,6 @@
       },
       "nudges": "follow-up orders per run, median: {value}",
       "mastered_title": "At least four of its last five runs were merged unchanged, the newest of them too.",
-      "mastered_title_at": "At least {clean} of its last {of} runs were merged unchanged, the newest of them too.",
       "sources": "Where the proposals come from",
       "source": {
         "proposed": "proposed: {n}",
@@ -516,7 +538,12 @@
         "losing_at": "Losing ground: it was mastered before one of its last {n} runs, and is not now."
       },
       "last_one": "Its last run",
-      "last": "Its last {n} runs, the newest first"
+      "last": "Its last {n} runs, the newest first",
+      "cells": "By kind of work",
+      "empty": "No run has come to an end here yet, so there is nothing to count.",
+      "mastered": "mastered",
+      "sources_empty": "No proposal has been written here yet.",
+      "mastered_title_at": "At least {clean} of its last {of} runs were merged unchanged, the newest of them too."
     },
     "research": {
       "scope": "Scoping the question",
@@ -569,6 +596,10 @@
       "collapse_all": "Collapse all",
       "expand_all": "Expand all",
       "viewed": "Viewed"
+    },
+    "lessons": {
+      "title": "Lessons",
+      "empty": "What {name} learns from work that failed or had to be changed is written here."
     },
     "worth": {
       "state": "A question for you",

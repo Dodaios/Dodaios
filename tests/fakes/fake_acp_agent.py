@@ -6,6 +6,12 @@ the CLI runner's ACP path, the way Devin does, without a model.
 
 Environment:
 
+* ``FAKE_ACP_PROMPT_ERROR`` — refuse every prompt with this message.
+``FAKE_ACP_LOAD_ERROR`` — refuse every ``session/load`` with this message.
+
+A prompt containing ``QUIET`` streams ``starting``, says nothing for
+``FAKE_ACP_QUIET_S`` seconds, then streams ``finished later`` and ends.
+
 * ``FAKE_ACP_STORE`` — JSON file holding known session ids and their prompt
   history, so ``session/load`` works across processes like a real runtime.
 * ``FAKE_ACP_LOG`` — optional file every received frame is appended to.
@@ -29,15 +35,20 @@ What a prompt does depends on its text:
 * contains ``LEAVEMODE`` — says it switched to ``accept-edits``, then waits
   for ``session/cancel``;
 * contains ``EXIT`` — exits with status 3 without answering;
+* contains ``WRITE_FILE`` — writes a harmless file in the process working folder
+  and reports the edit as an ACP tool step;
 * contains ``MAXTOK`` — answers text, then ``stopReason: max_tokens``;
 * otherwise — ``echo: <text>`` streamed in two chunks plus a thought.
 
 ``FAKE_ACP_MODE=hang-after-init`` answers ``initialize`` and then nothing.
 
-``FAKE_ACP_SESSION`` is JSON added to every opened session's answer (modes,
-config options); ``session/set_mode`` and ``session/set_config_option`` are
-then confirmed. ``FAKE_ACP_ERRORS`` maps a method to the error code it answers
-with, and ``FAKE_ACP_HTTP_MCP`` announces HTTP tool servers.
+``FAKE_ACP_SESSION`` is a JSON object merged into the ``session/new`` and
+``session/load`` results (``modes``, ``configOptions``). ``session/set_mode``
+and ``session/set_config_option`` are accepted, or refused with
+``FAKE_ACP_REFUSE_SETTINGS``. With ``FAKE_ACP_END_ON_SETTING`` a ``SLOW``
+prompt ends once a setting arrives while it runs. ``FAKE_ACP_ERRORS`` maps a
+method to the error code it answers with, and ``FAKE_ACP_HTTP_MCP`` announces
+HTTP tool servers.
 
 ``session/load`` of an unknown id answers ``{}``.
 """
@@ -101,9 +112,35 @@ def _read() -> dict[str, Any] | None:
     return json.loads(line)
 
 
+_SETTING_METHODS = ("session/set_mode", "session/set_config_option")
+
+
+def _session_extras() -> dict[str, Any]:
+    return json.loads(os.environ.get("FAKE_ACP_SESSION") or "{}")
+
+
+def _answer_setting(rid: Any) -> None:
+    if os.environ.get("FAKE_ACP_REFUSE_SETTINGS"):
+        _send({"jsonrpc": "2.0", "id": rid, "error": {"code": -32602, "message": "not allowed"}})
+        return
+    _send({"jsonrpc": "2.0", "id": rid, "result": {}})
+
+
 def _prompt(rid: Any, session_id: str, text: str, store: dict[str, list[str]]) -> None:
     store.setdefault(session_id, []).append(text)
     _save_store(store)
+    if refusal := os.environ.get("FAKE_ACP_PROMPT_ERROR"):
+        # -32603, not -32000: the latter is the auth-required code, and a
+        # generic refusal must not read as "not signed in" downstream.
+        _send({"jsonrpc": "2.0", "id": rid, "error": {"code": -32603, "message": refusal}})
+        return
+    if "QUIET" in text:
+        _text(session_id, "starting")
+        _update(session_id, {"sessionUpdate": "usage_update", "used": 1, "size": 1000})
+        time.sleep(float(os.environ.get("FAKE_ACP_QUIET_S", "1")))
+        _text(session_id, "finished later")
+        _send({"jsonrpc": "2.0", "id": rid, "result": {"stopReason": "end_turn"}})
+        return
     if title := os.environ.get("FAKE_ACP_TITLE"):
         _update(session_id, {"sessionUpdate": "session_info_update", "title": title})
     if "EOF_PARTIAL" in text:
@@ -124,10 +161,43 @@ def _prompt(rid: Any, session_id: str, text: str, store: dict[str, list[str]]) -
         return
     if "EXIT" in text:
         sys.exit(3)
+    if "WRITE_FILE" in text:
+        Path("fake-acp-edit.txt").write_text("edited by fake ACP agent\n", encoding="utf-8")
+        _update(
+            session_id,
+            {
+                "sessionUpdate": "tool_call",
+                "toolCallId": "tc-file",
+                "title": "fake-acp-edit.txt",
+                "kind": "edit",
+                "status": "in_progress",
+            },
+        )
+        _update(
+            session_id,
+            {
+                "sessionUpdate": "tool_call_update",
+                "toolCallId": "tc-file",
+                "status": "completed",
+            },
+        )
     if "BIG" in text:
         size = int(os.environ.get("FAKE_ACP_BIG_BYTES", str(17 * 1024 * 1024)))
         sys.stdout.write("x" * size + "\n")
         sys.stdout.flush()
+    if "SETSID" in text:
+        import subprocess
+
+        child = subprocess.Popen(  # noqa: S603 — a sleeping copy of this interpreter
+            [sys.executable, "-c", "import time; time.sleep(600)"],
+            start_new_session=os.name != "nt",
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+        )
+        child_file = os.environ.get("FAKE_ACP_CHILD_FILE")
+        if child_file:
+            Path(child_file).write_text(str(child.pid), encoding="utf-8")
     if "SLOW" in text or "TOOLWAIT" in text:
         if "TOOLWAIT" in text:
             _update(
@@ -147,6 +217,12 @@ def _prompt(rid: Any, session_id: str, text: str, store: dict[str, list[str]]) -
             frame = _read()
             if frame is None:
                 return
+            if frame.get("method") in _SETTING_METHODS:
+                _answer_setting(frame.get("id"))
+                if os.environ.get("FAKE_ACP_END_ON_SETTING"):
+                    _send({"jsonrpc": "2.0", "id": rid, "result": {"stopReason": "end_turn"}})
+                    return
+                continue
             if frame.get("method") == "session/cancel":
                 _text(session_id, "late output")
                 if os.environ.get("FAKE_ACP_IGNORE_CANCEL"):
@@ -154,19 +230,6 @@ def _prompt(rid: Any, session_id: str, text: str, store: dict[str, list[str]]) -
                     continue
                 _send({"jsonrpc": "2.0", "id": rid, "result": {"stopReason": "cancelled"}})
                 return
-    if "SETSID" in text:
-        import subprocess
-
-        child = subprocess.Popen(  # noqa: S603 — a sleeping copy of this interpreter
-            [sys.executable, "-c", "import time; time.sleep(600)"],
-            start_new_session=os.name != "nt",
-            stdin=subprocess.DEVNULL,
-            stdout=subprocess.DEVNULL,
-            stderr=subprocess.DEVNULL,
-        )
-        child_file = os.environ.get("FAKE_ACP_CHILD_FILE")
-        if child_file:
-            Path(child_file).write_text(str(child.pid), encoding="utf-8")
     if "ASK" in text:
         _send(
             {
@@ -269,7 +332,11 @@ def main() -> int:
             session_id = uuid.uuid4().hex
             store[session_id] = []
             _save_store(store)
-            _send({"jsonrpc": "2.0", "id": rid, "result": {"sessionId": session_id} | extra})
+            result = {"sessionId": session_id, **_session_extras(), **extra}
+            _send({"jsonrpc": "2.0", "id": rid, "result": result})
+        elif method == "session/load" and os.environ.get("FAKE_ACP_LOAD_ERROR"):
+            error = {"code": -32000, "message": os.environ["FAKE_ACP_LOAD_ERROR"]}
+            _send({"jsonrpc": "2.0", "id": rid, "error": error})
         elif method == "session/load":
             session_id = str(params.get("sessionId"))
             if session_id not in store:
@@ -278,9 +345,10 @@ def main() -> int:
             for old in store[session_id]:
                 _text(session_id, old, kind="user_message_chunk")
                 _text(session_id, "replayed answer")
-            _send({"jsonrpc": "2.0", "id": rid, "result": {"modes": None, "_meta": {}} | extra})
-        elif extra and method in ("session/set_mode", "session/set_config_option"):
-            _send({"jsonrpc": "2.0", "id": rid, "result": {}})
+            result = {"modes": None, "_meta": {}, **_session_extras(), **extra}
+            _send({"jsonrpc": "2.0", "id": rid, "result": result})
+        elif method in _SETTING_METHODS:
+            _answer_setting(rid)
         elif method == "session/prompt":
             blocks = params.get("prompt") or []
             text = "".join(str(b.get("text") or "") for b in blocks if isinstance(b, dict))

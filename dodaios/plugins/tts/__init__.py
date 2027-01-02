@@ -465,9 +465,45 @@ def _effective_primary_voice(family: str, tts_cfg: Any) -> str | None:
     """
     voice_de = (getattr(tts_cfg, "voice_de", None) or "").strip()
     if family == "grok-voice":
-        return voice_de if voice_de in _GROK_VOICES else "leo"
+        try:
+            from dodaios.plugins.tts.grok_voice_tts import DEFAULT_VOICES, GROK_VOICE_LEO
+        except ImportError:
+            return None
+        return voice_de if voice_de in DEFAULT_VOICES else GROK_VOICE_LEO
     if family == "gemini-flash-tts":
         return voice_de if voice_de in _GEMINI_VOICES else "Charon"
+    if family == "elevenlabs":
+        try:
+            from dodaios.plugins.tts.elevenlabs_tts import ELEVENLABS_VOICE_DANIEL
+        except ImportError:
+            return None
+        cleaned = _without_foreign_voice(tts_cfg, "elevenlabs")
+        return (getattr(cleaned, "voice_de", None) or "").strip() or ELEVENLABS_VOICE_DANIEL
+    if family == "openrouter":
+        try:
+            from dodaios.plugins.tts.openrouter_speech_models import (
+                MODEL_DEFAULT_VOICE,
+                MODEL_VOICES,
+                coerce_speech_model,
+            )
+        except ImportError:
+            return None
+        mid = coerce_speech_model(getattr(tts_cfg, "model", None))
+        if voice_de and voice_de in MODEL_VOICES.get(mid, ()):
+            return voice_de
+        return MODEL_DEFAULT_VOICE.get(mid)
+    if family == "inworld":
+        extras = getattr(tts_cfg, "model_extra", None) or {}
+        iw = extras.get("inworld") if isinstance(extras, dict) else None
+        iw = iw if isinstance(iw, dict) else {}
+        configured = (iw.get("voice_de") or "").strip()
+        if configured:
+            return configured
+        try:
+            from dodaios.plugins.tts.inworld_tts import DEFAULT_VOICE_DE
+        except ImportError:
+            return None
+        return DEFAULT_VOICE_DE
     return None
 
 
@@ -588,43 +624,220 @@ def build_tts_from_config(tts_cfg: Any) -> Any:
     return FallbackTTS(primary, secondary, fallback_voice=fallback_voice)
 
 
+def _build_piper_local(tts_cfg: Any) -> Any:
+    """The on-device Piper voices."""
+    try:
+        from dodaios.plugins.tts.piper_local import PiperLocalTTS
+    except ImportError as exc:
+        raise RuntimeError(
+            f"TTS provider 'piper-local' configured, but the plugin is not "
+            f"importable: {exc}. Check that "
+            f"dodaios/plugins/tts/piper_local.py exists.",
+        ) from exc
+    # No voice_de/voice_en pass-through: a Piper voice IS a language, so the
+    # provider resolves the file from the turn's language itself. What it
+    # does carry over is the speaker PROFILE, derived from whichever curated
+    # voice the config already names — so switching to the local voice keeps
+    # the masculine/feminine choice the user made on their cloud provider
+    # instead of silently changing who is speaking (voice-profile
+    # continuity, 2026-07-17).
+    from dodaios.plugins.tts.curated_catalog import voice_gender
+    from dodaios.plugins.tts.piper_dsp import PiperDspSettings
+
+    profile = voice_gender(getattr(tts_cfg, "voice_de", None)) or voice_gender(
+        getattr(tts_cfg, "voice_en", None)
+    )
+    dsp = PiperDspSettings(
+        pitch_semitones=getattr(tts_cfg, "piper_pitch_semitones", 0.0),
+        warmth_db=getattr(tts_cfg, "piper_warmth_db", 0.0),
+        presence_db=getattr(tts_cfg, "piper_presence_db", 0.0),
+        room_mix=getattr(tts_cfg, "piper_room_mix", 0.0),
+    )
+    return PiperLocalTTS(gender=profile, speed=tts_cfg.speed, dsp=dsp)
+
+
+def _build_kokoro_local(tts_cfg: Any) -> Any:
+    """The on-device Kokoro voice, speaking as the configured speaker."""
+    try:
+        from dodaios.plugins.tts.kokoro_local import KOKORO_VOICES, KokoroLocalTTS
+    except ImportError as exc:
+        raise RuntimeError(
+            f"TTS provider 'kokoro-local' configured, but the plugin is not "
+            f"importable: {exc}. Check that "
+            f"dodaios/plugins/tts/kokoro_local.py exists.",
+        ) from exc
+    # Kokoro speaks English, so the English voice field names the speaker;
+    # voice_de is read second for a config that set only that one. A value
+    # from another family ("Charon") falls through to the default speaker.
+    candidates = (
+        (getattr(tts_cfg, "voice_en", None) or "").strip(),
+        (getattr(tts_cfg, "voice_de", None) or "").strip(),
+    )
+    speaker = next((value for value in candidates if value in KOKORO_VOICES), None)
+    return KokoroLocalTTS(voice=speaker, speed=tts_cfg.speed)
+
+
+#: The keyless voices that run on this machine, by every accepted spelling.
+_LOCAL_TTS_BUILDERS: dict[str, Any] = {
+    "piper-local": _build_piper_local,
+    "piper": _build_piper_local,
+    "kokoro-local": _build_kokoro_local,
+    "kokoro": _build_kokoro_local,
+}
+
+
 def _build_provider(tts_cfg: Any, provider: str) -> Any:
     """Build a single TTS provider instance for ``provider`` (no fallback wrap)."""
     allow_sapi5 = bool(getattr(tts_cfg, "allow_sapi5_fallback", False))
 
-    if provider in ("piper-local", "piper"):
+    if provider in _INWORLD_ALIASES:
         try:
-            from dodaios.plugins.tts.piper_local import PiperLocalTTS
+            from dodaios.plugins.tts.inworld_tts import (
+                DEFAULT_MODEL as INWORLD_DEFAULT_MODEL,
+            )
+            from dodaios.plugins.tts.inworld_tts import (
+                DEFAULT_VOICE_DE,
+                DEFAULT_VOICE_EN,
+                DEFAULT_VOICE_ES,
+                DEFAULT_VOICE_PT,
+                InworldTTS,
+            )
         except ImportError as exc:
             raise RuntimeError(
-                f"TTS provider 'piper-local' configured, but the plugin is not "
+                f"TTS provider 'inworld' configured, but the plugin is not "
                 f"importable: {exc}. Check that "
-                f"dodaios/plugins/tts/piper_local.py exists.",
+                f"dodaios/plugins/tts/inworld_tts.py exists and httpx is installed.",
             ) from exc
-        # No voice_de/voice_en pass-through: a Piper voice IS a language, so the
-        # provider resolves the file from the turn's language itself. What it
-        # does carry over is the speaker PROFILE, derived from whichever curated
-        # voice the config already names — so switching to the local voice keeps
-        # the masculine/feminine choice the user made on their cloud provider
-        # instead of silently changing who is speaking (voice-profile
-        # continuity, 2026-07-17).
-        from dodaios.plugins.tts.curated_catalog import voice_gender
-
-        profile = voice_gender(getattr(tts_cfg, "voice_de", None)) or voice_gender(
-            getattr(tts_cfg, "voice_en", None)
+        # Per-language voices live in the [tts.inworld] sub-table (extra="allow"),
+        # NOT [tts].voice_de — that field may hold a foreign Gemini voice name
+        # ("Charon") which is not a valid Inworld voice. Falls back to the
+        # plugin's native defaults (Josef/Dennis/Diego/Leonor). The shared [tts].model
+        # is ignored here (it may hold another family's id); the model comes from
+        # the sub-table or the plugin default.
+        extras = getattr(tts_cfg, "model_extra", None) or {}
+        iw = extras.get("inworld") if isinstance(extras, dict) else None
+        iw = iw if isinstance(iw, dict) else {}
+        return InworldTTS(
+            default_voice_de=iw.get("voice_de") or DEFAULT_VOICE_DE,
+            default_voice_en=iw.get("voice_en") or DEFAULT_VOICE_EN,
+            default_voice_es=iw.get("voice_es") or DEFAULT_VOICE_ES,
+            default_voice_pt=iw.get("voice_pt") or DEFAULT_VOICE_PT,
+            model=iw.get("model") or INWORLD_DEFAULT_MODEL,
+            language=tts_cfg.language_code or "auto",
+            speed=float(iw.get("speed", getattr(tts_cfg, "speed", 1.0))),
+            allow_sapi5_fallback=allow_sapi5,
         )
-        return PiperLocalTTS(gender=profile, speed=tts_cfg.speed)
 
-    if provider in _GROK_TTS_ALIASES:
-        from dodaios.plugins.tts.grok_voice_tts import GrokVoiceTTS
+    if provider in ("elevenlabs", "eleven-labs", "eleven_labs", "11labs"):
+        try:
+            from dodaios.plugins.tts.elevenlabs_tts import (
+                ELEVENLABS_VOICE_DANIEL,
+                ElevenLabsTTS,
+                coerce_elevenlabs_model,
+            )
+        except ImportError as exc:
+            raise RuntimeError(
+                f"TTS provider 'elevenlabs' configured, but the plugin is not "
+                f"importable: {exc}",
+            ) from exc
+        # Cross-family config hygiene: [tts] shares ONE model + voice field
+        # across every TTS family. After switching FROM Cartesia/Gemini/Grok TO
+        # ElevenLabs, a stale foreign model ('sonic-2') or voice name ('Kore')
+        # can remain and 400s every ElevenLabs call — the provider then reads as
+        # "Not working — synthesized 0 bytes" while the fallback voice speaks, so
+        # it looks broken yet audible. Drop foreign values → ElevenLabs defaults.
+        # A genuine ElevenLabs voice id (cryptic hash) is preserved as-is.
+        eleven_cfg = _without_foreign_voice(tts_cfg, "elevenlabs")
+        return ElevenLabsTTS(
+            model=coerce_elevenlabs_model(tts_cfg.model),
+            default_voice=eleven_cfg.voice_de or ELEVENLABS_VOICE_DANIEL,
+            language_code=tts_cfg.language_code or "de-DE",
+            stability=tts_cfg.stability,
+            similarity_boost=tts_cfg.similarity_boost,
+            style=tts_cfg.style,
+            speed=tts_cfg.speed,
+            allow_sapi5_fallback=allow_sapi5,
+        )
 
+    if provider in (
+        "cartesia", "cartesia-sonic", "cartesia-sonic3", "cartesia-sonic-3",
+        "cartesia-sonic-3.5",
+    ):
+        try:
+            from dodaios.plugins.tts.cartesia_tts import (
+                DEFAULT_MODEL_ID,
+                DEFAULT_VOICE_ID,
+                CartesiaTTS,
+            )
+        except ImportError as exc:
+            raise RuntimeError(
+                f"TTS provider 'cartesia' configured, but the plugin is not "
+                f"importable: {exc}. Check that dodaios/plugins/tts/cartesia_tts.py "
+                f"exists and that httpx is installed.",
+            ) from exc
+        # Sub-table [tts.cartesia] lives in tts_cfg.model_extra (TTSConfig is
+        # extra="allow"). Falls back to the plugin defaults when absent.
+        extras = getattr(tts_cfg, "model_extra", None) or {}
+        ct = extras.get("cartesia") if isinstance(extras, dict) else None
+        ct = ct if isinstance(ct, dict) else {}
+        return CartesiaTTS(
+            model_id=ct.get("model_id", DEFAULT_MODEL_ID),
+            voice_id=ct.get("voice_id", DEFAULT_VOICE_ID),
+            voice_id_de=ct.get("voice_id_de"),
+            voice_id_en=ct.get("voice_id_en"),
+            voice_id_es=ct.get("voice_id_es"),
+            voice_id_pt=ct.get("voice_id_pt"),
+            language=ct.get("language", tts_cfg.language_code or "auto"),
+            chunk_by_sentence=bool(ct.get("chunk_by_sentence", True)),
+            speed=float(ct.get("speed", tts_cfg.speed)),
+            allow_sapi5_fallback=allow_sapi5,
+        )
+
+    if provider in ("grok-voice", "grok_voice", "grok-tts", "xai-tts", "xai-voice"):
+        try:
+            from dodaios.plugins.tts.grok_voice_tts import GROK_VOICE_LEO, GrokVoiceTTS
+        except ImportError as exc:
+            raise RuntimeError(
+                f"TTS provider 'grok-voice' configured, but the plugin is not "
+                f"importable: {exc}. Check whether the file "
+                f"dodaios/plugins/tts/grok_voice_tts.py exists and httpx "
+                f"is installed.",
+            ) from exc
+        voice = _resolve_voice_for_provider(
+            tts_cfg.voice_de, "grok-voice", GROK_VOICE_LEO, _GROK_VOICES,
+        )
         return GrokVoiceTTS(
-            default_voice=_resolve_voice_for_provider(
-                tts_cfg.voice_de, "grok-voice", "leo", _GROK_VOICES,
-            ),
+            default_voice=voice,
+            language=tts_cfg.language_code or "auto",
+            speed=tts_cfg.speed,
+            allow_sapi5_fallback=allow_sapi5,
+        )
+
+    if provider in ("openrouter", "openrouter-tts", "openrouter_tts", "open-router-tts"):
+        try:
+            from dodaios.plugins.tts.openrouter_speech_models import DEFAULT_MODEL
+            from dodaios.plugins.tts.openrouter_tts import OpenRouterTTS
+        except ImportError as exc:
+            raise RuntimeError(
+                f"TTS provider 'openrouter' configured, but the plugin is not "
+                f"importable: {exc}. Check that "
+                f"dodaios/plugins/tts/openrouter_tts.py exists and httpx is "
+                f"installed.",
+            ) from exc
+        # OpenRouter TTS validates its own voices per selected model, so the
+        # config voice_de / voice_en are passed straight through (a foreign name
+        # is auto-corrected to the model default inside the plugin).
+        return OpenRouterTTS(
+            model=tts_cfg.model or DEFAULT_MODEL,
+            voice_de=getattr(tts_cfg, "voice_de", None),
+            voice_en=getattr(tts_cfg, "voice_en", None),
             language=tts_cfg.language_code or "auto",
             speed=tts_cfg.speed,
         )
+
+    local_builder = _LOCAL_TTS_BUILDERS.get(provider)
+    if local_builder is not None:
+        return local_builder(tts_cfg)
 
     if provider in _VERTEX_TTS_ALIASES:
         try:

@@ -45,25 +45,29 @@ if TYPE_CHECKING:
 else:
     _HostBase = object
 
-_VOICE_ONLY_PERSONA_PREFIXES = ("SPOKEN OUTPUT", "ENDING THE CALL")
+
+_WEEKDAYS_EN = (
+    "Monday", "Tuesday", "Wednesday", "Thursday",
+    "Friday", "Saturday", "Sunday",
+)
 
 
-def _strip_voice_only_persona_sections(text: str) -> str:
-    """Drop voice-only persona paragraphs on typed chat turns.
+def format_prompt_date_context(
+    now: object | None = None, *, include_time: bool = False
+) -> str:
+    """Render prompt-cache-stable date context (date-only ``YYYY-MM-DD`` by default).
 
-    Keeps the persona's identity, manner, reporting and safety rules while
-    avoiding contradictory spoken-output / hang-up directives above
-    ``_WRITTEN_CHAT_STYLE``.
+    Omitting per-minute/per-second timestamps keeps the prompt prefix stable
+    within a calendar day so provider KV/prefix caches hit across turns.
+    Exact wall-clock time remains available via the local clock fast-path/tool.
     """
-    paragraphs = [p.strip() for p in text.split("\n\n") if p.strip()]
-    kept = [p for p in paragraphs if not p.upper().startswith(_VOICE_ONLY_PERSONA_PREFIXES)]
-    return "\n\n".join(kept)
+    from datetime import datetime
 
-
-def _persona_prompt_for_turn() -> str:
-    """Effective persona block, stripped of voice-only rules on typed turns."""
-    block = load_effective_persona_prompt()
-    return _strip_voice_only_persona_sections(block) if block and _is_written_turn() else block
+    current = now if isinstance(now, datetime) else datetime.now()
+    weekday = _WEEKDAYS_EN[current.weekday()]
+    if include_time:
+        return f"[Current date and time: {weekday}, {current.strftime('%Y-%m-%d %H:%M')}]"
+    return f"[Current date: {weekday}, {current.strftime('%Y-%m-%d')}]"
 
 
 class _PromptMixin(_HostBase):
@@ -384,7 +388,12 @@ class _PromptMixin(_HostBase):
             )
         )
 
-        persona_block = _persona_prompt_for_turn()
+        # Persona block from DODAIOS_PERSONA.md incl. the hang-up contract.
+        # The "effective" loader returns the user's custom system prompt when one
+        # is set in Settings (data/custom_system_prompt.md), else the packaged
+        # default. Read fresh each turn, so an edit/reset applies on the next turn
+        # without a restart. Empty string when nothing is available — no crash.
+        persona_block = load_effective_persona_prompt()
         if persona_block:
             parts.append(persona_block)
 
@@ -409,8 +418,8 @@ class _PromptMixin(_HostBase):
             prefs_block = _agent_instructions.render_for_prompt(getattr(self, "_config", None))
             if prefs_block:
                 parts.append(prefs_block)
-        except Exception:  # noqa: BLE001 - the turn goes on, but without the person's rules
-            log.warning("standing instructions unavailable this turn", exc_info=True)
+        except Exception:  # noqa: BLE001
+            log.warning("standing instructions unavailable", exc_info=True)
 
         # How the person wants agents briefed ("I approve every PR myself",
         # "always with tests"), saved with agent-briefs-set. Read fresh each turn;
@@ -428,7 +437,7 @@ class _PromptMixin(_HostBase):
             try:
                 parts.append(self._user_profile.render_for_prompt())
             except Exception:  # noqa: BLE001
-                pass
+                log.debug("user profile block unavailable", exc_info=True)
 
         # What Jarvis learned across earlier calls and chats (the background
         # review loop in dodaios/memory/learning). A cached snapshot that only
@@ -448,7 +457,7 @@ class _PromptMixin(_HostBase):
                 if people_block:
                     parts.append(people_block)
             except Exception:  # noqa: BLE001
-                pass
+                log.debug("people block unavailable", exc_info=True)
 
         # Chunk B (contacts): compact name-index of the user-curated contact
         # book (names + relationship only; e-mails/phones/address fetched on
@@ -463,7 +472,7 @@ class _PromptMixin(_HostBase):
                 if contacts_block:
                     parts.append(contacts_block)
             except Exception:  # noqa: BLE001
-                pass
+                log.debug("contacts block unavailable", exc_info=True)
 
         if self._core_memory is not None:
             # Mandatory: re-read BEFORE rendering. Otherwise the LLM only sees
@@ -472,7 +481,7 @@ class _PromptMixin(_HostBase):
             try:
                 self._core_memory.reload()
             except Exception:  # noqa: BLE001
-                pass
+                log.debug("core memory reload skipped", exc_info=True)
             cm = self._core_memory.render_system_prompt_block()
             # A safety cap only (the 2500-character cost cap was retired): cut,
             # and mark the cut, only when the block really is longer.
@@ -608,7 +617,10 @@ class _PromptMixin(_HostBase):
         # the per-turn user message instead (see _build_turn_context), because
         # it changes as the agents print and would otherwise break the cached
         # system prefix every turn.
-        parts.extend(self._legacy_coding_blocks(lead_turn))
+        if not self._cache_optimized():
+            agentic_block = self._agentic_focus_block()
+            if agentic_block:
+                parts.append(agentic_block)
 
         # Active-model self-awareness: tell THIS turn's actually-answering
         # provider/model who it is, so a "which model are you?" question gets an
@@ -708,25 +720,11 @@ class _PromptMixin(_HostBase):
         """
         if not self._cache_optimized():
             return ""
-        from datetime import datetime
-
-        # Deterministic English weekday. ``strftime('%A')`` renders the weekday
-        # name in the process locale ("Freitag" on German Windows, "vendredi" on
-        # French, a CJK string on a Chinese host), leaking a machine-locale,
-        # often non-English token into the LLM context. Index a fixed English
-        # tuple by ``weekday()`` (0=Monday) so the label reads the same English on
-        # every OS. The date is ISO-8601 (unambiguous internationally, unlike a
-        # dotted d.m.Y); wall-clock time stays local (``datetime.now``).
-        _weekdays_en = (
-            "Monday", "Tuesday", "Wednesday", "Thursday",
-            "Friday", "Saturday", "Sunday",
-        )
-        _now = datetime.now()
         parts: list[str] = [
-            # Date/time belongs per-turn, never in the cached prefix (also fixes
-            # the missing BUG-005 date injection).
-            f"[Current date and time: {_weekdays_en[_now.weekday()]}, "
-            f"{_now.strftime('%Y-%m-%d %H:%M')}]"
+            # Date-only (YYYY-MM-DD) by default so per-minute timestamps do not
+            # bust the provider prefix cache across turns; exact time is served
+            # on demand via the local clock fast-path/tool.
+            format_prompt_date_context()
         ]
         private = _TURN_OVERRIDE.get()
         if private is not None and private.tool_context.get("tool_origin") == "society":
@@ -747,9 +745,6 @@ class _PromptMixin(_HostBase):
             from dodaios.rsi.repo_cards import turn_context_note
 
             parts.append(turn_context_note())
-            coding_health = self._coding_agents_health_block()
-            if coding_health:
-                parts.append(coding_health)
         agentic_block = self._agentic_focus_block()
         if agentic_block:
             parts.append(agentic_block)
@@ -784,36 +779,13 @@ class _PromptMixin(_HostBase):
         """Workspace-awareness block while the Agentic IDE's focus mode is on.
 
         Pure in-memory read (the session's cached project profile + each
-        terminal's ring buffer), so it stays off the latency budget (AP-9). Any failure degrades to no block — a coding-mode
-        convenience must never be able to break a voice turn.
+        terminal's ring buffer), so it stays off the latency budget (AP-9).
+        Any failure degrades to no block — a coding-mode convenience must never
+        be able to break a voice turn.
         """
         try:
             from dodaios.agentic_ide.context import focus_context_block
 
             return focus_context_block()
         except Exception:  # noqa: BLE001 - feature absent or mid-reload
-            return ""
-
-    def _legacy_coding_blocks(self, lead_turn: bool) -> list[str]:
-        """Dynamic IDE/coding-agent blocks for legacy (non-cache-optimized) prompts."""
-        if self._cache_optimized():
-            return []
-        blocks: list[str] = []
-        agentic_block = self._agentic_focus_block()
-        if agentic_block:
-            blocks.append(agentic_block)
-        if lead_turn:
-            coding_health = self._coding_agents_health_block()
-            if coding_health:
-                blocks.append(coding_health)
-        return blocks
-
-    def _coding_agents_health_block(self) -> str:
-        """Live healthy vs. quota-limited coding-agent summary for lead turns."""
-        try:
-            from dodaios.agentic_ide.default_selection import coding_agents_health_note
-
-            return coding_agents_health_note()
-        except Exception as exc:  # broad-except: live coding-agent health never breaks a turn
-            log.debug("coding-agent health block skipped: %s", exc)
             return ""

@@ -13,11 +13,10 @@ import { useVoiceCall } from "@/components/agentic/useVoiceCall";
 import { useVoiceReadiness } from "@/hooks/useVoiceReadiness";
 import { useVoiceEngineDisplay } from "@/hooks/useVoiceEngineDisplay";
 import { usePromptMode } from "@/hooks/usePromptMode";
-import { fetchVoiceComposerSession, submitVoiceComposer, warmVoiceCall } from "@/lib/voiceApi";
+import { fetchVoiceComposerSession, submitVoiceComposer } from "@/lib/voiceApi";
 import { useT } from "@/i18n";
 import { cn } from "@/lib/utils";
 import { attachFilePasteBridge } from "@/lib/editActions";
-import { WinterComposerHat } from "@/components/designs/WinterComposerHat";
 
 /** One voice bar; typing and files enter the existing call. */
 export function VoiceComposer({ hint, onExit }: { hint: string; onExit?: () => void }) {
@@ -139,10 +138,9 @@ export function VoiceComposer({ hint, onExit }: { hint: string; onExit?: () => v
 
   return (
     <div className="flex flex-col gap-1.5" data-testid="voice-composer" data-active={active || undefined}>
-      <div data-tour="voice-bar" data-winter-composer="true"
-        className={cn("relative rounded-[22px] border border-border bg-card px-2.5 py-2.5 shadow-rim",
+      <div data-tour="voice-bar"
+        className={cn("rounded-[22px] border border-border bg-card px-2.5 py-2.5 shadow-rim",
           (files.dragging || files.prDragging) && "border-primary")}>
-        <WinterComposerHat size="sm" />
         <div className="flex items-center gap-1">
           {onExit && (
             <button type="button" onClick={() => active ? inputRef.current?.focus() : onExit()}
@@ -192,7 +190,6 @@ export function VoiceComposer({ hint, onExit }: { hint: string; onExit?: () => v
             </button>
           ) : (
             <button type="button" onClick={onCall} disabled={busy || !connected}
-              onPointerEnter={() => warmVoiceCall()} onFocus={() => warmVoiceCall()}
               aria-label={t("home.bar_start")} title={t("home.bar_start")} data-testid="voice-call-start"
               className="ml-0.5 inline-flex h-8 shrink-0 items-center gap-1.5 rounded-full bg-foreground px-3 text-sm font-medium text-background transition-colors hover:bg-foreground/85 disabled:opacity-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
               {busy ? <Loader2 className="h-4 w-4 animate-spin" aria-hidden /> : <Mic className="h-4 w-4" aria-hidden />}

@@ -22,16 +22,6 @@ else:
     _HostBase = object
 
 
-#: What :func:`turn_prompts.open_plan` and :func:`turn_prompts.turn_reply` read
-#: of one turn; the ``turn_started`` events that close a plan come on their own.
-_PLAN_KINDS: Final[tuple[str, ...]] = (
-    "plan_ready",
-    "plan_resolved",
-    "assistant_text",
-    "turn_finished",
-)
-
-
 class TurnPromptsMixin(_HostBase):
     """End-of-turn question and plan cards."""
 
@@ -49,20 +39,6 @@ class TurnPromptsMixin(_HostBase):
             self._prompt_lock = lock
         return lock
 
-    async def _open_ask_events(self, session_id: str, question_id: str) -> list[dict[str, Any]]:
-        """Only what :func:`turn_prompts.open_ask` folds, read off the event loop.
-
-        The card's own events, and every ``turn_started`` that may close it.
-        """
-        return await asyncio.to_thread(
-            self.store.list_events_matching,
-            session_id,
-            ("question_required", "question_resolved", "question_progress"),
-            field="question_id",
-            value=question_id,
-            every=("turn_started",),
-        )
-
     async def _open_turn_prompts(self, session_id: str, turn_id: str, runner: str) -> None:
         """After a coding agent's turn: its question card, else its plan card.
 
@@ -70,9 +46,7 @@ class TurnPromptsMixin(_HostBase):
         card; a finished turn while the session is still in plan mode opens a
         plan card. Nothing waits on either — the answer is the next message.
         """
-        events = await asyncio.to_thread(
-            self.store.list_events, session_id, tail=self._TURN_PROMPT_TAIL
-        )
+        events = self.store.list_events(session_id, tail=self._TURN_PROMPT_TAIL)
         status, text = _s.turn_prompts.turn_reply(events, turn_id)
         if status != "done":
             return
@@ -125,9 +99,7 @@ class TurnPromptsMixin(_HostBase):
         answers to the agent as the next message.
         """
         async with self._turn_prompt_lock():
-            card = _s.turn_prompts.open_ask(
-                await self._open_ask_events(session_id, question_id), question_id
-            )
+            card = _s.turn_prompts.open_ask(self.store.list_events(session_id), question_id)
             if card is None:
                 return False
             try:
@@ -146,7 +118,8 @@ class TurnPromptsMixin(_HostBase):
                 return True
             final = [a for a in answers if a is not None]
             await self._resolve_turn_question(session_id, card, final)
-        await self._send_turn_answer(session_id, card, final, author=author)
+        if not await self._limit_resume_settled(session_id, card, final):
+            await self._send_turn_answer(session_id, card, final, author=author)
         return True
 
     async def skip_turn_question(
@@ -163,9 +136,7 @@ class TurnPromptsMixin(_HostBase):
         agent decides on); the card sends once its last question is settled.
         """
         async with self._turn_prompt_lock():
-            card = _s.turn_prompts.open_ask(
-                await self._open_ask_events(session_id, question_id), question_id
-            )
+            card = _s.turn_prompts.open_ask(self.store.list_events(session_id), question_id)
             if card is None:
                 return False
             if index is None:
@@ -180,7 +151,8 @@ class TurnPromptsMixin(_HostBase):
                     return True
                 final = [a for a in answers if a is not None]
             await self._resolve_turn_question(session_id, card, final)
-        await self._send_turn_answer(session_id, card, final, author=author)
+        if not await self._limit_resume_settled(session_id, card, final):
+            await self._send_turn_answer(session_id, card, final, author=author)
         return True
 
     async def submit_turn_question(
@@ -194,9 +166,7 @@ class TurnPromptsMixin(_HostBase):
         """The person's reviewed answers to a whole end-of-turn card, sent as
         the next message. Same contract as :meth:`submit_questions`."""
         async with self._turn_prompt_lock():
-            card = _s.turn_prompts.open_ask(
-                await self._open_ask_events(session_id, question_id), question_id
-            )
+            card = _s.turn_prompts.open_ask(self.store.list_events(session_id), question_id)
             if card is None:
                 return False
             if len(answers) != len(card.specs):
@@ -206,7 +176,30 @@ class TurnPromptsMixin(_HostBase):
                 for spec, current, raw in zip(card.specs, card.answers, answers, strict=True)
             ]
             await self._resolve_turn_question(session_id, card, final)
-        await self._send_turn_answer(session_id, card, final, author=author)
+        if not await self._limit_resume_settled(session_id, card, final):
+            await self._send_turn_answer(session_id, card, final, author=author)
+        return True
+
+    async def _limit_resume_settled(
+        self,
+        session_id: str,
+        card: turn_prompts.OpenAsk,
+        answers: list[QuestionAnswer],
+    ) -> bool:
+        """A limit-resume card's answer drives the pending record, never a chat message.
+
+        The card belongs to ``limit_resume``: its options map to the record's
+        ``decision`` (wait / never / switch), so the answer must not go back to
+        the agent as text. True whenever the card is a resume card — even a
+        stale one, which is simply swallowed.
+        """
+        pending = await asyncio.to_thread(
+            self.store.pending_resume_by_question, card.question_id
+        )
+        if pending is None:
+            return False
+        if pending.get("status") == "waiting":
+            await _s.limit_resume.apply_answer(self, session_id, pending, answers)
         return True
 
     async def _turn_question_progress(
@@ -322,14 +315,7 @@ class TurnPromptsMixin(_HostBase):
         if decision not in _s.turn_prompts.PLAN_DECISIONS:
             raise ValueError(f"decision must be one of {_s.turn_prompts.PLAN_DECISIONS}")
         async with self._turn_prompt_lock():
-            events = await asyncio.to_thread(
-                self.store.list_events_matching,
-                session_id,
-                _PLAN_KINDS,
-                field="turn_id",
-                value=turn_id,
-                every=("turn_started",),
-            )
+            events = self.store.list_events(session_id)
             card = _s.turn_prompts.open_plan(events, turn_id)
             if card is None:
                 return False
@@ -391,6 +377,13 @@ class TurnPromptsMixin(_HostBase):
         return True
 
     # ------------------------------------------------------------ standalone draft cards
+
+    async def _open_end_of_turn_drafts(self, session_id: str, turn_id: str) -> None:
+        """Open the turn's draft card; a missing one leaves the reply readable."""
+        try:
+            await self._open_turn_drafts(session_id, turn_id)
+        except Exception:  # broad-except: a missing draft card leaves the reply readable
+            _s.log.exception("agent chat: draft card failed for %s", turn_id)
 
     async def _open_turn_drafts(self, session_id: str, turn_id: str) -> None:
         """Turn a ``jarvis-draft`` fence (or ``create_draft`` call) into a Draft Card."""

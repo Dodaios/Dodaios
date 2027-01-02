@@ -730,14 +730,6 @@ async def test_poll_error_reports_machine_code():
 # ----------------------------------------------------------------------
 
 
-@pytest.mark.parametrize("plugin_id", ["hubspot", "meta", "outlook", "home_assistant"])
-def test_retired_seed_plugins_do_not_inherit_publisher_credentials(plugin_id):
-    from dodaios.marketplace.catalog_data import load_seed_catalog
-
-    assert load_seed_catalog().by_id(plugin_id) is None
-    assert oauth_client_family(plugin_id) is None
-
-
 def _migrated_dual_mode_ids():
     return ["github", "gitlab", "figma", "discord", "vercel", "supabase", "stripe"]
 

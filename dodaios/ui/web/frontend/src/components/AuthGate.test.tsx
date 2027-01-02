@@ -3,6 +3,10 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { AuthGate } from "./AuthGate";
 import { useI18nStore } from "@/i18n";
 
+vi.mock("@/hooks/usePets", () => ({
+  useActivePet: () => null,
+}));
+
 function response(status: number): Response {
   return { ok: status >= 200 && status < 300, status } as Response;
 }

@@ -357,15 +357,19 @@ def field_values_hint(nodes: tuple) -> str:
     """Model-facing hint listing editable controls that already hold text
     (drives correct ``clear_first`` decisions). Values ride only in the model
     message — never a log line or TTS (AP-2)."""
+    from dodaios.cu.text_sanitize import sanitize_untrusted_text  # noqa: PLC0415
+
     lines: list[str] = []
     for node in nodes or ():
         if getattr(node, "role", "") not in EDITABLE_UIA_ROLES:
             continue
-        val = (getattr(node, "value", "") or "").strip()
-        if not val:
+        raw_val = (getattr(node, "value", "") or "").strip()
+        if not raw_val:
             continue
-        nm = (getattr(node, "name", "") or "").strip()
-        lines.append(f'"{nm or "field"}" currently contains "{val[:120]}"')
+        raw_nm = (getattr(node, "name", "") or "").strip()
+        nm = sanitize_untrusted_text(raw_nm, max_len=80) or "field"
+        val = sanitize_untrusted_text(raw_val, max_len=120)
+        lines.append(f'"{nm}" currently contains "{val}"')
         if len(lines) >= 8:
             break
     if not lines:
@@ -490,13 +494,15 @@ def human_handoff_reason(nodes: Sequence[Any]) -> str | None:
 
 def clickable_labels(nodes: tuple, max_n: int = 28) -> list[str]:
     """Foreground clickable control names for the CLICKABLE ELEMENTS hint."""
+    from dodaios.cu.text_sanitize import sanitize_clickable_label  # noqa: PLC0415
+
     names: list[str] = []
     for node in nodes or ():
         if not getattr(node, "enabled", True):
             continue
         if getattr(node, "role", "") not in CLICKABLE_UIA_ROLES:
             continue
-        nm = (getattr(node, "name", "") or "").strip()
+        nm = sanitize_clickable_label(getattr(node, "name", "") or "")
         if nm and len(nm) <= 40 and nm not in names:
             names.append(nm)
         if len(names) >= max_n:

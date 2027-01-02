@@ -6,11 +6,34 @@ class), so this exercises the real tomlkit round-trip against a temp file.
 
 import tomllib
 
+import pytest
+
+from dodaios.channels.telegram_access import owner_user_id
+from dodaios.core.config import TelegramConfig
 from dodaios.core.config_writer import (
     add_telegram_allowed_user_id,
-    lock_channel_to_owner,
     set_telegram_enabled,
+    set_telegram_owner_id,
+    set_telegram_pairing,
 )
+
+
+def test_owner_id_persists_and_reloads(tmp_path, monkeypatch):
+    monkeypatch.delenv("DODAIOS_TELEGRAM_OWNER_ID", raising=False)
+    cfg = tmp_path / "jarvis.toml"
+    set_telegram_owner_id(12345, path=cfg)
+    data = tomllib.loads(cfg.read_text(encoding="utf-8"))
+    loaded = TelegramConfig(**data["integrations"]["telegram"])
+    assert owner_user_id(loaded) == 12345
+    set_telegram_owner_id(67890, path=cfg)
+    data = tomllib.loads(cfg.read_text(encoding="utf-8"))
+    assert owner_user_id(TelegramConfig(**data["integrations"]["telegram"])) == 67890
+
+
+@pytest.mark.parametrize("user_id", [0, -1, True, 10**17])
+def test_owner_writer_rejects_invalid_id(tmp_path, user_id):
+    with pytest.raises(ValueError, match="owner ID"):
+        set_telegram_owner_id(user_id, path=tmp_path / "jarvis.toml")
 
 
 def test_creates_nested_table_when_absent(tmp_path):
@@ -59,38 +82,26 @@ def test_add_allowed_user_id_creates_list(tmp_path):
     assert data["integrations"]["telegram"]["enabled"] is True
 
 
-def test_add_allowed_user_id_never_joins_an_owner(tmp_path):
+def test_add_allowed_user_id_is_idempotent(tmp_path):
     cfg = tmp_path / "jarvis.toml"
     cfg.write_text(
         "[integrations.telegram]\nallowed_user_ids = [12345]\n",
         encoding="utf-8",
     )
 
-    assert add_telegram_allowed_user_id(12345, path=cfg) is True
-    assert add_telegram_allowed_user_id(67890, path=cfg) is False
+    add_telegram_allowed_user_id(12345, path=cfg)
+    add_telegram_allowed_user_id(67890, path=cfg)
 
     data = tomllib.loads(cfg.read_text(encoding="utf-8"))
-    assert data["integrations"]["telegram"]["allowed_user_ids"] == [12345]
+    assert data["integrations"]["telegram"]["allowed_user_ids"] == [12345, 67890]
 
 
-def test_add_allowed_user_id_is_refused_while_pairing_is_off(tmp_path):
+def test_set_telegram_pairing_writes_flag(tmp_path):
     cfg = tmp_path / "jarvis.toml"
-    cfg.write_text(
-        "[integrations.telegram]\npair_on_first_private_message = false\n", encoding="utf-8"
-    )
-    assert add_telegram_allowed_user_id(12345, path=cfg) is False
-    assert "allowed_user_ids" not in cfg.read_text(encoding="utf-8")
+    cfg.write_text("[integrations.telegram]\nenabled = true\n", encoding="utf-8")
 
-
-def test_owner_lock_writes_owner_and_pairing_flag(tmp_path):
-    cfg = tmp_path / "jarvis.toml"
-    cfg.write_text(
-        "[integrations.telegram]\nenabled = true\nallowed_user_ids = [999]\n", encoding="utf-8"
-    )
-
-    lock_channel_to_owner("telegram", 111, path=cfg)
+    set_telegram_pairing(False, path=cfg)
 
     data = tomllib.loads(cfg.read_text(encoding="utf-8"))
-    assert data["integrations"]["telegram"]["allowed_user_ids"] == [111]
     assert data["integrations"]["telegram"]["pair_on_first_private_message"] is False
     assert data["integrations"]["telegram"]["enabled"] is True

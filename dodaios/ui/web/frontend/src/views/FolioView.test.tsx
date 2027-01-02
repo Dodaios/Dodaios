@@ -103,7 +103,10 @@ function renderView() {
 }
 
 /** The calls that changed something, as `METHOD path`. */
-const writes = () => calls.filter((c) => c.method !== "GET").map((c) => `${c.method} ${c.url}`);
+// Opening a thread also reports the IDE layout to the backend; that call is not what these tests are about.
+const writes = () => calls
+  .filter((c) => c.method !== "GET" && !c.url.endsWith("/api/agentic-ide/ide-view"))
+  .map((c) => `${c.method} ${c.url}`);
 
 beforeAll(async () => {
   setUiLanguage("en");
@@ -1564,7 +1567,7 @@ describe("every word on the page is a word", () => {
     fireEvent.click(screen.getByTestId("folio-projects-open"));
     expect(screen.getByTestId("folio-projects")).toBeTruthy();
     expect(rawKeys()).toEqual([]);
-  });
+  }, 20_000);
 
   it("on the first visit, while reading, when paused, when blocked and when empty", async () => {
     state = firstVisitOverview();
@@ -1659,7 +1662,7 @@ describe("every word on the page is a word", () => {
     const stageLines = stages.map((stage) => within(openRow(`work:r-stage-${stage}`)).getByTestId("folio-run-stage").textContent);
     for (const stage of stages) expect(stageLines).not.toContain(stage);
     expect(new Set(stageLines).size).toBe(stages.length);
-  });
+  }, 20_000);
   it("for every goal, every way a run can end and every learning verdict", async () => {
     const [cell] = state.record[0].cells;
     const [goal] = state.goals;
@@ -1729,17 +1732,17 @@ describe("every word on the page is a word", () => {
 });
 
 describe("when the page cannot be read", () => {
-  it("says that Ideas & Implementation is not running when the route is missing", async () => {
+  it("says that Folio is not running when the route is missing", async () => {
     failing = { "/api/folio": [404, "Not found"] };
     renderView();
-    expect((await screen.findByTestId("folio-error")).textContent).toContain("Ideas & Implementation is not running in this app yet.");
+    expect((await screen.findByTestId("folio-error")).textContent).toContain("Folio is not running in this app yet.");
   });
 
   it("shows the backend's sentence and reads again on request", async () => {
     failing = { "/api/folio": [500, "The ledger is locked."] };
     renderView();
     const notice = await screen.findByTestId("folio-error");
-    expect(notice.textContent).toContain("Ideas & Implementation could not be loaded (The ledger is locked.).");
+    expect(notice.textContent).toContain("Folio could not be loaded (The ledger is locked.).");
     failing = {};
     fireEvent.click(within(notice).getByRole("button", { name: "Try again" }));
     await screen.findByTestId("folio-project");

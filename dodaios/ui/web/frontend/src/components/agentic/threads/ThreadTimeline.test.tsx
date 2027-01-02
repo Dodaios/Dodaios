@@ -1,6 +1,9 @@
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { EMPTY_TIMELINE, reduceEvents, type NoticeItem, type ToolBlock, type TurnBlock, type TurnItem, type TurnStatus } from "@/components/agentchat/reduce";
+import { petKeys } from "@/hooks/usePets";
+import type { PetsState } from "@/lib/petsApi";
 import { useIdeSidePanelStore } from "@/store/ideSidePanel";
 import { useSideFileStore } from "@/store/sideFile";
 import { pictureUrls, ThreadTimeline } from "./ThreadTimeline";
@@ -21,7 +24,50 @@ function turn(blocks: TurnBlock[], status: TurnStatus = "done"): TurnItem {
 
 const show = (item: TurnItem) => render(<ThreadTimeline items={[item]} sessionId="s1" bottomInset={0} />);
 
+function devinNotice(kind: string, cloudUrl = "https://app.devin.ai/sessions/one"): NoticeItem {
+  return { type: "notice", id: kind, kind, text: "", agentName: "", agentId: "", status: "",
+    tsMs: Date.now(), data: { kind, cloud_url: cloudUrl }, resolved: "" };
+}
+
 afterEach(cleanup);
+
+describe("Devin Cloud notices", () => {
+  it("shows a cloud approval waiting for the person", () => {
+    render(<ThreadTimeline items={[devinNotice("devin_cloud_approval_waiting", "")]} sessionId="s1" bottomInset={0} />);
+    expect(screen.getByTestId("devin-cloud-notice").textContent).toContain("waiting for your approval");
+  });
+  it("keeps the session link and warns that Stop may leave cloud credit running", () => {
+    render(<ThreadTimeline items={[devinNotice("devin_cloud_stop_warning")]} sessionId="s1" bottomInset={0} />);
+    const notice = screen.getByTestId("devin-cloud-notice");
+    expect(notice.textContent).toMatch(/may keep working|credit/i);
+    const link = screen.getByRole("link", { name: /Devin Cloud/i });
+    expect(link.getAttribute("href")).toBe("https://app.devin.ai/sessions/one");
+  });
+
+  it("does not render a dangerous session link", () => {
+    render(<ThreadTimeline items={[devinNotice("devin_cloud_still_working", "javascript:alert(1)")]} sessionId="s1" bottomInset={0} />);
+    expect(screen.getByTestId("devin-cloud-notice")).toBeTruthy();
+    expect(screen.queryByRole("link")).toBeNull();
+  });
+
+  it("does not link a persisted Cloud API attachment notice", () => {
+    render(<ThreadTimeline items={[devinNotice("devin_cloud_session", "https://api.devin.ai/v3/organizations/example/attachments")]} sessionId="s1" bottomInset={0} />);
+    expect(screen.getByTestId("devin-cloud-notice")).toBeTruthy();
+    expect(screen.queryByRole("link", { name: /Devin Cloud/i })).toBeNull();
+  });
+
+  it("distinguishes a confirmed end from a quiet session and shows account limits", () => {
+    render(<ThreadTimeline items={[
+      devinNotice("devin_cloud_still_working"),
+      devinNotice("devin_cloud_end_confirmed"),
+      { ...devinNotice("devin_account_limit", ""), text: "No credit left" },
+    ]} sessionId="s1" bottomInset={0} />);
+    expect(screen.getByText(/may still be working/)).toBeTruthy();
+    expect(screen.getByText(/confirmed that this cloud session ended/)).toBeTruthy();
+    expect(screen.getByText(/No credit left/)).toBeTruthy();
+    expect(screen.getAllByRole("link", { name: /Devin Cloud/i })).toHaveLength(2);
+  });
+});
 
 describe("thread work log", () => {
   it("folds a finished turn's work behind one line and opens it to one counted line per stretch", () => {
@@ -640,6 +686,80 @@ describe("working line", () => {
     expect(line.textContent).toMatch(/^Working for /);
     rerender(<ThreadTimeline items={[turn([tool("c1", "ls", { output: null, durationMs: null })], "running")]} sessionId="s1" bottomInset={0} />);
     expect(screen.getByTestId("thread-working").textContent).not.toContain("Getting ready");
+  });
+
+  it("sizes working, setup, and background-wait pets at or above 32px so motion clips play", () => {
+    const motionPet: PetsState = {
+      active: "u07be40981c60aef2",
+      pets: [{
+        id: "u07be40981c60aef2",
+        name: "Custom",
+        description: "Motion pet.",
+        kind: "motion",
+        frame_size: 0,
+        builtin: false,
+        animations: {},
+        sheet_url: "",
+        motion: {
+          poster_url: "/api/pets/u07be40981c60aef2/media/poster.png",
+          frame: "circle",
+          min_motion_px: 32,
+          focal: [0.5, 0.35],
+          zoom: 1,
+          states: {
+            idle: {
+              clip: "idle.mp4",
+              url: "/api/pets/u07be40981c60aef2/media/idle.mp4",
+              loop: true,
+              max_ms: null,
+              from: "idle",
+              focal: [0.5, 0.35],
+              zoom: 1,
+            },
+            working: {
+              clip: "work.mp4",
+              url: "/api/pets/u07be40981c60aef2/media/work.mp4",
+              loop: true,
+              max_ms: null,
+              from: "working",
+              focal: [0.5, 0.35],
+              zoom: 1,
+            },
+          },
+        },
+      }],
+    };
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    client.setQueryData(petKeys.all, motionPet);
+    const wrap = (item: TurnItem) => (
+      <QueryClientProvider client={client}>
+        <ThreadTimeline items={[item]} sessionId="s1" bottomInset={0} />
+      </QueryClientProvider>
+    );
+
+    const { rerender } = render(wrap(turn([], "running")));
+    const workingPet = screen.getByTestId("thread-working").querySelector("[data-testid=pet-motion]") as HTMLElement;
+    expect(workingPet.style.width).toBe("40px");
+    expect(workingPet.style.height).toBe("40px");
+    expect(workingPet.dataset.plan).toBe("clip");
+
+    const setupTurn: TurnItem = {
+      ...turn([], "running"),
+      setup: [{ step: "connecting", where: "My VPS", host: "vps", cli: "claude", atMs: Date.now() }],
+    };
+    rerender(wrap(setupTurn));
+    const setupPet = screen.getByTestId("thread-setting-up").querySelector("[data-testid=pet-motion]") as HTMLElement;
+    expect(setupPet.style.width).toBe("32px");
+    expect(setupPet.dataset.plan).toBe("clip");
+
+    const waitTurn: TurnItem = {
+      ...turn([{ kind: "text", id: "m1", text: "Waiting on build." }], "running"),
+      waitingOn: ["build"],
+    };
+    rerender(wrap(waitTurn));
+    const waitPet = screen.getByTestId("thread-waiting-background").querySelector("[data-testid=pet-motion]") as HTMLElement;
+    expect(waitPet.style.width).toBe("32px");
+    expect(waitPet.dataset.plan).toBe("clip");
   });
 });
 

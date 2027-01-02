@@ -74,7 +74,7 @@ export function presenceOf(turn: TurnItem): Presence | null {
   if (blocks.some((block) => block.kind === "tool" && waitsForPerson(block))) return null;
   for (let i = blocks.length - 1; i >= 0; i--) {
     const block = blocks[i];
-    if (block.kind === "tool") return block.output === null ? callPresence(block) : "thinking";
+    if (block.kind === "tool") return block.output === null && block.abandonedMs === undefined ? callPresence(block) : "thinking";
     if (block.kind === "text") return block.text.trim() ? "typing" : "thinking";
     // A thought is never shown; it only means the agent is thinking.
     return "thinking";

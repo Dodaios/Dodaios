@@ -29,7 +29,13 @@ from dodaios.core.interactive_terminal import (
     launch_interactive_terminal,
 )
 from dodaios.core.process_utils import NO_WINDOW_CREATIONFLAGS
-from dodaios.google_cli.resolver import GoogleCli, resolve_google_cli
+from dodaios.google_cli.resolver import (
+    AGY_TURN_FLAGS,
+    GoogleCli,
+    cli_missing_flags,
+    cli_version,
+    resolve_google_cli,
+)
 
 log = logging.getLogger(__name__)
 
@@ -90,9 +96,16 @@ def _oauth_login_present(home: Path) -> bool:
 # agy 1.4 keeps its login in the OS keyring instead of the token file above
 # (verified live 2026-10-27 with agy 1.4.7 on Windows; cli.log: "ChainedAuth:
 # authenticated via keyring"). On Windows that is a generic Credential Manager
-# entry with this target. Presence only — the blob is freed unread (Google ToS,
-# same rule as the files). macOS stores the same service/account pair in the login Keychain.
+# entry with this target. On macOS it is a generic Keychain item with the same
+# service and account (verified live 2026-11-12 with agy 1.5.7: service
+# ``gemini``, account ``antigravity``, no token file). Presence only — the blob
+# is freed unread on Windows and never requested on macOS (Google ToS, same rule
+# as the files). Linux keeps the file-only check.
 _AGY_KEYRING_TARGET = "gemini:antigravity"
+_AGY_KEYCHAIN_SERVICE, _AGY_KEYCHAIN_ACCOUNT = _AGY_KEYRING_TARGET.split(":", 1)
+_SECURITY_TOOL = "/usr/bin/security"
+#: ``security`` exit status when the Keychain item does not exist.
+_KEYCHAIN_ITEM_NOT_FOUND = 44
 _CRED_TYPE_GENERIC = 1
 _ERROR_NOT_FOUND = 1168
 
@@ -110,18 +123,33 @@ def _advapi32() -> Any:
 
 
 def _mac_keychain(action: str) -> int:
-    service, account = _AGY_KEYRING_TARGET.split(":", 1)
+    """Run ``security`` for agy's Keychain item; never asks for the secret (no -w/-g)."""
     try:
         return subprocess.run(
-            ["/usr/bin/security", action, "-s", service, "-a", account],
+            [
+                _SECURITY_TOOL,
+                action,
+                "-s",
+                _AGY_KEYCHAIN_SERVICE,
+                "-a",
+                _AGY_KEYCHAIN_ACCOUNT,
+            ],
             stdout=subprocess.DEVNULL,
             stderr=subprocess.DEVNULL,
-            timeout=3,
+            timeout=5,
             creationflags=NO_WINDOW_CREATIONFLAGS,
             check=False,
         ).returncode
     except subprocess.TimeoutExpired as exc:
-        raise OSError("Keychain lookup timed out") from exc
+        raise OSError(f"{action} on the {_AGY_KEYRING_TARGET} Keychain item timed out") from exc
+
+
+def _agy_keychain_login_present() -> bool:
+    """True when agy's macOS Keychain login item exists."""
+    try:
+        return _mac_keychain("find-generic-password") == 0
+    except (OSError, subprocess.SubprocessError):  # a probe failure means "not detected"
+        return False
 
 
 def _agy_keyring_login_present() -> bool:
@@ -129,11 +157,7 @@ def _agy_keyring_login_present() -> bool:
     if _keyring_is_the_persons():
         return False
     if sys.platform == "darwin":
-        try:
-            return _mac_keychain("find-generic-password") == 0
-        except OSError as exc:
-            log.debug("Could not check the login Keychain: %s", exc)
-            return False
+        return _agy_keychain_login_present()
     if sys.platform != "win32":
         return False
     try:
@@ -173,8 +197,8 @@ def _delete_agy_keyring_login() -> None:
         return
     if sys.platform == "darwin":
         code = _mac_keychain("delete-generic-password")
-        if code not in (0, 44):  # item absent is already disconnected
-            raise OSError(code, "Could not remove the CLI login from the Keychain")
+        if code not in (0, _KEYCHAIN_ITEM_NOT_FOUND):  # item absent is already disconnected
+            raise OSError(code, f"could not remove the {_AGY_KEYRING_TARGET} Keychain item")
         return
     if sys.platform != "win32":
         return
@@ -244,6 +268,11 @@ class GoogleCliAuthStatus:
     user_email: str | None = None
     binary_path: str = ""
     error: str | None = None
+    # ``None`` = unknown (gemini kind or the help probe could not run);
+    # ``False`` = the installed agy lacks flags the adapters send, so a turn
+    # would die at flag parsing — the card can say "update agy" instead of
+    # showing a connected login that cannot execute.
+    compatible: bool | None = None
     # Stable code + fill-ins for ``message`` (``GOOGLE_CLI_STATUS_MESSAGE_CODES``)
     # so the desktop UI shows it in the user's language; ``message`` stays English.
     message_code: str = ""
@@ -262,6 +291,7 @@ class GoogleCliAuthStatus:
             "user_email": self.user_email,
             "binary_path": self.binary_path,
             "error": self.error,
+            "compatible": self.compatible,
         }
 
 
@@ -320,6 +350,15 @@ class GoogleCliAuthService:
             creds_present=creds_present, settings=self._read_json("settings.json")
         )
         email = _email_from_accounts(_gemini_home()) if connected else None
+        # ``connected`` proves login material exists, not that a turn can run:
+        # an agy too old for the adapter flags still reports connected while
+        # every turn dies at flag parsing (agy 1.0.8, live 2026-11-30). The
+        # probes are cached per binary stamp, so repeat status calls are cheap.
+        version = cli.version or cli_version(cli)
+        compatible: bool | None = None
+        if cli.kind == "agy":
+            missing = cli_missing_flags(cli, AGY_TURN_FLAGS)
+            compatible = None if missing is None else not missing
 
         # Name WHAT was detected: the card is titled "Antigravity", but the
         # resolver also accepts a Gemini-CLI install (incl. a PATH-less npm
@@ -358,9 +397,10 @@ class GoogleCliAuthService:
             message=message,
             message_code=message_code,
             message_params=message_params,
-            version=cli.version,
+            version=version,
             user_email=email,
             binary_path=(cli.argv_prefix[0] if cli.argv_prefix else ""),
+            compatible=compatible,
         )
 
     def start_login(self) -> InteractiveTerminalLaunch:

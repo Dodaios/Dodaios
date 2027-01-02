@@ -41,8 +41,11 @@ def test_every_account_platform_declares_the_variable_that_moves_it() -> None:
     for platform in agent_accounts.platforms():
         spec = workspace_agents.get_agent(platform)
         assert spec is not None and spec.account is not None
-        assert spec.account.env, f"{platform} claims accounts with no variable"
-        assert agent_accounts.env_var(platform)
+        if spec.account.dedicated:
+            assert spec.account.env, f"{platform} claims switchable accounts with no variable"
+            assert agent_accounts.env_var(platform)
+        else:
+            assert agent_accounts.env_var(platform) is None
         for _var, template in spec.account.env:
             assert "{dir}" in template
 

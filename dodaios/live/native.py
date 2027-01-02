@@ -107,6 +107,7 @@ _DIRECT_TOOL_PREFERENCE = (
     "gmail",
     "youtube_music",
     "spotify",
+    "media_control",
     "home_assistant",
     "reminders",
     "product_help",
@@ -264,8 +265,21 @@ class NativeLiveVoiceSession(LiveVoiceSession):
         self._sent_memory = ""
         self._cue_planner = AudioAnchoredCuePlanner()
         self._active_user_turn: tuple[str, str, int, bool] | None = None
-        # The model began its turn while nobody could hear it (``bridge_reads_answers``).
-        self._unheard_turn = False
+        # [tts] speak_calls: answers are spoken with the app's own TTS voice.
+        self._voice_swap: Any = None
+        if getattr(getattr(self._config, "tts", None), "speak_calls", False):
+            from dodaios.live.voice_swap import VoiceSwap  # lazy: loads TTS plugins
+
+            self._voice_swap = VoiceSwap(
+                self._config,
+                output_rate=self._provider.output_sample_rate,
+                send_pcm=self._send_app_voice,
+                language=lambda: self._language,
+            )
+
+    async def _send_app_voice(self, pcm: bytes) -> None:
+        await self._note_speaking()
+        await self._send_binary(pcm)
 
     def _output_transport(self) -> str:
         return "timed_pcm" if self._surface != PHONE_SURFACE else "raw_pcm"
@@ -623,6 +637,8 @@ class NativeLiveVoiceSession(LiveVoiceSession):
 
     async def _interrupt_reply(self) -> None:
         """Barge-in: stop the provider's reply and flush what the browser holds."""
+        if self._voice_swap is not None:
+            self._voice_swap.cancel()
         interrupt = getattr(self._connection, "interrupt", None)
         if callable(interrupt):
             try:
@@ -770,37 +786,54 @@ class NativeLiveVoiceSession(LiveVoiceSession):
                         if await self._wait_for_connection():
                             break
                         return
-                    await self._native_event(event)
+                    await self._provider_event(event)
         except asyncio.CancelledError:
             raise
         except Exception:
             log.exception("Native live connection terminated")
             self._failed = True
-            await self._send_json(
-                {
-                    "type": "provider_error",
-                    "error": "Voice connection lost; actions were not replayed.",
-                    # Stable code the desktop UI translates; ``error`` stays.
-                    "message_code": "voice_connection_lost",
-                }
-            )
+            try:
+                await self._send_json(
+                    {
+                        "type": "provider_error",
+                        "error": "Voice connection lost; actions were not replayed.",
+                        # Stable code the desktop UI translates; ``error`` stays.
+                        "message_code": "voice_connection_lost",
+                    }
+                )
+            except Exception:  # broad-except: surface transport may already be closed
+                log.debug("Voice failure notice could not be sent", exc_info=True)
         finally:
+            if self._voice_swap is not None:
+                self._voice_swap.cancel()
             unregister(self.session_id, owner=self)
             self._notify_ended()
             self._closed.set()
 
-    def _goes_unheard(self, event: Any) -> bool:
-        """Whether nobody may hear this of the model: the app asks a question of its own.
+    async def _provider_event(self, event: Any) -> None:
+        """One provider event, after the app voice (if enabled) handles its part."""
+        if self._voice_swap is not None and self._app_voice_event(event):
+            return
+        await self._native_event(event)
 
-        Nor is the rest heard of a sentence it began meanwhile. Only sound begins
-        one: the last words of a transcript may come after their turn has ended.
-        """
-        if event.type in {"audio_delta", "output_transcript_delta"}:
-            if self.bridge_reads_answers and event.type == "audio_delta":
-                self._unheard_turn = True
-            return self._unheard_turn or self.bridge_reads_answers
-        if event.type in {"turn_complete", "interrupted", "speech_started", "tool_call"}:
-            self._unheard_turn = False  # what comes next is a new sentence
+    def _app_voice_event(self, event: Any) -> bool:
+        """Steer the app voice; True when the event is provider audio it replaces."""
+        swap = self._voice_swap
+        if event.type == "audio_delta":
+            self._native_turn_complete = False
+            if not self._hangup_suppress_output:
+                self._report_started()
+            return True
+        if event.type == "output_transcript_delta":
+            if not self._hangup_suppress_output:
+                swap.feed(event.text or "")
+        elif event.type == "turn_complete":
+            if not self._hangup_suppress_output:
+                swap.flush()
+        elif event.type == "interrupted" or (
+            event.type == "speech_started" and (self._speaking or self.playback_active)
+        ):
+            swap.cancel()
         return False
 
     async def _native_event(self, event: Any) -> None:
@@ -1005,7 +1038,9 @@ class NativeLiveVoiceSession(LiveVoiceSession):
         if self._bus is not None:
             from dodaios.speech.live_words import display_caption
 
-            await self._bus.publish(display_caption(caption))
+            published = display_caption(caption)
+            await self._bus.publish(published)
+            self._observe_subtitle_caption(published)
         if role == "user" and event.is_final:
             self._transcript.finish("user")
             if self.bridge_reads_answers:
@@ -1304,25 +1339,30 @@ class NativeLiveVoiceSession(LiveVoiceSession):
         unregister(self.session_id, owner=self)
         self._notify_ended()
         await emit_audio_stopping(self)
-        if self._tools is not None:
-            await self._tools.close()
-        for task in list(self._control_tasks):
-            task.cancel()
-        await asyncio.gather(*self._control_tasks, return_exceptions=True)
-        if self._connection is not None:
-            await self._connection.close()
-        if self._pump_task is not None and self._pump_task is not asyncio.current_task():
-            self._pump_task.cancel()
-            await asyncio.gather(self._pump_task, return_exceptions=True)
-        if self._ledger is not None:
-            from dodaios.live.recording import archive_session
+        try:
+            if self._tools is not None:
+                await self._tools.close()
+            for task in list(self._control_tasks):
+                task.cancel()
+            await asyncio.gather(*self._control_tasks, return_exceptions=True)
+            if self._connection is not None:
+                try:
+                    await self._connection.close()
+                except Exception:  # broad-except: the call is still archived and released below
+                    log.warning("Native voice connection close failed", exc_info=True)
+            if self._pump_task is not None and self._pump_task is not asyncio.current_task():
+                self._pump_task.cancel()
+                await asyncio.gather(self._pump_task, return_exceptions=True)
+            if self._ledger is not None:
+                from dodaios.live.recording import archive_session
 
-            await archive_session(self, reason)
-            if self._jobs or self._background_work:
-                from dodaios.live.runtime import retain_work
+                await archive_session(self, reason)
+                if self._jobs or self._background_work:
+                    from dodaios.live.runtime import retain_work
 
-                retain_work(lambda: (*self._jobs, *self._background_work), self._ledger)
-            else:
-                await asyncio.to_thread(self._ledger.close)
-        self._closed.set()
-        await emit_live_hangup_teardown(self, reason, require_connection=False)
+                    retain_work((*self._jobs, *self._background_work), self._ledger)
+                else:
+                    await asyncio.to_thread(self._ledger.close)
+        finally:
+            self._closed.set()
+            await emit_live_hangup_teardown(self, reason, require_connection=False)

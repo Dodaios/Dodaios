@@ -13,7 +13,6 @@ import {
 import { TimedPcmQueue } from "./playbackTimeline";
 import { readTimedSpeechPlayback } from "./speechPlayback";
 import { registerRealtimeAudioPreparation } from "./realtimeAudioPreparation";
-import { prepareHandoff, registerHandoffOwner } from "./voiceHandoff";
 import { resetConnectBudgetForTests } from "./connectBudget";
 
 class FakePort {
@@ -183,7 +182,6 @@ describe("realtime audio client", () => {
     await vi.waitFor(() => expect(ctx.createBufferSource).toHaveBeenCalledTimes(1));
     const pulse = ctx.createBufferSource.mock.results[0].value;
     expect(pulse.start).toHaveBeenCalledOnce();
-    expect(fetch).toHaveBeenCalledTimes(1); // The recording only. The host already checked effects.
     const [micGate] = ctx.createMediaStreamSource.mock.results[0].value.connect.mock.calls[0];
     expect(micGate).toBe(ctx.createGain.mock.results[0].value);
     expect(ctx.createGain.mock.results[0].value.gain.setValueAtTime).toHaveBeenCalledWith(0, 0);
@@ -200,29 +198,6 @@ describe("realtime audio client", () => {
     await result;
   });
 
-  it.each([false, true])("opens the mic at pickup even inside the ring tail (ended=%s)", async ended => {
-    installVoiceBrowserFakes();
-    vi.stubGlobal("fetch", vi.fn(async () => ({
-      ok: true, arrayBuffer: async () => new ArrayBuffer(8), json: async () => ({ enabled: true }),
-    })));
-    const client = new RealtimeAudioClient({}, { ringbackVolume: 1 });
-    const ready = client.connect();
-    await vi.waitFor(() => expect(FakeWebSocket.instances).toHaveLength(1));
-    const socket = FakeWebSocket.instances[0];
-    socket.open();
-    const ctx = FakeAudioContext.instances.at(-1)!;
-    await vi.waitFor(() => expect(ctx.createBufferSource).toHaveBeenCalledOnce());
-    const mic = ctx.createGain.mock.results[0].value.gain;
-    ctx.currentTime = ended ? 0.47 : 0.32;
-    if (ended) ctx.createBufferSource.mock.results[0].value.onended();
-    socket.receive({ type: "audio_ready", sound_effects: true });
-    await ready;
-    expect(mic.cancelScheduledValues).toHaveBeenCalledWith(ctx.currentTime);
-    expect(mic.setValueAtTime).toHaveBeenLastCalledWith(1, ctx.currentTime);
-    expect(FakeAudioContext.voices).toHaveLength(2);
-    await client.disconnect();
-  });
-
   it("never starts a recording decoded after pickup or cancellation", async () => {
     installVoiceBrowserFakes();
     let release!: (bytes: ArrayBuffer) => void;
@@ -232,7 +207,6 @@ describe("realtime audio client", () => {
     const client = new RealtimeAudioClient({}, { ringbackVolume: 1 });
     const connecting = client.connect();
     await vi.waitFor(() => expect(fetchFile).toHaveBeenCalledOnce());
-    await vi.waitFor(() => expect(FakeWebSocket.instances).toHaveLength(1));
     const socket = FakeWebSocket.instances[0];
     socket.open();
     socket.receive({ type: "audio_ready" });
@@ -384,7 +358,6 @@ describe("realtime audio client", () => {
     expect(peer.addTrack.mock.calls[0][0]).toBe("buffered-track");
     peer.setRemoteDescription = vi.fn(async () => undefined);
     socket.open();
-    expect(JSON.parse(String(socket.sent[0])).transcript_via_events).toBe(true);
     socket.receive({ type: "audio_ready", sound_effects: true, requires_webrtc_answer: true, webrtc_answer_sdp: "answer" });
     await Promise.resolve();
     expect(gate.port.postMessage.mock.calls.some(([message]) => message.type === "start")).toBe(false);
@@ -539,7 +512,7 @@ describe("realtime audio client", () => {
   it("uses buffered RTP and forwards input levels before the media handshake completes", async () => {
     installVoiceBrowserFakes();
     vi.stubGlobal("Audio", class { play = async () => undefined; pause = () => undefined; });
-    const client = new RealtimeAudioClient({ onTranscript: vi.fn() }, { browserAudio: true, requiresWebRtcOffer: true });
+    const client = new RealtimeAudioClient({}, { browserAudio: true, requiresWebRtcOffer: true });
     const connecting = client.connect();
     await vi.waitFor(() => expect(FakeWebSocket.instances).toHaveLength(1));
     const socket = FakeWebSocket.instances[0];
@@ -549,7 +522,6 @@ describe("realtime audio client", () => {
     expect(peer.addTrack.mock.calls[0][0]).toBe("buffered-track");
     expect(gate.port.postMessage).not.toHaveBeenCalled();
     socket.open();
-    expect(JSON.parse(String(socket.sent[0])).transcript_via_events).toBeUndefined();
     expect(JSON.parse(String(socket.sent[0])).capture_started_at_ms).toBeGreaterThan(0);
     socket.receive({ type: "input_prefix", sample_rate: 48000, audio: "AQACAA==" });
     expect(gate.port.postMessage.mock.calls[0][0].type).toBe("prefix");
@@ -1124,7 +1096,6 @@ describe("realtime audio client", () => {
     const socket = FakeWebSocket.instances[0];
     socket.open();
     const start = JSON.parse(String(socket.sent[0])) as Record<string, unknown>;
-    expect(start.transcript_via_events).toBeUndefined();
     expect(start).toMatchObject({
       type: "audio_start",
       sample_rate: 48_000,
@@ -1223,55 +1194,6 @@ describe("realtime audio client", () => {
     expect(onAudio).toHaveBeenCalledOnce();
 
     await client.disconnect();
-  });
-
-  it("overlaps a cold peer and slow ticket with desktop handoff, without opening media early", async () => {
-    installVoiceBrowserFakes();
-    vi.stubGlobal("Audio", class { play = async () => undefined; pause = () => undefined; });
-    const unregister = registerHandoffOwner(true);
-    let elapsed = 0;
-    const clock = vi.spyOn(performance, "now").mockImplementation(() => elapsed);
-    vi.stubGlobal("RTCPeerConnection", class extends FakePeerConnection {
-      constructor() { elapsed += 1200; super(); }
-    });
-    let grant!: () => void;
-    wsFakes.mintWsTicket.mockImplementationOnce(() => new Promise<null>(resolve => { grant = () => resolve(null); }));
-    const client = new RealtimeAudioClient({}, { browserAudio: true, requiresWebRtcOffer: true });
-    try {
-      prepareHandoff();
-      prepareHandoff();
-      expect(FakePeerConnection.instances).toHaveLength(1);
-      expect(FakePeerConnection.instances[0].createOffer).not.toHaveBeenCalled();
-      expect(navigator.mediaDevices.getUserMedia).not.toHaveBeenCalled();
-      expect(FakeWebSocket.instances).toHaveLength(0);
-      elapsed = 2500;
-      grant();
-      const connecting = client.connect();
-      expect(client.connect()).toBe(connecting);
-      await vi.waitFor(() => expect(FakeWebSocket.instances).toHaveLength(1));
-      expect(elapsed).toBe(2500);
-      expect(wsFakes.mintWsTicket).toHaveBeenCalledOnce();
-      expect(FakePeerConnection.instances).toHaveLength(1);
-      const socket = FakeWebSocket.instances[0];
-      socket.open();
-      socket.receive({ type: "audio_ready", webrtc_answer_sdp: "answer" });
-      await connecting;
-      socket.close();
-    } finally {
-      await client.disconnect();
-      unregister();
-      clock.mockRestore();
-    }
-  });
-
-  it("closes unused preparation on cancellation without a microphone or socket", () => {
-    installVoiceBrowserFakes();
-    const unregister = registerHandoffOwner(true);
-    prepareHandoff();
-    unregister();
-    expect(FakePeerConnection.instances[0].close).toHaveBeenCalledOnce();
-    expect(navigator.mediaDevices.getUserMedia).not.toHaveBeenCalled();
-    expect(FakeWebSocket.instances).toHaveLength(0);
   });
 
   it("gathers subscription ICE in parallel with microphone setup", async () => {
@@ -1554,78 +1476,33 @@ describe("realtime audio client", () => {
     expect(second).toHaveBeenCalledWith("ended");
   });
 
-  it("settles host-only ICE gathering quickly after the first candidate instead of stalling", async () => {
-    vi.useFakeTimers();
-    try {
-      class GatheringPeer extends FakePeerConnection {
-        iceGatheringState: RTCIceGatheringState = "gathering";
-      }
-      vi.stubGlobal("RTCPeerConnection", GatheringPeer);
-      const transport = new RealtimeWebRtcTransport();
-      const offerPromise = transport.createOffer();
-      // Let createOffer() and setLocalDescription() settle so waitForIceGathering binds listeners.
-      for (let i = 0; i < 4; i++) await Promise.resolve();
-      const peer = FakePeerConnection.instances[0];
-      let resolved = false;
-      void offerPromise.then(() => {
-        resolved = true;
-      });
-      const candidateEvent = new Event("icecandidate") as Event & { candidate: unknown };
-      candidateEvent.candidate = { candidate: "candidate:1 1 udp 2122260223 192.168.1.2 50000 typ host" };
-      peer.events.dispatchEvent(candidateEvent);
-      await vi.advanceTimersByTimeAsync(39);
-      expect(resolved).toBe(false);
-      await vi.advanceTimersByTimeAsync(1);
-      await expect(offerPromise).resolves.toBe("offer-sdp");
-      transport.close();
-    } finally {
-      vi.useRealTimers();
-    }
-  });
+  it("finishes disconnecting when the server closes without audio_closed", async () => {
+    installVoiceBrowserFakes();
+    const client = new RealtimeAudioClient({}, { browserAudio: true });
+    const connecting = client.connect();
+    await vi.waitFor(() => expect(FakeWebSocket.instances).toHaveLength(1));
+    const socket = FakeWebSocket.instances[0];
+    socket.open();
+    socket.receive({ type: "audio_ready", requires_webrtc_answer: false });
+    await connecting;
+    const disconnecting = client.disconnect();
+    socket.close();
+    await disconnecting;
+  }, 3_000);
 
-  it("completes ICE gathering immediately on null end-of-candidates", async () => {
-    vi.useFakeTimers();
-    try {
-      class GatheringPeer extends FakePeerConnection {
-        iceGatheringState: RTCIceGatheringState = "gathering";
-      }
-      vi.stubGlobal("RTCPeerConnection", GatheringPeer);
-      const transport = new RealtimeWebRtcTransport();
-      const offerPromise = transport.createOffer();
-      for (let i = 0; i < 4; i++) await Promise.resolve();
-      const peer = FakePeerConnection.instances[0];
-      const doneEvent = new Event("icecandidate") as Event & { candidate: null };
-      doneEvent.candidate = null;
-      peer.events.dispatchEvent(doneEvent);
-      await expect(offerPromise).resolves.toBe("offer-sdp");
-      transport.close();
-    } finally {
-      vi.useRealTimers();
-    }
-  });
-
-  it("caps stalled host-only ICE gathering at 250 ms", async () => {
-    vi.useFakeTimers();
-    try {
-      class GatheringPeer extends FakePeerConnection {
-        iceGatheringState: RTCIceGatheringState = "gathering";
-      }
-      vi.stubGlobal("RTCPeerConnection", GatheringPeer);
-      const transport = new RealtimeWebRtcTransport();
-      const offerPromise = transport.createOffer();
-      for (let i = 0; i < 4; i++) await Promise.resolve();
-      let resolved = false;
-      void offerPromise.then(() => {
-        resolved = true;
-      });
-      await vi.advanceTimersByTimeAsync(249);
-      expect(resolved).toBe(false);
-      await vi.advanceTimersByTimeAsync(1);
-      await expect(offerPromise).resolves.toBe("offer-sdp");
-      transport.close();
-    } finally {
-      vi.useRealTimers();
-    }
+  it("drops the input level to zero when the microphone is muted", async () => {
+    installVoiceBrowserFakes();
+    const onInputLevel = vi.fn();
+    const client = new RealtimeAudioClient({ onInputLevel });
+    const connecting = client.connect();
+    await vi.waitFor(() => expect(FakeWebSocket.instances).toHaveLength(1));
+    const socket = FakeWebSocket.instances[0];
+    socket.open();
+    socket.receive({ type: "audio_ready" });
+    await connecting;
+    onInputLevel.mockClear();
+    socket.receive({ type: "input_mute", muted: true });
+    expect(onInputLevel).toHaveBeenCalledWith(0);
+    await client.disconnect();
   });
 });
-

@@ -70,7 +70,9 @@ export function statusFromThreadSession(
     return "needs_input";
   }
   if (session.running) {
-    return session.message_count === 0 || session.title_pending === true ? "starting" : "busy";
+    return session.message_count === 0 || (session.message_count <= 1 && session.title_pending === true)
+      ? "starting"
+      : "busy";
   }
   if (session.needs === "failed" || session.outcome === "error" || session.outcome === "cancelled") {
     return "needs_attention";

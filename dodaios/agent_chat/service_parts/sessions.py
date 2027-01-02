@@ -319,6 +319,7 @@ class SessionsMixin(_HostBase):
         session = self.store.get_session(session_id)
         if session is None or _s.session_runner(session) not in _s._STEER_FILE_RUNNERS:
             return False
+        attached = _s.chat_attachments.fill_from_pending(attached, cwd=session.cwd)
         found = await asyncio.to_thread(plain_chat.image_paths, session.cwd, attached, limit=None)
         images = tuple(str(path) for path in found)
         attached = _s._seen_directly(session.cwd, attached, images)
@@ -431,11 +432,10 @@ class SessionsMixin(_HostBase):
     def turns_a_restart_would_end(self) -> list[str]:
         """Sessions whose running turn dies with this process.
 
-        Thread and lead-assistant CLI turns run in the turn host, and cloud or
-        detached SSH turns run remotely: the next process carries them on.
-        Every other chat (in-process brain/API and society turns) runs in this
-        process: a restart closes it as failed, and the person has to send the
-        message again.
+        A thread turn's CLI runs in the turn host, and a cloud or detached SSH
+        turn runs remotely: the next process carries them on. Every other chat
+        runs its turn in this process: a restart closes it as failed, and the
+        person has to send the message again.
         """
         from dodaios.agent_chat import turn_host_client
 
@@ -467,12 +467,18 @@ class SessionsMixin(_HostBase):
         """
         if self.is_running(session_id):
             return False
-        # Only the newest turn boundary decides, read off the event loop.
-        latest = await asyncio.to_thread(self.store.latest_turn_event, session_id)
-        if latest is None or latest["kind"] != "turn_started":
-            return False
-        turn_id = str((latest.get("payload") or {}).get("turn_id") or "")
-        started_ms = int(latest.get("ts_ms") or 0)
+        events = self.store.list_events(session_id)
+        turn_id = ""
+        started_ms = 0
+        for event in reversed(events):
+            kind = event["kind"]
+            payload = event.get("payload") or {}
+            if kind == "turn_finished":
+                return False
+            if kind == "turn_started":
+                turn_id = str(payload.get("turn_id") or "")
+                started_ms = int(event.get("ts_ms") or 0)
+                break
         if not turn_id:
             return False
         now_ms = int(time.time() * 1000)

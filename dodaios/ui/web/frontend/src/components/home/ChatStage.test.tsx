@@ -1591,7 +1591,14 @@ describe("ChatStage (agent chat)", () => {
       ],
       messages: [
         { id: "m1", role: "user", content: "set a timer", ts: 1 },
-        { id: "m2", role: "assistant", content: "Ten minutes, running.", ts: 2 },
+        {
+          id: "m2",
+          role: "assistant",
+          content: "Ten minutes, running.",
+          ts: 2,
+          displayText: "Dez minutos, contando.",
+          displayLanguage: "pt",
+        },
       ],
       thinkingTraces: {},
     });
@@ -1601,6 +1608,9 @@ describe("ChatStage (agent chat)", () => {
     expect(stage.getAttribute("data-thread")).toBe("v1");
     expect(stage.textContent).toContain("Kitchen timer");
     expect(stage.textContent).toContain("Ten minutes, running.");
+    const subtitle = screen.getByTestId("transcript-subtitle");
+    expect(subtitle.textContent).toBe("Dez minutos, contando.");
+    expect(subtitle.getAttribute("lang")).toBe("pt");
     // A spoken thread has no composer: it is continued by talking.
     expect(screen.queryByTestId("agent-composer")).toBeNull();
     expect(screen.getByTestId("continue-by-voice")).toBeTruthy();

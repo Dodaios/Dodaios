@@ -59,6 +59,7 @@ import {
 } from "@/hooks/useOutputs";
 import { useThemeValue } from "@/hooks/useTheme";
 import { useT } from "@/i18n";
+import { saveAppUrlOrDownload } from "@/lib/clipboard";
 import { openExternalUrl } from "@/lib/openExternal";
 import { cn } from "@/lib/utils";
 import { useEventStore } from "@/store/events";
@@ -501,12 +502,24 @@ export function useNodeCardActions({
 
   const download = (card: NodeCard) => {
     if (!cardHasFile(card)) return;
-    const link = document.createElement("a");
-    link.href = artifactDownloadUrl(card.slug, card.path);
-    link.download = card.path.split("/").pop() ?? "";
-    document.body.appendChild(link);
-    link.click();
-    link.remove();
+    const native = capabilities.data?.native_file_actions === true;
+    void saveAppUrlOrDownload({
+      url: artifactDownloadUrl(card.slug, card.path),
+      filename: card.path.split("/").pop() ?? "",
+      native,
+      strict: native,
+    })
+      .then((saved) => {
+        if (saved) {
+          pushToast("success", `${t("session_detail.saved_to_downloads")} ${saved.savedPath}`, {
+            filePath: saved.savedPath,
+            filename: saved.filename,
+          });
+        }
+      })
+      .catch(() => {
+        pushToast("error", t("common.error"));
+      });
   };
 
   const reveal = (card: NodeCard) => {

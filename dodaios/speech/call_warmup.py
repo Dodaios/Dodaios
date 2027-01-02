@@ -36,7 +36,8 @@ def _warm_imports() -> None:
     for name in (
         "dodaios.realtime.desktop",
         "dodaios.realtime.factory",
-        ):
+        "dodaios.realtime.session",
+    ):
         importlib.import_module(name)
 
 
@@ -135,71 +136,16 @@ class CallWarmer:
         if config is None:
             return False
         try:
-            from dodaios.core.google_access import subscription_selected
-
-            if subscription_selected(config):
-                from dodaios.speech.google_call_standby import standby
-
-                standby.nudge(immediate=True)
-                return True
-        except Exception as exc:  # broad-except: standby nudge is best-effort; call still starts
-            log.debug("google standby warm nudge skipped: %s", exc)
-        try:
             from dodaios.realtime.factory import realtime_warm_selected_transports
 
             await realtime_warm_selected_transports(config)
             return True
-        except Exception as exc:  # broad-except: a cold transport is the status quo
+        except Exception as exc:  # noqa: BLE001 — a cold transport is the status quo
             log.debug("realtime transport warm skipped: %s", exc)
             return False
 
 
 _warmer: CallWarmer | None = None
-_switch_warm_tasks: set[asyncio.Task[Any]] = set()
-
-
-def _switch_warm_done(task: asyncio.Task[Any]) -> None:
-    _switch_warm_tasks.discard(task)
-    if task.cancelled():
-        return
-    exc = task.exception()
-    if exc is not None:
-        log.debug("realtime switch warm failed (%s): %s", type(exc).__name__, exc)
-
-
-def schedule_selected_transport_warm(config: Any) -> bool:
-    """Warm the newly selected voice provider in the background without blocking the route.
-
-    Runs after a provider switch, Live profile save, or Google call option
-    update so the first call on the new selection does not pay cold imports,
-    TLS setup, DNS, or a 5-minute Google standby wait. Never bills a provider.
-    """
-    if config is None:
-        return False
-    try:
-        from dodaios.core.google_access import subscription_selected
-
-        if subscription_selected(config):
-            from dodaios.speech.google_call_standby import standby
-
-            standby.nudge(immediate=True)
-            return True
-    except Exception as exc:  # broad-except: standby warm trigger is best-effort
-        log.debug("google standby switch nudge skipped: %s", exc)
-    try:
-        loop = asyncio.get_running_loop()
-    except RuntimeError:  # synchronous caller without an active event loop; skip background warm
-        return False
-
-    async def _warm() -> None:
-        from dodaios.realtime.factory import realtime_warm_selected_transports
-
-        await realtime_warm_selected_transports(config)
-
-    task = loop.create_task(_warm(), name="realtime-switch-warm")
-    _switch_warm_tasks.add(task)
-    task.add_done_callback(_switch_warm_done)
-    return True
 
 
 def call_warmer() -> CallWarmer:
@@ -216,10 +162,4 @@ def set_call_warmer(warmer: CallWarmer | None) -> None:
     _warmer = warmer
 
 
-__all__ = [
-    "MIN_INTERVAL_S",
-    "CallWarmer",
-    "call_warmer",
-    "schedule_selected_transport_warm",
-    "set_call_warmer",
-]
+__all__ = ["MIN_INTERVAL_S", "CallWarmer", "call_warmer", "set_call_warmer"]

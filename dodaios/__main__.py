@@ -87,6 +87,12 @@ if sys.argv[1:] == ["--vault-guard-hook"]:
 
     raise SystemExit(_vault_guard_main())
 
+# Stdio-to-HTTP MCP bridge for local Claude Code sessions (see mcp.stdio_bridge.FROZEN_FLAG).
+if len(sys.argv) >= 2 and sys.argv[1] == "--mcp-stdio-bridge":
+    from dodaios.mcp.stdio_bridge import main as _mcp_stdio_bridge_main
+
+    raise SystemExit(_mcp_stdio_bridge_main(sys.argv[2:]))
+
 # Windows Terminal defaults to cp1252 — which breaks Unicode (box-drawing,
 # emojis, ✓/✗). Force utf-8 before printing anything.
 if sys.platform == "win32":

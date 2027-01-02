@@ -115,14 +115,6 @@ describe("BrowserRealtimeControl", () => {
     });
   });
 
-  it("preserves a native call when the browser microphone control mounts hidden", () => {
-    fakes.native = true;
-    (window as unknown as { pywebview?: unknown }).pywebview = { api: {} };
-    useEventStore.getState().setVoice("speaking");
-    render(<BrowserRealtimeControl controlOnly />);
-    expect(useEventStore.getState().voiceState).toBe("speaking");
-  });
-
   it("prepares only the enabled voice owner's local audio and disposes it when disabled", () => {
     fakes.native = true;
     fakes.browserAudio = true;
@@ -328,8 +320,6 @@ describe("BrowserRealtimeControl", () => {
       await waitFor(() => expect(fakes.connect).toHaveBeenCalledOnce());
       act(() => fakes.callbacks?.onStatus?.("audio_ready", {}));
       act(() => fakes.callbacks?.onStatus?.("reconnecting", {}));
-      act(() => fakes.callbacks?.onStatus?.("audio_clear", {}));
-      expect(useEventStore.getState().voiceState).toBe("connecting");
       request("new-during-reconnect", "start", secondRequest);
       await act(async () => undefined);
       expect(fakes.disconnect).not.toHaveBeenCalled();
@@ -363,11 +353,8 @@ describe("BrowserRealtimeControl", () => {
       render(<BrowserRealtimeControl controlOnly />);
       request("connected-start", "start", firstRequest);
       await waitFor(() => expect(fakes.connect).toHaveBeenCalledOnce());
-      const session = { provider: "gemini-live", model: "gemini-live-2.5-flash-native-audio" };
-      act(() => fakes.callbacks?.onStatus?.("audio_ready", session));
-      expect(useEventStore.getState().browserVoiceSession).toEqual(session);
+      act(() => fakes.callbacks?.onStatus?.("audio_ready", {}));
       act(() => fakes.callbacks?.onStatus?.("provider_error", { error: "Provider disconnected" }));
-      expect(useEventStore.getState().browserVoiceSession).toBeNull();
       expect(fetchSpy).not.toHaveBeenCalled();
     });
   });

@@ -16,9 +16,9 @@ from typing import Any
 
 from loguru import logger
 
-from .change_history import History, safe_path
+from .change_history import History, ignored_paths, safe_path
 from .turn_changes import MAX_BYTES, Change, ChangeError, edits, inverse, patch, validate
-from .turn_checkpoints import workspace_busy, workspace_lock
+from .turn_checkpoints import _head_commit, workspace_busy, workspace_lock
 
 
 @lru_cache(maxsize=1)
@@ -106,6 +106,8 @@ class Plan:
         with workspace_lock:
             if workspace_busy(book.root):
                 raise ChangeError("busy")
+            if ignored_paths(book.root, [item.path for item in self.inputs]):
+                raise ChangeError("unsupported")
             for item in self.inputs:
                 _check(book, item)
             written = []
@@ -161,6 +163,7 @@ def plan(book: History, selected: list[str], decisions: dict[str, str], state: s
         raise ChangeError("invalid")
     stamp = _seal(
         book.commit,
+        _head_commit(book.root),
         book.source,
         book.actions,
         sorted(selected),

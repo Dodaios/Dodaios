@@ -1,0 +1,12 @@
+# osv-scanner exceptions for requirements-qa.lock in this folder.
+#
+# Each entry is one advisory, never a whole package. `ignoreUntil` forces a
+# fresh look, and an entry goes as soon as a fixed release lands in the lock.
+
+# Pillow ImageMath: INT32_MIN divided by (or modulo) -1 traps the CPU. 13.0.0
+# is the newest release and the advisory lists no fix. Nothing in canopy calls
+# ImageMath, so the faulting operator is never reached.
+[[IgnoredVulns]]
+id = "GHSA-rr9w-vmjp-9cg9"
+ignoreUntil = 2027-01-31
+reason = "No fixed Pillow release yet; the crash needs ImageMath divide or modulo, which canopy never calls."

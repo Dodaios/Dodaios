@@ -38,13 +38,13 @@ from dodaios.agent_chat import attachments as chat_attachments
 from dodaios.agent_chat import (
     draft_cards,
     lead_compaction,
+    limit_resume,
     plan_review,
     seat_outcomes,
     thread_clear,
     token_efficiency,
     turn_errors,
     turn_prompts,
-    voice_chat_cards,
 )
 from dodaios.agent_chat.approval_bridge import ChatApprovalBridge
 from dodaios.agent_chat.approval_defer import DEFER_NOTICE, Deferred, DeferredApprovals
@@ -255,7 +255,6 @@ def _questions_left_open(
 
 
 DECISIONS: tuple[str, ...] = ("allow", "allow_always", "save_draft", "deny")
-DRAFT_ACTIONS: tuple[str, ...] = draft_cards.DRAFT_ACTIONS
 #: Where a rule from the approval card lives: the agent's own rules or this chat.
 RULE_SCOPES: tuple[str, ...] = ("agent", "chat")
 #: How far an agent rule from the card reaches: this action, or the whole app.
@@ -701,7 +700,6 @@ def _attachment_receipts(attached: list[Any]) -> list[dict[str, Any]]:
             "kind": item.kind,
             "described_by": item.described_by,
             "note": item.note,
-            **({"image_ref": item.image_ref} if getattr(item, "image_ref", "") else {}),
         }
         for item in attached
     ]
@@ -1019,14 +1017,16 @@ class AgentChatService(
         *,
         assistant_name: Callable[[], str] | None = None,
         default_cwd: Callable[[], str] | None = None,
-        folder_guard: Callable[[str], None] | None = None,
         bus: Callable[[], Any | None] | None = None,
+        home_lights: Callable[[], Any] | None = None,
     ) -> None:
         self.store = store
-        self._register_image_parent_resolver()
+        from dodaios.agent_chat.home_lights import HomeLightShortcuts
+        from dodaios.core.home_lights_config import HomeLightsConfig
+
+        self._home_lights = HomeLightShortcuts(home_lights or HomeLightsConfig)
         self._assistant_name = assistant_name or (lambda: DEFAULT_ASSISTANT_NAME)
         self._default_cwd = default_cwd or (lambda: str(Path.home()))
-        self._folder_guard = folder_guard
         # The app bus, resolved late (the server builds this service before
         # the brain is up). The brain runner reads its tool events off it and
         # the approval bridge answers the executor on it; without a bus the
@@ -1061,7 +1061,6 @@ class AgentChatService(
         self._questions: dict[str, _OpenQuestion] = {}
         self._question_tasks: set[asyncio.Task[None]] = set()
         # Credential cards (credential_requests.py): the value never enters a chat event.
-        voice_chat_cards.register_handlers()
         self._credentials = CredentialRequests(
             self._emit,
             self._running_turn_id,
@@ -1086,6 +1085,7 @@ class AgentChatService(
         # The call each open card asks about (tool, arguments), and the inline
         # edits the person sent with their answer (approval_preview.py).
         self._approval_call: dict[str, tuple[str, dict[str, Any]]] = {}
+        self._approval_options: dict[str, frozenset[str]] = {}
         #: The open cards that a switch to Bypass answers (``_settle_in_bypass``).
         self._bypass_may_answer: set[str] = set()
         self._approval_edits: dict[str, dict[str, Any]] = {}
@@ -1101,6 +1101,16 @@ class AgentChatService(
         self._narrow_rules: dict[str, list[dict[str, str]]] = PersistedBags(
             self.store, "narrow", "list"
         )
+        # Timed "allow always" grants from the phone (``{tool, expires_at}``):
+        # they answer the same tool until the clock runs out, then the card
+        # asks again. Unlike the standing rules they are never widened and
+        # they die with their own expiry, not with a revocation.
+        self._timed_always: dict[str, list[dict[str, Any]]] = PersistedBags(
+            self.store, "timed", "list"
+        )
+        # The seconds a just-answered card carried a timed grant for, by
+        # approval id: the resolved event tells the chat how long the grant lives.
+        self._approval_timed: dict[str, float] = {}
         self._load_approval_memory()
         # A reversible action the executor ran for one of these chats leaves
         # its inverse in the undo ledger; the chat posts the undo notice.
@@ -1140,24 +1150,6 @@ class AgentChatService(
         self._seal_orphaned_turns()
         self._restart_recovery_task: Any = None
 
-    def _register_image_parent_resolver(self) -> None:
-        """Let ``dodaios.core.image_references`` resolve side threads without inverting layers."""
-        import weakref
-
-        from dodaios.core.image_references import register_chat_parent_resolver
-
-        svc_ref = weakref.ref(self)
-
-        def _resolve_parent(session_id: str) -> str:
-            live = svc_ref()
-            if live is None:
-                return ""
-            from dodaios.agent_chat.side_threads import parent_of
-
-            return parent_of(live, session_id)
-
-        register_chat_parent_resolver(_resolve_parent)
-
     def _load_approval_memory(self) -> None:
         """Read the saved "always" choices and narrow rules into their bags."""
         try:
@@ -1170,6 +1162,7 @@ class AgentChatService(
             "tool": self._tool_always,
             "cli": self._cli_rules,
             "narrow": self._narrow_rules,
+            "timed": self._timed_always,
         }
         for name, bag in bags.items():
             bag.load([(sid, entry) for sid, b, entry in rows if b == name])  # type: ignore[attr-defined]

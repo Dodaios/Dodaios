@@ -178,14 +178,16 @@ jobs:
           ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
           OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
         run: |
-          # Exact versions: an unpinned global install would run whatever was
-          # published a minute ago with these keys in its environment. (Claude
-          # Code's own postinstall picks its pinned platform binary.)
+          # npm ci verifies the committed Linux x64 binary packages. Never a
+          # global npm install: it would bypass those integrity hashes with
+          # provider keys in the environment.
           if [ -n "$ANTHROPIC_API_KEY" ]; then
-            npm install -g @anthropic-ai/claude-code@2.1.292 >/dev/null
+            npm ci --prefix .github/agent-resolver-claude --ignore-scripts --no-audit --no-fund >/dev/null
+            export PATH="$PWD/.github/agent-resolver-claude/node_modules/@anthropic-ai/claude-code-linux-x64:$PATH"
             cmd='claude -p --permission-mode acceptEdits --allowedTools Read,Edit'
           elif [ -n "$OPENAI_API_KEY" ]; then
-            npm install -g --ignore-scripts @openai/codex@0.160.1 >/dev/null
+            npm ci --prefix .github/agent-resolver-codex --ignore-scripts --no-audit --no-fund >/dev/null
+            export PATH="$PWD/.github/agent-resolver-codex/node_modules/@openai/codex-linux-x64/vendor/x86_64-unknown-linux-musl/bin:$PATH"
             cmd='codex exec --full-auto -'
           else
             echo "No resolver key configured - semantic conflicts are reported, not resolved."

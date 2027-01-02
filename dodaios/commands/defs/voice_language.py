@@ -47,6 +47,11 @@ def build() -> tuple[AppCommand, ...]:
                     "fala português",  # i18n-allow: input vocab
                     "fala comigo em português",  # i18n-allow: input vocab
                 ),
+                "it": ("rispondi in italiano d'ora in poi", "rispondi in tedesco"),  # i18n-allow: input vocab
+                "fr": ("réponds en français à partir de maintenant", "réponds en allemand"),  # i18n-allow: input vocab
+                "ru": ("отвечай по-русски с этого момента", "отвечай на немецком"),  # i18n-allow: input vocab
+                "tr": ("bundan sonra türkçe cevap ver", "almanca cevap ver"),  # i18n-allow: input vocab
+                "ja": ("これからは日本語で答えて", "ドイツ語で返事して"),  # i18n-allow: input vocab
             },
         ),
         AppCommand(
@@ -62,28 +67,39 @@ def build() -> tuple[AppCommand, ...]:
                 "en": ("what is my wake word",),
                 "es": ("cuál es mi palabra de activación",),  # i18n-allow: input vocab
                 "pt": ("qual é a minha palavra de ativação",),  # i18n-allow: input vocab
+                "it": ("qual è la mia wake word",),  # i18n-allow: input vocab
+                "fr": ("quel est mon wake word",),  # i18n-allow: input vocab
+                "ru": ("какое у меня wake-слово",),  # i18n-allow: input vocab
+                "tr": ("uyanma kelimem ne",),  # i18n-allow: input vocab
+                "ja": ("ウェイクワードは何？",),  # i18n-allow: input vocab
             },
         ),
         AppCommand(
             id="wake-word-set",
-            title="Set wake listening",
-            description="Turn local listening for Dodaios on or off. The word is fixed.",
-            method="POST",
-            path="/api/settings/wake-word/activation",
-            dangerous=True,  # Enabling an idle microphone requires explicit consent.
+            title="Change wake word",
+            description="Set the phrase that wakes Dodaios up.",
+            method="PUT",
+            path="/api/settings/wake-word",
             params={
                 "type": "object",
                 "properties": {
-                    "enabled": {"type": "boolean", "description": "Listen for Dodaios while idle."},
+                    "phrase": _str_param(
+                        "The new wake phrase.", min_length=1, max_length=64
+                    ),
                 },
-                "required": ["enabled"],
+                "required": ["phrase"],
             },
             ui_section="settings",
             voice_aliases={
-                "de": ("schalte das Weckwort ein",),  # i18n-allow: input vocabulary
-                "en": ("turn on wake word listening",),
-                "es": ("activa la escucha de la palabra de activación",),  # i18n-allow: input
-                "pt": ("ativa a escuta da palavra de ativação",),  # i18n-allow: input
+                "de": ("ändere mein wake word zu nova",),  # i18n-allow: input vocab
+                "en": ("change my wake word to nova",),
+                "es": ("cambia mi palabra de activación a nova",),  # i18n-allow: input vocab
+                "pt": ("muda a minha palavra de ativação para nova",),  # i18n-allow: input vocab
+                "it": ("cambia la mia wake word in nova",),  # i18n-allow: input vocab
+                "fr": ("change mon wake word en nova",),  # i18n-allow: input vocab
+                "ru": ("смени моё wake-слово на nova",),  # i18n-allow: input vocab
+                "tr": ("uyanma kelimemi nova yap",),  # i18n-allow: input vocab
+                "ja": ("ウェイクワードを nova に変更して",),  # i18n-allow: input vocab
             },
         ),
         AppCommand(
@@ -112,6 +128,11 @@ def build() -> tuple[AppCommand, ...]:
                 "en": ("set the voice volume to 50 percent",),
                 "es": ("pon el volumen de la voz al 50 por ciento",),  # i18n-allow: input vocab
                 "pt": ("põe o volume da voz a 50 por cento",),  # i18n-allow: input vocab
+                "it": ("imposta il volume della voce al 50 per cento",),  # i18n-allow: input vocab
+                "fr": ("règle le volume de la voix à 50 pour cent",),  # i18n-allow: input vocab
+                "ru": ("установи громкость голоса на 50 процентов",),  # i18n-allow: input vocab
+                "tr": ("ses seviyesini yüzde 50 yap",),  # i18n-allow: input vocab
+                "ja": ("音声の音量を50パーセントにして",),  # i18n-allow: input vocab
             },
         ),
     )

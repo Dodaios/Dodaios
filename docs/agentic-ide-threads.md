@@ -62,6 +62,13 @@ not be listed. Without the event (an older turn, a thread on another computer,
 a folder without Git) the card lists what the editing calls name. Undo opens the
 time machine and shows only when the turn worked in the thread's own checkout.
 
+
+## Time machine
+
+Use [Time machine](coding-time-machine.md) under a completed coding answer
+to undo individual edits. A saved entry in the chat opens a new preview to
+reverse the operation without losing later messages or unrelated changes.
+
 ## Sidebar
 
 The sidebar has two columns on two grounds. The rail on the left shares the
@@ -332,7 +339,17 @@ marks the pull request ready or merges it.
   for it). Stop also ends that wait. A process the CLI left behind that
   still holds its output open does not hold the turn either.
 - **Composer:** one toolbar — coding agent and model, reasoning effort, access
-  mode — beside the paperclip and the send button. A new thread starts on the
+  mode — beside the paperclip and the send button. Between turns a started
+  thread can move to another connected coding agent: the new one is handed the
+  thread's history, and the access mode is carried over to its closest level.
+  A thread keeps at most one conversation of each agent: going back to one it
+  used resumes it, told only what happened since its last answer. A new thread
+  starts new ones, and so do a cleared thread and a changed folder or computer.
+  Claude threads load the connectors of the signed-in Claude account, which adds
+  context to every message; the switch for them is on the Subscriptions tab
+  (`[agentic_ide] thread_account_connectors`).
+  While a turn runs, and in a team member's thread, the agent stays. A new
+  thread starts on the
   agent, model, effort and access the person picked last (else the newest
   thread's). The model list of Codex, Antigravity, Grok Build and OpenCode is
   the CLI's own, saved in `agent_chat/cli_models.json` in the data folder and
@@ -445,7 +462,8 @@ marks the pull request ready or merges it.
   adds up to three further models, also the same one again. A bar above the
   composer lists them. Sending starts one thread per model, each in a git
   worktree of its own from the same branch, and shows them side by side as far
-  as columns are free (four in all; the list holds every one). Each is an
+  as columns are free (four in all unless **Settings → Threads side by side**
+  says otherwise, from two to eight; the list holds every one). Each is an
   ordinary thread from then on. Attached files are copied into each worktree.
   The first model's thread starts first: when that fails, no other starts, and
   the words come back with the picked models. A further
@@ -565,6 +583,59 @@ routes live in `dodaios/ui/web/agent_chat_routes/cloud.py`:
 - `GET /api/agent-chat/sessions/{session_id}/cloud/status`
 - `GET /api/agent-chat/sessions/{session_id}/cloud/diff`
 - `POST /api/agent-chat/sessions/{session_id}/cloud/apply`
+
+A Claude Cloud turn reads the session's own event stream
+(`claude_cloud_stream.py`) through the same translator as a local Claude Code
+turn, so tool calls, sub-agents (`parent_tool_use_id`, `task_*` lines), edited
+files and pull requests show the same way, and the cloud's `result` line fills
+`turn_finished` with the turn's tokens and cost. A cloud turn has no wall-clock
+limit, like a local one: the thread stops watching only once the stream has
+been silent for 30 minutes and the session no longer reports it is running
+(Codex Cloud: once the task shows no progress for 30 minutes). A provider
+cloud takes text only, so a picture attached to a cloud thread keeps its
+vision description in the prompt instead of going to the CLI as an image; the
+same holds for Codex on a connected computer, whose `--image=` path names a
+file on this computer (`plain_chat.native_images_reach`).
+
+### Moving a thread between machines
+
+`dodaios/agent_chat/thread_moves.py` decides what a move keeps. The picker
+works at any time:
+
+- **While a turn runs**, the pick is stored as `Session.pending_move`
+  (`"here"` for this computer, otherwise the target `computer_id`) instead of
+  being refused. The chip shows a clock and the waiting target. The move is
+  made when the turn ends (`_send_turn_cleanup`, and `_carry_on` in
+  `restore.py` for a turn reattached after a restart), or at the next send
+  when the restart itself ended the turn. A pick of the current place
+  cancels a waiting move. A target that is gone by then drops the move with
+  a notice.
+- **Between this computer and an SSH computer** (and between two SSH
+  computers) a runner whose conversation lives in a file
+  (`CONVERSATION_FILES`: `claude-cli` and `codex-cli`) keeps its
+  conversation id. `Session.conversation_on` records where the file still
+  is. Right before the next turn, `carry_for_turn` pulls the file here or
+  pushes it to the target with `remote.pull_conversation` /
+  `remote.push_conversation`, into the account's seat home and the remote
+  project folder (`remote.remote_folder_of`, the same mapping as the code
+  copy). If the copy fails, the turn starts a new conversation with the
+  context handover summary and a `carry_failed` notice names the source.
+- **From a provider cloud to this computer**, a runner whose capability sets
+  `continues_locally` stores `vendor_session = "teleport:<cloud id>"`. Its
+  next local turn runs with `--teleport <id>`: the CLI checks the git state,
+  fetches the cloud session, checks out its branch and continues the same
+  conversation; the stream's first line names the local id, which replaces
+  the marker. `ThreadCloudBar.tsx` offers this as "Continue here".
+  Teleport needs a clean working tree in the same repository and the
+  subscription sign-in the cloud session ran under.
+- **Every other move** (into a provider cloud, or a runner without a
+  conversation file) starts a new conversation there; the first turn gets
+  the context handover summary of the thread so far. A provider cloud cannot
+  adopt a local conversation, so this direction is one-way by design.
+
+Each move leaves a `thread_moved` notice in the timeline
+(`ThreadNoticeLines.tsx`): where the thread runs now and whether the agent
+kept its conversation, continues the cloud one, or starts fresh.
 
 A Claude Cloud turn reads the session's own event stream
 (`claude_cloud_stream.py`) through the same translator as a local Claude Code

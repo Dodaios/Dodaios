@@ -27,6 +27,7 @@ import asyncio
 import json
 import logging
 import platform
+import socket
 import time
 import uuid
 from collections import defaultdict, deque
@@ -34,8 +35,8 @@ from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Final
+from urllib.parse import urlparse
 
-from dodaios.agent_chat import app_tools
 from dodaios.agent_chat.effort import effort_note, normalize_effort
 from dodaios.agent_chat.events import make_event
 from dodaios.agent_chat.permissions import normalize_permission
@@ -45,7 +46,6 @@ from dodaios.agent_chat.tools import (
     READ_ONLY_TOOLS,
     TOOL_SPECS,
     execute_tool,
-    path_within,
     shell_label,
     summarize_call,
 )
@@ -63,6 +63,7 @@ BRAIN_BY_PROVIDER: Final[dict[str, tuple[str, str]]] = {
     "openai": ("dodaios.plugins.brain.openai", "OpenAIBrain"),
     "openrouter": ("dodaios.plugins.brain.openrouter", "OpenRouterBrain"),
     "litellm": ("dodaios.plugins.brain.litellm", "LiteLLMBrain"),
+    "omniroute": ("dodaios.plugins.brain.omniroute", "OmniRouteBrain"),
     "grok": ("dodaios.plugins.brain.grok", "GrokBrain"),
     "nvidia": ("dodaios.plugins.brain.nvidia", "NvidiaBrain"),
     "deepseek": ("dodaios.plugins.brain.deepseek", "DeepSeekBrain"),
@@ -96,6 +97,277 @@ def build_brain(provider: str, model: str) -> Any:
     mod_name, cls_name = BRAIN_BY_PROVIDER[provider]
     mod = __import__(mod_name, fromlist=[cls_name])
     return getattr(mod, cls_name)(model=model or None)
+
+
+def _endpoint_accepts_connections(base_url: str | None, *, timeout_s: float = 0.5) -> bool:
+    """Cheap local-gateway reachability probe used only after a provider has failed."""
+    if not base_url:
+        return False
+    try:
+        parsed = urlparse(base_url if "://" in base_url else f"http://{base_url}")
+        host = parsed.hostname
+        if not host:
+            return False
+        port = parsed.port or (443 if parsed.scheme == "https" else 80)
+        with socket.create_connection((host, port), timeout=timeout_s):
+            return True
+    except (OSError, ValueError):
+        # A connection probe's refusal is the answer "not reachable"; there is
+        # no secondary failure to report beyond the candidate being skipped.
+        return False
+
+
+def _api_credential_ready(provider: str) -> bool:
+    """Whether one API-runner spare has a usable credential or local endpoint.
+
+    The pick itself is exempt from this check: the person chose it, and its
+    failure is what starts the fallback walk. A spare without a credential is
+    not a plan; trying it first only delays the provider that can answer.
+    """
+    try:
+        from dodaios.core.config import (
+            get_jarvis_agent_secret,
+            resolve_provider_endpoint,
+            vertex_credential_configured,
+        )
+
+        if provider == "ollama":
+            from dodaios.plugins.brain.ollama import default_server_root
+
+            endpoint = resolve_provider_endpoint(
+                provider, vendor_default_base_url=default_server_root()
+            )
+            return _endpoint_accepts_connections(endpoint.base_url or default_server_root())
+        endpoint = resolve_provider_endpoint(provider)
+        if provider == "local-openai":
+            return _endpoint_accepts_connections(endpoint.base_url)
+        if provider in {"litellm", "omniroute"} and endpoint.base_url:
+            return bool(endpoint.credential) and _endpoint_accepts_connections(endpoint.base_url)
+        if provider == "vertex" and vertex_credential_configured():
+            return True
+        return bool(get_jarvis_agent_secret(provider) or endpoint.credential)
+    except (ImportError, OSError, ValueError, RuntimeError):
+        log.debug("api fallback credential probe failed for %s", provider, exc_info=True)
+        return False
+
+
+def _api_fallback_candidates(provider: str) -> list[str]:
+    """Configured API providers that can spare ``provider``, in picker order."""
+    from dodaios.agent_chat.catalog import PROVIDER_ROWS
+    from dodaios.brain.seat_health import get_seat_health
+
+    try:
+        health = get_seat_health()
+    except (ImportError, OSError, ValueError, RuntimeError):
+        log.debug("api fallback health probe unavailable", exc_info=True)
+        health = None
+    out: list[str] = []
+    for row in PROVIDER_ROWS:
+        candidate = row.id
+        if row.runner != "api" or candidate == provider or candidate not in BRAIN_BY_PROVIDER:
+            continue
+        if not _api_credential_ready(candidate):
+            continue
+        if health is not None:
+            try:
+                if health.verdict(candidate, "") is not None:
+                    continue
+            except (OSError, ValueError, RuntimeError, TypeError):
+                log.debug("api fallback health probe failed for %s", candidate, exc_info=True)
+        out.append(candidate)
+    return out
+
+
+def _api_error_can_fallback(error: str | None) -> bool:
+    """Quota and rate refusals may move provider; prompt/schema faults may not."""
+    if not error:
+        return False
+    from dodaios.agent_chat import provider_failover
+    from dodaios.brain.seat_health import CLASS_QUOTA, CLASS_RATE, classify_seat_failure
+
+    return provider_failover.enabled() and classify_seat_failure(error) in {
+        CLASS_QUOTA,
+        CLASS_RATE,
+    }
+
+
+def _seat_account(account_id: str) -> str:
+    """The health-login key for an API seat; reserved access values are not logins."""
+    from dodaios.agent_chat.catalog import ACCESS_ACCOUNTS
+
+    return "" if account_id in ACCESS_ACCOUNTS else account_id
+
+
+def _record_api_seat_failure(
+    session: AgentChatSession, provider: str, error: str, *, model: str = ""
+) -> None:
+    """Remember the spent seat without letting health bookkeeping break the turn."""
+    try:
+        from dodaios.brain.seat_health import get_seat_health
+
+        get_seat_health().record_failure(
+            provider,
+            _seat_account(str(getattr(session, "account_id", "") or "")),
+            error,
+            model=model or str(getattr(session, "model", "") or ""),
+        )
+    except (ImportError, OSError, ValueError, RuntimeError):
+        log.debug("api fallback seat-health write failed for %s", provider, exc_info=True)
+
+
+def _api_brain_model(brain: Any, fallback: str) -> str:
+    """The model a brain says it is using, without relying on one plugin attribute."""
+    for attr in ("model", "_model"):
+        value = str(getattr(brain, attr, "") or "").strip()
+        if value:
+            return value
+    return fallback
+
+
+def _provider_model_label(provider: str, model: str) -> str:
+    """Short human label used by the existing model-fallback timeline line."""
+    try:
+        from dodaios.agent_chat.catalog import provider_row
+
+        row = provider_row(provider)
+        base = row.label if row is not None else provider
+    except (ImportError, LookupError, ValueError, AttributeError):
+        log.debug("api fallback label lookup failed for %s", provider, exc_info=True)
+        base = provider
+    return f"{base} {model}".strip()
+
+
+def _api_fallback_notice(
+    from_provider: str,
+    from_model: str,
+    to_provider: str,
+    error: str,
+) -> dict[str, Any]:
+    """Reuse the timeline's model-fallback notice for an API-provider switch."""
+    from dodaios.agent_chat.model_fallback import NOTICE_KIND
+    from dodaios.brain.seat_health import CLASS_RATE, classify_seat_failure, parse_reset_time
+
+    from_label = _provider_model_label(from_provider, from_model)
+    to_label = _provider_model_label(to_provider, "")
+    resets_at = parse_reset_time(error)
+    when = ""
+    if resets_at:
+        from datetime import datetime
+
+        when = datetime.fromtimestamp(resets_at).strftime("%H:%M")
+    text = f"{from_label} limit reached" + (f" until about {when}" if when else "")
+    text += f" - continued on {to_label}."
+    return {
+        "kind": NOTICE_KIND,
+        "text": text,
+        "limit": "rate" if classify_seat_failure(error) == CLASS_RATE else "usage",
+        "limit_label": from_label,
+        "from_label": from_label,
+        "to_label": to_label,
+        "to_model": to_provider,
+        "resets_at": resets_at,
+    }
+
+
+@dataclass
+class _ApiFallbackState:
+    """Tracks provider failover state and cached agent secrets across API turn rounds."""
+
+    handle: TurnHandle
+    provider: str
+    active_model: str
+    brain: Any
+    effort: str
+    system: str
+    cwd: Path
+    permission_mode: str
+    plain: bool
+    context_state: list[int | None]
+    visited: set[str] = field(default_factory=set)
+    candidates: list[str] | None = None
+    secret_cache: dict[str, str | None] = field(default_factory=dict)
+
+    def __post_init__(self) -> None:
+        self.visited.add(self.provider)
+
+    async def agent_secret(self, name: str) -> str | None:
+        if name not in self.secret_cache:
+            from dodaios.core.config import get_jarvis_agent_secret
+
+            self.secret_cache[name] = await asyncio.to_thread(get_jarvis_agent_secret, name)
+        return self.secret_cache[name]
+
+    async def scoped_overrides(self, name: str) -> dict[str, str]:
+        secret = await self.agent_secret(name)
+        return {name: secret} if secret else {}
+
+    async def should_retry(self, streamed: Any, round_no: int, max_rounds: int) -> bool:
+        """Return True when a round error can continue on another configured API provider."""
+        if streamed.status != "error" or not streamed.error or round_no >= max_rounds - 1:
+            return False
+        return await self.try_fallback(streamed.error)
+
+    def finish_model(self, session_model: str) -> str:
+        """Model identifier to emit in ``turn_finished`` after any provider fallback."""
+        return self.active_model or _api_brain_model(self.brain, session_model)
+
+    async def try_fallback(self, error: str) -> bool:
+        """Move the current round to a configured spare after a quota/rate refusal."""
+        from dodaios.core.config import override_provider_secrets
+
+        if not _api_error_can_fallback(error):
+            return False
+        _record_api_seat_failure(
+            self.handle.session, self.provider, error, model=self.active_model
+        )
+        if self.candidates is None:
+            self.candidates = await asyncio.to_thread(_api_fallback_candidates, self.provider)
+        for candidate in self.candidates:
+            if candidate in self.visited:
+                continue
+            self.visited.add(candidate)
+            try:
+                scoped = await self.scoped_overrides(candidate)
+                with override_provider_secrets(scoped):
+                    candidate_brain = await asyncio.to_thread(build_brain, candidate, "")
+            except Exception as exc:  # noqa: BLE001  # broad-except: plugin constructor boundary
+                build_error = f"{type(exc).__name__}: {exc}"
+                log.warning(
+                    "agent chat turn %s: fallback provider %s unavailable: %s",
+                    self.handle.turn_id,
+                    candidate,
+                    exc,
+                )
+                _record_api_seat_failure(self.handle.session, candidate, build_error, model="")
+                continue
+            notice = _api_fallback_notice(self.provider, self.active_model, candidate, error)
+            self.provider = candidate
+            self.brain = candidate_brain
+            self.active_model = ""
+            self.effort = normalize_effort(candidate, self.handle.session.effort)
+            self.system = _api_system_prompt(
+                self.handle,
+                cwd=self.cwd,
+                permission_mode=self.permission_mode,
+                provider=candidate,
+                effort=self.effort,
+                plain=self.plain,
+            )
+            raw_window = getattr(candidate_brain, "context_window", None)
+            self.context_state[1] = (
+                int(raw_window) if isinstance(raw_window, int) and raw_window > 0 else None
+            )
+            await self.handle.emit(
+                make_event("notice", {**notice, "turn_id": self.handle.turn_id})
+            )
+            log.info(
+                "agent chat turn %s: API provider fallback %s -> %s",
+                self.handle.turn_id,
+                notice["from_label"],
+                notice["to_label"],
+            )
+            return True
+        return False
 
 
 def reply_language_line(surface: str, language: str) -> str:
@@ -159,6 +431,7 @@ class TurnHandle:
     assistant_name: str = DEFAULT_ASSISTANT_NAME
     trace_id: uuid.UUID = field(default_factory=uuid.uuid4)
     bus: Any | None = None
+    started_by: str = ""
     surface: str = "agent"
     stance: str = ""
     tools_disabled: bool = False
@@ -175,9 +448,6 @@ class TurnHandle:
     #: agent), empty when the person did. Such a thread takes work orders, and
     #: its agent gets the standing rules for them (``dodaios.briefs.standing``).
     opened_by: str = ""
-    #: The same id whatever ``[briefs]`` says: whose program a command of the turn is.
-    started_by: str = ""
-    #: An agent or the app itself wrote this turn's message, not the person (:func:`_whose`).
     by_agent: bool = False
     control_service: Any = None
     #: A continuation keeps the turn's already resolved language and identity.
@@ -236,8 +506,7 @@ def _stored_tool_call_ids(events: list[dict[str, Any]]) -> set[str]:
 
 
 def _paired_history_events(
-    events: list[dict[str, Any]],
-    start: int,
+    events: list[dict[str, Any]], start: int,
 ) -> list[dict[str, Any]]:
     """Make legacy call ids unique and attach each result to its own turn's call."""
     seen = _stored_tool_call_ids(events[:start])
@@ -305,7 +574,9 @@ def _foreign_tool_summary(kind: str, payload: dict[str, Any]) -> str:
     return f"\n{prefix}{output}"
 
 
-def _tool_call_block(payload: dict[str, Any], *, foreign: bool) -> dict[str, Any] | None:
+def _tool_call_block(
+    payload: dict[str, Any], *, foreign: bool
+) -> dict[str, Any] | None:
     if foreign:
         note = _foreign_tool_summary("tool_call", payload)
         return {"type": "text", "text": note} if note else None
@@ -358,35 +629,6 @@ async def _maybe_emit_api_handover(
         await handle.emit(packet.notice_event(turn_id=handle.turn_id))
 
 
-def _notice_replay(
-    ev: dict[str, Any],
-    payload: dict[str, Any],
-    *,
-    answered: bool,
-    recall_ids: bool,
-) -> str:
-    """Replay text for a notice event in model history, or ``""`` when silent."""
-    from dodaios.agent_chat import recall as _recall
-    from dodaios.agent_chat import side_threads as _side_threads
-
-    notice_kind = payload.get("kind")
-    seq = int(ev.get("seq") or 0)
-    if notice_kind in _recall.REPORT_KINDS:
-        return _recall.report_replay(seq, payload, answered=answered, with_id=recall_ids)
-    if notice_kind in (_side_threads.FINISHED, "call_message"):
-        return _separate_reply(payload)
-    if notice_kind == _recall.REMINDER_NOTICE_KIND:
-        return _recall.reminder_replay(seq, payload, with_id=recall_ids)
-    if notice_kind == _recall.PROACTIVE_INSIGHT_KIND:
-        return _recall.insight_replay(seq, payload, with_id=recall_ids)
-    if notice_kind in {"memory_tidy", "agents_retired"} and payload.get("voice"):
-        said = _recall.one_line(payload.get("voice"), 500)
-        return f"(on your own) {said}"
-    if recall_ids and notice_kind == _recall.TRIGGER_NOTICE_KIND:
-        return _recall.trigger_notice_replay(seq, payload)
-    return ""
-
-
 def messages_from_events(
     events: list[dict[str, Any]],
     *,
@@ -408,7 +650,12 @@ def messages_from_events(
     card whose rest is read with ``recall`` (``agent_chat.recall``).
     """
     from dodaios.agent_chat import recall as _recall
+    from dodaios.agent_chat import side_threads as _side_threads
 
+    spoken_notices = {
+        _recall.REMINDER_NOTICE_KIND: _recall.reminder_replay,
+        _recall.PROACTIVE_INSIGHT_KIND: _recall.insight_replay,
+    }
     out: list[BrainMessage] = []
     pending_blocks: list[dict[str, Any]] = []
 
@@ -441,12 +688,46 @@ def messages_from_events(
         if kind == "agent_message":
             internal[str(payload.get("message_id"))] = payload
             continue
-        if kind == "notice":
-            text = _notice_replay(
-                ev, payload, answered=position < answered_to, recall_ids=recall_ids
+        if kind == "notice" and payload.get("kind") in _recall.REPORT_KINDS:
+            flush()
+            text = _recall.report_replay(
+                int(ev.get("seq") or 0),
+                payload,
+                answered=position < answered_to,
+                with_id=recall_ids,
             )
             if text:
+                out.append(BrainMessage(role="assistant", content=text))
+            continue
+        if kind == "notice" and payload.get("kind") in (_side_threads.FINISHED, "call_message"):
+            # An independent answer beside a running request or spoken conversation.
+            text = _separate_reply(payload)
+            if text:
                 flush()
+                out.append(BrainMessage(role="assistant", content=text))
+            continue
+        replay = spoken_notices.get(payload.get("kind")) if kind == "notice" else None
+        if replay is not None:
+            # The chat shows a due reminder or an insight card as the assistant telling it.
+            text = replay(int(ev.get("seq") or 0), payload, with_id=recall_ids)
+            if text:
+                flush()
+                out.append(BrainMessage(role="assistant", content=text))
+            continue
+        if (
+            kind == "notice"
+            and payload.get("kind") in {"memory_tidy", "agents_retired"}
+            and payload.get("voice")
+        ):
+            # The chat shows the tidy-up (or archived agents) as assistant voice.
+            flush()
+            said = _recall.one_line(payload.get("voice"), 500)
+            out.append(BrainMessage(role="assistant", content=f"(on your own) {said}"))
+            continue
+        if recall_ids and kind == "notice" and payload.get("kind") == _recall.TRIGGER_NOTICE_KIND:
+            flush()
+            text = _recall.trigger_notice_replay(int(ev.get("seq") or 0), payload)
+            if text:
                 out.append(BrainMessage(role="assistant", content=text))
             continue
         if kind == "agent_message_status":
@@ -548,7 +829,6 @@ def _api_system_prompt(
         from dodaios.agent_chat.surface_kits import kit_for
 
         if kit_for(session.surface).turn_prompts:
-            from dodaios.agent_chat.draft_cards import DRAFT_PROTOCOL
             from dodaios.agent_chat.thread_visuals import VISUALS_GUIDE
             from dodaios.agent_chat.turn_prompts import (
                 ASK_PROTOCOL,
@@ -566,19 +846,9 @@ def _api_system_prompt(
                 + NEXT_PROTOCOL
                 + "\n\n"
                 + VISUALS_GUIDE
-                + "\n\n"
-                + DRAFT_PROTOCOL
             )
             if standing.opened_by_agent(handle) and not standing.has_rules(system):
                 system += "\n\n" + standing.WORK_ORDER_RULES
-        else:
-            from dodaios.agent_chat.draft_cards import DRAFT_PROTOCOL
-
-            system += "\n\n" + DRAFT_PROTOCOL
-        from dodaios.agent_chat.draft_cards import bypass_rule
-
-        if rule := bypass_rule(session):
-            system += "\n\n" + rule
     if handle.progress_guide and not plain:
         system += "\n\n" + handle.progress_guide
     if handle.output_language:
@@ -589,28 +859,117 @@ def _api_system_prompt(
     return system
 
 
-async def _turn_tools(plain: bool, permission_mode: str) -> tuple[tuple[dict[str, Any], ...], str]:
-    """The tools this turn declares, and what the system prompt says about them."""
-    if plain:
-        # A plain chat gets none at all: the answer is the whole turn.
-        return (), ""
-    if permission_mode == "plan":
-        # Plan mode hands the model only the reading tools: it cannot change a
-        # thing, and it is told so in the system prompt.
-        return tuple(spec for spec in TOOL_SPECS if spec["name"] in READ_ONLY_TOOLS), ""
-    chat = app_tools.session_for(None)
-    if not chat:
-        return TOOL_SPECS, ""
-    from dodaios.mcp.dodaios_tools_server import in_thread, tool_rows
+@dataclass(slots=True)
+class _ApiRound:
+    message_id: str
+    text_parts: list[str]
+    tool_calls: list[dict[str, Any]]
+    status: str | None
+    error: str | None
+    offline_episodes: int
+    transient_retries: int
 
-    with in_thread(chat):
-        rows = await tool_rows("")
-    actions = tuple(
-        {"name": r["name"], "description": r["description"], "input_schema": r["inputSchema"]}
-        for r in rows
-        if r["name"] in app_tools.APP_ACTION_TOOLS
+
+def _merge_api_delta_usage(
+    turn_id: str,
+    usage_total: dict[str, int],
+    round_usage: dict[str, int],
+    delta_usage: dict[str, Any],
+    last_context_used: int,
+    *,
+    brain_window: int | None,
+    active_model: str,
+) -> tuple[int, dict[str, Any]]:
+    from dodaios.agent_chat.usage_telemetry import (
+        is_plausible_context,
+        normalize_usage,
+        usage_context_tokens,
     )
-    return TOOL_SPECS + actions, "\n\n" + app_tools.APP_ACTIONS_GUIDE if actions else ""
+
+    for key, value in delta_usage.items():
+        count = int(value or 0)
+        usage_total[key] = usage_total.get(key, 0) + count
+        round_usage[key] = round_usage.get(key, 0) + count
+    used = usage_context_tokens(
+        normalize_usage(round_usage), explicit_total=round_usage.get("total_tokens")
+    )
+    context_used = used if is_plausible_context(used, brain_window) else last_context_used
+    payload: dict[str, Any] = {"turn_id": turn_id, "usage": dict(usage_total)}
+    if context_used > 0:
+        payload["context"] = {
+            "used": context_used, "window": brain_window, "model": active_model,
+        }
+    return context_used, make_event("usage_delta", payload)
+
+
+async def _stream_api_round(
+    handle: TurnHandle,
+    brain: Any,
+    req: BrainRequest,
+    provider: str,
+    usage_total: dict[str, int],
+    offline_episodes: int,
+    transient_retries: int,
+    context_state: list[int | None],
+) -> _ApiRound:
+    """Retry network drops within one model round without spending round budget."""
+    from dodaios.agent_chat.network_resume import recover_api_network_error
+
+    while True:
+        message_id = uuid.uuid4().hex
+        text_parts: list[str] = []
+        tool_calls: list[dict[str, Any]] = []
+        round_usage: dict[str, int] = {}
+        try:
+            async for delta in _stream(brain, req, handle.cancel):
+                if delta.content:
+                    text_parts.append(delta.content)
+                    await handle.emit(
+                        make_event(
+                            "text_delta",
+                            {
+                                "turn_id": handle.turn_id,
+                                "message_id": message_id,
+                                "text": delta.content,
+                            },
+                        )
+                    )
+                if delta.tool_call:
+                    tool_calls.append(dict(delta.tool_call))
+                if delta.usage:
+                    context_state[0], event = _merge_api_delta_usage(
+                        handle.turn_id, usage_total, round_usage, delta.usage,
+                        context_state[0] or 0, brain_window=context_state[1],
+                        active_model=str(getattr(brain, "model", "") or handle.session.model),
+                    )
+                    await handle.emit(event)
+            return _ApiRound(
+                message_id, text_parts, tool_calls, None, None,
+                offline_episodes, transient_retries,
+            )
+        except asyncio.CancelledError:
+            raise
+        except Exception as exc:  # noqa: BLE001 — provider error ends the turn honestly
+            error = f"{type(exc).__name__}: {exc}"
+            action, offline_episodes, transient_retries = await recover_api_network_error(
+                handle,
+                error,
+                provider=provider,
+                offline_episodes=offline_episodes,
+                transient_retries=transient_retries,
+            )
+            if action == "retry":
+                continue
+            if action == "cancelled":
+                return _ApiRound(
+                    message_id, text_parts, tool_calls, "cancelled", None,
+                    offline_episodes, transient_retries,
+                )
+            log.warning("agent chat turn %s: provider error: %s", handle.turn_id, exc)
+            return _ApiRound(
+                message_id, text_parts, tool_calls, "error", error,
+                offline_episodes, transient_retries,
+            )
 
 
 async def run_api_turn(handle: TurnHandle, user_text: str) -> None:
@@ -622,9 +981,6 @@ async def run_api_turn(handle: TurnHandle, user_text: str) -> None:
     effort = normalize_effort(provider, session.effort)
     t0 = time.perf_counter()
     usage_total: dict[str, int] = {}
-    last_context_used = 0
-    brain_window = 0
-    active_model = str(session.model or "")
 
     try:
         if provider == "ollama" and getattr(session, "surface", "") == "agent":
@@ -646,7 +1002,9 @@ async def run_api_turn(handle: TurnHandle, user_text: str) -> None:
             )
         )
         return
-    brain_window, active_model = _api_window_and_model(brain, session)
+
+    raw_window = getattr(brain, "context_window", None)
+    context_state = [0, int(raw_window) if isinstance(raw_window, int) and raw_window > 0 else None]
 
     from dodaios.agent_chat import thread_sessions
 
@@ -674,17 +1032,36 @@ async def run_api_turn(handle: TurnHandle, user_text: str) -> None:
         effort=effort,
         plain=plain,
     )
-    tools, tools_note = await _turn_tools(plain, permission_mode)
-    system += tools_note
+    # Plan mode hands the model only the reading tools: it cannot change a
+    # thing, and it is told so in the system prompt.
+    # A plain chat hands it none at all: the answer is the whole turn.
+    tools: tuple[dict[str, Any], ...] = (
+        ()
+        if plain
+        else tuple(spec for spec in TOOL_SPECS if spec["name"] in READ_ONLY_TOOLS)
+        if permission_mode == "plan"
+        else TOOL_SPECS
+    )
     status = "done"
     error_text: str | None = None
     offline_episodes = 0
     transient_retries = 0
+    fallback = _ApiFallbackState(
+        handle=handle,
+        provider=provider,
+        active_model=session.model,
+        brain=brain,
+        effort=effort,
+        system=system,
+        cwd=cwd,
+        permission_mode=permission_mode,
+        plain=plain,
+        context_state=context_state,
+    )
 
-    from dodaios.core.config import get_jarvis_agent_secret, override_provider_secrets
+    from dodaios.core.config import override_provider_secrets
 
-    secret = get_jarvis_agent_secret(provider)
-    overrides = {provider: secret} if secret else {}
+    overrides = await fallback.scoped_overrides(fallback.provider)
 
     try:
         with override_provider_secrets(overrides):
@@ -695,36 +1072,29 @@ async def run_api_turn(handle: TurnHandle, user_text: str) -> None:
                 req = BrainRequest(
                     messages=tuple(messages),
                     tools=tools,
-                    system=system,
+                    system=fallback.system,
                     temperature=0.2,
                     max_tokens=MAX_TOKENS,
                     stream=True,
-                    reasoning_effort=effort or None,  # type: ignore[arg-type]
+                    reasoning_effort=fallback.effort or None,  # type: ignore[arg-type]
                 )
-                (
-                    round_status,
-                    error_text,
-                    message_id,
-                    text_parts,
-                    tool_calls,
-                    last_context_used,
-                    offline_episodes,
-                    transient_retries,
-                ) = await _stream_round_with_network_retry(
-                    handle,
-                    brain,
-                    req,
-                    provider=provider,
-                    usage_total=usage_total,
-                    last_context_used=last_context_used,
-                    brain_window=brain_window,
-                    active_model=active_model,
-                    offline_episodes=offline_episodes,
-                    transient_retries=transient_retries,
-                )
-                if round_status != "done":
-                    status = round_status
+                scoped = await fallback.scoped_overrides(fallback.provider)
+                with override_provider_secrets(scoped):
+                    streamed = await _stream_api_round(
+                        handle, fallback.brain, req, fallback.provider, usage_total,
+                        offline_episodes, transient_retries, context_state,
+                    )
+                offline_episodes = streamed.offline_episodes
+                transient_retries = streamed.transient_retries
+                if streamed.status is not None:
+                    if await fallback.should_retry(streamed, round_no, MAX_ROUNDS):
+                        continue
+                    status = streamed.status
+                    error_text = streamed.error
                     break
+                message_id = streamed.message_id
+                text_parts = streamed.text_parts
+                tool_calls = streamed.tool_calls
 
                 text = "".join(text_parts)
                 if handle.cancel.is_set():
@@ -802,10 +1172,8 @@ async def run_api_turn(handle: TurnHandle, user_text: str) -> None:
                         handle, permission_mode, call_id, name, args, cwd
                     )
                     if output == _PERMISSION_UPGRADED:
-                        permission_mode = _ALWAYS_ALLOWED
-                        output, is_error = await execute_tool(
-                            name, args, cwd=cwd, chat=await _whose(handle, permission_mode)
-                        )
+                        permission_mode = "auto"
+                        output, is_error = await execute_tool(name, args, cwd=cwd)
                     await handle.emit(
                         make_event(
                             "tool_result",
@@ -838,7 +1206,12 @@ async def run_api_turn(handle: TurnHandle, user_text: str) -> None:
         status = "cancelled"
         raise
     finally:
-        await _emit_api_final_context(handle, last_context_used, brain_window, active_model)
+        if (context_state[0] or 0) > 0:
+            await handle.emit(make_event("context_usage", {
+                "turn_id": handle.turn_id, "used": context_state[0],
+                "window": context_state[1],
+                "model": _api_brain_model(fallback.brain, session.model),
+            }))
         await handle.emit(
             make_event(
                 "turn_finished",
@@ -848,240 +1221,53 @@ async def run_api_turn(handle: TurnHandle, user_text: str) -> None:
                     "duration_ms": int((time.perf_counter() - t0) * 1000),
                     "usage": usage_total,
                     "error": error_text,
+                    "provider": fallback.provider,
+                    "model": fallback.finish_model(session.model),
                 },
             )
         )
 
 
 _PERMISSION_UPGRADED: Final[str] = "\0permission-upgraded\0"
-#: The mode for the rest of a turn whose card was answered with "Always allow". Not "auto":
-#: what needs the person each time still asks.
-_ALWAYS_ALLOWED: Final[str] = "always-allowed"
-
-
-async def _stream_round_with_network_retry(
-    handle: TurnHandle,
-    brain: Any,
-    req: BrainRequest,
-    *,
-    provider: str,
-    usage_total: dict[str, int],
-    last_context_used: int,
-    brain_window: int | None,
-    active_model: str,
-    offline_episodes: int,
-    transient_retries: int,
-) -> tuple[str, str | None, str, list[str], list[dict[str, Any]], int, int, int]:
-    """Stream one API round, waiting for internet and retrying on network drops."""
-    from dodaios.agent_chat.network_resume import recover_api_network_error
-
-    while True:
-        message_id = uuid.uuid4().hex
-        text_parts: list[str] = []
-        tool_calls: list[dict[str, Any]] = []
-        round_usage: dict[str, int] = {}
-        try:
-            async for delta in _stream(brain, req, handle.cancel):
-                if delta.content:
-                    text_parts.append(delta.content)
-                    await handle.emit(
-                        make_event(
-                            "text_delta",
-                            {
-                                "turn_id": handle.turn_id,
-                                "message_id": message_id,
-                                "text": delta.content,
-                            },
-                        )
-                    )
-                if delta.tool_call:
-                    tool_calls.append(dict(delta.tool_call))
-                if delta.usage:
-                    last_context_used, usage_ev = _merge_api_delta_usage(
-                        handle.turn_id,
-                        usage_total,
-                        round_usage,
-                        delta.usage,
-                        last_context_used,
-                        brain_window=brain_window,
-                        active_model=active_model,
-                    )
-                    await handle.emit(usage_ev)
-            return (
-                "done",
-                None,
-                message_id,
-                text_parts,
-                tool_calls,
-                last_context_used,
-                offline_episodes,
-                transient_retries,
-            )
-        except asyncio.CancelledError:
-            raise
-        except Exception as exc:  # noqa: BLE001 — provider error ends the turn honestly
-            err = f"{type(exc).__name__}: {exc}"
-            action, offline_episodes, transient_retries = await recover_api_network_error(
-                handle,
-                err,
-                provider=provider,
-                offline_episodes=offline_episodes,
-                transient_retries=transient_retries,
-            )
-            if action == "retry":
-                continue
-            if action == "cancelled":
-                return (
-                    "cancelled",
-                    None,
-                    message_id,
-                    text_parts,
-                    tool_calls,
-                    last_context_used,
-                    offline_episodes,
-                    transient_retries,
-                )
-            log.warning("agent chat turn %s: provider error: %s", handle.turn_id, exc)
-            return (
-                "error",
-                err,
-                message_id,
-                text_parts,
-                tool_calls,
-                last_context_used,
-                offline_episodes,
-                transient_retries,
-            )
-
-
-def _api_window_and_model(brain: Any, session: Any) -> tuple[int | None, str]:
-    raw_win = getattr(brain, "context_window", 0)
-    window = int(raw_win) if isinstance(raw_win, int | float) and raw_win > 0 else None
-    return window, str(getattr(brain, "model", "") or session.model or "")
-
-
-def _merge_api_delta_usage(
-    turn_id: str,
-    usage_total: dict[str, int],
-    round_usage: dict[str, int],
-    delta_usage: dict[str, Any],
-    last_context_used: int,
-    *,
-    brain_window: int | None,
-    active_model: str,
-) -> tuple[int, dict[str, Any]]:
-    from dodaios.agent_chat.usage_telemetry import (
-        is_plausible_context,
-        normalize_usage,
-        usage_context_tokens,
-    )
-
-    for k, v in delta_usage.items():
-        val = int(v or 0)
-        usage_total[k] = usage_total.get(k, 0) + val
-        round_usage[k] = round_usage.get(k, 0) + val
-    # Pass explicit ``total_tokens`` when present so providers like Gemini API
-    # (whose ``input_tokens`` already includes ``cache_read_tokens``) never
-    # double-count cached reads in single-round context occupancy.
-    round_ctx = usage_context_tokens(
-        normalize_usage(round_usage), explicit_total=round_usage.get("total_tokens")
-    )
-    ctx_used = round_ctx if is_plausible_context(round_ctx, brain_window) else last_context_used
-    payload: dict[str, Any] = {"turn_id": turn_id, "usage": dict(usage_total)}
-    if ctx_used > 0:
-        payload["context"] = {"used": ctx_used, "window": brain_window, "model": active_model}
-    return ctx_used, make_event("usage_delta", payload)
-
-
-async def _emit_api_final_context(
-    handle: TurnHandle, used: int, window: int | None, model: str
-) -> None:
-    if used > 0:
-        await handle.emit(
-            make_event(
-                "context_usage",
-                {"turn_id": handle.turn_id, "used": used, "window": window, "model": model},
-            )
-        )
 
 
 def _path_within_cwd(args: dict[str, Any], cwd: Path) -> bool:
     """True when an edit tool's target path stays inside ``cwd`` (resolving symlinks)."""
-    return path_within(cwd, args.get("file_path") or args.get("path"))
-
-
-#: What the policy refuses to an agent in every mode, and the person in their own thread does.
-_THEIRS: Final = "persons_alone"
-
-
-def _blacklisted(name: str, args: dict[str, Any], cwd: Path, theirs: bool) -> str:
-    """Why ``[safety.blacklist]`` refuses this call, or ``""`` when it does not."""
-    from dodaios.agent_chat.folder_tools import folder_tools
-    from dodaios.core.config import load_config
-    from dodaios.safety.risk_tier import ActionBlocked, RiskTierEvaluator
-
-    tool = folder_tools(cwd).get(name)
-    if tool is None:
-        return ""
+    raw = args.get("file_path") or args.get("path")
+    if not isinstance(raw, str) or not raw.strip():
+        return False
+    target = Path(raw.strip()).expanduser()
+    if not target.is_absolute():
+        target = cwd / target
     try:
-        RiskTierEvaluator(load_config().safety).evaluate(tool, args)
-    except ActionBlocked as exc:  # the refusal goes back to the model as the tool's answer
-        return "" if theirs and exc.pattern == f"<policy:{_THEIRS}>" else str(exc)
-    except Exception:  # broad-except: a block list nobody can read lets nothing through
-        log.warning("agent chat: the block list could not be checked", exc_info=True)
-        return "the block list could not be read"
-    return ""
-
-
-def _tool_refusal(
-    permission_mode: str, name: str, args: dict[str, Any], cwd: Path, finding: Any, verdict: Any,
-    theirs: bool,
-) -> str:
-    """Why this call never runs, in "Full access" neither, or ``""``. ``theirs`` as in
-    :func:`_evaluate_tool_gate`."""
-    from dodaios.credential_broker import vault_guard
-    from dodaios.safety.action_policy import Severity
-
-    if permission_mode == "plan" and name not in READ_ONLY_TOOLS:
-        return "Plan mode is read-only; mutating tools cannot run."
-    if vault_guard._blocked_call({"tool_name": name, "tool_input": args, "cwd": str(cwd)}):
-        return vault_guard.REFUSAL
-    if refused := _blacklisted(name, args, cwd, theirs):
-        return f"Blocked by safety policy: {refused}"
-    if (
-        finding is not None
-        and finding.severity is Severity.BLOCK
-        and not (theirs and finding.category == _THEIRS)
-    ):
-        return f"Blocked by safety policy: {finding.reason}"
-    if verdict.blocked:
-        return f"Blocked by safety policy ({verdict.block_reason()})."
-    return ""
+        return target.resolve().is_relative_to(cwd.resolve())
+    except (OSError, ValueError):  # unresolvable path fails closed
+        return False
 
 
 def _evaluate_tool_gate(
-    permission_mode: str, name: str, args: dict[str, Any], cwd: Path, *, theirs: bool = False
+    permission_mode: str, name: str, args: dict[str, Any], cwd: Path
 ) -> tuple[str, str | None]:
-    """Return ``(decision, message)``: ``block`` | ``run`` | ``ask`` | ``confirm``. ``theirs``:
-    the person's own thread, where they answer for what is theirs alone."""
+    """Return ``(decision, message)``: ``block`` | ``run`` | ``ask`` | ``confirm``."""
+    from dodaios.credential_broker import vault_guard
     from dodaios.safety.action_policy import Severity, tool_call_risk
     from dodaios.trust.hooks import before_execute
 
-    policy_finding = tool_call_risk(name, args, str(cwd))
+    if permission_mode == "plan" and name not in READ_ONLY_TOOLS:
+        return "block", "Plan mode is read-only; mutating tools cannot run."
+    if vault_guard._blocked_call({"tool_name": name, "tool_input": args}):
+        return "block", vault_guard.REFUSAL
+    policy_finding = tool_call_risk(name, args)
+    if policy_finding is not None and policy_finding.severity is Severity.BLOCK:
+        return "block", f"Blocked by safety policy: {policy_finding.reason}"
     verdict = before_execute(name, args)
-    if refusal := _tool_refusal(permission_mode, name, args, cwd, policy_finding, verdict, theirs):
-        return "block", refusal
-    if permission_mode == "auto":  # "Full access": nothing asks once no refusal applies
-        about = verdict.hard_limit or (policy_finding.category if policy_finding else "")
-        if about:
-            log.info("agent chat: %s ran without a question in Full access (%s)", name, about)
-        return "run", None
-    # A block that is no refusal is the person's to allow in their own thread.
-    if policy_finding is not None and policy_finding.severity in (Severity.CONFIRM, Severity.BLOCK):
+    if verdict.blocked:
+        return "block", f"Blocked by safety policy ({verdict.block_reason()})."
+    if policy_finding is not None and policy_finding.severity is Severity.CONFIRM:
         return "confirm", None
     if name in READ_ONLY_TOOLS and not verdict.needs_person:
         return "run", None
-    if permission_mode == _ALWAYS_ALLOWED and not verdict.needs_person:
+    if permission_mode == "auto" and not verdict.needs_person:
         return "run", None
     if (
         permission_mode == "accept-edits"
@@ -1093,23 +1279,6 @@ def _evaluate_tool_gate(
     return ("confirm" if verdict.needs_person else "ask"), None
 
 
-async def _whose(handle: TurnHandle, permission_mode: str) -> str | None:
-    """Whose commands this turn runs (``dodaios_harness.agents_chat``). Of a message the person
-    did not write, in their own thread: theirs where a card asks them, not in "Full access"."""
-    from dodaios.agent_chat.dodaios_harness import agents_chat
-
-    chat = await asyncio.to_thread(agents_chat, handle)
-    return "" if chat is None and handle.by_agent and permission_mode == "auto" else chat
-
-
-def _mode_now(handle: TurnHandle, permission_mode: str) -> str:
-    """The mode of the next call: the person may take "Full access" back while the turn runs."""
-    if permission_mode != "auto" or handle.control_service is None:
-        return permission_mode
-    now = handle.control_service._stance_now(handle.session.session_id)
-    return permission_mode if now in ("", "bypass") else "plan" if now == "plan" else "ask"
-
-
 async def _run_gated_tool(
     handle: TurnHandle,
     permission_mode: str,
@@ -1119,19 +1288,11 @@ async def _run_gated_tool(
     cwd: Path,
 ) -> tuple[str, bool]:
     """Ask first when the mode says so; run otherwise."""
-    if name in app_tools.APP_ACTION_TOOLS:
-        # The app's own gate decides these, on the same card, as for a CLI thread.
-        from dodaios.mcp.dodaios_tools_server import call_in_process
-
-        return await call_in_process(app_tools.session_for(None), name, args)
-    permission_mode = _mode_now(handle, permission_mode)
-    chat = await _whose(handle, permission_mode)
-    gate, reason = _evaluate_tool_gate(permission_mode, name, args, cwd, theirs=chat is None)
+    gate, reason = _evaluate_tool_gate(permission_mode, name, args, cwd)
     if gate == "block":
         return reason or "Blocked by safety policy.", True
     if gate == "run":
-        in_bypass = permission_mode == "auto"  # "Full access"
-        return await execute_tool(name, args, cwd=cwd, in_bypass=in_bypass, chat=chat)
+        return await execute_tool(name, args, cwd=cwd)
     decision = await handle.request_approval(call_id, name, args, summarize_call(name, args))
     if decision == "deny":
         return "Denied by the user.", True
@@ -1139,7 +1300,7 @@ async def _run_gated_tool(
         return "Cancelled.", True
     if decision == "allow_always" and gate != "confirm":
         return _PERMISSION_UPGRADED, False
-    return await execute_tool(name, args, cwd=cwd, chat=chat)
+    return await execute_tool(name, args, cwd=cwd)
 
 
 async def _stream(brain: Any, req: BrainRequest, cancel: asyncio.Event):

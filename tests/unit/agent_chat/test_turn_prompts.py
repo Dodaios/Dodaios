@@ -572,9 +572,7 @@ def test_claude_multi_select_becomes_a_multi_card_and_answers_with_commas(
 def test_a_skipped_claude_question_still_answers_in_words(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
-    async def ask_declined(
-        self: Any, session_id: str, specs: Any, **_: Any
-    ) -> list[QuestionAnswer]:
+    async def ask_declined(self: Any, session_id: str, specs: Any, **_: Any) -> list[QuestionAnswer]:
         self.asked.append(specs)
         return [QuestionAnswer("", None, "declined")]
 

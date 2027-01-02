@@ -25,6 +25,7 @@ import {
   matchesTouchedPath,
   matchFileStat,
   mergeCommits,
+  type TurnFileChanges,
 } from "./chatFileDiff";
 
 const LOCAL_LINK = /\]\((?:<([^>\n]+)>|([^)\s]+))\)/g;
@@ -96,6 +97,34 @@ function referencedPaths(markdown: string): string[] {
   return paths;
 }
 
+function sameChanges(a: TurnFileChanges, b: TurnFileChanges): boolean {
+  return a.sinceMs === b.sinceMs
+    && a.edits.length === b.edits.length
+    && a.touched.length === b.touched.length
+    && a.commits.length === b.commits.length
+    && a.commits.every((sha, i) => sha === b.commits[i])
+    && a.touched.every((path, i) => path === b.touched[i])
+    && a.edits.every((edit, i) => {
+      const other = b.edits[i];
+      return edit.path === other.path && edit.files.length === other.files.length
+        && edit.files.every((file, j) => file === other.files[j]);
+    });
+}
+
+/**
+ * The turn's changes, the same object until they differ. Most events of a
+ * running turn (a thought, a read, a word of the answer) change no file, and a
+ * new object would redraw every file reference of the turn.
+ */
+function useTurnChanges(turn: TurnItem, active: boolean): TurnFileChanges | null {
+  const kept = useRef<TurnFileChanges | null>(null);
+  return useMemo(() => {
+    const next = active ? collectTurnChanges(turn.blocks, turn.startedMs) : null;
+    if (!next || !kept.current || !sameChanges(kept.current, next)) kept.current = next;
+    return kept.current;
+  }, [active, turn.blocks, turn.startedMs]);
+}
+
 /**
  * Returns a `ChatFileStat` lookup function for one rendered `ThreadTurn`, or
  * null when the turn is outside a coding thread (`active` is false).
@@ -106,10 +135,7 @@ export function useTurnFileStat(
   getThreadItems: (() => readonly TimelineItem[]) | null,
   active: boolean,
 ): ((path: string, answerFolders?: string[]) => FileChangeStat | null) | null {
-  const turnChanges = useMemo(
-    () => (active ? collectTurnChanges(turn.blocks, turn.startedMs) : null),
-    [active, turn.blocks, turn.startedMs],
-  );
+  const turnChanges = useTurnChanges(turn, active);
   const answerTexts = useMemo(() => {
     if (!active || turn.status === "running") return "";
     return turn.blocks

@@ -67,6 +67,12 @@ export interface CloudSyncResponse {
   running: boolean;
 }
 
+export interface CloudSyncResponse {
+  ok: boolean;
+  syncing: boolean;
+  running: boolean;
+}
+
 /**
  * The web page of one cloud session (Claude Cloud, Codex Cloud, Devin Cloud):
  * the vendor's own address when it reported one, else the capability's session

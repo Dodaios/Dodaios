@@ -22,12 +22,13 @@ from __future__ import annotations
 import logging
 import math
 import threading
-from collections import deque
 from collections.abc import Callable
 
 _log = logging.getLogger("dodaios.audio.mic_level")
 _lock = threading.Lock()
 _subscribers: list[Callable[[float], None]] = []
+from collections import deque
+
 _watchers: set[str] = set()
 # Four seconds of display heights, never PCM. A busy renderer or socket
 # can recover the intervening syllables on its next successful update.
@@ -64,13 +65,14 @@ _METER_FLOOR_RMS = 0.00025
 _METER_CEILING_RMS = 0.25
 _METER_LOG_SPAN = math.log(_METER_CEILING_RMS / _METER_FLOOR_RMS)
 _METER_CURVE = 1.15
-# Display squelch: mapped levels below this render as dead zero. Kept low enough
-# that soft speech and opening syllables deflect immediately on frame 0 while
-# quiet room murmur stays flat.
-_DISPLAY_SQUELCH = 0.08
+# Display squelch: mapped levels below this render as dead zero. Breaths, chair
+# creaks and room murmur that sneak past the adaptive gate land in this band and
+# used to keep the bars twitching while the user was silent. Real speech — even
+# on a quiet laptop mic (~0.004 RMS → ~0.28 mapped) — sits well above it.
+_DISPLAY_SQUELCH = 0.10
 # Once the input is squelched, snap the decaying envelope straight to zero below
 # this remainder instead of letting an invisible tail keep the bars animating.
-_RELEASE_SNAP = 0.03
+_RELEASE_SNAP = 0.04
 
 
 class LevelNormalizer:
@@ -82,12 +84,8 @@ class LevelNormalizer:
     full scale. Attack/release smoothing keeps the bars lively without flicker.
     """
 
-    def __init__(self, *, initial_floor: float = 0.001) -> None:
-        # Start low enough that normal/quiet-mic speech (~0.004-0.010 RMS) is
-        # visible from the very first frame without waiting 1-2 s of silence
-        # for the floor to decay, while still keeping room murmur (<0.003) dark.
-        self._initial_floor = initial_floor
-        self._noise_floor = initial_floor
+    def __init__(self) -> None:
+        self._noise_floor = 0.005
         self._smoothed = 0.0
 
     def push(self, rms: float) -> float:
@@ -117,9 +115,9 @@ class LevelNormalizer:
         # fast release that bridges syllable gaps, and a hard snap to zero so
         # silence reads as silence immediately instead of a ~300 ms wiggle-out.
         if raw > self._smoothed:
-            self._smoothed = 0.10 * self._smoothed + 0.90 * raw
+            self._smoothed = 0.15 * self._smoothed + 0.85 * raw
         else:
-            self._smoothed = 0.40 * self._smoothed + 0.60 * raw
+            self._smoothed = 0.45 * self._smoothed + 0.55 * raw
             if raw == 0.0 and self._smoothed < _RELEASE_SNAP:
                 self._smoothed = 0.0
         return self._smoothed
@@ -129,7 +127,7 @@ class LevelNormalizer:
         self._smoothed = 0.0
 
     def reset(self) -> None:
-        self._noise_floor = self._initial_floor
+        self._noise_floor = 0.005
         self._smoothed = 0.0
 
 
@@ -190,11 +188,6 @@ def has_subscribers() -> bool:
         return bool(_subscribers)
 
 
-def feed_as(rms: float, owner: str) -> None:
-    """Like :func:`feed`, for the source that claimed the meter (``claim_external``)."""
-    publish(_norm.push(float(rms)), owner=owner)
-
-
 def feed(rms: float) -> None:
     """Normalize a raw per-frame RMS (float, [0,1] scale) and publish the 0..1
     level to all sinks. Swallows sink errors so a bad UI handler never breaks
@@ -236,6 +229,5 @@ def reset_for_tests() -> None:
     global _external_owner
     with _lock:
         _subscribers.clear()
-        _dictation_levels.clear()
         _external_owner = None
     _norm.reset()

@@ -53,7 +53,7 @@ function open(models = [NEON, CARBON, HYDROGEN, OLD_HYDROGEN, OPUS]) {
 }
 
 const rows = () => within(screen.getByRole("listbox")).getAllByRole("option").filter((row) => row.dataset.value);
-const names = () => rows().map((row) => row.querySelector("span.truncate")?.textContent);
+const names = () => rows().map((row) => row.querySelector("span.break-words")?.textContent);
 const row = (name: string) => rows().find((entry) => entry.textContent?.includes(name))!;
 const star = (name: string) => fireEvent.click(within(row(name)).getByTestId("composer-model-star"));
 const rail = (id: string) => screen.getByTestId(`composer-model-rail-${id}`);

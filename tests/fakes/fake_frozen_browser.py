@@ -19,10 +19,10 @@ class FrozenBrowserApp:
         if path == "/api/health":
             return {"ok": True, "instance": "dev"}
         if path == "/api/settings/assistant-name" and method == "GET":
-            return {"resolved": "Dodaios", "default": "Dodaios"}
+            return {"resolved": "Assistant", "default": "Assistant"}
         if path == "/api/settings/wake-word" and method == "GET":
             return {
-                "phrase": "Dodaios", "engine": "dodaios", "wake_available": True, "enabled": False
+                "phrase": "", "engine": "auto", "enabled": False
             }
         if path == "/api/settings/wake-word/activation" and method == "POST":
             assert body == {"enabled": False}

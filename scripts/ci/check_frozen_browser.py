@@ -334,19 +334,26 @@ def capture_frame(port: int, key: str, output: Path) -> dict:
 
 
 def check_setup(port: int, key: str) -> dict:
-    """Verify the fixed identity, bundled detector and a real settings write.
+    """Verify the default identity, bundled detector and a real settings write.
 
     Use the wizard's current activation API. A fresh test profile must never
     request microphone permission or start listening, even on restart.
     """
     identity = request_json(port, "/api/settings/assistant-name", key)
-    if identity.get("resolved") != "Dodaios" or identity.get("default") != "Dodaios":
+    from dodaios.core.branding import DEFAULT_ASSISTANT_NAME
+
+    if (
+        identity.get("resolved") != DEFAULT_ASSISTANT_NAME
+        or identity.get("default") != DEFAULT_ASSISTANT_NAME
+    ):
         raise RuntimeError("Frozen setup reported the wrong assistant identity.")
+    from dodaios.core.wake_constants import DEFAULT_WAKE_PHRASE
+
     wake = request_json(port, "/api/settings/wake-word", key)
-    if wake.get("phrase") != "Dodaios" or wake.get("engine") != "dodaios":
-        raise RuntimeError("Frozen setup reported the wrong wake detector.")
-    if wake.get("wake_available") is not True or wake.get("enabled") is not False:
-        raise RuntimeError("Expected the bundled detector with wake listening off.")
+    if wake.get("phrase") != DEFAULT_WAKE_PHRASE or wake.get("engine") != "auto":
+        raise RuntimeError("Frozen setup reported the wrong default wake-word settings.")
+    if wake.get("enabled") is not False:
+        raise RuntimeError("Expected wake listening to be off in a fresh profile.")
     saved = request_json(
         port, "/api/settings/wake-word/activation", key, method="POST", body={"enabled": False}
     )

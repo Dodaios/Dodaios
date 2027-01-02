@@ -31,6 +31,15 @@ from dodaios.core.tool_read_only import set_chat_read_only
 from dodaios.safety.bypass import ORDER, OUTSIDE, asks_first
 
 
+@pytest.fixture(autouse=True)
+def _no_real_cloud_credentials(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Never read the developer's real Claude or Codex login in unit tests."""
+    monkeypatch.setattr(cloud_runner, "load_claude_cloud_auth", lambda _env=None: None)
+    monkeypatch.setattr(claude_cloud_stream, "load_claude_cloud_auth", lambda _env=None: None)
+    monkeypatch.setattr(cloud_mod, "_codex_auth_tokens", lambda _env=None: ("", ""))
+    monkeypatch.setattr(codex_cloud_wham, "_codex_auth_tokens", lambda _env=None: ("", ""))
+
+
 class _InteractiveControlService:
     """Minimal interactive service double supporting questions, session rules and deny feedback."""
 
@@ -1823,14 +1832,3 @@ async def test_codex_cloud_wham_fallback_says_the_picked_model_was_not_used(
         assert notices[0]["model"] == "gpt-6.3-astra"
         assert "gpt-6.3-astra" in notices[0]["text"]
         assert "feature not enabled" in notices[0]["text"]
-
-
-def test_six_user_input_questions_keep_their_ids_in_order() -> None:
-    from dodaios.agent_chat.runner_cli.codex_cloud_ws import _parse_codex_user_input_specs
-
-    rows = [{"id": str(i), "question": f"Target {i}?"} for i in range(6)]
-    parsed = _parse_codex_user_input_specs(rows)
-    assert parsed is not None
-    ids, specs = parsed
-    assert ids == [row["id"] for row in rows]
-    assert [spec.question for spec in specs] == [row["question"] for row in rows]

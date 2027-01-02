@@ -118,7 +118,6 @@ from dodaios.agent_chat.runner_cli.base import (
 )
 from dodaios.agent_chat.runner_cli.claude import (
     CLAUDE_ALLOW_BYPASS_FLAG,
-    CLAUDE_TITLE_REQUEST_PREFIX,
     SILENT_TURN_REMINDER_ENV,
     TODO_TOOLS_ENV,
     _CARD_SESSION_MODES,
@@ -139,12 +138,9 @@ from dodaios.agent_chat.runner_cli.claude import (
     claude_control_init,
     claude_question_rows,
     claude_reported_commands,
-    claude_reported_title,
     claude_rules_cover,
     claude_session_rules,
     claude_stream_input,
-    claude_title_request,
-    clean_claude_title_description,
     dodaios_read_free,
     identity_turn_flags,
     opens_with_command,
@@ -285,10 +281,6 @@ from dodaios.agent_chat.runner_cli.plans import (
     _release_plan,
     supports_cli_runner,
 )
-from dodaios.agent_chat.runner_cli.titles import (
-    _CLAUDE_TITLE_GRACE_S,
-    _LATE_TITLE_RECHECK_S,
-)
 from dodaios.agent_chat.runner_cli.reap import (
     _EXIT_POLL_S,
     _HURRY,
@@ -304,7 +296,6 @@ from dodaios.agent_chat.runner_cli.reap import (
     _reap_after_answer,
     _unread,
     _until_exit,
-    _late_suggestion,
 )
 from dodaios.agent_chat.runner_cli.drive import (
     _GROK_IDLE_HINT_S,
@@ -327,6 +318,10 @@ from dodaios.agent_chat.runner_cli.drive import (
     _survives_restart,
     _translate_nothing,
     _until_end_or_answer,
+)
+from dodaios.agent_chat.runner_cli.titles import (
+    _CLAUDE_TITLE_GRACE_S,
+    _LATE_TITLE_RECHECK_S,
 )
 from dodaios.agent_chat.runner_cli.turn import (
     SEAT_SWITCH_NOTICE_KIND,

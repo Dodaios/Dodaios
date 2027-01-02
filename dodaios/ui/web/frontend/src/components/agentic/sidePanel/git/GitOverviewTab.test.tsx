@@ -298,6 +298,49 @@ describe("GitOverviewTab — changes", () => {
     fireEvent.click(await screen.findByTestId("scm-init"));
     await vi.waitFor(() => expect(posted("prepare")).toEqual([{ folder: "/code/app", mode: "init", branch: "", base: "" }]));
   });
+
+  it("surfaces an untracked files guard banner and stages only untracked files on click", async () => {
+    render(<GitOverviewTab />);
+    const guard = await screen.findByTestId("scm-untracked-guard");
+    expect(guard.textContent).toContain("1");
+    fireEvent.click(screen.getByTestId("scm-stage-untracked"));
+    await vi.waitFor(() => expect(posted("scm/stage")).toEqual([{ workspace_id: "w1", paths: ["notes.txt"] }]));
+  });
+
+  it("hides the untracked guard banner when no untracked files remain", async () => {
+    status = { ...BASE, changes: [file("app.py", "M", "modified")] };
+    render(<GitOverviewTab />);
+    await screen.findByText("app.py");
+    expect(screen.queryByTestId("scm-untracked-guard")).toBeNull();
+  });
+
+  it("commits only selected files via the split commit menu", async () => {
+    render(<GitOverviewTab />);
+    await screen.findByText("app.py");
+    fireEvent.click(fileRow("app.py"));
+    fireEvent.click(fileRow("notes.txt"), { ctrlKey: true });
+    fireEvent.change(screen.getByTestId("scm-message"), { target: { value: "feat: selected only" } });
+    fireEvent.click(screen.getByTestId("scm-primary-more"));
+    fireEvent.click(await screen.findByTestId("scm-menu-commit-selected"));
+    await vi.waitFor(() => expect(posted("scm/commit")).toHaveLength(1));
+    expect(posted("scm/commit")[0]).toMatchObject({
+      message: "feat: selected only",
+      all_changes: false,
+      paths: ["app.py", "notes.txt"],
+    });
+  });
+
+  it("commits only staged files via Commit Staged in the split menu", async () => {
+    render(<GitOverviewTab />);
+    fireEvent.change(await screen.findByTestId("scm-message"), { target: { value: "feat: staged only" } });
+    fireEvent.click(screen.getByTestId("scm-primary-more"));
+    fireEvent.click(await screen.findByTestId("scm-menu-commit-staged"));
+    await vi.waitFor(() => expect(posted("scm/commit")).toHaveLength(1));
+    expect(posted("scm/commit")[0]).toMatchObject({
+      message: "feat: staged only",
+      all_changes: false,
+    });
+  });
 });
 
 describe("GitOverviewTab — one agent session", () => {

@@ -37,6 +37,7 @@ from dodaios.brain.curated_models import (
     _curated,
 )
 from dodaios.core import config as cfg
+from dodaios.core.kokoro_speakers import KOKORO_SPEAKERS
 
 log = logging.getLogger(__name__)
 
@@ -55,6 +56,7 @@ _PROVIDER_TTL_CAP_SECONDS: dict[str, float] = {
     "local-openai": 60,
     # The proxy's model list is whatever its config currently serves.
     "litellm": 60,
+    "omniroute": 60,
 }
 
 # The brain providers whose catalogs we can enumerate. Codex is excluded
@@ -73,6 +75,8 @@ CATALOG_PROVIDERS: tuple[str, ...] = (
     # own /models list; there is no curated fallback (the names are aliases
     # the user defined).
     "litellm",
+    # Same shape as litellm: the gateway's own /models list.
+    "omniroute",
     # Keyless local providers (2026-07-25): their "catalog" is the live list of
     # models the user's own server holds — ollama via the native /api/tags,
     # local-openai via the standard /v1/models.
@@ -129,6 +133,7 @@ _ENDPOINTS: dict[str, _CatalogEndpoint] = {
     # The key is required (the proxy master or a virtual key). The vendor
     # base is the local default; a saved server URL replaces it.
     "litellm": _CatalogEndpoint("http://localhost:4000/v1", "/models", "bearer"),
+    "omniroute": _CatalogEndpoint("http://localhost:20128/v1", "/models", "bearer"),
     # xAI uses the OpenAI-compatible ``data[].id`` model roster and requires
     # the same bearer key used for Grok inference.
     "grok": _CatalogEndpoint("https://api.x.ai/v1", "/models", "bearer"),
@@ -195,6 +200,12 @@ TTS_CATALOG: dict[str, tuple[str, list[ModelInfo]]] = {
                 ("vits-piper-fr_FR-siwis-medium", "Siwis — French, feminine"),
             ]
         ),
+    ),
+    # Kokoro (on-device): one bundle holds every speaker, so this is a speaker
+    # pick, read from the one speaker table (dodaios/core/kokoro_speakers.py).
+    "kokoro-local": (
+        "voice",
+        _curated([(name, speaker.label) for name, speaker in KOKORO_SPEAKERS.items()]),
     ),
     # ElevenLabs picks a VOICE ID (opaque hashes), so the curated list carries
     # human names as labels while the value stays the id. The picker's
@@ -1732,6 +1743,13 @@ class ModelCatalog:
         aliases = {model, f"{model}:latest"} if provider == "ollama" else {model}
         return next((item for item in entry[1] if item.id in aliases), None)
 
+    def cached_models(self, provider: str) -> tuple[ModelInfo, ...]:
+        """Return cached brain-usable models for ``provider`` without network I/O."""
+        entry = self._cache.get(provider)
+        if entry is None:
+            return ()
+        return self._present(provider, list(entry[1]))
+
     async def invalidate(self, provider: str) -> None:
         """Forget a previous endpoint's models and failed-fetch cooldown."""
         async with self._lock:
@@ -2043,16 +2061,6 @@ class ModelCatalog:
         live fetch always 401s). Falls back to the maintained tier defaults for
         any provider not in :data:`CURATED_MODELS`.
         """
-        curated = CURATED_MODELS.get(provider)
-        if curated:
-            return list(curated)
-        try:
-            from dodaios.brain.manager import TIER_DEFAULTS_BY_PROVIDER
-        except Exception:  # noqa: BLE001
-            return []
-        seen: dict[str, ModelInfo] = {}
-        for tier in ("router", "deep"):
-            mid = TIER_DEFAULTS_BY_PROVIDER.get(tier, {}).get(provider)
-            if mid:
-                seen.setdefault(mid, ModelInfo(id=mid, label=mid))
-        return list(seen.values())
+        from dodaios.brain.model_catalog_fallback import static_fallback
+
+        return static_fallback(provider, CURATED_MODELS, ModelInfo)

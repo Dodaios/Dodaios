@@ -27,7 +27,12 @@ from dodaios.mobile.webpush import VapidKeys
 from dodaios.ui.web import mobile_routes
 from dodaios.ui.web.agent_chat_routes import router as agent_chat_router
 from dodaios.ui.web.missions_auth import issue_token, reset_tokens
-from dodaios.ui.web.surface_security import COOKIE_NAME, SurfaceSecurity
+from dodaios.ui.web.surface_security import (
+    COOKIE_NAME,
+    MOBILE_COOKIE_NAME,
+    MOBILE_COOKIE_PATH,
+    SurfaceSecurity,
+)
 
 # ── helpers ──────────────────────────────────────────────────────────────────
 
@@ -731,6 +736,7 @@ def test_mobile_insight_feedback_requires_device_and_posts_settlement_notice(
         secured,
         base_url="http://192.168.1.20:47821",
         client=("192.168.1.55", 5000),
+        headers={"origin": "http://192.168.1.20:47821"},
     )
 
     try:
@@ -742,10 +748,10 @@ def test_mobile_insight_feedback_requires_device_and_posts_settlement_notice(
         assert unauth.status_code == 401
 
         code = desktop.post("/api/mobile/pair/code").json()["code"]
-        token = phone.post(
-            "/api/mobile/pair/redeem", json={"code": code, "name": "Test Phone"}
-        ).json()["token"]
-        headers = {"Authorization": f"Bearer {token}"}
+        redeemed = phone.post("/api/mobile/pair/redeem", json={"code": code, "name": "Test Phone"})
+        assert redeemed.status_code == 200, redeemed.text
+        assert phone.cookies.get(MOBILE_COOKIE_NAME, path=MOBILE_COOKIE_PATH)
+        headers: dict[str, str] = {}
 
         ok_res = phone.post(
             "/api/mobile/app/lead/insights/ins_1/feedback",

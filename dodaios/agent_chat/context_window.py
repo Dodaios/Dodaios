@@ -90,6 +90,11 @@ CONTEXT_WINDOW_CAPABILITIES: Final[dict[str, dict[str, Any]]] = {
         "breakdown": False,
         "source": "stream",
     },
+    "devin-cloud-cli": {
+        "supported": True,
+        "breakdown": False,
+        "source": "stream",
+    },
     "api": {
         "supported": True,
         "breakdown": False,

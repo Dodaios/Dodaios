@@ -9,9 +9,6 @@ from __future__ import annotations
 
 import pytest
 
-import dodaios.core.config as cfg
-import dodaios.plugins.tts as tts_pkg
-from dodaios.core.config import TTSConfig
 from dodaios.plugins.tts import curated_catalog as cc
 from dodaios.plugins.tts.gemini_flash_tts import _sapi5_voice_preferences
 

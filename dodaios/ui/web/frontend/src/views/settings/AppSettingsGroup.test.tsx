@@ -15,6 +15,13 @@ vi.mock("@/hooks/useTheme", async (importOriginal) => ({
   }),
 }));
 
+// Same reason: the HTML links and call-behavior rows read their own settings.
+vi.mock("@/views/settings/HtmlLinkRow", () => ({ HtmlLinkRow: () => null }));
+vi.mock("@/views/settings/CallBehaviorRows", () => ({
+  OrbOnlyCallRow: () => null,
+  SpeakCallsRow: () => null,
+}));
+
 import { AppSettingsGroup } from "./AppSettingsGroup";
 
 // A supported desktop host with autostart enabled (the default after the
@@ -184,7 +191,7 @@ describe("AppSettingsGroup", () => {
     });
   });
 
-  it("omits look picker, background-server switches, and tour replay in favor of defaults", async () => {
+  it("keeps the look picker while background-server switches and tour replay run on defaults", async () => {
     vi.stubGlobal(
       "fetch",
       vi.fn().mockResolvedValue({ ok: true, json: async () => SUPPORTED_ON }),
@@ -194,7 +201,7 @@ describe("AppSettingsGroup", () => {
     await waitFor(() => {
       expect(screen.getByRole("switch", { name: "Launch app at login" })).toBeTruthy();
     });
-    expect(screen.queryByTestId("look-picker")).toBeNull();
+    expect(screen.getByTestId("look-picker")).toBeTruthy();
     expect(screen.queryByTestId("settings-replay-tour")).toBeNull();
     expect(screen.queryByRole("switch", { name: "Independent agent server" })).toBeNull();
   });

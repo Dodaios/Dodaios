@@ -4,6 +4,7 @@ import { Plus } from "lucide-react";
 import { SaveConflictError, saveTextFile, type LineEnding } from "@/components/agentic/editor/editorApi";
 import { useEditorLanguage } from "@/components/agentic/editor/editorLanguage";
 import { languageFor } from "@/components/agentic/editor/editorModels";
+import { publishSourceLine } from "@/components/agentic/editor/markdownScrollSync";
 import { seedCachedTextFile } from "@/components/agentic/editor/filePrefetch";
 import { EDITOR_OPTIONS, applyTheme, forceTokenizeVisible, monaco } from "@/components/agentic/editor/monacoRuntime";
 import type { DiffHunk } from "@/components/agentic/sidePanel/explorer/explorerApi";
@@ -167,6 +168,8 @@ export default function FileEditor({
   encoding,
   eol,
   line,
+  syncFileKey,
+  onChange,
   focusSeq,
   diffHunks,
   onSaved,
@@ -182,6 +185,10 @@ export default function FileEditor({
   eol: LineEnding;
   /** The line the click pointed at; the editor opens there. */
   line?: number;
+  /** Optional scroll-sync key shared with a live Markdown preview beside this editor. */
+  syncFileKey?: string;
+  /** Live buffer updates so a side-by-side or toggled preview stays current before save. */
+  onChange?: (text: string) => void;
   /** Incremented when an action (like double-clicking a diff line) wants immediate editor focus. */
   focusSeq?: number;
   /** Diff hunks rendered inline as green added lines and red deleted-line zones inside the editor. */
@@ -217,8 +224,10 @@ export default function FileEditor({
     () => (diffHunks && diffHunks.length > 0 ? extractEditorDiff(diffHunks) : null),
     [diffHunks],
   );
-  const callbacks = useRef({ onSaved });
-  callbacks.current = { onSaved };
+  const callbacks = useRef({ onSaved, onChange });
+  callbacks.current = { onSaved, onChange };
+  const syncKeyRef = useRef(syncFileKey);
+  syncKeyRef.current = syncFileKey;
   const [dirty, setDirty] = useState(false);
   const [status, setStatus] = useState<Status>("idle");
   const [error, setError] = useState("");
@@ -309,7 +318,12 @@ export default function FileEditor({
       const left = Math.max(4, layout.contentLeft - 22);
       setHoverGutter((prev) => (prev && prev.line === lineNumber && prev.top === clampedTop && prev.left === left ? prev : { line: lineNumber, top: clampedTop, left }));
     });
-    const scrollListener = editor.onDidScrollChange(() => setHoverGutter(null));
+    const scrollListener = editor.onDidScrollChange((event) => {
+      setHoverGutter(null);
+      if (!event.scrollTopChanged || !syncKeyRef.current) return;
+      const top = editor.getVisibleRanges()[0]?.startLineNumber;
+      if (top) publishSourceLine(syncKeyRef.current, top);
+    });
     const layoutListener = editor.onDidLayoutChange((info) => {
       const padLeft = `${Math.max(16, info.contentLeft)}px`;
       for (const node of diffZoneNodesRef.current) {
@@ -373,9 +387,11 @@ export default function FileEditor({
 
     contentListenerRef.current?.dispose();
     const track = () => {
+      const value = model.getValue();
       const changed = model.getAlternativeVersionId() !== entry.savedId;
       setDirty(changed);
-      if (changed) setDraft(workspaceId, path, { text: model.getValue(), version: entry.baseVersion });
+      callbacks.current.onChange?.(value);
+      if (changed) setDraft(workspaceId, path, { text: value, version: entry.baseVersion });
       else discardDraft(workspaceId, path);
     };
     track();

@@ -463,12 +463,11 @@ function VoiceStep({
         <SettingRow
           testId="setup-voice-wake"
           title={phrase ? fill(t("first_run.voice.wake_title"), { phrase }) : t("first_run.voice.no_word")}
-          detail={config?.wake_available === false ? t("settings_view.wake_word.msg.model_missing")
-            : on ? t("first_run.voice.wake_on") : t("first_run.voice.wake_off")}
+          detail={on ? t("first_run.voice.wake_on") : t("first_run.voice.wake_off")}
           control={
             <Switch
               checked={on}
-              disabled={!phrase || (!on && config?.wake_available === false)}
+              disabled={!phrase}
               onCheckedChange={(v) => void toggleListening(v)}
               aria-label={t("first_run.voice.wake_switch")}
               data-testid="setup-voice-wake-switch"

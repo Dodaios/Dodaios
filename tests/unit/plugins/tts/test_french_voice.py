@@ -29,13 +29,16 @@ def test_every_catalogued_piper_voice_is_listed_and_accepted() -> None:
     assert _VOICES_FOR_PROVIDER["piper-local"] == voices
 
 
-def test_the_download_covers_every_reply_language() -> None:
+def test_the_download_covers_every_reply_language_with_a_voice() -> None:
+    # A reply language may have no Piper voice at all; one that has a voice must ship it.
     from dodaios.i18n.locales import REPLY_LANGUAGE_CHOICES
 
     spoken = {
         local_models.SHERPA_BUNDLES[mid].language for mid in local_models.PIPER_DEFAULT_VOICES
     }
-    assert spoken == set(REPLY_LANGUAGE_CHOICES) - {"auto"}
+    voiced = {bundle.language for bundle in local_models.SHERPA_BUNDLES.values()}
+    assert "fr" in spoken
+    assert spoken == set(REPLY_LANGUAGE_CHOICES) & voiced
 
 
 @pytest.mark.parametrize("profile", ["masculine", "feminine"])

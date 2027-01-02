@@ -26,6 +26,7 @@ from pathlib import Path, PurePosixPath
 
 from loguru import logger
 
+from dodaios.core.path_guards import validate_repo_relative_path
 from dodaios.core.git_safe import passive_git, unchecked_edits, unchecked_files
 from dodaios.core.process_utils import NO_WINDOW_CREATIONFLAGS
 from dodaios.core.secret_files import is_own_secret_file, names_own_secret
@@ -123,7 +124,8 @@ def _git(
     command that would wait for input can never hang the caller.
     """
     try:
-        argv, env = passive_git(cwd, args)
+        safe_args = args[2:] if args[:2] == NO_INDEX_REFRESH else args
+        argv, env = passive_git(cwd, safe_args)
         return subprocess.run(
             argv,
             cwd=str(cwd),
@@ -336,6 +338,8 @@ def normalize_workspace_path(folder: str | Path, path: str) -> str:
     if is_own_secret_file(root / rel) or names_own_secret(root, rel):
         raise ValueError("This file holds a secret of the app.")
     return rel
+
+    return validate_repo_relative_path(rel)
 
 
 def _parse_unified(text: str) -> tuple[list[DiffHunk], int, int, bool, bool]:

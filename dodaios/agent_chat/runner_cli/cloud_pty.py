@@ -26,6 +26,8 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Final
 
+from dodaios.core.terminal_sanitize import strip_osc_sequences
+
 log = logging.getLogger("dodaios.agent_chat.runner_cli.cloud_pty")
 
 _PTY_COLS: Final[int] = 1000
@@ -34,7 +36,6 @@ _DSR_QUERY: Final[str] = "\x1b[6n"
 _DSR_REPLY: Final[str] = "\x1b[1;1R"
 _DEFAULT_PROMPT_IDLE_S: Final[float] = 1.0
 
-_OSC_RE: Final[re.Pattern[str]] = re.compile(r"\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)")
 _CSI_RE: Final[re.Pattern[str]] = re.compile(r"\x1b\[[0-9;?]*[ -/]*[@-~]")
 _ESC_RE: Final[re.Pattern[str]] = re.compile(r"\x1b[@-Z\\-_]")
 
@@ -76,7 +77,7 @@ def strip_terminal_noise(text: str) -> str:
     """Strip OSC, CSI, lone ESC sequences and CR line-overwrites from PTY output."""
     if not text:
         return ""
-    cleaned = _OSC_RE.sub("", text)
+    cleaned = strip_osc_sequences(text)
     cleaned = _CSI_RE.sub("", cleaned)
     cleaned = _ESC_RE.sub("", cleaned)
     cleaned = cleaned.replace("\r\n", "\n").replace("\r", "\n")

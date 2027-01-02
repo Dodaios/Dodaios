@@ -84,6 +84,19 @@ def _call(surface: Any, name: str, *args: Any, **kwargs: Any) -> None:
 
 
 def _deliver_level(surface: Any, msg: dict[str, Any]) -> None:
+    if "playing" in msg:
+        # The output device belongs to the parent. Expire this hint if
+        # samples stop, and clear it immediately when speech is interrupted.
+        from dodaios.audio import level_tap
+
+        if msg["playing"]:
+            level_tap.note_playing(0.35)
+        elif level_tap.playback_active():
+            level_tap.reset_playing()
+    _call(surface, "set_level", float(msg.get("level", 0.0)))
+
+
+def _deliver_level(surface: Any, msg: dict[str, Any]) -> None:
     if "dictation_at" in msg:
         from dodaios.ui.dodaiosbar import shortcut_feedback
 

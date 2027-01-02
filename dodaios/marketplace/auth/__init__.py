@@ -1,6 +1,7 @@
 """Auth handlers for the redirect-based connect flow."""
 
 from dodaios.marketplace.auth.base import (
+    ERROR_CLIENT_REJECTED,
     ERROR_DENIED,
     ERROR_MISCONFIGURED,
     ERROR_PORT_IN_USE,
@@ -9,6 +10,7 @@ from dodaios.marketplace.auth.base import (
     ERROR_UNKNOWN,
     AuthHandler,
     AuthSession,
+    ClientRegistrationRejected,
     FlowRegistry,
     FlowResult,
     SessionKind,
@@ -34,9 +36,11 @@ from dodaios.marketplace.auth.oauth_pkce_loopback import (
 __all__ = [
     "AuthHandler",
     "AuthSession",
+    "ClientRegistrationRejected",
     "DcrConfig",
     "DeviceFlowConfig",
     "DeviceFlowHandler",
+    "ERROR_CLIENT_REJECTED",
     "ERROR_DENIED",
     "ERROR_MISCONFIGURED",
     "ERROR_PORT_IN_USE",

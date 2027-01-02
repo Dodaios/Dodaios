@@ -1040,18 +1040,17 @@ def agent_argv(agent: str) -> tuple[str, ...] | None:
             ensure_cli_paths()
         except Exception:  # noqa: S110  # broad-except: PATH augmentation is best-effort
             pass
-        if agent == "cursor":
-            from dodaios.workspace.cursor_cli import resolve_cursor_binary
+        from dodaios.workspace.official_cli import official_resolver
 
-            exe = resolve_cursor_binary()
-        else:
-            exe = shutil.which(binary)
+        resolve = official_resolver(agent)
+        exe = resolve() if resolve else shutil.which(binary)
+        if exe is None and resolve is None:
             for alias in spec.binary_aliases:
+                exe = shutil.which(alias)
                 if exe is not None:
                     break
-                exe = shutil.which(alias)
-            if exe is not None:
-                _remember_binary(agent, binary, exe)
+        if exe is not None:
+            _remember_binary(agent, binary, exe)
     if exe is None:
         return None
     if spec.shell_launch:
@@ -1090,6 +1089,118 @@ def _behind_win_shim(spec: workspace_agents.WorkspaceAgent, shim: str) -> tuple[
     return workspace_agents.behind_win_shim(spec, shim)
 
 
+_NODE_VALUE_FLAGS = frozenset(
+    {
+        "-r",
+        "--require",
+        "--import",
+        "--loader",
+        "--experimental-loader",
+        "--env-file",
+        "-C",
+        "--conditions",
+    }
+)
+_POWERSHELL_VALUE_FLAGS = frozenset(
+    {
+        "-executionpolicy",
+        "-ep",
+        "-inputformat",
+        "-outputformat",
+        "-windowstyle",
+        "-workingdirectory",
+    }
+)
+_PYTHON_VALUE_FLAGS = frozenset({"-w", "-x", "-c"})
+
+
+def _command_prefix_len(argv: tuple[str, ...]) -> int:
+    """How many leading tokens belong to the wrapper + target CLI script.
+
+    On Windows a ``.cmd``, ``.bat``, or ``.ps1`` shim may launch through
+    ``cmd.exe [/d /s ...] /c <shim>``, ``powershell [... -File <shim>]``,
+    ``node [... <entry.js>]``, or ``python [-m <mod> | <script.py>]``.
+    Injecting agent flags immediately after ``argv[0]`` would place CLI flags
+    before ``/c`` or the script target, causing the wrapper to reject or
+    reorder them.
+    """
+    if not argv:
+        return 0
+    exe = Path(argv[0]).name.lower()
+
+    if exe in ("cmd", "cmd.exe"):
+        idx = 1
+        while idx < len(argv):
+            tok = argv[idx].lower()
+            if tok in ("/c", "/k"):
+                return min(idx + 2, len(argv))
+            if tok.startswith("/"):
+                idx += 1
+                continue
+            break
+        return 1
+
+    if exe in ("powershell", "powershell.exe", "pwsh", "pwsh.exe"):
+        idx = 1
+        while idx < len(argv):
+            tok = argv[idx].lower()
+            if tok in ("-file", "-f") and idx + 1 < len(argv):
+                return idx + 2
+            if tok in _POWERSHELL_VALUE_FLAGS:
+                idx += 2
+                continue
+            if tok.startswith("-"):
+                idx += 1
+                continue
+            break
+        return 1
+
+    if exe in ("node", "node.exe"):
+        idx = 1
+        while idx < len(argv):
+            tok = argv[idx]
+            if tok == "--":
+                return min(idx + 2, len(argv))
+            if tok in _NODE_VALUE_FLAGS:
+                idx += 2
+                continue
+            if tok.startswith("-"):
+                idx += 1
+                continue
+            return idx + 1
+        return 1
+
+    if exe in ("python", "python.exe", "python3", "python3.exe", "py", "py.exe"):
+        idx = 1
+        while idx < len(argv):
+            tok = argv[idx]
+            lower = tok.lower()
+            if lower == "-m" and idx + 1 < len(argv):
+                return idx + 2
+            if lower in _PYTHON_VALUE_FLAGS:
+                idx += 2
+                continue
+            if tok.startswith("-"):
+                idx += 1
+                continue
+            return idx + 1
+        return 1
+
+    return 1
+
+
+def inject_agent_argv(argv: tuple[str, ...], extra_args: Sequence[str]) -> tuple[str, ...]:
+    """Insert *extra_args* immediately after the wrapper+target prefix of *argv*.
+
+    Preserves the exact order of wrapper flags before the command target and
+    preserves all existing CLI flags/resume arguments after it.
+    """
+    extra = tuple(extra_args)
+    if not extra:
+        return tuple(argv)
+    prefix_len = _command_prefix_len(tuple(argv))
+    return (*argv[:prefix_len], *extra, *argv[prefix_len:])
+
 
 @dataclass(frozen=True, slots=True)
 class _Nudge:
@@ -1099,7 +1210,6 @@ class _Nudge:
     pty_id: str
     cols: int
     rows: int
-
 
 
 @dataclass(slots=True)
@@ -4600,8 +4710,8 @@ class Registry:
             wiring_argv, wiring_env = await asyncio.to_thread(
                 pane_sessions.launch_wiring, term.history_id
             )
-            # Right behind the binary, so resume arguments stay last.
-            argv = (argv[0], *wiring_argv, *argv[1:])
+            # Right behind the binary (or Windows wrapper + target), so resume arguments stay last.
+            argv = inject_agent_argv(argv, wiring_argv)
             base = env if env is not None else _without_parent_agent_session(dict(os.environ))
             env = {**(base if base is not None else os.environ), **wiring_env}
 

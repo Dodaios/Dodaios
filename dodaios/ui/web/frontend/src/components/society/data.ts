@@ -226,6 +226,7 @@ const PROVIDER_LABELS: Record<string, string> = {
   grok: "xAI Grok",
   openrouter: "OpenRouter",
   litellm: "LiteLLM",
+  omniroute: "OmniRoute",
   nvidia: "NVIDIA NIM",
 };
 
@@ -346,8 +347,8 @@ function patchRoster(
 
 /** Legacy roster rows keep their stored IDs while the lead uses the public name. */
 export function withLeadName(data: RosterData, assistantName: string): RosterData {
-  const resolved = assistantName.trim();
-  const name = resolved && resolved !== "Assistant" ? resolved : NEUTRAL_ASSISTANT_NAME;
+  const name = assistantName.trim();
+  if (!name || name === NEUTRAL_ASSISTANT_NAME) return data;
   if (!data.agents.some((a) => a.tier === "lead" && a.name !== name)) return data;
   return { ...data, agents: data.agents.map((a) => (a.tier === "lead" ? { ...a, name } : a)) };
 }

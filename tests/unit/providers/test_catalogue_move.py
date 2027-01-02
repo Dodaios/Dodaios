@@ -135,7 +135,8 @@ def test_a_change_through_one_path_is_seen_through_the_other(
     assert old.get_spec("claude-api") is None
     assert old.all_secret_keys() == {k for s in first_two for k in s.secret_keys}
     # the old name still holds the unpatched tuple: a patch must target the catalogue module
-    assert len(old.PROVIDERS) == 44
+    # (upstream pins 44; this fork ships omniroute and kokoro-local on top)
+    assert len(old.PROVIDERS) == 46
 
 
 def test_the_catalogue_needs_core_and_nothing_above_it() -> None:

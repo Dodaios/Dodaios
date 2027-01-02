@@ -213,7 +213,6 @@ def _seat_rows(live: dict[str, list[dict[str, Any]]]) -> list[dict[str, Any]]:
                 "models": [option["id"] for option in options],
                 "model_options": options,
                 "efforts": _efforts(row.get("effort_levels")),
-                "default_effort": str(row.get("default_effort") or ""),
                 "ready": ready,
                 "local": bool(row.get("keyless")),
             }

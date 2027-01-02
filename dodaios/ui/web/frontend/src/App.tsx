@@ -1,8 +1,9 @@
-import { Suspense, lazy, useCallback, useEffect, useState } from "react";
+import { Suspense, lazy, useCallback, useEffect, useRef, useState } from "react";
 
 import { useEventStore } from "@/store/events";
 import { listenForQuickChat } from "@/lib/quickChat";
 import { useWebSocket } from "@/hooks/useWebSocket";
+import { usePresenceDriver } from "@/components/presence/usePresenceDriver";
 import { useBrainStatus } from "@/hooks/useBrainStatus";
 import { useVoiceStatus } from "@/hooks/useVoiceStatus";
 import { useVoiceStateResync } from "@/hooks/useVoiceStateResync";
@@ -15,21 +16,28 @@ import {
   Sidebar,
   SIDEBAR_DEFAULT_WIDTH,
   SIDEBAR_RAIL_AT_WIDTH,
+  SIDEBAR_RAIL_WIDTH,
   SIDEBAR_WIDTH_STORAGE_KEY,
 } from "@/components/layout/Sidebar";
 import { PaneResizer } from "@/components/layout/PaneResizer";
 import { useResizablePane } from "@/hooks/useResizablePane";
 import { TopBar } from "@/components/layout/TopBar";
+import { MobileNavDrawer, useMobileViewport } from "@/components/layout/MobileNavDrawer";
 import { InputIsolationBanner } from "@/components/layout/InputIsolationBanner";
 import { VoiceWarmingBanner } from "@/components/layout/VoiceWarmingBanner";
 import { MainView } from "@/components/layout/MainView";
 import { ToastLayer } from "@/components/ToastLayer";
+import { HtmlOpenDialog } from "@/components/agentic/threads/HtmlOpenDialog";
+import { DevinGateHost } from "@/components/agentic/threads/devin/DevinGateHost";
 import { AppshotEditorHost } from "@/components/appshot/AppshotEditorHost";
-import { GlobalCommandPalette } from "@/components/command/GlobalCommandPalette";
+import { useCommandPaletteStore } from "@/components/command/commandPaletteStore";
+import { useCommandPaletteHotkey } from "@/components/command/useCommandPaletteHotkey";
 import { useMacWindowCloseFallback } from "@/lib/macWindowClose";
 import {
   hydrateReplyLanguage,
+  hydrateSubtitleLanguage,
   hydrateUiLanguage,
+  normalizeSubtitleLanguage,
   normalizeUiLanguage,
   useI18nStore,
   useT,
@@ -98,11 +106,24 @@ const ZoomIndicator = lazy(() =>
 const LinkOpenDialog = lazy(() =>
   import("@/components/LinkOpenDialog").then((m) => ({ default: m.LinkOpenDialog })),
 );
+const GlobalCommandPalette = lazy(() =>
+  import("@/components/command/GlobalCommandPalette").then((m) => ({ default: m.GlobalCommandPalette })),
+);
 
 /** Asks where a clicked link opens; the dialog loads the first time a link asks. */
 function LinkOpenDialogHost() {
   const asking = useLinkChoiceStore((s) => s.asking !== null);
   return asking ? <Suspense fallback={null}><LinkOpenDialog /></Suspense> : null;
+}
+
+/** Loads the palette when its always-on hotkey/store opens it. */
+function CommandPaletteHost() {
+  const open = useCommandPaletteStore((s) => s.open);
+  const [mounted, setMounted] = useState(false);
+  useEffect(() => {
+    if (open) setMounted(true);
+  }, [open]);
+  return mounted ? <Suspense fallback={null}><GlobalCommandPalette /></Suspense> : null;
 }
 
 /** Wait until the browser has painted the shell before mounting idle background overlays. */
@@ -178,6 +199,7 @@ export default function App() {
           appearance?: { theme?: unknown };
           ui_language?: { language?: unknown } | string;
           reply_language?: { language?: unknown } | string;
+          subtitle_language?: { language?: unknown } | string;
           voice_status?: { ready?: unknown };
         };
         if (cancelled) return;
@@ -207,6 +229,17 @@ export default function App() {
           void hydrateReplyLanguage();
         }
 
+        const subtitleRaw =
+          typeof data.subtitle_language === "string"
+            ? data.subtitle_language
+            : data.subtitle_language?.language;
+        const subtitleNorm = normalizeSubtitleLanguage(subtitleRaw);
+        if (subtitleNorm) {
+          useI18nStore.getState().setSubtitle(subtitleNorm, { push: false });
+        } else {
+          void hydrateSubtitleLanguage();
+        }
+
         const theme = data.appearance?.theme;
         if (theme === "dark" || theme === "light" || theme === "system") {
           window.dispatchEvent(new CustomEvent("jarvis:theme-changed", { detail: { theme } }));
@@ -218,6 +251,7 @@ export default function App() {
         if (cancelled) return;
         void hydrateUiLanguage();
         void hydrateReplyLanguage();
+        void hydrateSubtitleLanguage();
       }
     })();
     return () => {
@@ -276,6 +310,9 @@ export default function App() {
 
   useMacWindowCloseFallback();
   useWebSocket();
+  useCommandPaletteHotkey();
+  // The assistant's face everywhere reads one presence (store/presence).
+  usePresenceDriver();
   useEffect(() => {
     if (!useEventStore.getState().solo) return listenForQuickChat();
   }, []);
@@ -294,8 +331,8 @@ export default function App() {
   const sidebar = useResizablePane({
     storageKey: SIDEBAR_WIDTH_STORAGE_KEY,
     defaultSize: SIDEBAR_DEFAULT_WIDTH,
-    min: SIDEBAR_RAIL_AT_WIDTH,
-    max: 440,
+    min: SIDEBAR_RAIL_WIDTH,
+    max: 520,
   });
 
   const navCollapsed = useNavSidebarStore((state) => state.collapsed);
@@ -315,6 +352,15 @@ export default function App() {
   );
 
   const activeSection = useEventStore((s) => s.activeSection);
+  const mobileViewport = useMobileViewport();
+  const [mobileNavOpen, setMobileNavOpen] = useState(false);
+  const mobileNavTriggerRef = useRef<HTMLElement | null>(null);
+  useEffect(() => {
+    if (!mobileViewport) setMobileNavOpen(false);
+  }, [mobileViewport]);
+  useEffect(() => {
+    setMobileNavOpen(false);
+  }, [activeSection]);
   const voiceState = useEventStore((s) => s.voiceState);
   const cliConnectCoach = useEventStore((s) => s.cliConnectCoach);
   const sectionFullscreen = useSectionFullscreen();
@@ -353,6 +399,8 @@ export default function App() {
           </div>
         </main>
         <ToastLayer />
+        <HtmlOpenDialog />
+        <DevinGateHost />
         <AppshotEditorHost />
         <LinkOpenDialogHost />
         {editMenuReady && (
@@ -370,7 +418,7 @@ export default function App() {
             <ShortcutOverlay open onOpenChange={setShortcutsOpen} />
           </Suspense>
         )}
-        <GlobalCommandPalette />
+        <CommandPaletteHost />
       </div>
     );
   }
@@ -384,7 +432,7 @@ export default function App() {
         </Suspense>
       )}
 
-      {!sectionFullscreen && (
+      {!sectionFullscreen && !mobileViewport && (
         <>
           <Sidebar
             width={sidebar.size}
@@ -406,11 +454,26 @@ export default function App() {
         </>
       )}
 
+      <MobileNavDrawer
+        open={mobileViewport && mobileNavOpen}
+        onClose={() => setMobileNavOpen(false)}
+        returnFocusTo={mobileNavTriggerRef}
+      />
+
       <main className="relative flex min-w-0 flex-1 flex-col">
         {!(sectionFullscreen && activeSection === "agents") && <div className="h-8 shrink-0" data-testid="caption-rule" />}
         <div className={sectionFullscreen ? "relative flex min-h-0 min-w-0 flex-1 flex-col" : "jarvis-sheet relative flex min-h-0 min-w-0 flex-1 flex-col"}>
           <InputIsolationBanner />
-          <TopBar />
+          <TopBar
+            onOpenNavigation={
+              mobileViewport
+                ? () => {
+                    mobileNavTriggerRef.current = document.activeElement as HTMLElement | null;
+                    setMobileNavOpen(true);
+                  }
+                : undefined
+            }
+          />
           {!(["agentic-ide", "chat-workspace", "agentic-ide-classic"].includes(activeSection)) && <VoiceWarmingBanner />}
           <SectionStage visualization={visualizationActive}>
             <MainView />
@@ -430,6 +493,8 @@ export default function App() {
           </Suspense>
         )}
       </ToastLayer>
+      <HtmlOpenDialog />
+      <DevinGateHost />
       <AppshotEditorHost />
       <LinkOpenDialogHost />
       {editMenuReady && (
@@ -474,7 +539,7 @@ export default function App() {
           <ShortcutOverlay open onOpenChange={setShortcutsOpen} />
         </Suspense>
       )}
-      <GlobalCommandPalette />
+      <CommandPaletteHost />
     </div>
   );
 }

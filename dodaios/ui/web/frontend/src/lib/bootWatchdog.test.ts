@@ -67,7 +67,7 @@ test("a native recovery query identifies a late reload and is cleared", () => {
   const locationStub = {
     hash: "",
     pathname: "/",
-    search: "?dev=1&jarvis_recovery=1",
+    search: "?dev=1&jarvis_recovery=2",
   };
   // eslint-disable-next-line no-new-func
   new Function("localStorage", "sessionStorage", "location", "history", script!)(

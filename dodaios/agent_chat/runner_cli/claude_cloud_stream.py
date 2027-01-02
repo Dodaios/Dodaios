@@ -31,7 +31,7 @@ import httpx
 
 from dodaios.agent_chat.events import make_event
 from dodaios.agent_chat.permissions import normalize_permission
-from dodaios.agent_chat.questions import CANCELLED, MAX_QUESTIONS, parse_questions
+from dodaios.agent_chat.questions import CANCELLED, parse_questions
 from dodaios.agent_chat.runner_cli.claude import (
     claude_always_allow,
     claude_bypass_chosen,
@@ -888,7 +888,7 @@ class _CloudStreamSession:
                 {
                     "behavior": "deny",
                     "message": (
-                        f"Ask 1-{MAX_QUESTIONS} questions with 2-4 options each. {exc}"
+                        f"Invalid questions ({exc}). Ask 1-4 questions with 2-4 options each."
                     ),
                 },
                 False,
@@ -1144,8 +1144,6 @@ def locate_claude_turn_window(
 async def _fetch_session_status(
     client: httpx.AsyncClient, ctx: _CloudStreamSession
 ) -> tuple[str, str] | None:
-    if not callable(getattr(client, "get", None)):
-        return None
     url = f"{_API_BASE}/{urllib.parse.quote(ctx.cse_id, safe='')}"
     try:
         resp = await client.get(url, headers=ctx.auth.headers())
@@ -1584,8 +1582,6 @@ async def stream_claude_cloud_turn(
             early = await _stream_sse_loop(client, ctx, sid, cancel, wake)
             if early is not None:
                 return early
-            if not ctx.kept_title[0]:
-                await _fetch_session_status(client, ctx)
     finally:
         await ctx.close_prompts()
 

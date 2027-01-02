@@ -6,8 +6,6 @@ import hashlib
 import logging
 import os
 import shutil
-import threading
-import time
 import uuid
 from collections.abc import Callable, Iterable
 from contextlib import contextmanager
@@ -48,7 +46,6 @@ CLI_BINARIES: Final[dict[str, tuple[str, ...]]] = {
     # (``dodaios.workspace.agents``), so its seat stands on Claude Code's.
     "glm-cli": ("claude", "claude.cmd", "claude.exe"),
     "dsh-cli": ("dsh", "dsh.cmd", "dsh.exe"),
-    "devin-cli": ("devin", "devin.exe"),
     # Documented command is ``agent``; the Windows installer also drops
     # ``cursor-agent`` so the generic name does not collide with another
     # product. Prefer the unambiguous name when both are present.
@@ -59,58 +56,28 @@ CLI_BINARIES: Final[dict[str, tuple[str, ...]]] = {
         "agent.exe",
         "agent.cmd",
     ),
+    "devin-cli": ("devin", "devin.cmd", "devin.exe"),
+    "devin-cloud-cli": ("devin", "devin.cmd", "devin.exe"),
 }
 
 
-_WHICH_CACHE_LOCK = threading.Lock()
-_WHICH_ENSURED_PATH: tuple[str, float] | None = None
-_WHICH_CACHE: dict[tuple[tuple[str, ...], str, int], tuple[float, str | None]] = {}
-_WHICH_TTL_S = 30.0
-
-
-def _ensure_cli_paths_cached() -> None:
-    global _WHICH_ENSURED_PATH
-    path_env = os.environ.get("PATH", "")
-    now = time.monotonic()
-    with _WHICH_CACHE_LOCK:
-        if (
-            _WHICH_ENSURED_PATH is not None
-            and _WHICH_ENSURED_PATH[0] == path_env
-            and now - _WHICH_ENSURED_PATH[1] < _WHICH_TTL_S
-        ):
-            return
+def _which(*names: str) -> str | None:
+    if _REMOTE_PLANNING.get():
+        return names[0] if names else None
+    # The well-known install dirs a GUI-launched process does not inherit
+    # (``~/.local/bin``, ``~/.grok/bin``, npm's prefix) — best-effort, and the
+    # same augmentation a pane runs before it resolves its CLI.
     try:
         from dodaios.core.path_augment import ensure_cli_paths
 
         ensure_cli_paths()
     except Exception:  # noqa: BLE001, S110 — PATH augmentation is best-effort
         pass
-    with _WHICH_CACHE_LOCK:
-        _WHICH_ENSURED_PATH = (os.environ.get("PATH", ""), time.monotonic())
-
-
-def _which(*names: str) -> str | None:
-    if _REMOTE_PLANNING.get():
-        return names[0] if names else None
-    _ensure_cli_paths_cached()
-    path_env = os.environ.get("PATH", "")
-    cache_key = (names, path_env, id(shutil.which))
-    now = time.monotonic()
-    with _WHICH_CACHE_LOCK:
-        hit = _WHICH_CACHE.get(cache_key)
-        if hit is not None and now - hit[0] < _WHICH_TTL_S:
-            return hit[1]
-    found: str | None = None
     for name in names:
-        cand = shutil.which(name)
-        if cand:
-            found = cand
-            break
-    with _WHICH_CACHE_LOCK:
-        if len(_WHICH_CACHE) >= 256:
-            _WHICH_CACHE.clear()
-        _WHICH_CACHE[cache_key] = (now, found)
-    return found
+        found = shutil.which(name)
+        if found:
+            return found
+    return None
 
 
 def cli_installed(runner: str) -> bool:
@@ -119,6 +86,10 @@ def cli_installed(runner: str) -> bool:
         from dodaios.workspace.cursor_cli import resolve_cursor_binary
 
         return resolve_cursor_binary() is not None
+    if runner in {"devin-cli", "devin-cloud-cli"}:
+        from dodaios.workspace.devin_cli import resolve_devin_binary
+
+        return resolve_devin_binary() is not None
     names = CLI_BINARIES.get(runner)
     return bool(names and names[0] and _rc._which(*names))
 
@@ -200,7 +171,6 @@ ACCOUNT_OVERRIDE: ContextVar[str] = ContextVar("agent_chat.account_override", de
 
 
 _CATALOG_IGNORE_CONFIG: ContextVar[bool] = ContextVar("cli_catalog.ignore_config", default=False)
-_EXACT_ACCOUNT: ContextVar[bool] = ContextVar("cli_catalog.exact_account", default=False)
 
 #: Set while a turn is planned for ANOTHER computer (a society agent placed on
 #: a VPS): binary lookups answer the bare name, since the CLI is found on the
@@ -208,6 +178,7 @@ _EXACT_ACCOUNT: ContextVar[bool] = ContextVar("cli_catalog.exact_account", defau
 _REMOTE_PLANNING: ContextVar[bool] = ContextVar("agent_chat.remote_planning", default=False)
 
 _CATALOG_CWD: ContextVar[Path | None] = ContextVar("cli_catalog.cwd", default=None)
+_EXACT_ACCOUNT: ContextVar[bool] = ContextVar("cli_catalog.exact_account", default=False)
 
 _ACCOUNT_ENVS: ContextVar[dict[str, dict[str, str]] | None] = ContextVar(
     "cli_catalog.envs", default=None
@@ -229,8 +200,8 @@ _LEAD_RECORD: ContextVar[Any] = ContextVar("agent_chat.lead_record", default=Non
 
 @contextmanager
 def cli_catalog_scope(
-    *, account_id: str | None = None, cwd: Path | None = None, ignore_user_config: bool = False,
-    exact_account: bool = False,
+    *, account_id: str | None = None, cwd: Path | None = None,
+    ignore_user_config: bool = False, exact_account: bool = False,
 ):
     """One request/turn uses one account environment for discovery and spawning."""
     account_token = ACCOUNT_OVERRIDE.set(account_id) if account_id is not None else None

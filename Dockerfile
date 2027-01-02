@@ -61,17 +61,17 @@ WORKDIR /app
 # runtime data dir resolves to the writable /app/data volume below rather than
 # into read-only site-packages.
 COPY pyproject.toml setup.py README.md LICENSE NOTICE requirements.txt ./
-COPY install/requirements-bootstrap.txt scripts/ci/requirements-playwright.txt ./install/
+COPY scripts/ci/requirements-python-build.txt scripts/ci/requirements-python-build.txt
+COPY scripts/ci/requirements-playwright.txt scripts/ci/requirements-playwright.txt
 COPY dodaios ./dodaios
 COPY --from=web /build/dodaios/ui/web/dist ./dodaios/ui/web/dist
-# The same hash-pinned files the installer uses (install/installer.py).
-RUN python -m pip install --require-hashes --only-binary=:all: -r install/requirements-bootstrap.txt \
- && python -m pip install --require-hashes --no-build-isolation -r requirements.txt \
+RUN python -m pip install --require-hashes --only-binary=:all: -r scripts/ci/requirements-python-build.txt \
+ && python -m pip install --require-hashes --only-binary=cryptography,asyncssh -r requirements.txt \
  && python -m pip install --no-deps --no-build-isolation -e .
 
 # Resolve native browser packages for this Debian version while still root.
 # Browser-Use itself remains isolated in its managed environment.
-RUN python -m pip install --require-hashes --only-binary=:all: -r install/requirements-playwright.txt \
+RUN python -m pip install --require-hashes --only-binary=:all: -r scripts/ci/requirements-playwright.txt \
  && python -m playwright install-deps chromium
 
 # Non-root. /app/data is the only writable location at runtime.

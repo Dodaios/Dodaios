@@ -372,11 +372,18 @@ describe("mobile proactive insight rendering and actions", () => {
           ok: true,
           status: 200,
           json: async () => ({
-            device: { id: "d1", name: "Phone", push: false },
+            device: { id: "d1", name: "Phone", push: false, policy: "mobile_decisions_v1", capabilities: ["lead.chat"] },
             assistant_name: "Nova",
             push_key: "",
             push_subscribed: false,
           }),
+        } as Response;
+      }
+      if (url.startsWith("/api/mobile/app/decisions?")) {
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({ items: [], next_cursor: null, as_of: "2026-01-01T00:00:00Z" }),
         } as Response;
       }
       if (url.startsWith("/api/mobile/app/lead?tail=")) {
@@ -415,9 +422,11 @@ describe("mobile proactive insight rendering and actions", () => {
     document.body.appendChild(root);
     const app = new PhoneApp({ root, api });
     await app.start();
+    // The phone opens on its decision inbox; the lead chat is one tap away.
+    fireEvent.click(root.querySelector<HTMLButtonElement>("[data-action='open-chat']")!);
+    await waitFor(() => expect(root.querySelector('[data-insight-option="go"]')).toBeTruthy());
 
     const optBtn = root.querySelector<HTMLButtonElement>('[data-insight-option="go"]')!;
-    expect(optBtn).toBeTruthy();
     fireEvent.click(optBtn);
 
     await waitFor(() =>

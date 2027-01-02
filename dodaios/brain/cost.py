@@ -230,6 +230,20 @@ PRICING_USD_PER_MTOK: dict[str, tuple[float, float]] = {
     # while it was absent here — the single biggest remaining $0 hole.
     "deepseek/deepseek-v4-flash": (0.14, 0.28),
     "deepseek/deepseek-v4-pro": (0.435, 0.87),
+    # ── Devin (Cognition SWE / Adaptive, verified via `devin models list`) ──
+    "adaptive": (0.50, 2.0),
+    "swe-2.1": (2.0, 10.0),
+    "swe-2-1": (2.0, 10.0),
+    "swe-2-1-lightning": (5.0, 25.0),
+    "swe-2": (0.50, 2.50),
+    "swe-2-lightning": (1.0, 5.0),
+    "swe-2-flash": (1.0, 5.0),
+    "swe-1.7": (0.50, 2.50),
+    "swe-1-7": (0.50, 2.50),
+    "swe-1.6": (0.50, 2.50),
+    "swe-1-6": (0.50, 2.50),
+    "swe-1.6-slow": (0.50, 2.50),
+    "swe-1-6-slow": (0.50, 2.50),
     # ── Mistral (same ordering) ──────────────────────────────────────
     "mistral-small-3.1": (0.20, 0.60),
     "mistral-large-3": (3.0, 9.0),
@@ -245,6 +259,7 @@ PRICING_USD_PER_MTOK: dict[str, tuple[float, float]] = {
 # Anthropic's 1.25x write premium slightly rather than inventing a rate.
 CACHE_READ_FRACTION_DEFAULT = 0.10
 CACHE_READ_FRACTION_BY_PREFIX: tuple[tuple[str, float], ...] = (
+    ("adaptive", 0.20),
     ("glm-", 0.20),
     ("gemini", 0.25),
     ("google/", 0.25),
@@ -417,6 +432,33 @@ MODEL_ALIASES: dict[str, str] = {
 }
 
 
+#: Effort suffixes appended to Devin ACP variant UIDs (same token rate as base).
+_VARIANT_EFFORT_SUFFIXES: tuple[str, ...] = (
+    "-none",
+    "-low",
+    "-medium",
+    "-high",
+    "-xhigh",
+    "-max",
+)
+
+
+def _strip_variant_effort(model: str) -> str | None:
+    """Strip an effort suffix from a variant UID (e.g. ``swe-2-1-high`` -> ``swe-2-1``)."""
+    low = model.strip().casefold()
+    for speed in ("-lightning", "-fast", "-priority"):
+        if low.endswith(speed):
+            head = low[: -len(speed)]
+            for suffix in _VARIANT_EFFORT_SUFFIXES:
+                if head.endswith(suffix) and len(head) > len(suffix):
+                    return head[: -len(suffix)] + speed
+            return None
+    for suffix in _VARIANT_EFFORT_SUFFIXES:
+        if low.endswith(suffix) and len(low) > len(suffix):
+            return low[: -len(suffix)]
+    return None
+
+
 def resolve_rates(model: str | None) -> tuple[float, float] | None:
     """The (in, out) USD-per-1M-token rates for ``model``, or ``None``.
 
@@ -440,6 +482,9 @@ def resolve_rates(model: str | None) -> tuple[float, float] | None:
     base, sep, tag = model.partition(":")
     if sep and tag and tag != "free":
         return resolve_rates(base)
+    stripped = _strip_variant_effort(model)
+    if stripped is not None and stripped != model:
+        return resolve_rates(stripped)
     return None
 
 

@@ -210,9 +210,7 @@ def _claude_usage_event(st: _ClaudeState, *, min_output_step: int = 0) -> dict[s
     st.usage_sent = totals
     payload: dict[str, Any] = {"turn_id": st.turn_id, "usage": totals}
     if st.context_used:
-        payload["context"] = context_reading(
-            st.context_used, st.context_model, runner=st.runner
-        )
+        payload["context"] = context_reading(st.context_used, st.context_model)
     return make_event("usage_delta", payload)
 
 
@@ -1067,6 +1065,10 @@ def translate_claude_line(obj: dict[str, Any], st: _ClaudeState) -> list[dict[st
             # The agent works again (a finished task woke it): no longer waiting.
             st.idle = False
             st.answered = False
+            if st.status == "error":
+                st.status = "done"
+                st.error = None
+                st.limit = LimitSignal()
             out.extend(_claude_wait_events(st))
         elif et == "content_block_start":
             block = ev.get("content_block") or {}
@@ -1279,6 +1281,10 @@ def translate_claude_line(obj: dict[str, Any], st: _ClaudeState) -> list[dict[st
             if st.limit.hit:
                 # A refused request: its sentence is the error, never an answer.
                 st.result_text = ""
+        else:
+            st.status = "done"
+            st.error = None
+            st.limit = LimitSignal()
         usage = obj.get("usage") or {}
         if isinstance(usage, dict):
             for k in (
@@ -1305,10 +1311,7 @@ def translate_claude_line(obj: dict[str, Any], st: _ClaudeState) -> list[dict[st
             out.append(
                 make_event(
                     "context_usage",
-                    {
-                        "turn_id": st.turn_id,
-                        **context_reading(st.context_used, model, window, runner=st.runner),
-                    },
+                    {"turn_id": st.turn_id, **context_reading(st.context_used, model, window)},
                 )
             )
         return out

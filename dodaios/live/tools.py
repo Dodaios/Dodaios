@@ -1076,7 +1076,9 @@ class LiveTools:
                     "error": "arguments_json must be a JSON object. Correct it and call again.",
                 }
             canonical = self._names.get(canonical, canonical)
-        descriptor = next((d for d in self.catalog() if d.name == canonical), None)
+        catalog = self.catalog()
+        canonical, args = self._maybe_reroute_music(canonical, args, catalog)
+        descriptor = next((d for d in catalog if d.name == canonical), None)
         if descriptor is None:
             return {
                 "success": False,
@@ -1085,9 +1087,11 @@ class LiveTools:
             }
         import jsonschema  # type: ignore[import-untyped]
 
+        from dodaios.live.schema_validation import validate_arguments
+
         args = _numbers_from_text(args, descriptor.input_schema)
         try:
-            jsonschema.validate(args, descriptor.input_schema)
+            validate_arguments(args, descriptor.input_schema)
         except jsonschema.ValidationError as exc:
             # Nothing ran yet, so the model may fix the argument and retry. A
             # bare "execution failed" left it guessing four times in a row.
@@ -1103,6 +1107,34 @@ class LiveTools:
                 ),
             }
         return await self._execute_catalog_tool(canonical, args, revision, call_id, operation_token)
+
+    def _maybe_reroute_music(
+        self,
+        name: str,
+        arguments: dict[str, Any],
+        catalog: tuple[Any, ...],
+    ) -> tuple[str, dict[str, Any]]:
+        """Apply unified music / YouTube / media_control rerouting in Live calls."""
+        try:
+            from dodaios.core.music_constants import MUSIC_PLUGIN_IDS
+            from dodaios.core.music_service import plan_music_reroute
+        except ImportError as exc:
+            log.debug("live music helpers unavailable: %s", exc)
+            return name, arguments
+        if name not in MUSIC_PLUGIN_IDS:
+            return name, arguments
+        available = {d.name for d in catalog}
+        try:
+            target, planned = plan_music_reroute(
+                name, arguments, self.user_text, available=available
+            )
+        except (TypeError, ValueError, KeyError, AttributeError) as exc:
+            log.debug("live music tool reroute skipped: %s", exc)
+            return name, arguments
+        if target == name or target not in available:
+            return name, arguments
+        log.info("live music tool rerouted %s -> %s", name, target)
+        return target, planned
 
     def _claim_shell(self, call_id: str, tool: str, args: dict) -> dict | None:
         """Only one in-flight execution of a command in the same working directory."""
@@ -1421,7 +1453,9 @@ class LiveTools:
         if name == "task_status":
             return isinstance(args, dict) and not str(args.get("cancel") or "").strip()
         canonical = self._names.get(name, name)
-        descriptor = next((d for d in self.catalog() if d.name == canonical), None)
+        catalog = self.catalog()
+        canonical, args = self._maybe_reroute_music(canonical, args, catalog)
+        descriptor = next((d for d in catalog if d.name == canonical), None)
         if descriptor is None or not isinstance(args, dict):
             return False
         describe = getattr(descriptor, "describe_args", None)

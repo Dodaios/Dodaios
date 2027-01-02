@@ -8,7 +8,7 @@ order: 2
 diataxis: explanation
 status: active
 owner: maintainers
-last_reviewed: 2026-12-28
+last_reviewed: 2027-01-02
 phase: "-"
 audience: end-user
 tags: [skills, automation, triggers, safety, extensions]
@@ -109,6 +109,13 @@ Import rules:
 - A name that collides with an installed or built-in skill is refused.
 - An unsupported field from another agent's format fails the import with the
   exact validation error; remove it from the source file and import again.
+
+## Import from Installed Coding CLIs and Sync Back
+
+In **Plugins > Skills > Add**, import selected CLI folders. Existing names
+are skipped; unsafe instructions become drafts. **Sync to CLIs** explicitly
+copies enabled skills (built-ins optional). Only Dodaios-managed folders
+change; manual folders stay untouched.
 
 ## Create Your Own Skill
 

@@ -41,7 +41,7 @@ jobs:
         run: |
           # `install-deps` calls apt itself, so the mirror must resolve first.
           bash scripts/ci/apt_resolver.sh
-          python -m pip install playwright==1.62.0
+          python -m pip install --require-hashes --only-binary=:all: -r scripts/ci/requirements-playwright.txt
           python -m playwright install-deps chromium
       - name: Install and verify the isolated browser runtime
         run: python -m dodaios.society.browser.install

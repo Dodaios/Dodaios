@@ -70,7 +70,7 @@ def test_probe_requests_optional_setup_once_and_still_requires_a_frame(
 ):
     app = FrozenBrowserApp(installed=installed, running=running)
     report = _boot_simulated_app(tmp_path, monkeypatch, app)
-    assert report["setup_identity"] == "Dodaios"
+    assert report["setup_identity"] == "Assistant"
     assert report["wake_disabled_saved"] is True
     assert ("POST", "/api/settings/wake-word/activation", "test-key") in app.requests
     posts = [request for request in app.requests if request[0] == "POST"
@@ -215,10 +215,10 @@ class Handler(BaseHTTPRequestHandler):
         if self.path == "/api/health":
             return self.reply(200, {{"ok": True, "instance": "dev"}})
         if self.path == "/api/settings/assistant-name":
-            return self.reply(200, {{"resolved": "Dodaios", "default": "Dodaios"}})
+            return self.reply(200, {{"resolved": "Assistant", "default": "Assistant"}})
         if self.path == "/api/settings/wake-word":
             return self.reply(200, {{
-                "phrase": "Dodaios", "engine": "dodaios", "wake_available": True, "enabled": False
+                "phrase": "", "engine": "auto", "enabled": False
             }})
         if self.path == "/api/society/browser/status":
             return self.reply(200, {{"phase": "ready", "installed": True}})
@@ -305,7 +305,7 @@ def test_a_mac_boot_records_the_permission_check(tmp_path, monkeypatch):
         "bundle_id": "ai.personaljarvis.desktop",
     }
     assert "healthy_seconds" in report
-    assert report["setup_identity"] == "Dodaios"
+    assert report["setup_identity"] == "Assistant"
     assert report["wake_disabled_saved"] is True
 
 
@@ -473,7 +473,7 @@ def test_a_bare_start_that_starts_copies_of_itself_fails(tmp_path, monkeypatch):
     [
         ("assistant-name", "resolved", "Unexpected"),
         ("wake-word", "phrase", "Unexpected"),
-        ("wake-word", "wake_available", False),
+        ("wake-word", "engine", "unexpected"),
         ("wake-word", "enabled", True),
         ("wake-word/activation", "persisted", False),
     ],
@@ -506,7 +506,7 @@ def test_a_warming_setup_route_must_be_rechecked(tmp_path, monkeypatch):
 
     monkeypatch.setattr(app, "request", warming)
     report = _boot_simulated_app(tmp_path, monkeypatch, app)
-    assert attempted and report["setup_identity"] == "Dodaios"
+    assert attempted and report["setup_identity"] == "Assistant"
 
 
 def test_frozen_setup_matches_real_settings_routes(tmp_path, monkeypatch):
@@ -538,8 +538,10 @@ def test_frozen_setup_matches_real_settings_routes(tmp_path, monkeypatch):
             return response.json()
 
         monkeypatch.setattr(probe, "request_json", request)
+        from dodaios.core.branding import DEFAULT_ASSISTANT_NAME
+
         assert probe.check_setup(50000, "test-key") == {
-            "setup_identity": "Dodaios",
+            "setup_identity": DEFAULT_ASSISTANT_NAME,
             "wake_disabled_saved": True,
         }
         assert tomllib.loads(config.read_text("utf-8-sig"))["trigger"]["wake_word_enabled"] is False

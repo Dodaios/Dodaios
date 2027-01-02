@@ -233,13 +233,14 @@ ROUTER_TOOLS = frozenset({
     # no YouTube Music API and no MCP server, so it must be router-visible
     # directly; otherwise a connected YouTube Music is not callable by voice.
     # risk_tier "monitor": audible and instantly undone. Never a spawn (AP-5/AP-14).
-    "youtube_music",
+    "youtube_music", "media_control",
     # Slack Marketplace plugin (2026-10-05): native REST tool over the Slack Web
     # API. Slack's hosted MCP server admits only Marketplace-listed or internal
     # apps, so the plugin carries no MCP server block and must be router-visible
     # directly. Reads are "safe"; post_message keeps "ask" (echo-confirm).
     # Never a spawn (AP-5/AP-14).
     "slack",
+    "backtest",  # offline backtesting engine: safe, deterministic compute, never a spawn
     # Computer-Use (Wave 1, 2026-05-29): first-class, clearly-described tool to
     # drive the user's LIVE desktop (open apps, click, type, scroll, operate
     # any GUI). The router previously had no honest desktop path — spawn-worker
@@ -285,10 +286,9 @@ ROUTER_TOOLS = frozenset({
     # deterministic write) saves a contact by voice ("merk dir Christophs
     # Nummer …"); call-contact (ask, echo-confirm before dialing a real person)
     # places a real outbound call via the telephony engine. All three are
-    # direct safe/monitor/ask-gated actions, NEVER a spawn — so they never enter
-    # a worker tool-set (AP-5/AP-14). The contact tools degrade gracefully when
-    # Chunk A's ContactStore / Chunk C's telephony engine is absent (cloud-first
-    # no-op). See ADR-0011 amendment "Contacts Tools".
+    # direct safe/monitor/ask-gated actions, NEVER a spawn (AP-5/AP-14), and
+    # degrade gracefully when Chunk A's ContactStore / Chunk C's telephony
+    # engine is absent. See ADR-0011 amendment "Contacts Tools".
     "contact-lookup",
     "contact-upsert",
     "call-contact",
@@ -612,13 +612,9 @@ def _load_tools_for_tier(
     return tools
 
 
-def _load_local_action_tools(
-    *,
-    bus: Any,
-    harness_manager: Any,
-    config: Any,
-) -> dict[str, Any]:
+def _load_local_action_tools(*, bus: Any, harness_manager: Any, config: Any) -> dict[str, Any]:
     """Load hidden tools for the deterministic local-action fast path."""
+    from dodaios.brain.workspace_status import WorkspaceStatusTool
     from dodaios.plugins.tool.dispatch_to_harness import DispatchToHarnessTool
     from dodaios.plugins.tool.hotkey import HotkeyTool
     from dodaios.plugins.tool.open_app import OpenAppTool
@@ -639,6 +635,8 @@ def _load_local_action_tools(
         # "wo bist du" / "reset orb"). Publishes OrbResetRequested
         # on the bus; the orb-side bridge handles the Tk-thread dispatch.
         "reset_orb_position": ResetOrbPositionTool(bus=bus),
+        # Lote 13.3a: "git status" / "which workspaces" — read-only, no LLM.
+        "workspace_status": WorkspaceStatusTool(),
     }
 
 

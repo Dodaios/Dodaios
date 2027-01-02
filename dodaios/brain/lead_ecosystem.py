@@ -27,10 +27,10 @@ SECTION_READS: Final[dict[str, tuple[str, ...]]] = {
     "agents": ("society_status",),
     "agentic-ide": ("work_board", "agentic-ide-status"),
     "agentic-ide-classic": ("agentic-ide-status",),
-    "code-review": ("GET /api/agentic-ide/git/github/review/inbox",),
     "chat-workspace": ("agentic-ide-status",),
     "factory": ("GET /api/agent-chat/factory/orders",),
     "chats": ("GET /api/chats",),
+    "work-resume": ("GET /api/work-resume/summary",),
     "sessions": ("session-latest-turn", "GET /api/sessions"),
     "board": ("GET /api/board/personal/summary",),
     "costs": ("costs_summary",),
@@ -49,6 +49,7 @@ SECTION_READS: Final[dict[str, tuple[str, ...]]] = {
     "taskbar": ("GET /api/settings/bar-size",),
     "visualization": ("GET /api/settings/appearance",),
     "appshots": ("GET /api/appshot/settings",),
+    "pets": ("GET /api/pets",),
     "designs": ("design-list",),
     "feedback": ("GET /api/feedback/board",),
     "voice-language": ("GET /api/settings/stt-language",),
@@ -65,10 +66,12 @@ SECTION_READS: Final[dict[str, tuple[str, ...]]] = {
     "docs": ("GET /api/docs",),
     "clis": ("GET /api/clis",),
     "cli-test-hub": ("GET /api/clis",),
-    "learning-book": ("GET /api/learning-book",),
     "self-build": ("GET /api/self-build",),
     "self-improvement": ("GET /api/self-improvement",),
     "folio": ("GET /api/folio",),
+    "code-review": ("GET /api/agentic-ide/git/github/review/threads",),
+    "learning-book": ("GET /api/learning-book",),
+    "command-center": ("GET /api/command-center/briefing",),
 }
 
 
@@ -93,22 +96,21 @@ AREAS: Final[tuple[Area, ...]] = (
         "(how a new one opens) and as terminal panes in grid workspaces, addressed by stable "
         "id. workspace-orchestrate find reaches any thread, old ones too, by its code "
         "(#3f9a2c) or by words, and returns the link that shows it in your answer",
-        sections=("agentic-ide", "agentic-ide-classic", "chat-workspace", "code-review", "factory"),
+        sections=("agentic-ide", "agentic-ide-classic", "chat-workspace", "factory"),
         acts=("delegate", "workspace-orchestrate", "workspace-git"),
     ),
     Area(
         "Team threads",
-        "several coding agents on different models plan, build and review one task together "
-        "in two modes: peers (mode='peers', skill:peer-build — independent plans, challenge, "
-        "build, review) or planner and builder / planner-worker (mode='planner_builder', "
-        "skill:planner-builder — one planner owns a living step-by-step plan, one builder "
-        "implements each step, reviewers check every step)",
+        "several coding agents on different models plan, build and review one task together",
         reads=("team_thread",),
         acts=("delegate", "team_thread"),
     ),
     Area(
         "Jobs",
-        "everything you start gets a job id; read what became of it; multi-day work is a project",
+        "everything you start gets a job id; read what became of it; multi-day work is a project; "
+        "work-resume lists the fronts of work waiting to be picked up again; command-center "
+        "has the work briefing; code-review lists the coding threads to review",
+        sections=("work-resume", "command-center", "code-review"),
         reads=("work_board", "job_status", "await_jobs", "project"),
         acts=("delegate", "verify_delegate", "job_stop", "project"),
     ),
@@ -156,13 +158,12 @@ AREAS: Final[tuple[Area, ...]] = (
     ),
     Area(
         "Extensions",
-        "skills, plugins, MCP servers, the marketplace, docs, coding-CLI inventory, "
-        "learning-book (all it learned and changed by itself, on one page), "
-        "self-build, "
+        "skills, plugins, MCP servers, the marketplace, docs, coding-CLI inventory, self-build, "
         "self-improvement (what the assistant learned by itself and the measurement behind it), "
+        "learning-book (what all learning loops learned), "
         "folio (work proposed for the person's coding projects, its runs and reviews)",
         sections=("skills", "plugins", "mcps", "marketplace", "docs", "clis", "cli-test-hub",
-                  "learning-book", "self-build", "self-improvement", "folio"),
+                  "self-build", "self-improvement", "learning-book", "folio"),
         acts=("create-skill", "run-skill", "manage-mcp-server", "marketplace-install"),
     ),
     Area(
@@ -173,10 +174,10 @@ AREAS: Final[tuple[Area, ...]] = (
     ),
     Area(
         "Look and settings",
-        "providers and keys, language, notifications, shortcuts, taskbar, appshots, "
+        "providers and keys, language, notifications, shortcuts, taskbar, pets, appshots, "
         "designs (the app's colours and animated background)",
         sections=("settings", "apikeys", "languages", "notifications", "shortcuts", "taskbar",
-                  "visualization", "appshots", "designs"),
+                  "visualization", "appshots", "pets", "designs"),
         acts=("brain-switch", "set_config_value", "design-save"),
     ),
 )

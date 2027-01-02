@@ -8,6 +8,13 @@
       "progress": "Progreso de la configuración",
       "language": "Idioma"
     },
+    "name": {
+      "pill": "Nombre",
+      "title": "¡Hola! ¿Cómo quieres llamarme?",
+      "lede": "Elige el nombre que quieras. También es mi palabra de activación: dilo en voz alta y te escucho. Puedes cambiarlo cuando quieras en Ajustes.",
+      "label": "Nombre del asistente",
+      "placeholder": "Escribe un nombre…"
+    },
     "connect": {
       "pill": "Conectar",
       "title": "Listo para programar con {name}",
@@ -79,9 +86,9 @@
       "login_title": "Iniciar al encender",
       "login_detail": "Abre {name} cuando arranca tu ordenador, para que esté listo para escucharte.",
       "preview_note": "Esto es una repetición, así que nada se reinicia.",
-      "no_restart_note": "No hace falta reiniciar: entrarás directamente a tu espacio de trabajo.",
       "restart_note": "La app se reiniciará una vez (unos diez segundos) para aplicar tus cambios de voz o idioma.",
-      "start": "Empezar a programar"
+      "start": "Empezar a programar",
+      "no_restart_note": "No hace falta reiniciar: entrarás directamente a tu espacio de trabajo."
     },
     "tour": {
       "title": "Un recorrido por {name}",
@@ -102,7 +109,7 @@
         "voice": "¿Prefieres hablar? Este es el chat de voz. Haz clic en la barra, di tu palabra de activación o pulsa tu atajo de llamada y habla. La onda muestra quién está hablando.",
         "ide": "La Agentic IDE ejecuta agentes de programación como Claude Code y Codex en terminales reales, sobre tus propios proyectos. Escríbeles directamente o deja que {name} los dirija por voz.",
         "plugins": "Los plugins conectan {name} con las apps que usas: correo, calendario, notas, hogar inteligente y más. Cada uno se convierte en una herramienta nueva. En Preguntar, todo lo que envía o cambia algo te pregunta antes; en Bypass no se pregunta nada.",
-        "wake": "Activa aquí la detección local y di «Dodaios» para iniciar una conversación. También puedes comprobar el modelo y el micrófono.",
+        "wake": "Tu palabra de activación está aquí, en Ajustes. Di «Hey {name}» y {name} te escucha. Cambia la palabra, elige su idioma o pruébala cuando quieras.",
         "done": "¡Ese fue el recorrido! Habla con {name} cuando quieras y, si alguna vez te atascas, pregúntale. En Ajustes → App puedes repetir esta guía."
       }
     },

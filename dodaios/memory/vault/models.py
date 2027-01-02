@@ -6,6 +6,9 @@ import hashlib
 import json
 import re
 import unicodedata
+from collections.abc import Iterator
+from contextlib import contextmanager
+from contextvars import ContextVar
 from dataclasses import asdict, dataclass, field
 from typing import Any
 
@@ -32,7 +35,96 @@ SCOPES: tuple[str, ...] = ("global", "work", "private")
 #: ``sensitive`` memories never enter the always-on profile block.
 SENSITIVITIES: tuple[str, ...] = ("normal", "sensitive")
 
+#: Longest opaque reference a household member's memory can carry (ADR 0006).
+SUBJECT_REF_MAX = 64
+#: The reference the owner's own voice profile carries. It selects the owner's
+#: memory (no subject reference), so no household member may be named this.
+OWNER_REF = "owner"
+
 _SPACE = re.compile(r"\s+")
+
+
+@dataclass(frozen=True)
+class Subject:
+    """Whose personal memory a read or write uses (ADR 0006).
+
+    ``OWNER`` (no reference) is every existing row and is what every caller
+    gets unless it names someone else. A household member is an opaque
+    ``ref``. ``NO_PERSONAL`` selects nothing and refuses every write: an
+    unknown or ambiguous voice never touches anybody's personal memory.
+    ``EVERYONE`` reads every row, for backup and the owner's own review; it
+    never writes.
+    """
+
+    ref: str | None = None
+    personal: bool = True
+    everyone: bool = False
+
+    @classmethod
+    def member(cls, ref: str) -> Subject:
+        if not ref or len(ref) > SUBJECT_REF_MAX:
+            raise ValueError(f"a subject reference is 1 to {SUBJECT_REF_MAX} characters")
+        if ref == OWNER_REF:
+            raise ValueError("'owner' is reserved for the owner's own memory")
+        return cls(ref=ref)
+
+    @classmethod
+    def of(cls, ref: str | None) -> Subject:
+        """The subject a stored reference names: none or the owner's reserved one is the owner."""
+        return OWNER if not ref or ref == OWNER_REF else cls.member(ref)
+
+    @property
+    def history_tag(self) -> str | None:
+        """Whose prompt-history turns these are: ``None`` for the owner, the
+        member's reference, or one shared tag for every unknown speaker."""
+        if not self.personal:
+            return UNKNOWN_SPEAKER_TAG
+        return self.ref
+
+    def sql(self, column: str = "m.subject_ref") -> tuple[str, list[str]]:
+        """The one selection rule: ``(where clause, args)`` for this subject."""
+        if not self.personal:
+            return "0", []
+        if self.everyone:
+            return "1", []
+        if self.ref is None:
+            return f"{column} IS NULL", []
+        return f"{column} = ?", [self.ref]
+
+
+#: Not a valid member reference (those are opaque ``subj_`` ids), so it never collides.
+UNKNOWN_SPEAKER_TAG = "~unknown"
+
+OWNER = Subject()
+NO_PERSONAL = Subject(personal=False)
+EVERYONE = Subject(everyone=True)
+
+_TURN_SUBJECT: ContextVar[Subject] = ContextVar("vault_turn_subject", default=OWNER)
+
+
+def turn_subject() -> Subject:
+    """Whose personal memory the running turn uses; the owner when nothing says otherwise."""
+    return _TURN_SUBJECT.get()
+
+
+def resolve_subject(subject: Subject | None) -> Subject:
+    """An explicit subject wins; otherwise the running turn's."""
+    return _TURN_SUBJECT.get() if subject is None else subject
+
+
+@contextmanager
+def for_turn(subject: Subject) -> Iterator[None]:
+    """Run a turn as ``subject``: every vault read and write in it (and in tasks
+    and ``asyncio.to_thread`` calls it starts) follows it. A bare thread does
+    not inherit it and stays the owner, so pass ``subject=`` there explicitly.
+    """
+    if subject.everyone:
+        raise ValueError("a turn cannot read everyone's memory")
+    token = _TURN_SUBJECT.set(subject)
+    try:
+        yield
+    finally:
+        _TURN_SUBJECT.reset(token)
 
 
 def normalize_text(text: str) -> str:
@@ -72,6 +164,8 @@ class Memory:
     last_used_at: str | None = None
     #: When a plan, deadline or appointment falls due (ISO date or time).
     due_at: str | None = None
+    #: Whose memory this is: ``None`` for the owner, else a member's opaque reference.
+    subject_ref: str | None = None
 
     def is_current(self, now: str) -> bool:
         """True while the memory is neither replaced nor past its end date."""

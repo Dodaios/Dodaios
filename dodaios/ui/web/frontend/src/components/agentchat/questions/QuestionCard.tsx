@@ -16,6 +16,7 @@ import {
   withText,
   type LocalAnswer,
 } from "./questionModel";
+import { LimitResumeCard } from "./LimitResumeCard";
 import { QuestionStep } from "./QuestionStep";
 import { ChatReplyBubble, Dots, SettledQuestion } from "./SettledQuestion";
 import { useQuestionActions } from "./useQuestionActions";
@@ -86,6 +87,11 @@ export const QuestionCard = memo(function QuestionCard({
         pending
       />
     );
+  }
+  // The two-step limit card answers through its own preview/decision routes;
+  // a limit card without the picker block keeps the generic card (P6 fallback).
+  if (question.limitResume?.picker) {
+    return <LimitResumeCard question={question} agentName={agentName} look={look} />;
   }
   return <OpenCard question={question} draft={draft} look={look} agentName={agentName} />;
 });

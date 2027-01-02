@@ -133,6 +133,62 @@ def grab_window(
         return None
 
 
+_BLACK_SAMPLE_TARGET = 4096
+_BLACK_MAX_CHANNEL = 4
+_BLACK_MAX_MEAN = 1.5
+
+
+def _is_black_frame_rgb(rgb: bytes) -> bool:
+    """Return True when evenly sampled RGB pixels are uniformly near-black.
+
+    Catches GPU-accelerated windows whose native HWND capture returns an empty
+    black surface while keeping dark-mode UIs (whose text/borders exceed 4)
+    untouched. Zero NumPy dependency; samples at most ~4,096 pixels.
+    """
+    total_pixels = len(rgb) // 3
+    if total_pixels <= 0:
+        return False
+    step_pixels = max(1, total_pixels // _BLACK_SAMPLE_TARGET)
+    step_bytes = step_pixels * 3
+    max_channel = 0
+    channel_sum = 0
+    sampled = 0
+    for offset in range(0, total_pixels * 3, step_bytes):
+        r, g, b = rgb[offset], rgb[offset + 1], rgb[offset + 2]
+        pixel_max = r if r >= g and r >= b else (g if g >= b else b)
+        if pixel_max > max_channel:
+            max_channel = pixel_max
+            if max_channel > _BLACK_MAX_CHANNEL:
+                return False
+        channel_sum += r + g + b
+        sampled += 1
+    if sampled == 0:
+        return False
+    return (channel_sum / (sampled * 3)) <= _BLACK_MAX_MEAN
+
+
+def _image_to_nonblack_rgb(
+    image: Any,
+    expected: tuple[int, int],
+    hwnd: int,
+) -> tuple[tuple[int, int], bytes] | None:
+    """Convert *image* to RGB bytes and reject uniformly black HWND captures."""
+    rgb = image.convert("RGB")
+    try:
+        rgb_bytes = rgb.tobytes()
+    finally:
+        if rgb is not image:
+            rgb.close()
+    if _is_black_frame_rgb(rgb_bytes):
+        log.info(
+            "HWND capture for hwnd=%s returned a black frame — "
+            "falling back to desktop rect capture",
+            hwnd,
+        )
+        return None
+    return (expected, rgb_bytes)
+
+
 def _grab_window_windows(
     hwnd: int, bbox: dict[str, int],
 ) -> tuple[tuple[int, int], bytes] | None:
@@ -206,12 +262,7 @@ def _grab_window_windows(
             image.close()
             return None
     try:
-        rgb = image.convert("RGB")
-        try:
-            return (expected, rgb.tobytes())
-        finally:
-            if rgb is not image:
-                rgb.close()
+        return _image_to_nonblack_rgb(image, expected, hwnd)
     finally:
         image.close()
 

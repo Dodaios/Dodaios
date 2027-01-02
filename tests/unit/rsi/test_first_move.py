@@ -318,6 +318,34 @@ def test_an_old_usage_snapshot_counts_as_unreadable(monkeypatch) -> None:
     assert budgets.plan_usage("local") is None
 
 
+def test_plan_usage_reads_antigravity_via_google_seat(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from dodaios import agent_usage
+    from dodaios.google_cli import usage as google_usage
+    from dodaios.rsi import budget as budgets
+
+    seat_account = SimpleNamespace(id="antigravity:default", platform="antigravity")
+    window = SimpleNamespace(
+        kind="session",
+        scope_label=None,
+        raw_label=None,
+        percent=22.0,
+        resets_at=None,
+        window_minutes=300,
+    )
+    live = SimpleNamespace(status="ok", windows=(window,), source="live", as_of=None)
+    monkeypatch.setattr(google_usage, "seat", lambda: SimpleNamespace(account=seat_account))
+    monkeypatch.setattr(
+        agent_usage,
+        "collect",
+        lambda accounts: {accounts[0].id: live} if accounts else {},
+    )
+    assert budgets.plan_usage("antigravity") == {"session:": 22.0}
+    monkeypatch.setattr(google_usage, "seat", lambda: None)
+    assert budgets.plan_usage("antigravity") is None
+
+
 def test_the_fixed_replay_cap_is_forty() -> None:
     assert FIRST_MOVE_CALLS == 40
 

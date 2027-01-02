@@ -2,25 +2,49 @@
 
 from __future__ import annotations
 
+import json
+import logging
 import sqlite3
 import threading
 from _thread import LockType
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Iterator, Sequence
 from contextlib import contextmanager
 from pathlib import Path
-from typing import Final
+from typing import Any, Final
+
+log = logging.getLogger(__name__)
 
 #: Idle read connections a reader keeps for the next caller. More callers at
 #: once each open their own connection; the extra ones close when returned.
 _IDLE_KEPT: Final[int] = 4
 
 
+
 def cleared_seq(conn: sqlite3.Connection, session_id: str) -> int:
-    """The first visible sequence number, or zero before the first clear."""
+    """The seq the session's conversation starts at, 0 = its first event."""
     row = conn.execute(
         "SELECT cleared_seq FROM agent_chat_sessions WHERE session_id = ?", (session_id,)
     ).fetchone()
     return int(row[0] or 0) if row is not None else 0
+
+def decode_event_rows(rows: Sequence[sqlite3.Row]) -> list[dict[str, Any]]:
+    """Decode ``agent_chat_events`` rows into dicts, logging corrupt JSON."""
+    out: list[dict[str, Any]] = []
+    for r in rows:
+        try:
+            payload = json.loads(r["payload"])
+        except (TypeError, ValueError):
+            log.warning("agent chat: corrupt event payload at seq %s", r["seq"], exc_info=True)
+            payload = {}
+        out.append(
+            {
+                "seq": int(r["seq"]),
+                "ts_ms": int(r["ts_ms"]),
+                "kind": r["kind"],
+                "payload": payload,
+            }
+        )
+    return out
 
 
 class ReadConnection:
@@ -28,19 +52,21 @@ class ReadConnection:
 
     Every concurrent caller takes its own connection from a small pool, so a
     reader never waits for another reader or for the writer's lock: in WAL
-    mode a reader sees the last commit and the writer never blocks it. A
-    caller that wrote and committed before it reads sees its own write.
-
-    An in-memory or temporary database belongs to its original connection,
-    so in those cases reads still take the store's lock.
+    mode a reader sees the last commit and the writer never blocks it. An
+    in-memory database belongs to its original connection, so reads there
+    still take the store's lock.
     """
 
-    def __init__(self, path: str, writer: sqlite3.Connection, lock: LockType) -> None:
+    def __init__(
+        self, path: str, writer: sqlite3.Connection, lock: LockType,
+        fold: Callable[[Any], str] | None = None,
+    ) -> None:
         self._uri = (
             Path(path).absolute().as_uri() + "?mode=ro" if path not in ("", ":memory:") else ""
         )
         self._writer_lock = lock
         self._writer = writer
+        self._fold = fold
         self._pool_lock = threading.Lock()
         self._idle: list[sqlite3.Connection] = []
         self._closed = False
@@ -56,7 +82,7 @@ class ReadConnection:
         conn = self._checkout()
         reusable = False
         try:
-            # A clear may commit between the floor lookup and the event query.
+            # A clear may commit between two reads of one logical snapshot.
             # Both reads must observe the same version of the conversation.
             with conn:
                 conn.execute("BEGIN")
@@ -76,14 +102,12 @@ class ReadConnection:
                 return self._idle.pop()
         reader = sqlite3.connect(self._uri, uri=True, check_same_thread=False)
         reader.row_factory = sqlite3.Row
+        if self._fold is not None:
+            reader.create_function("dodaios_fold", 1, self._fold, deterministic=True)
         return reader
 
     def _checkin(self, conn: sqlite3.Connection, reusable: bool) -> None:
-        """Keep a healthy connection for the next caller; close the rest.
-
-        A read that failed may leave its connection in an unknown state, so
-        it is closed rather than handed on.
-        """
+        """Keep a healthy connection for the next caller; close the rest."""
         with self._pool_lock:
             if reusable and not self._closed and len(self._idle) < _IDLE_KEPT:
                 self._idle.append(conn)
@@ -145,7 +169,8 @@ class SessionReader(ReadConnection):
 
 
 class HistoryReader(ReadConnection):
-    """Bound speculative work and release the reader between socket frames."""
+    """Transcript reads get their own pool, so a long history page never
+    makes a one-row session lookup wait, nor the other way around."""
 
     # Restores text kept in a blob file (blob_offload.py); set by the store.
     hydrate_json: Callable[[str], str] | None = None

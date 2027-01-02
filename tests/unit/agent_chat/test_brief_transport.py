@@ -14,8 +14,9 @@ from dodaios.agent_chat import dodaios_harness, runner_api, runner_cli
 from dodaios.agent_chat import provider_failover as pf
 from dodaios.agent_chat.events import make_event
 from dodaios.agent_chat.runner_cli import agy, turn
-from dodaios.agent_chat.runner_cli.drive import _Outcome
+from dodaios.agent_chat.runner_cli.drive import _Outcome, _runner_plan_kwargs
 from dodaios.agent_chat.runner_cli.plans import _PLANNERS
+from dodaios.agent_chat.runner_cli.turn_models import turn_model_ladder
 from dodaios.agent_chat.store import AgentChatStore
 from dodaios.agent_chat.tools import READ_ONLY_TOOLS
 from dodaios.agent_chat.turn_prompts import ASK_PROTOCOL
@@ -84,9 +85,12 @@ def _wire(plan) -> list[str]:
 @pytest.mark.parametrize("resume", [None, "prior"])
 def test_active_work_order_is_one_intact_payload(handle, planners, tmp_path, runner, resume):
     framed = turn._frame_coding_prompt(_ORDER, runner, handle, new_conversation=not resume)
+    extra = _runner_plan_kwargs(handle, runner)
+    if runner == "custom-cli":
+        extra["provider"] = planners
     plan = _PLANNERS[runner](
         prompt=framed, cwd=tmp_path, model="selected", effort="high", permission_mode="plan",
-        resume=resume, **({"provider": planners} if runner == "custom-cli" else {}),
+        resume=resume, **extra,
     )
     parts = _wire(plan)
     assert sum(part.count(_ORDER) for part in parts) == 1
@@ -95,8 +99,13 @@ def test_active_work_order_is_one_intact_payload(handle, planners, tmp_path, run
         assert sum(part.count(ASK_PROTOCOL) for part in parts) == int(not resume)
     if plan.acp:
         assert plan.acp.resume == resume
-        assert plan.acp.auto_deny and not plan.acp.auto_allow
-        assert plan.acp.model == "selected"
+        if runner.startswith("devin"):
+            # Devin reads the mode and model from the live thread, not from the plan.
+            assert plan.acp.thread.mode() == "plan"
+            assert plan.acp.thread.model() == "selected"
+        else:
+            assert plan.acp.auto_deny and not plan.acp.auto_allow
+            assert plan.acp.model == "selected"
     elif runner not in {"dsh-cli", "custom-cli"}:
         assert "selected" in plan.argv
     if runner == "codex-cli":
@@ -108,8 +117,8 @@ def test_active_work_order_is_one_intact_payload(handle, planners, tmp_path, run
 
 
 @pytest.mark.parametrize("remote", ["cloud", "ssh", "local"])
-def test_local_catalog_cannot_silently_change_the_chosen_model(
-    tmp_path, planners, monkeypatch, remote,
+async def test_local_catalog_cannot_silently_change_the_chosen_model(
+    handle, tmp_path, planners, monkeypatch, remote,
 ):
     monkeypatch.setattr(agy, "_agy_catalog_is_live", lambda: True)
     monkeypatch.setattr(runner_cli, "_agy_catalog_cached", lambda: [{"id": "local"}])
@@ -118,8 +127,11 @@ def test_local_catalog_cannot_silently_change_the_chosen_model(
         "permission_mode": "plan", "resume": None,
     }
     if remote == "local":
+        # A thread's model is checked before the plan is made.
+        monkeypatch.setattr(runner_cli, "_agy_catalog_is_live", lambda: True)
+        monkeypatch.setattr(runner_cli, "read_agy_models_for_turn", lambda _m: [{"id": "local"}])
         with pytest.raises(runner_cli.CliUnavailable, match="selected"):
-            agy.plan_agy(**kwargs)
+            await turn_model_ladder("agy-cli", handle.session, None, handle)
         return
     token = runner_cli._REMOTE_PLANNING.set(remote == "ssh")
     try:

@@ -519,6 +519,56 @@ _OPEN_BROWSER_SEARCH_RE = re.compile(
 #: ``?q=…`` query string is passed through unchanged — the same contract the
 #: browser+URL fast-path already relies on.
 _SEARCH_URL_PREFIX = "https://www.google.com/search?q="
+_YOUTUBE_HOME_URL = "https://www.youtube.com/"
+_YOUTUBE_SEARCH_URL_PREFIX = "https://www.youtube.com/results?search_query="
+_YOUTUBE_MUSIC_MENTION_RE = re.compile(
+    r"\b(?:youtube\s*music|yt\s*music|ytmusic)\b", re.IGNORECASE
+)
+_YOUTUBE_SITE_RE = r"(?:youtube(?:\.com)?|yt)"
+_YOUTUBE_SEARCH_VERBS = (
+    r"(?:search\s+for|search|look\s+up|such(?:e|st)?(?:\s+nach)?|find(?:e)?)"  # i18n-allow
+)
+_OPEN_BROWSER_YOUTUBE_RE = re.compile(
+    r"^(?:hey\s+)?(?:jarvis[,\s]+)?(?:oeffne|starte|open|start|launch)\b[^.!?]*?"  # i18n-allow
+    r"\b(?P<app>" + "|".join(_BROWSER_TOKENS) + r")\b[^.!?]*?"
+    r"(?:"
+    r"\b" + _GOTO_VERBS + r"\s+" + _YOUTUBE_SITE_RE + r"(?:\s+(?:und|and)\s+"  # i18n-allow
+    + _YOUTUBE_SEARCH_VERBS + r"\s+(?P<query1>\S.*?))?"
+    r"|\b(?:und|and)\s+" + _YOUTUBE_SEARCH_VERBS + r"\s+"  # i18n-allow
+    r"(?:(?:on|in|at|auf)\s+" + _YOUTUBE_SITE_RE  # i18n-allow
+    + r"\s+(?:for|nach)\s+(?P<query2>\S.*?)"  # i18n-allow
+    r"|" + _YOUTUBE_SITE_RE + r"\s+(?:for|nach)\s+(?P<query3>\S.*?)"  # i18n-allow
+    r"|(?P<query4>\S.*?)\s+(?:on|in|at|auf)\s+" + _YOUTUBE_SITE_RE + r")"  # i18n-allow
+    r")\s*[.!?]*$",
+    re.IGNORECASE,
+)
+_OPEN_YOUTUBE_IN_BROWSER_RE = re.compile(
+    r"^(?:hey\s+)?(?:jarvis[,\s]+)?(?:oeffne|starte|open|start|launch)\b\s+"  # i18n-allow
+    r"(?:the\s+|den\s+|die\s+|das\s+)?"  # i18n-allow
+    + _YOUTUBE_SITE_RE
+    + r"\s+(?:in|im|on|with|mit)\s+"  # i18n-allow
+    r"(?:the\s+|den\s+|dem\s+)?"  # i18n-allow
+    r"(?P<app>" + "|".join(_BROWSER_TOKENS) + r")"
+    r"(?:\s+(?:und|and)\s+" + _YOUTUBE_SEARCH_VERBS + r"\s+(?P<query>\S.*?))?"  # i18n-allow
+    r"\s*[.!?]*$",
+    re.IGNORECASE,
+)
+_BARE_YT_GOTO_VERBS = r"(?:geh(?:e|st)?\s+(?:auf|zu|nach)|go\s+to|oeffne|open)"  # i18n-allow
+_BARE_YOUTUBE_FAST_RE = re.compile(
+    r"^(?:hey\s+)?(?:jarvis[,\s]+)?(?:"
+    r"(?:(?:oeffne|starte|open|start|launch)\b|" + _BARE_YT_GOTO_VERBS + r")\s+"  # i18n-allow
+    + _YOUTUBE_SITE_RE
+    + r"(?:\s+(?:und|and)\s+" + _YOUTUBE_SEARCH_VERBS + r"\s+(?P<query1>\S.*?))?"  # i18n-allow
+    r"|(?:search|suche|such)(?:\s+(?:on|auf))?\s+" + _YOUTUBE_SITE_RE  # i18n-allow
+    + r"\s+(?:for|nach)\s+(?P<query2>\S.*?)"  # i18n-allow
+    r"|(?:search\s+for|suche\s+nach|such\s+nach)\s+"  # i18n-allow
+    r"(?P<query3>\S.*?)\s+(?:on|auf)\s+" + _YOUTUBE_SITE_RE  # i18n-allow
+    + r")\s*[.!?]*$",
+    re.IGNORECASE,
+)
+_TRAILING_YT_SITE_RE = re.compile(
+    r"\s+(?:on|in|at|auf)\s+" + _YOUTUBE_SITE_RE + r"$", re.IGNORECASE  # i18n-allow
+)
 
 
 def _site_to_url(site: str) -> str:
@@ -527,6 +577,44 @@ def _site_to_url(site: str) -> str:
 
 def _search_to_url(query: str) -> str:
     return _SEARCH_URL_PREFIX + quote_plus(query.strip())
+
+
+def _youtube_to_url(query: str | None = None) -> str:
+    cleaned = _TRAILING_YT_SITE_RE.sub("", (query or "").strip()).strip(" .!?")
+    if cleaned:
+        return _YOUTUBE_SEARCH_URL_PREFIX + quote_plus(cleaned)
+    return _YOUTUBE_HOME_URL
+
+
+def _match_youtube_fast_path(normalized: str) -> LocalActionPlan | None:
+    """Fast direct Chrome launch for ordinary YouTube requests (never YouTube Music)."""
+    if _YOUTUBE_MUSIC_MENTION_RE.search(normalized):
+        return None
+    for pattern, default_app in (
+        (_OPEN_BROWSER_YOUTUBE_RE, None),
+        (_OPEN_YOUTUBE_IN_BROWSER_RE, None),
+        (_BARE_YOUTUBE_FAST_RE, "chrome"),
+    ):
+        m = pattern.match(normalized)
+        if not m:
+            continue
+        groups = m.groupdict()
+        query = next(
+            (groups[k] for k in ("query", "query1", "query2", "query3", "query4") if groups.get(k)),
+            "",
+        )
+        cleaned = _TRAILING_YT_SITE_RE.sub("", query.strip()).strip(" .!?")
+        if cleaned and _query_has_followup_action(cleaned):
+            return None
+        app = (groups.get("app") or default_app or "chrome").lower()
+        return LocalActionPlan(
+            mode=LocalActionMode.DIRECT,
+            tool_calls=(LocalToolCall(
+                name="open_app",
+                args={"app_name": app, "arguments": _youtube_to_url(cleaned)},
+            ),),
+        )
+    return None
 
 
 # A trailing desktop ACTION smuggled into a browser-search query. The search
@@ -571,6 +659,9 @@ def _match_browser_url_fast_path(normalized: str) -> LocalActionPlan | None:
         return None
     if _OPEN_INSTRUCTIONAL_RE.search(normalized):
         return None
+    yt_plan = _match_youtube_fast_path(normalized)
+    if yt_plan is not None:
+        return yt_plan
     m = _OPEN_BROWSER_GOTO_RE.match(normalized)
     if m:
         return LocalActionPlan(
@@ -608,6 +699,65 @@ def _match_browser_url_fast_path(normalized: str) -> LocalActionPlan | None:
                     "arguments": _search_to_url(m.group("query")),
                 },
             ),),
+        )
+    return None
+
+
+# ---------------------------------------------------------------------------
+# Workspace status fast path (Lote 13.3a): "git status" / "which workspaces
+# are open" answer from the registry + one read-only git call — zero LLM.
+# STT-friendly: optional leading filler, "git's", split stems ("stat us").
+# ---------------------------------------------------------------------------
+
+_FILLER = r"(?:hey\s+)?(?:jarvis[,\s]+)?(?:please\s+|bitte\s+|por\s+favor\s+|porfa\s+)?"
+
+_GIT_STATUS_RE = re.compile(
+    _FILLER
+    + r"(?:(?:what(?:'s|\s+is|\s+s)?|how\s+is|wie\s+ist|was\s+ist|qual\s+(?:e|é)\s+o|"
+    r"como\s+(?:esta|está|e))\s+)?"
+    + r"(?:(?:the|der|die|das|el|la|o|a)\s+)?"
+    + r"(?:git(?:'s)?|repo(?:sitory)?|reposit[oó]rio)\s+"
+    + r"(?:status|stat\s+us|stats|stands?|estado)\b\s*[?.!]*$",
+    re.I,
+)
+_REPO_STATE_RE = re.compile(
+    _FILLER
+    + r"(?:estado|status|stand)\s+(?:del|do|de|vom|van|des)\s+"
+    + r"(?:repos?(?:itorio)?|repository|git)\b\s*[?.!]*$",
+    re.I,
+)
+_WORKSPACES_LIST_RE = re.compile(
+    _FILLER
+    + r"(?:which|what|list|show|tell\s+me|welche|was\s+fuer|was\s+für|zeig\w*|"
+    + r"mostra\w*|lista\w*|quais|que|cu[aá]les)\b"
+    + r"[^?!.]*\bwork\s*spaces\b"
+    # "show workspace settings/folder" is a different request — not a listing.
+    + r"(?!\s+(?:settings|einstellungen|config|folder|ordner|datei))"
+    + r"[^?!.]*\s*[?.!]*$",
+    re.I,
+)
+
+
+def _match_quick_direct_fast_path(normalized: str) -> LocalActionPlan | None:
+    """The cheap one-call plans tried before any GUI/vision routing."""
+    return _match_browser_url_fast_path(normalized) or _match_workspace_status_fast_path(
+        normalized
+    )
+
+
+def _match_workspace_status_fast_path(normalized: str) -> LocalActionPlan | None:
+    """Deterministic git-status / workspace-list plan, or None to fall through."""
+    if _GIT_STATUS_RE.match(normalized) or _REPO_STATE_RE.match(normalized):
+        return LocalActionPlan(
+            mode=LocalActionMode.DIRECT,
+            tool_calls=(LocalToolCall(name="workspace_status", args={"section": "git"}),),
+        )
+    if _WORKSPACES_LIST_RE.match(normalized):
+        return LocalActionPlan(
+            mode=LocalActionMode.DIRECT,
+            tool_calls=(
+                LocalToolCall(name="workspace_status", args={"section": "workspaces"}),
+            ),
         )
     return None
 
@@ -1017,12 +1167,13 @@ def match_local_action(
     if direct is not None:
         return direct
 
-    # Browser+URL goals are a single argv launch — checked BEFORE the
-    # visual-target / desktop-control branches, which would otherwise send
-    # them into the multi-minute vision loop (2026-06-10 latency collapse).
-    browser_url = _match_browser_url_fast_path(normalized)
-    if browser_url is not None:
-        return browser_url
+    # Single-call read-only goals (browser+URL launch, git/workspace status)
+    # are checked BEFORE the visual-target / desktop-control branches, which
+    # would otherwise send them into the multi-minute vision loop
+    # (2026-06-10 latency collapse; Lote 13.3a for the status questions).
+    quick_direct = _match_quick_direct_fast_path(normalized)
+    if quick_direct is not None:
+        return quick_direct
 
     if _matches_visual_target(normalized):
         return LocalActionPlan(

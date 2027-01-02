@@ -509,3 +509,8 @@ class GrokBuildAuthService:
 def installed_grok_major() -> int | None:
     """Major version of the ``grok`` on this machine (probed once per binary)."""
     return GrokBuildAuthService().major()
+
+
+def resolve_grok_binary() -> str | None:
+    """Path to the installed ``grok`` binary, or ``None`` if absent."""
+    return GrokBuildAuthService()._resolve_binary()

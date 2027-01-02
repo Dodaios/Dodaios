@@ -42,7 +42,10 @@ describe("searchSettingsOptions", () => {
     expect(searchSettingsOptions("en", "Independent agent server", translate)).toEqual([]);
     expect(searchSettingsOptions("en", "Self-building", translate)).toEqual([]);
     expect(searchSettingsPages("en", "What is it?", translate)).toEqual([]);
-    expect(searchSettingsPages("en", "Create pet", translate)).toEqual([]);
+  });
+
+  it("finds My Pets, which this app keeps", () => {
+    expect(searchSettingsPages("en", "Create pet", translate).map((m) => m.id)).toContain("pets");
   });
 
   it("ignores empty queries", () => {

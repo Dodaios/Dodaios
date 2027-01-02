@@ -78,6 +78,7 @@ _DECLARED: Final[dict[str, dict[str, str]]] = {
         "*": "reversible",
     },
     "slack": {"post_message": "irreversible", "*": "reversible"},
+    "backtest": {"*": "reversible"},
     # Its other actions start or steer a coding agent.
     "coding_session": dict.fromkeys(
         ("agents", "projects", "threads", "read", "files"), "reversible"

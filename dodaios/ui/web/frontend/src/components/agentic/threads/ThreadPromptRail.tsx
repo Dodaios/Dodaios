@@ -44,7 +44,7 @@ function replyLine(items: readonly TimelineItem[], from: number): string {
     if (isTypedPrompt(item)) break;
     if (item.type !== "turn") continue;
     for (const block of item.blocks) {
-      if (block.kind !== "text" || block.id.startsWith(STEER_PREFIX) || block.phase === "commentary") continue;
+      if (block.kind !== "text" || block.id.startsWith(STEER_PREFIX)) continue;
       const line = flattenMarks(block.text);
       if (line) reply = line;
     }
@@ -162,6 +162,26 @@ export function ThreadPromptRail({ items, shown, scroller, pinned, revealIndex }
     }
     pending.current = mark.id;
     revealIndex(mark.index);
+    // The fork windows rows by measured height instead of by count, so the
+    // message may take a few scroll passes to render: nudge towards it and
+    // land as soon as its row exists. Gives up after a dozen tries; the rail
+    // still shows where the message sits.
+    let tries = 0;
+    const retry = () => {
+      const current = scroller.current;
+      if (!current || pending.current !== mark.id) return;
+      const found = promptElements(current).get(mark.id);
+      if (found) {
+        pending.current = null;
+        land(found, false);
+        return;
+      }
+      tries += 1;
+      if (tries >= 12) { pending.current = null; return; }
+      revealIndex(mark.index);
+      window.setTimeout(retry, 90);
+    };
+    window.setTimeout(retry, 90);
   }, [scroller, land, revealIndex]);
 
   useLayoutEffect(() => {

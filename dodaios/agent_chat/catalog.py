@@ -78,6 +78,7 @@ Runner = Literal[
     "dsh-cli",
     "cursor-cli",
     "devin-cli",
+    "devin-cloud-cli",
     # A CLI the user added themselves (``dodaios.workspace.custom_clis``) that
     # declares a headless command; one generic runner serves all of them.
     "custom-cli",
@@ -322,6 +323,26 @@ PROVIDER_ROWS: Final[tuple[ProviderRow, ...]] = (
         successor="grok-build",
     ),
     ProviderRow(
+        id="devin",
+        label="Devin",
+        family="devin",
+        runner="devin-cli",
+        models_source="curated",
+        default_model="",
+        native_resume=True,
+        agent="devin",
+    ),
+    ProviderRow(
+        id="devin-cloud",
+        label="Devin Cloud",
+        family="devin",
+        runner="devin-cloud-cli",
+        models_source="curated",
+        default_model="",
+        native_resume=True,
+        agent="devin",
+    ),
+    ProviderRow(
         id="opencode",
         label="OpenCode",
         family="opencode",
@@ -394,17 +415,6 @@ PROVIDER_ROWS: Final[tuple[ProviderRow, ...]] = (
         default_model="",
         agent="deepseek-harness",
     ),
-    ProviderRow(
-        id="devin",
-        label="Devin",
-        family="devin",
-        runner="devin-cli",
-        models_source="curated",
-        curated_models=DEVIN_MODELS,
-        default_model="",
-        native_resume=True,
-        agent="devin",
-    ),
     ProviderRow(id="openai", label="OpenAI", family="openai", runner="api", models_source="live"),
     ProviderRow(
         id="gemini", label="Google Gemini", family="gemini", runner="api", models_source="live"
@@ -421,6 +431,13 @@ PROVIDER_ROWS: Final[tuple[ProviderRow, ...]] = (
         id="litellm",
         label="LiteLLM",
         family="litellm",
+        runner="api",
+        models_source="live",
+    ),
+    ProviderRow(
+        id="omniroute",
+        label="OmniRoute",
+        family="omniroute",
         runner="api",
         models_source="live",
     ),
@@ -478,6 +495,7 @@ OLLAMA_SEATS: Final = tuple(
     if row.runner in {"codex-cli", "claude-cli", "opencode-cli"}
 )
 OLLAMA_IDS: Final = frozenset({"ollama", *(row.id for row in OLLAMA_SEATS)})
+
 
 _BY_ID: Final[dict[str, ProviderRow]] = {row.id: row for row in (*PROVIDER_ROWS, *OLLAMA_SEATS)}
 

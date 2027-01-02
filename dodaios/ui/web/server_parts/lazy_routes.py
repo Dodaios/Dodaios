@@ -443,7 +443,14 @@ _LAZY_GROUP_SPECS: tuple[_GroupSpec, ...] = (
     ),
     _GroupSpec("soul", ("/api/soul",), (("dodaios.ui.web.soul_routes", "router"),)),
     _GroupSpec("self-mod", ("/api/self-mod",), (("dodaios.ui.web.self_mod_routes", "router"),)),
-    _GroupSpec("skills", ("/api/skills",), (("dodaios.ui.web.skills_routes", "router"),)),
+    _GroupSpec(
+        "skills",
+        ("/api/skills",),
+        (
+            ("dodaios.ui.web.skills_cli_routes", "router"),
+            ("dodaios.ui.web.skills_routes", "router"),
+        ),
+    ),
     _GroupSpec("docs", ("/api/docs",), (("dodaios.ui.web.docs_routes", "router"),)),
     _GroupSpec("clis", ("/api/clis",), (("dodaios.ui.web.cli_routes", "router"),), on_load="clis"),
     _GroupSpec("costs", ("/api/costs",), (("dodaios.ui.web.costs_routes", "router"),)),

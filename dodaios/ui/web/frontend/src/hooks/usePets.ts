@@ -9,11 +9,17 @@
 import { useMemo } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
+  createMotionPet,
   createPet,
   deletePet,
   fetchPets,
   selectPet,
+  setPetAppIcon,
+  setPetExpressiveness,
+  updateMotionPet,
+  type CreateMotionPetInput,
   type CreatePetInput,
+  type EditMotionPetInput,
   type Pet,
   type PetsState,
 } from "@/lib/petsApi";
@@ -26,19 +32,19 @@ export function usePets() {
   return useQuery({ queryKey: petKeys.all, queryFn: fetchPets });
 }
 
-/** The single official pet the app draws across the UI. */
+/** The pet that stands in when the chosen one is missing (or an old saved "none"). */
 export const DEFAULT_PET_ID = "dodaios";
 
 /**
- * The pet the app draws as Dodaios: always the single official Dodaios pet
- * when present, falling back to the reported active pet or first available.
+ * The pet the app draws for the assistant: the one chosen in My Pets
+ * (`state.active`), falling back to the default pet when missing.
  */
 export function pickActivePet(state: Pick<PetsState, "active" | "pets"> | null | undefined): Pet | null {
   if (!state) return null;
   const pets = Array.isArray(state.pets) ? state.pets : [];
   return (
-    pets.find((p) => p.id === DEFAULT_PET_ID) ??
     pets.find((p) => p.id === state.active) ??
+    pets.find((p) => p.id === DEFAULT_PET_ID) ??
     pets[0] ??
     null
   );
@@ -92,10 +98,46 @@ export function useSelectPet() {
   });
 }
 
+export function useSetExpressiveness() {
+  const invalidate = useInvalidatePets();
+  const patch = usePatchPets();
+  return useMutation({
+    mutationFn: setPetExpressiveness,
+    onMutate: (level: string) => patch({ expressiveness: level }),
+    onSettled: invalidate,
+  });
+}
+
+export function useSetPetAppIcon() {
+  const invalidate = useInvalidatePets();
+  const patch = usePatchPets();
+  return useMutation({
+    mutationFn: setPetAppIcon,
+    onMutate: (enabled: boolean) => patch({ app_icon: enabled }),
+    onSettled: invalidate,
+  });
+}
+
 export function useCreatePet() {
   const invalidate = useInvalidatePets();
   return useMutation({
     mutationFn: (input: CreatePetInput) => createPet(input),
+    onSuccess: invalidate,
+  });
+}
+
+export function useCreateMotionPet() {
+  const invalidate = useInvalidatePets();
+  return useMutation({
+    mutationFn: (input: CreateMotionPetInput) => createMotionPet(input),
+    onSuccess: invalidate,
+  });
+}
+
+export function useUpdateMotionPet() {
+  const invalidate = useInvalidatePets();
+  return useMutation({
+    mutationFn: (input: EditMotionPetInput) => updateMotionPet(input),
     onSuccess: invalidate,
   });
 }

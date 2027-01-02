@@ -10,7 +10,7 @@ import { ChatMarkdown, MediaPreview } from "@/components/agentchat/ChatMarkdown"
 import { PictureLayoutContext, type GalleryImage } from "@/components/agentchat/MediaPreview";
 import { MediaImageStrip } from "@/components/agentchat/MediaImageStrip";
 import { standaloneImageOf } from "@/components/agentchat/mediaStrips";
-import { ChatFileIcon, ChatFileStat, ChatPathDrag, ChatPathOpener, ChatPathPrefetch } from "@/components/agentchat/chatPaths";
+import { ChatFileIcon, ChatFileStat, ChatLinkCwd, ChatPathDrag, ChatPathOpener, ChatPathPrefetch } from "@/components/agentchat/chatPaths";
 import { pictureUrls, ThreadImageFolder, viewedImages } from "./threadPictures";
 export { pictureUrls } from "./threadPictures";
 import { ActionLinkCards } from "@/components/agentchat/ActionLinkCards";
@@ -23,12 +23,12 @@ import { ASIDE_ASKED, CONVERSATION_CLEARED, waitsOnCard, type NoticeItem, type S
 import { SentFiles } from "./ThreadSentFiles";
 import { userAttachments } from "@/components/agentchat/userAttachment";
 import { NetworkResumeLine } from "@/components/agentchat/NetworkResumeLine";
-import { ClearedLine, ContinuedLine, filterThreadTimelineItems, networkWorkLog, quietNoticeLine } from "./ThreadNoticeLines";
+import { ClearedLine, DevinNoticeLine, isDevinNotice, filterThreadTimelineItems, networkWorkLog, quietNoticeLine } from "./ThreadNoticeLines";
 import { toolDiff, type DiffFile } from "@/components/agentchat/toolDiff";
 import { ImageActivityStrip, useImageActivity } from "@/components/agentchat/ImageActivityStrip";
 import { plural, readableOutput, tr, traceDuration, type Call } from "@/components/agentchat/traceEntries";
 import { fill, useI18nStore, useT } from "@/i18n";
-import { localeForUiLanguage } from "@/components/runs/format";
+import { fmtClock, localeForUiLanguage } from "@/components/runs/format";
 import { ApprovalActionCard, type ApprovalDecide } from "@/components/agentchat/actionCard/ApprovalActionCard";
 import { dismissAside } from "@/lib/agentChatApi";
 import { cn } from "@/lib/utils";
@@ -37,7 +37,7 @@ import { SpokenMark } from "./call/WaveIcon";
 import { callPurpose, callWords, groupPurpose } from "./commandPurpose";
 import { Elapsed } from "./Elapsed";
 import { ChatThought } from "./ChatThought";
-import { ErrorLine, TurnFailed } from "./LimitResume";
+import { turnErrorText } from "@/components/agentchat/turnError";
 import { PetMark } from "@/components/pets/PetMark";
 import { formatTokens, inputTokens, outputTokens } from "@/components/agentchat/toolView";
 import { answerText, buildThreadRows, foldFinished, isFailed, isSteerRow, joinStretches, thoughtGist, type Stretch, type StretchItem, type ThreadRow } from "./threadWork";
@@ -62,7 +62,7 @@ import { sentCommandSpan } from "@/components/agentchat/typeahead";
 import { PlanCard, PlanList, planParts, planText } from "./ThreadPlan";
 import { compactionInfo, isCompaction } from "@/components/agentchat/compaction";
 import "./threadCompaction.css";
-import { TimeMachine } from "./TimeMachine";
+import { TimeMachine, TimeMachineNotice } from "./TimeMachine";
 import { CopyButton, ForkButton, ReadAloudButton, useAnswerMenu, useMessageMenu } from "./threadMessageActions";
 import { SentQuoteBlocks } from "./ComposerQuoteStrip";
 import { SelectionActionBar } from "./SelectionActionBar";
@@ -268,7 +268,7 @@ const THOUGHT_PROSE = cn(PROSE, "text-foreground-secondary dark:text-foreground-
  * whole thought, a step quieter, so the thread shows the path without a wall
  * of reasoning.
  */
-function ThoughtSentence({ text }: { text: string }) {
+const ThoughtSentence = memo(function ThoughtSentence({ text }: { text: string }) {
   const [open, setOpen] = useState(false);
   const gist = thoughtGist(text);
   const more = flattenMarks(text).length > gist.length + 3;
@@ -281,7 +281,7 @@ function ThoughtSentence({ text }: { text: string }) {
       : <p className={cn(sentence, "m-0")}>{gist}</p>}
     {open && <div className={cn(THOUGHT_PROSE, "mt-2 select-text text-sm leading-[21px] prose-p:leading-[21px]")}><ChatMarkdown text={text} /></div>}
   </div>;
-}
+});
 
 /**
  * A picture in the agent's words — an image it viewed or made — reads as a
@@ -565,7 +565,7 @@ function StretchView({ stretch, running }: { stretch: Stretch; running: boolean 
 }
 
 function clock(ms: number): string {
-  return new Date(ms).toLocaleTimeString(localeForUiLanguage(useI18nStore.getState().ui), { hour: "2-digit", minute: "2-digit" });
+  return fmtClock(ms, localeForUiLanguage(useI18nStore.getState().ui));
 }
 
 /** Whether this thread's agent acts on "ultrathink" / "ultracode" (Claude Code), so they show in its rainbow. */
@@ -701,9 +701,9 @@ function WorkingLine({ since, starting, turn, usage }: {
   const tokens = sent || made != null ? fill(t("thread_turn.tokens_hint"), {
     input: formatTokens(sent?.fresh ?? 0), cached: formatTokens(sent?.cached ?? 0), output: formatTokens(made ?? 0),
   }) : "";
-  return <div className="-mt-1 flex h-7 min-w-0 items-center gap-2.5 text-sm text-muted-foreground" data-testid="thread-working">
+  return <div className="-mt-1 flex h-10 min-w-0 items-center gap-2.5 text-sm text-muted-foreground" data-testid="thread-working">
     <span className="sr-only"><WorkingFor since={since} /></span>
-    <PetMark size={24} state="working" />
+    <PetMark size={40} state="working" />
     {starting && <span aria-hidden className="live-tool-shine truncate text-[15px] leading-[21px]">{t("thread_turn.getting_ready")}</span>}
     <span aria-hidden className="shrink-0 text-xs tabular-nums text-muted-foreground/80"><Elapsed since={since} /></span>
     {tokens && <span className="shrink-0 text-xs tabular-nums text-muted-foreground/80" title={tokens} aria-label={tokens} data-testid="thread-working-tokens">
@@ -726,13 +726,13 @@ export function SetupLine({ steps, since }: { steps: readonly SetupStep[]; since
     host: entry.host || "git", cli: entry.cli || "the agent",
   });
   return <div className="min-w-0 text-sm text-muted-foreground" data-testid="thread-working">
-    <div className="flex h-6 min-w-0 items-center gap-2" data-testid="thread-setting-up">
-      <PetMark size={20} state="working" />
+    <div className="flex h-9 min-w-0 items-center gap-2" data-testid="thread-setting-up">
+      <PetMark size={32} state="working" />
       <span className="live-tool-shine truncate">{where ? fill(t("thread_turn.setup_on"), { where }) : t("thread_turn.setup_generic")}</span>
       <span aria-hidden className="text-muted-foreground/50">·</span>
       <span className="shrink-0 text-muted-foreground/80"><Elapsed since={since} /></span>
     </div>
-    <ul className="ml-[9.5px] mt-0.5 space-y-0.5 border-l border-border/70 pl-3.5" data-testid="thread-setup-steps">
+    <ul className="ml-[15.5px] mt-0.5 space-y-0.5 border-l border-border/70 pl-3.5" data-testid="thread-setup-steps">
       {steps.map((entry, index) => {
         const next = steps[index + 1];
         return <li key={`${index}:${entry.step}`} className="flex min-w-0 items-center gap-1.5 text-[13px] leading-5" data-step={entry.step} data-done={next ? "true" : "false"}>
@@ -756,13 +756,13 @@ function BackgroundWait({ tasks, since }: { tasks: readonly string[]; since: num
   const t = useT();
   const lang = t("trace_report.locale");
   return <div className="min-w-0 text-sm text-muted-foreground" data-testid="thread-working">
-    <div className="flex h-6 min-w-0 items-center gap-2" data-testid="thread-waiting-background">
-      <PetMark size={20} state="working" />
+    <div className="flex h-9 min-w-0 items-center gap-2" data-testid="thread-waiting-background">
+      <PetMark size={32} state="working" />
       <span className="live-tool-shine truncate">{fill(t(`thread_turn.waiting_background_${plural(lang, tasks.length)}`), { count: tasks.length })}</span>
       <span aria-hidden className="text-muted-foreground/50">·</span>
       <span className="shrink-0 text-muted-foreground/80"><Elapsed since={since} /></span>
     </div>
-    <ul className="ml-[9.5px] mt-0.5 space-y-0.5 border-l border-border/70 pl-3.5" data-testid="thread-waiting-tasks">
+    <ul className="ml-[15.5px] mt-0.5 space-y-0.5 border-l border-border/70 pl-3.5" data-testid="thread-waiting-tasks">
       {tasks.map((task, index) => <li key={`${index}:${task}`} className="truncate text-[13px] leading-5 text-muted-foreground/90" title={task}>{task}</li>)}
     </ul>
   </div>;
@@ -776,7 +776,7 @@ function BackgroundWait({ tasks, since }: { tasks: readonly string[]; since: num
  */
 export function CompactionLine({ block, running }: { block: ToolBlock; running: boolean }) {
   const t = useT();
-  const live = running && block.output === null;
+  const live = running && block.output === null && block.abandonedMs === undefined;
   const info = compactionInfo(block);
   const failed = block.isError;
   const before = info.tokensBefore != null ? formatTokens(info.tokensBefore) : "";
@@ -995,7 +995,7 @@ export const ThreadTurn = memo(function ThreadTurn({ turn, prompts = "composer",
       {offline && <NetworkResumeLine item={offline} />}
       {!running && <>
         <ActionLinkCards turn={turn} />
-        <TurnFailed turn={turn} sessionId={sessionId} newest={false} />
+        <TurnFailed turn={turn} />
         <div className="flex items-center gap-1.5 pt-1 text-xs text-muted-foreground" data-testid="thread-turn-closing">
           {ending && <span>{ending}</span>}
           {answer && <CopyButton text={answer} label={t("thread_turn.copy_answer")} />}
@@ -1046,7 +1046,7 @@ export const ThreadTurn = memo(function ThreadTurn({ turn, prompts = "composer",
         : !inCall ? <WorkingLine since={turn.startedMs} starting={turn.blocks.length === 0} turn={turn} usage={turn.liveUsage} />
           : rows[rows.length - 1]?.kind !== "work" && <CallThinking since={turn.startedMs} figure={rows[rows.length - 1]?.kind === "agent" ? "pulse" : "orbit"} />
       : <>
-        <TurnFailed turn={turn} sessionId={sessionId} newest={!isEarlierTurn} />
+        <TurnFailed turn={turn} />
         <ChangedFiles turn={turn} sessionId={sessionId} undoDisabled={revertDisabled ?? forkDisabled} />
         <div className="-mt-3 flex items-center gap-1.5 text-xs text-muted-foreground empty:hidden" data-testid="thread-turn-closing">
           {!folded && closing && <span>{closing}</span>}
@@ -1122,13 +1122,27 @@ const FailedQueuedBubble = memo(function FailedQueuedBubble({ item }: { item: No
   </div>;
 });
 
+function ErrorLine({ text }: { text: string }) {
+  return <p role="alert" className="rounded-lg border border-destructive/30 bg-destructive/10 px-3 py-2 text-sm text-destructive">{text}</p>;
+}
+
+/** Why a turn failed. Going on after a usage limit is the question card's job (limit_resume.py). */
+function TurnFailed({ turn }: { turn: TurnItem }) {
+  const t = useT();
+  if (turn.status !== "error" || !turn.error) return null;
+  return <ErrorLine text={turnErrorText(turn.error, t) ?? turn.error} />;
+}
+
 /** One item of the conversation, drawn by its kind. */
 const ItemView = memo(function ItemView({ item, tone, plans, onFork, forkDisabled, revertDisabled, canForkWorktree, isEarlierTurn }: { item: TimelineItem } & Pick<ThreadTurnProps, "tone" | "plans" | "onFork" | "forkDisabled" | "revertDisabled" | "canForkWorktree" | "isEarlierTurn">) {
-  if (item.type === "user") return item.afterLimit ? <ContinuedLine /> : <UserBubble item={item} />;
+  if (item.type === "user") return <UserBubble item={item} />;
   if (item.type === "turn") return <ThreadTurn turn={item} tone={tone} plans={plans} onFork={onFork} forkDisabled={forkDisabled} revertDisabled={revertDisabled} canForkWorktree={canForkWorktree} isEarlierTurn={isEarlierTurn} />;
   if (item.type === "error") return <ErrorLine text={item.text} />;
   if (item.type === "notice") {
     if (item.inWorkLog) return null;
+    if (isDevinNotice(item.kind)) return <DevinNoticeLine item={item} />;
+    if (item.kind === "turn_edit") return <ThreadSessionId.Consumer>{id =>
+      <TimeMachineNotice item={item} sessionId={id} disabled={revertDisabled} />}</ThreadSessionId.Consumer>;
     const quiet = quietNoticeLine(item);
     if (quiet) return quiet;
     if (item.kind === ASIDE_ASKED) return <AsideCard item={item} />;
@@ -1240,7 +1254,7 @@ export const ThreadTimeline = memo(function ThreadTimeline({ items, opening, ses
   const scrollNewestLabel = t("ide_threads.scroll_newest");
   const prContext = useThreadPullRequestContext(sessionId, timelineItems);
 
-  return <PictureLayoutContext.Provider value="compact"><ThreadFolder.Provider value={folder}><ThreadItemsGetter.Provider value={getThreadItems}><ChatPathOpener.Provider value={openPath}><ChatPathPrefetch.Provider value={prefetchPath}><ChatPathDrag.Provider value={resolveThreadDrag}><ChatFileIcon.Provider value={FileTypeIcon}><ChatPullRequestContext.Provider value={prContext}><div className="relative min-h-0 flex-1" data-file-cwd={folder || undefined}>
+  return <PictureLayoutContext.Provider value="compact"><ThreadFolder.Provider value={folder}><ThreadItemsGetter.Provider value={getThreadItems}><ChatLinkCwd.Provider value={folder}><ChatPathOpener.Provider value={openPath}><ChatPathPrefetch.Provider value={prefetchPath}><ChatPathDrag.Provider value={resolveThreadDrag}><ChatFileIcon.Provider value={FileTypeIcon}><ChatPullRequestContext.Provider value={prContext}><div className="relative min-h-0 flex-1" data-thread-folder={folder} data-file-cwd={folder || undefined}>
     <div ref={scroller} data-testid="thread-timeline"
       onScroll={handleScroll}
       // Positioned, so every absolute piece inside (a screen-reader-only
@@ -1275,5 +1289,5 @@ export const ThreadTimeline = memo(function ThreadTimeline({ items, opening, ses
       className="absolute left-1/2 z-10 flex h-8 w-8 -translate-x-1/2 items-center justify-center rounded-full border border-border-strong bg-card text-muted-foreground shadow-float transition-colors duration-150 hover:bg-secondary hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-border-strong">
       <ArrowDown aria-hidden className="h-4 w-4" />
     </button>}
-  </div></ChatPullRequestContext.Provider></ChatFileIcon.Provider></ChatPathDrag.Provider></ChatPathPrefetch.Provider></ChatPathOpener.Provider></ThreadItemsGetter.Provider></ThreadFolder.Provider></PictureLayoutContext.Provider>;
+  </div></ChatPullRequestContext.Provider></ChatFileIcon.Provider></ChatPathDrag.Provider></ChatPathPrefetch.Provider></ChatPathOpener.Provider></ChatLinkCwd.Provider></ThreadItemsGetter.Provider></ThreadFolder.Provider></PictureLayoutContext.Provider>;
 });

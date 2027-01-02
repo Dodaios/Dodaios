@@ -48,6 +48,7 @@ import {
   useI18nStore,
   hydrateUiLanguage,
   hydrateReplyLanguage,
+  hydrateSubtitleLanguage,
   hydrateSttLanguage,
   normalizeUiLanguage,
   translate,
@@ -60,6 +61,8 @@ import { petKeys } from "@/hooks/usePets";
 import { focusChatComposer, startNewTextChat } from "@/lib/newChat";
 import { SPEAKER_MUTE_EVENT } from "@/lib/speakerMute";
 import { onAgentAttention, seedAgentAttention } from "@/components/society/attention/attentionBus";
+import { presenceOnBusEvent, usePresenceStore } from "@/store/presence";
+import { isExpressiveness } from "@/lib/presence";
 import { onNotificationOpened } from "@/lib/notifyOpen";
 
 let singleton: WSClient | null = null;
@@ -461,6 +464,15 @@ export function useWebSocket(): void {
           void queryClient.invalidateQueries({ queryKey: petKeys.all });
         }
 
+        // How lively the assistant's face is changed (this window, another
+        // one, the CLI): the presence store follows at once, and the My Pets
+        // page re-reads the saved level.
+        if (env.event_name === "PetExpressivenessChanged") {
+          const level = (env.payload as { level?: unknown })?.level;
+          if (isExpressiveness(level)) usePresenceStore.getState().setLevel(level);
+          void queryClient.invalidateQueries({ queryKey: petKeys.all });
+        }
+
         // An agent's memory file is being written, or the write settled: the
         // lead pet's thought bubble names the file (store/memoryWrites).
         if (env.event_name === MEMORY_WRITE_EVENT) {
@@ -633,7 +645,7 @@ export function useWebSocket(): void {
           };
           if (typeof p.terminal === "string" && p.terminal.length > 0) {
             // Three states, exactly as the backend reports them (see
-            // `terminal_prompt` in agentic_ide_routes.py): true — the agent
+            // `terminal_prompt` in agentic_ide_routes/terminal_io.py): true — the agent
             // took it; false — the text is provably still in its input box;
             // null — the pane never visibly showed it arriving and no claim
             // can be made either way. Null used to be read as false and told
@@ -736,6 +748,7 @@ export function useWebSocket(): void {
           const keys = Array.isArray(p.changed_keys) ? (p.changed_keys as string[]) : [];
           if (keys.includes("ui.language")) void hydrateUiLanguage();
           if (keys.includes("brain.reply_language")) void hydrateReplyLanguage();
+          if (keys.includes("speech.subtitle_language")) void hydrateSubtitleLanguage();
           if (keys.includes("stt.language")) void hydrateSttLanguage();
           if (keys.includes("ui.theme")) void hydrateUiTheme();
           // Relayed for cards that own a config value nothing else tracks (the
@@ -749,6 +762,8 @@ export function useWebSocket(): void {
         }
 
         if (env.event_name === "AgentAttentionChanged") onAgentAttention(env.payload, queryClient);
+        // The assistant's face reacts to the moments worth a look (store/presence).
+        presenceOnBusEvent(env.event_name, env.payload);
         // A clicked desktop notification: open the conversation at that message.
         if (env.event_name === "NotificationOpened") onNotificationOpened(env.payload);
 

@@ -134,14 +134,20 @@ def test_snapshot_parts_equal_the_separate_endpoints_and_bootstrap_is_unchanged(
 
     with TestClient(srv.app) as client:
         bootstrap = client.get("/api/ui/bootstrap").json()
-        # First, so that the framework's one-time build of the routes (over a second on a
-        # slow machine) does not count against the snapshot's time limit.
-        separate = {read: client.get(read).json() for read in reads}
         body = client.get("/api/ui/first-screen", params={"read": reads}).json()
-        missing = client.get("/api/ui/first-screen/part", params={"read": "/api/health"})
+        separate = {read: client.get(read).json() for read in reads}
+        collected = {
+            read: client.get("/api/ui/first-screen/part", params={"read": read})
+            for read in body["pending"]
+        }
+        missing = client.get("/api/ui/first-screen/part", params={"read": "/api/config"})
 
     assert "snapshot" not in bootstrap and "appearance" in bootstrap
-    assert body["pending"] == []
+    assert set(body["snapshot"]) | set(body["pending"]) == set(reads)
     for read in reads:
-        assert body["snapshot"][read] == separate[read], read
+        answer = body["snapshot"].get(read)
+        if read in collected:
+            assert collected[read].status_code == 200
+            answer = collected[read].json()
+        assert answer == separate[read], read
     assert missing.status_code == 404

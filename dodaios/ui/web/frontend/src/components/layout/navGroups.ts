@@ -9,7 +9,7 @@
  * A second hand-written list anywhere would be the classic drift trap (AP-4):
  * a section added here would silently never appear on the deck.
  */
-import { Bell, GitPullRequest, KeyRound, Palette, ShieldCheck, Smartphone, type LucideIcon } from "lucide-react";
+import { Bell, Gauge, GitPullRequest, History, KeyRound, Palette, ShieldCheck, Smartphone, type LucideIcon } from "lucide-react";
 import {
   AgentsIcon,
   NodesIcon,
@@ -29,6 +29,7 @@ import {
   FactoryIcon,
   MeasureIcon,
   MicrophoneIcon,
+  PetsIcon,
   ProfileIcon,
   SettingsIcon,
   ShortcutsIcon,
@@ -166,6 +167,22 @@ export const NAV_GROUPS: NavItem[][] = [
       labelKey: "nav.factory",
       icon: FactoryIcon,
       fallbackLabel: "Factory",
+    },
+    // Work summary — every front left open, grouped by what needs the person
+    // (docs/features/work-resume/spec.md).
+    {
+      id: "work-resume",
+      labelKey: "nav.work_resume",
+      icon: History,
+      fallbackLabel: "Work summary",
+    },
+    // Command Center — the work ledger briefing, idea-to-project intake and
+    // the memory notes waiting for a person's yes or no.
+    {
+      id: "command-center",
+      labelKey: "nav.command_center",
+      icon: Gauge,
+      fallbackLabel: "Command Center",
     },
     { id: "code-review", labelKey: "nav.code_review", icon: GitPullRequest, fallbackLabel: "Code Review" },
     // The compact catalog opens on Plugins; direct section navigation selects
@@ -309,6 +326,7 @@ export const SETTINGS_HUB_ONLY_ITEMS: NavItem[] = [
     matchIds: ["shortcuts", "voice-shortcuts"],
   },
   { id: "appshots", labelKey: "nav.appshots", icon: CaptureIcon, fallbackLabel: "Appshots" },
+  { id: "pets", labelKey: "nav.pets", icon: PetsIcon, fallbackLabel: "My Pets" },
   // Designs: own colours and moving backgrounds, and the standard look.
   { id: "designs", labelKey: "nav.designs", icon: Palette, fallbackLabel: "Designs" },
   // Phone: pair the companion app, see paired phones, the WhatsApp switch.
@@ -341,6 +359,7 @@ export const SETTINGS_HUB_IDS: readonly SectionId[] = [
   "appshots",
   "shortcuts",
   "voice-shortcuts",
+  "pets",
   "designs",
   "phone",
   "notifications",

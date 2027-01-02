@@ -1,6 +1,7 @@
-"""The offline wake model is an ordinary package asset."""
+"""The wake models this package ships: two word-agnostic backbones and one detector."""
 
 import hashlib
+from pathlib import Path
 
 import pytest
 
@@ -9,11 +10,25 @@ from dodaios.core.wake_model import wake_model_verified
 from dodaios.plugins.wake.dodaios_provider import Detector
 
 
-def test_only_dodaios_model_is_shipped() -> None:
+def test_backbones_are_bundled_and_resolvable():
+    models = assets.bundled_wakeword_models()
+    assert models is not None, "backbones must be present in a clean checkout"
+    assert models["melspec"].is_file()
+    assert models["embedding"].is_file()
+
+
+def test_wakeword_dir_holds_only_word_agnostic_onnx_models():
+    d = Path(assets.__file__).resolve().parent / "wakeword"
+    onnx = sorted(p.name for p in d.glob("*.onnx"))
+    assert onnx == ["embedding_model.onnx", "melspectrogram.onnx"], (
+        f"only word-agnostic backbones allowed, found: {onnx}"
+    )
+
+
+def test_dodaios_detector_model_is_shipped() -> None:
     path = assets.bundled_wake_model()
     assert path and path.name == "dodaios.npz"
     assert wake_model_verified()
-    assert not list(path.parent.glob("*.onnx"))
     assert path.stat().st_size < 200_000
     assert hashlib.sha256(path.read_bytes()).hexdigest() == (
         "b93727fdd5dfcb4d3dd8a8205197a71fa475ab42669e5aad4082f1d54653dc76"

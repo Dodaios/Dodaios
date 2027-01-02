@@ -60,9 +60,9 @@ _ICON_CACHE: dict[tuple[JarvisState, int], Any] = {}
 def _make_icon(state: JarvisState, size: int = 64) -> Any:
     """Returns a PIL image for the tray (cached per state/size).
 
-    IDLE uses ``assets/icons/dodaios.ico`` (user branding); active states
-    get a colored circle — so the state feedback is preserved while the
-    user still sees the real Jarvis logo by default.
+    IDLE uses the app icon (the product icon, or the active pet's face when
+    ``[ui] pet_app_icon`` is on); active states get a colored circle — so the
+    state feedback is preserved while the user still sees the app's face.
     """
     cache_key = (state, size)
     cached = _ICON_CACHE.get(cache_key)
@@ -70,12 +70,10 @@ def _make_icon(state: JarvisState, size: int = 64) -> Any:
         return cached
 
     if state == JarvisState.IDLE:
-        from dodaios.ui.icon_utils import (
-            load_ico_as_pil_image,
-            project_icon_path,
-        )
+        from dodaios.ui.app_icon import window_icon_path
+        from dodaios.ui.icon_utils import load_ico_as_pil_image
 
-        ico = load_ico_as_pil_image(project_icon_path(), size=size)
+        ico = load_ico_as_pil_image(window_icon_path(), size=size)
         if ico is not None:
             _ICON_CACHE[cache_key] = ico
             return ico
@@ -138,6 +136,10 @@ class JarvisTray:
         self._presence = TrayPresenceProbe(self._presence_query)
         self._stopping = threading.Event()
         self._background_mode: str | None = None
+        from dodaios.ui.app_icon import add_app_icon_listener
+
+        # The idle icon is the app icon, which follows the pet (docs/pets.md).
+        self._drop_icon_listener = add_app_icon_listener(self.refresh_icon)
         self._command_stream_active = False
 
     @property
@@ -377,6 +379,7 @@ class JarvisTray:
 
     def stop(self) -> None:
         self._stopping.set()
+        self._drop_icon_listener()
         self._ready.clear()
         self._setup_complete.clear()
         self._presence.stop()
@@ -417,6 +420,21 @@ class JarvisTray:
                 icon.title = self._tooltip()
             except Exception:  # noqa: BLE001
                 pass
+
+        self._call_on_main(_apply)
+
+    def refresh_icon(self) -> None:
+        """Redraw the icon for the current state (the app icon changed)."""
+        icon = self._icon
+        if icon is None:
+            return
+        state = self._state
+
+        def _apply() -> None:
+            try:
+                icon.icon = _make_icon(state)
+            except Exception:  # noqa: BLE001  # broad-except: pystray backends raise anything
+                log.debug("Tray icon refresh failed", exc_info=True)
 
         self._call_on_main(_apply)
 

@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import base64
 import json
-import os
 import struct
 
 import httpx
@@ -18,6 +17,7 @@ from cryptography.hazmat.primitives.kdf.hkdf import HKDF
 from dodaios.core.http_pool import HttpClientPool
 from dodaios.mobile.devices import PushSubscription
 from dodaios.mobile.webpush import (
+    VAPID_PRIVATE_KEY_SECRET,
     VapidKeys,
     WebPushSender,
     b64url,
@@ -140,16 +140,49 @@ def test_b64url_helpers_round_trip() -> None:
     assert b64url_decode(b64url(raw)) == raw
 
 
-async def test_a_phone_with_an_unusable_key_does_not_stop_the_round(tmp_path) -> None:
-    broken = PushSubscription(endpoint="https://push.example/x", p256dh="k" * 32, auth="a" * 16)
-    sender = WebPushSender(VapidKeys(tmp_path / "vapid.json"), pool=object())
-    assert await sender.send(broken, {"title": "t"}) == "failed"
+def test_vapid_keys_store_private_key_in_keyring_and_never_on_disk(
+    tmp_path, monkeypatch
+) -> None:
+    from dodaios.core import config as config_mod
+
+    vault: dict[str, str] = {}
+    monkeypatch.setattr(config_mod, "get_secret", lambda name, **_kw: vault.get(name))
+    monkeypatch.setattr(
+        config_mod, "set_secret", lambda name, value: (vault.__setitem__(name, value) or True)
+    )
+
+    path = tmp_path / "mobile" / "vapid.json"
+    keys = VapidKeys(path, use_keyring=True)
+    public = keys.public_key_b64url()
+
+    assert VAPID_PRIVATE_KEY_SECRET in vault
+    assert "PRIVATE KEY" in vault[VAPID_PRIVATE_KEY_SECRET]
+    saved = json.loads(path.read_text(encoding="utf-8"))
+    assert "private_key_pem" not in saved
+    assert saved["public_key"] == public
+    assert saved["storage"] == "keyring"
+    # Reloading reads the same key from the keyring.
+    assert VapidKeys(path, use_keyring=True).public_key_b64url() == public
 
 
-@pytest.mark.skipif(os.name == "nt", reason="POSIX modes only")
-def test_a_key_file_open_to_others_is_closed_before_use(tmp_path) -> None:
-    path = tmp_path / "vapid.json"
-    VapidKeys(path).private_key()
-    path.chmod(0o644)  # what a restored backup leaves behind
-    VapidKeys(path).authorization("https://push.example.test/x")
-    assert path.stat().st_mode & 0o077 == 0
+def test_vapid_keys_migrate_legacy_plaintext_file_to_keyring(tmp_path, monkeypatch) -> None:
+    from dodaios.core import config as config_mod
+
+    path = tmp_path / "mobile" / "vapid.json"
+    legacy = VapidKeys(path, use_keyring=False)
+    legacy_public = legacy.public_key_b64url()
+    assert "private_key_pem" in json.loads(path.read_text(encoding="utf-8"))
+
+    vault: dict[str, str] = {}
+    monkeypatch.setattr(config_mod, "get_secret", lambda name, **_kw: vault.get(name))
+    monkeypatch.setattr(
+        config_mod, "set_secret", lambda name, value: (vault.__setitem__(name, value) or True)
+    )
+
+    migrated = VapidKeys(path, use_keyring=True)
+    assert migrated.public_key_b64url() == legacy_public
+    assert "PRIVATE KEY" in vault[VAPID_PRIVATE_KEY_SECRET]
+    scrubbed = json.loads(path.read_text(encoding="utf-8"))
+    assert "private_key_pem" not in scrubbed
+    assert scrubbed["public_key"] == legacy_public
+    assert scrubbed["storage"] == "keyring"

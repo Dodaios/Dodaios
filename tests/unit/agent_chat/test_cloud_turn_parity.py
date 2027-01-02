@@ -27,8 +27,18 @@ from dodaios.agent_chat.runner_cli import (
     codex_cloud_wham,
     codex_cloud_ws,
 )
+from dodaios.agent_chat.runner_cli import cloud as cloud_mod
 from dodaios.agent_chat.runner_cli import drive as drive_mod
 from dodaios.agent_chat.store import AgentChatSession
+
+
+@pytest.fixture(autouse=True)
+def _no_real_cloud_credentials(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Never read the developer's real Claude or Codex login in unit tests."""
+    monkeypatch.setattr(cloud_runner, "load_claude_cloud_auth", lambda _env=None: None)
+    monkeypatch.setattr(claude_cloud_stream, "load_claude_cloud_auth", lambda _env=None: None)
+    monkeypatch.setattr(cloud_mod, "_codex_auth_tokens", lambda _env=None: ("", ""))
+    monkeypatch.setattr(codex_cloud_wham, "_codex_auth_tokens", lambda _env=None: ("", ""))
 
 
 class _Handle(TurnHandle):

@@ -26,7 +26,11 @@ def test_tabs_and_backups_round_trip(tmp_path: Path) -> None:
 
     editor_backups.save_tabs(
         folder,
-        [{"path": "src/a.py", "mode": "edit", "preview": False}, {"path": "b.md", "mode": "diff"}],
+        [
+            {"path": "src/a.py", "mode": "edit", "preview": False},
+            {"path": "b.md", "mode": "diff"},
+            {"path": "README.md", "mode": "rendered", "preview": False},
+        ],
         "b.md",
     )
     editor_backups.save_backup(folder, "src/a.py", "x = 1\r\n", base_version="v1", encoding="utf-8")
@@ -35,6 +39,7 @@ def test_tabs_and_backups_round_trip(tmp_path: Path) -> None:
     assert state["tabs"] == [
         {"path": "src/a.py", "mode": "edit", "preview": False},
         {"path": "b.md", "mode": "diff", "preview": False},
+        {"path": "README.md", "mode": "rendered", "preview": False},
     ]
     assert state["active"] == "b.md"
     assert [(b["path"], b["text"], b["base_version"]) for b in state["backups"]] == [

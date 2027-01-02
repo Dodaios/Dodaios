@@ -13,7 +13,6 @@ from pathlib import Path
 from typing import Any
 
 from fastapi import FastAPI
-from fastapi.applications import FastAPI
 from starlette.websockets import WebSocket
 
 from dodaios.core.bus import EventBus
@@ -26,6 +25,8 @@ from dodaios.ui.deferred_setup import DeferredSetup
 class WebServerHostState:
     """Attributes and cross-mixin methods of the host, typed for checking only."""
 
+    _ambient_loops_task: asyncio.Task[None] | None
+    _ambient_subscribers_ready: asyncio.Event | None
     _bio_scheduler: Any | None
     _board_aggregator: Any | None
     _board_evaluator: Any | None

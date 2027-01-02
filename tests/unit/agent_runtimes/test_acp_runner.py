@@ -76,6 +76,15 @@ def _turn(
             after_turn=(lambda: released.append(1)) if released is not None else None,
         )
 
+    from dodaios.agent_chat.runner_cli import devin as devin_mod
+
+    async def _signed_in(_self: Any) -> str:
+        return ""
+
+    # This module tests the shared ACP pump with a scripted fake agent; real
+    # Devin sign-in and folder gates are covered by test_devin_cli.py.
+    monkeypatch.setattr(devin_mod.DevinTurnGuard, "sign_in_refusal", _signed_in)
+    monkeypatch.setattr(devin_mod.DevinTurnGuard, "refusal", lambda _self: "")
     monkeypatch.setitem(_PLANNERS, "devin-cli", fake_plan)
     events: list[dict[str, Any]] = []
     asked: list[tuple[str, str]] = []
@@ -261,6 +270,15 @@ def _run_live(
             ),
         )
 
+    from dodaios.agent_chat.runner_cli import devin as devin_mod
+
+    async def _signed_in(_self: Any) -> str:
+        return ""
+
+    # This module tests the shared ACP pump with a scripted fake agent; real
+    # Devin sign-in and folder gates are covered by test_devin_cli.py.
+    monkeypatch.setattr(devin_mod.DevinTurnGuard, "sign_in_refusal", _signed_in)
+    monkeypatch.setattr(devin_mod.DevinTurnGuard, "refusal", lambda _self: "")
     monkeypatch.setitem(_PLANNERS, "devin-cli", fake_plan)
     events: list[dict[str, Any]] = []
     cancel = asyncio.Event()

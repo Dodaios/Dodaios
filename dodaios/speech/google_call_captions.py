@@ -14,7 +14,7 @@ archive apply the same local spelling rules to the person's words.
 from __future__ import annotations
 
 import time
-from typing import Any
+from typing import Any, Literal
 
 from dodaios.core.events import VoiceTranscriptUpdated
 from dodaios.core.redact import redact_secrets
@@ -58,6 +58,7 @@ class CallCaptions:
     def __init__(self, publish: Any, call_id: str) -> None:
         self._publish = publish
         self._call_id = call_id
+        self._subtitle_observer: Any = None
         self._began_ns = time.time_ns()
         #: The person's understood lines, in order: one per turn.
         self._said: list[str] = []
@@ -85,6 +86,36 @@ class CallCaptions:
         self._last_ms: dict[str, int] = {}
         self._previous_user: tuple[str, str] = ("", "")
         self._stable: dict[str, str] = {}
+
+    def set_subtitle_observer(self, observer: Any) -> None:
+        """Receive each published caption for optional display translation."""
+        self._subtitle_observer = observer
+
+    def attach_display_translation(
+        self,
+        role: Literal["user", "assistant"],
+        segment: str,
+        display_text: str,
+        display_language: str,
+    ) -> VoiceTranscriptUpdated | None:
+        """Attach a translated caption inside this producer's revision sequence."""
+        known = self._shown.get(segment)
+        if known is None:
+            return None
+        revision, text, start_ms = known
+        visible = self._user_display(segment, text) if role == "user" else text
+        revision += 1
+        self._shown[segment] = (revision, text, start_ms)
+        now_ms = (time.time_ns() - self._began_ns) // 1_000_000
+        end_ms = max(start_ms, now_ms)
+        self._last_ms[segment] = end_ms
+        return VoiceTranscriptUpdated(
+            session_id=self._call_id, segment_id=segment, role=role,
+            text=redact_secrets(visible), start_ms=start_ms, end_ms=end_ms,
+            revision=revision, source_layer=_LAYER,
+            estimated_spoken_chars=self._cursor if segment == self._tracking else None,
+            display_text=redact_secrets(display_text), display_language=display_language,
+        )
 
     async def observe_user(
         self, heard: str, said: str, *, has_answer: bool = False,
@@ -368,9 +399,12 @@ class CallCaptions:
         now_ms = (time.time_ns() - self._began_ns) // 1_000_000
         end_ms = max(start_ms, now_ms)
         self._last_ms[segment] = end_ms
-        await self._publish(VoiceTranscriptUpdated(
+        event = VoiceTranscriptUpdated(
             session_id=self._call_id, segment_id=segment, role=role,  # type: ignore[arg-type]
             text=redact_secrets(visible), start_ms=start_ms, end_ms=end_ms,
             revision=revision, source_layer=_LAYER,
             estimated_spoken_chars=self._cursor if segment == self._tracking else None,
-        ))
+        )
+        await self._publish(event)
+        if self._subtitle_observer is not None:
+            self._subtitle_observer(event)

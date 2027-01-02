@@ -8,6 +8,7 @@ from typing import TYPE_CHECKING, Any
 from uuid import UUID, uuid4
 
 from dodaios.brain import manager as _m
+from dodaios.brain.history_speakers import SpokenMessage, speaker_of_turn
 from dodaios.brain.local_action_gate import HARNESS_NAME, LocalActionMode
 from dodaios.brain.manager import (
     _MAX_CONFIRM_REASKS,
@@ -713,8 +714,11 @@ class _LocalActionMixin(_HostBase):
     ) -> None:
         """Apply the normal response side effects for non-provider paths too."""
         if use_history:
-            self._history.append(BrainMessage(role="user", content=user_text))
-            self._history.append(BrainMessage(role="assistant", content=response_text))
+            speaker = speaker_of_turn()
+            self._history.append(SpokenMessage(role="user", content=user_text, speaker=speaker))
+            self._history.append(
+                SpokenMessage(role="assistant", content=response_text, speaker=speaker)
+            )
             if len(self._history) > 40:
                 self._history = self._history[-40:]
 

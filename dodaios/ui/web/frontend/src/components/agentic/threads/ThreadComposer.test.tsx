@@ -306,6 +306,46 @@ describe("ThreadComposer", () => {
     expect(send).not.toHaveBeenCalled();
   });
 
+  it("stays stoppable while the turn only waits on background tasks", () => {
+    // A claude-cli turn answered and waits on shells: with nothing typed the
+    // button was a disabled send arrow, leaving the turn impossible to stop.
+    const { store, cancel, send } = mount();
+    act(() => {
+      store.getState().ingest({
+        seq: 1, ts_ms: 1, kind: "turn_started", payload: { turn_id: "t1", provider: provider.id },
+      } as AgentChatEvent);
+      store.getState().ingest({
+        seq: 2, ts_ms: 2, kind: "assistant_text", payload: { turn_id: "t1", message_id: "m1", text: "Tests run in the background." },
+      } as AgentChatEvent);
+      store.getState().ingest({
+        seq: 3, ts_ms: 3, kind: "background_wait", payload: { turn_id: "t1", tasks: ["Run the full test suite"] },
+      } as AgentChatEvent);
+    });
+    fireEvent.click(screen.getByTestId("thread-stop"));
+    expect(cancel).toHaveBeenCalledExactlyOnceWith("thread-stop-button");
+    expect(send).not.toHaveBeenCalled();
+  });
+
+  it("steers a waiting turn from the send arrow once text is typed", () => {
+    const { store, cancel, send, write } = mount();
+    act(() => {
+      store.getState().ingest({
+        seq: 1, ts_ms: 1, kind: "turn_started", payload: { turn_id: "t1", provider: provider.id },
+      } as AgentChatEvent);
+      store.getState().ingest({
+        seq: 2, ts_ms: 2, kind: "assistant_text", payload: { turn_id: "t1", message_id: "m1", text: "Tests run in the background." },
+      } as AgentChatEvent);
+      store.getState().ingest({
+        seq: 3, ts_ms: 3, kind: "background_wait", payload: { turn_id: "t1", tasks: ["Run the full test suite"] },
+      } as AgentChatEvent);
+    });
+    write("Skip the rest");
+    expect(screen.queryByTestId("thread-stop")).toBeNull();
+    fireEvent.click(screen.getByTestId("thread-send"));
+    expect(cancel).not.toHaveBeenCalled();
+    expect(send).toHaveBeenCalledExactlyOnceWith("Skip the rest", [], [], expect.any(Function), undefined);
+  });
+
   it("leaves Escape alone when hidden and recalls an unanswered send when shown", () => {
     const { store, threadKey, box, cancel, write, clickSend, show } = mount();
     write("Take this back");

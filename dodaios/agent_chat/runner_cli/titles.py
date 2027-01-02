@@ -26,6 +26,20 @@ from dodaios.agent_chat.runner_cli.claude import (
 from dodaios.agent_chat.runner_cli.title_writes import persist_title
 from dodaios.core.native_title import clean_native_title
 
+#: Coding agents whose CLI (or native title hook) generates a native session
+#: title automatically during a headless turn. Runners outside this set (e.g.
+#: DeepSeek Harness, Kimi headless, Antigravity print mode, custom CLIs, API
+#: providers) still pick up disk titles if written, without showing a prolonged
+#: pending-title skeleton while running.
+AUTO_NATIVE_TITLE_AGENTS: Final[frozenset[str]] = frozenset(
+    {"claude", "glm", "codex", "grok-build", "opencode", "cursor", "devin"}
+)
+
+#: Maximum time (seconds) an opening turn keeps the title skeleton active while
+#: waiting for a native title. After this window, the stored title becomes
+#: visible while background watchers keep listening quietly for late titles.
+_TITLE_PENDING_TIMEOUT_S: Final[float] = 20.0
+
 #: When Claude Code answers a brand-new coding thread before its parallel
 #: ``generate_session_title`` control call returns, wait up to this long before
 #: closing stdin so fast turns still receive their native title.
@@ -109,6 +123,25 @@ def _opening_title_prompt(handle: TurnHandle, session: Any, fallback: str) -> st
     return clean_claude_title_description(fallback)
 
 
+def _resolve_disk_agent(session: Any, *, base_eligible: bool, local: bool) -> str:
+    if not (base_eligible and local):
+        return ""
+    from dodaios.agent_chat.catalog import provider_row
+    from dodaios.agentic_ide import cli_title as _cli_title
+
+    prow = provider_row(getattr(session, "provider", ""))
+    agent = prow.agent if prow is not None else ""
+    return agent if agent in _cli_title.THREAD_AGENTS else ""
+
+
+def _is_pending_eligible(
+    session: Any, *, base_eligible: bool, disk_agent: str, can_claude: bool, can_native: bool
+) -> bool:
+    if not base_eligible or int(getattr(session, "message_count", 0) or 0) > 1:
+        return False
+    return disk_agent in AUTO_NATIVE_TITLE_AGENTS or can_claude or can_native
+
+
 class _CliTitleTracker:
     """Per-turn coordinator for Claude Code / GLM and native CLI title requests."""
 
@@ -129,6 +162,8 @@ class _CliTitleTracker:
         "recorded_vendor",
         "disk_agent",
         "disk_task",
+        "pending_eligible",
+        "pending_timer",
     )
 
     def __init__(
@@ -178,24 +213,71 @@ class _CliTitleTracker:
         self.native_fn = plan.native_title if can_native else None
         self.record_fn = plan.record_title if callable(plan.record_title) else None
         self.async_sent: bool = False
-        self.disk_agent: str = ""
+        self.disk_agent: str = _resolve_disk_agent(
+            session, base_eligible=base_eligible, local=local
+        )
         self.disk_task: asyncio.Task[None] | None = None
-        if base_eligible and local:
-            from dodaios.agent_chat.catalog import provider_row
-            from dodaios.agentic_ide import cli_title as _cli_title
-
-            prow = provider_row(getattr(session, "provider", ""))
-            agent = prow.agent if prow is not None else ""
-            if agent in _cli_title.THREAD_AGENTS:
-                self.disk_agent = agent
+        self.pending_eligible: bool = _is_pending_eligible(
+            session,
+            base_eligible=base_eligible,
+            disk_agent=self.disk_agent,
+            can_claude=can_claude,
+            can_native=can_native,
+        )
+        self.pending_timer: asyncio.TimerHandle | None = None
 
     def start(self) -> None:
         """Start any immediate native title call and disk watcher as soon as the turn opens."""
         clear_title_settled(str(self.session.session_id))
+        if self.pending_eligible and _TITLE_PENDING_TIMEOUT_S > 0:
+            self._arm_pending_timer()
         if self.native_fn is not None and not self.async_sent:
             self._spawn_native_title()
         if self.vendor_session:
             self._ensure_disk_watcher()
+
+    def _arm_pending_timer(self) -> None:
+        if self.pending_timer is not None or self.kept[0]:
+            return
+        try:
+            loop = asyncio.get_running_loop()
+        except RuntimeError as exc:
+            log.debug(
+                "agent chat %s: pending-title timeout skipped (no loop: %s)",
+                self.session.session_id,
+                exc,
+            )
+            return
+        self.pending_timer = loop.call_later(_TITLE_PENDING_TIMEOUT_S, self._on_pending_timeout)
+
+    def _on_pending_timeout(self) -> None:
+        self.pending_timer = None
+        if self.kept[0]:
+            return
+        session_id = str(self.session.session_id)
+        if is_title_settled(session_id):
+            return
+        mark_title_settled(session_id)
+        try:
+            loop = asyncio.get_running_loop()
+        except RuntimeError as exc:
+            log.debug(
+                "agent chat %s: pending-title timeout emit skipped (no loop: %s)",
+                session_id,
+                exc,
+            )
+            return
+        task = loop.create_task(self._emit_pending_cleared(session_id))
+        _LATE_TITLE_TASKS.add(task)
+        task.add_done_callback(_LATE_TITLE_TASKS.discard)
+
+    async def _emit_pending_cleared(self, session_id: str) -> None:
+        if self.kept[0]:
+            return
+        try:
+            await self.handle.emit(make_event("session_updated", {"title_pending": False}))
+        except (OSError, RuntimeError, ValueError) as exc:
+            log.debug("agent chat %s: title_pending clear failed: %s", session_id, exc)
 
     def note_vendor_session(self, vendor_session: str | None) -> None:
         """Record a newly observed vendor session id and start mid-turn disk watching."""
@@ -257,6 +339,10 @@ class _CliTitleTracker:
                         self.session.session_id,
                         step,
                     )
+                    session_id = str(self.session.session_id)
+                    if self.pending_eligible and not is_title_settled(session_id):
+                        mark_title_settled(session_id)
+                        await self._emit_pending_cleared(session_id)
             except asyncio.CancelledError:
                 raise
             except (OSError, sqlite3.Error, ValueError, RuntimeError) as exc:
@@ -272,6 +358,9 @@ class _CliTitleTracker:
         if self.grace is not None:
             self.grace.cancel()
             self.grace = None
+        if self.pending_timer is not None:
+            self.pending_timer.cancel()
+            self.pending_timer = None
         if self.disk_task is not None:
             self.disk_task.cancel()
             self.disk_task = None
@@ -311,6 +400,11 @@ class _CliTitleTracker:
         if reported:
             state.cli_title = reported
             await _sync_cli_title(handle, session, self.kept, reported)
+        elif not self.kept[0]:
+            session_id = str(session.session_id)
+            if not is_title_settled(session_id):
+                mark_title_settled(session_id)
+                await self._emit_pending_cleared(session_id)
         self.finish_wait(note_settled)
         return True
 
@@ -486,6 +580,7 @@ def _schedule_late_cli_title(
         finally:
             _clear_title_pending(session_id)
             if not updated and not is_title_pending(session_id):
+                mark_title_settled(session_id)
                 try:
                     await emit(session_id, make_event("session_updated", {"title_pending": False}))
                 except (OSError, RuntimeError, ValueError) as exc:
@@ -533,6 +628,8 @@ async def _finish_cli_title(
         return
     if (
         not kept_title[0]
+        and agent in AUTO_NATIVE_TITLE_AGENTS
+        and int(getattr(session, "message_count", 0) or 0) <= 1
         and not (tracker is not None and tracker.async_sent)
         and _rc._LATE_TITLE_RECHECK_S > 0
     ):

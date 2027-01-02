@@ -115,18 +115,9 @@ class VoiceMixin(_HostBase):
             session_id = current.session_id if current is not None else None
         if not session_id:
             return []
-        fast_read = getattr(self.store, "list_events_for_voice_history", None)
+        events = self.store.list_events(session_id)
         if lead.is_lead(self, session_id):
-            through, summary = lead.checkpoint_for(session_id)
-            if callable(fast_read):
-                events = fast_read(session_id, after_seq=through, tail=800)
-            else:
-                events = self.store.list_events(session_id, after_seq=through, tail=800)
-            return lead.voice_history(session_id, events, checkpoint=(through, summary))
-        if callable(fast_read):
-            events = fast_read(session_id, tail=600)
-        else:
-            events = self.store.list_events(session_id, tail=600)
+            return lead.voice_history(session_id, events)
         return _s.brain_history_from_events(events)
 
     def voice_chat_language(self, reply_language: object = None) -> str:

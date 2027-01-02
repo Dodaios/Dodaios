@@ -56,6 +56,7 @@ import { isLivingSlug } from "@/components/visualization/livingPage";
 import { formatSize, formatWhen } from "@/components/visualization/stageFormat";
 import { cleanRequest } from "@/lib/runRequest";
 import { useEventStore } from "@/store/events";
+import { saveAppUrlOrDownload } from "@/lib/clipboard";
 import { openExternalUrl } from "@/lib/openExternal";
 import {
   artifactDownloadUrl,
@@ -973,7 +974,28 @@ function ArtifactToolbar({
           href={artifactDownloadUrl(file.slug, file.path)}
           download
           role="menuitem"
-          onClick={close}
+          onClick={(event) => {
+            close();
+            if (!capabilities.data?.native_file_actions) return;
+            event.preventDefault();
+            void saveAppUrlOrDownload({
+              url: artifactDownloadUrl(file.slug, file.path),
+              filename: file.path.split("/").pop() ?? "",
+              native: true,
+              strict: true,
+            })
+              .then((saved) => {
+                if (saved) {
+                  pushToast("success", `${t("session_detail.saved_to_downloads")} ${saved.savedPath}`, {
+                    filePath: saved.savedPath,
+                    filename: saved.filename,
+                  });
+                }
+              })
+              .catch(() => {
+                pushToast("error", t("common.error"));
+              });
+          }}
           data-testid="visualization-download"
           className="flex w-full items-center rounded-lg px-2.5 py-2 text-base text-foreground transition-colors hover:bg-secondary focus-visible:bg-secondary focus-visible:outline-none"
         >

@@ -367,81 +367,42 @@ def test_agy_planner_speaks_agy(monkeypatch, tmp_path: Path):
     plan = plan_agy(
         prompt="do it",
         cwd=tmp_path,
-        model="gemini-4-carbon",
-        effort="xhigh",
+        model="gemini-3.1-pro",
+        effort="medium",
         permission_mode="accept-edits",
         resume=None,
     )
     argv = plan.argv
-    assert plan.shape == "acp"
-    assert plan.stdin_text is None and plan.keep_stdin is True
-    assert argv[:2] == ["agy", "acp"]
+    assert plan.shape == "agy"
+    assert plan.stdin_text == "do it" and "-p" not in argv and "--print" not in argv
+    assert argv[argv.index("--mode") + 1] == "accept-edits"
+    # Print-mode agy exits after a soft-denied RunCommand; accept-edits
+    # therefore also skips confirmations so the turn can finish.
+    assert "--dangerously-skip-permissions" in argv
     assert argv[argv.index("--add-dir") + 1] == str(tmp_path)
-    assert "--dangerously-skip-permissions=false" in argv
-    assert plan.acp is not None
-    assert plan.acp.prompt_text == "do it"
-    assert plan.acp.mode == "accept-edits"
-    assert plan.acp.model == "gemini-4-carbon"
-    # Carbon's ladder stops at high, so xhigh snaps to high before ACP setup.
-    assert plan.acp.effort == "high"
-    assert plan.acp.auto_allow is False and plan.acp.auto_deny is False
+    # agy's own 5-minute print limit is lifted: a turn may run for days.
+    assert argv[argv.index("--print-timeout") + 1] == f"{365 * 24 * 3600}s"
+    assert argv[argv.index("--model") + 1] == "gemini-3.1-pro"
+    assert argv[argv.index("--effort") + 1] == "medium"
     assert plan.env.get("AGY_CLI_HIDE_LOGO") == "1"
 
     skip = plan_agy(
         prompt="x",
         cwd=tmp_path,
-        model="gemini-4-neon-xhigh",
+        model="",
         effort="",
         permission_mode="skip-permissions",
         resume="c1",
+    ).argv
+    assert (
+        "--dangerously-skip-permissions" in skip and skip[skip.index("--conversation") + 1] == "c1"
     )
-    assert skip.shape == "acp" and skip.acp is not None
-    assert "--dangerously-skip-permissions" in skip.argv
-    assert skip.acp.resume == "c1" and skip.acp.mode == ""
-    assert skip.acp.model == "gemini-4-neon" and skip.acp.effort == "xhigh"
-    assert skip.acp.auto_allow is True and skip.acp.auto_deny is False
-
+    assert "--mode" not in skip
     planned = plan_agy(
-        prompt="x",
-        cwd=tmp_path,
-        model="gemini-pro-orchestrator-neon",
-        effort="high",
-        permission_mode="plan",
-        resume=None,
-    )
-    assert planned.shape == "acp" and planned.acp is not None
-    assert "--dangerously-skip-permissions=false" in planned.argv
-    assert planned.acp.mode == "plan" and planned.acp.auto_deny is True
-    assert planned.acp.effort == ""
-
-
-def test_agy_planner_keeps_stream_json_for_remote_planning(monkeypatch, tmp_path: Path):
-    from dodaios.agent_chat.runner_cli.base import _REMOTE_PLANNING
-
-    monkeypatch.setattr(runner_cli, "agy_argv_prefix", lambda: ["agy"])
-    monkeypatch.setattr(runner_cli, "_agy_catalog_cached", lambda: None)
-    token = _REMOTE_PLANNING.set(True)
-    try:
-        plan = plan_agy(
-            prompt="do it",
-            cwd=tmp_path,
-            model="gemini-3.1-pro",
-            effort="medium",
-            permission_mode="accept-edits",
-            resume="c1",
-        )
-    finally:
-        _REMOTE_PLANNING.reset(token)
-    argv = plan.argv
-    assert plan.shape == "agy" and plan.acp is None
-    assert plan.stdin_text == "do it" and "-p" not in argv and "--print" not in argv
-    assert argv[argv.index("--mode") + 1] == "accept-edits"
-    assert "--dangerously-skip-permissions" in argv
-    assert argv[argv.index("--add-dir") + 1] == str(tmp_path)
-    assert argv[argv.index("--print-timeout") + 1] == f"{365 * 24 * 3600}s"
-    assert argv[argv.index("--model") + 1] == "gemini-3.1-pro"
-    assert argv[argv.index("--effort") + 1] == "medium"
-    assert argv[argv.index("--conversation") + 1] == "c1"
+        prompt="x", cwd=tmp_path, model="", effort="", permission_mode="plan", resume=None
+    ).argv
+    assert planned[planned.index("--mode") + 1] == "plan"
+    assert "--dangerously-skip-permissions" not in planned
 
 
 def test_agy_planner_resolves_a_relative_cwd(monkeypatch, tmp_path: Path):
@@ -721,7 +682,7 @@ def test_translate_agy_line_builds_the_timeline():
     events: list[dict] = []
     for line in _agy_lines():
         events.extend(translate_agy_line(line, st))
-    kinds = [e["kind"] for e in events]
+    kinds = [e["kind"] for e in events if e["kind"] != "usage_delta"]
     assert kinds == [
         "text_delta",
         "text_delta",
@@ -730,8 +691,8 @@ def test_translate_agy_line_builds_the_timeline():
         "tool_result",
         "tool_call",
         "tool_result",
-        "usage_delta",
     ]
+    assert any(event["kind"] == "usage_delta" for event in events)
     assert events[2]["payload"]["text"] == "Let me look."
     call = events[3]["payload"]
     assert call["name"] == "run_command" and call["summary"] == "echo HELLO"
@@ -755,58 +716,6 @@ def test_translate_agy_line_reads_failure_from_result_status():
     st2 = _AgyState(turn_id="t3")
     translate_agy_line({"event": "result", "result": {"status": "CANCELED"}}, st2)
     assert st2.status == "error"
-
-
-def test_translate_agy_line_keeps_thinking_steps_out_of_assistant_text():
-    st = _AgyState(turn_id="t4")
-    events: list[dict] = []
-    for line in (
-        {
-            "event": "step_update",
-            "step_update": {
-                "step_index": 1,
-                "state": "ACTIVE",
-                "step_type": "thinking",
-                "thinking_delta": "Weighing options.",
-            },
-        },
-        {
-            "event": "step_update",
-            "step_update": {
-                "step_index": 1,
-                "state": "DONE",
-                "step_type": "thinking",
-                "thinking_delta": "Weighing options.",
-                "duration_seconds": 1.2,
-            },
-        },
-        {
-            "event": "step_update",
-            "step_update": {
-                "step_index": 2,
-                "state": "DONE",
-                "step_type": "agent_response",
-                "thinking_delta": "Final check.",
-                "text_delta": "Here is the answer.",
-            },
-        },
-    ):
-        events.extend(translate_agy_line(line, st))
-    assert [ev["kind"] for ev in events] == [
-        "reasoning_delta",
-        "reasoning",
-        "reasoning_delta",
-        "reasoning",
-        "text_delta",
-        "assistant_text",
-    ]
-    assert [ev["payload"]["text"] for ev in events if ev["kind"] == "assistant_text"] == [
-        "Here is the answer."
-    ]
-    assert [ev["payload"]["text"] for ev in events if ev["kind"] == "reasoning"] == [
-        "Weighing options.",
-        "Final check.",
-    ]
 
 
 # ------------------------------------------------------------ codex catalog

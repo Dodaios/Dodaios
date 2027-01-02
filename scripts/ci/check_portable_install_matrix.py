@@ -187,6 +187,19 @@ SDIST_EXCEPTIONS = (
             "docopt-0.6.2.tar.gz"
         ),
     ),
+    # srt 3.5.3 is one pure-Python module plus console scripts, with no
+    # extension modules or compiled build step. Vosk depends on it for SubRip
+    # parsing, and upstream publishes only this immutable sdist.
+    SdistException(
+        name="srt",
+        version="3.5.3",
+        sha256="4884315043a4f0740fd1f878ed6caa376ac06d70e135f306a6dc44632eed0cc0",
+        url=(
+            "https://files.pythonhosted.org/packages/66/b7/"
+            "4a1bc231e0681ebf339337b0cd05b91dc6a0d701fa852bb812e244b7a030/"
+            "srt-3.5.3.tar.gz"
+        ),
+    ),
     SdistException(
         name="pyyaml",
         version="6.0.3",

@@ -85,11 +85,7 @@ def _canonical_tool_name(raw: Any) -> str:
 
 
 def offer_instead_of_action(request: str, response: str) -> bool:
-    """Conservative guard; explanations, plans, examples, draft cards and real results pass."""
-    from .draft_cards import parse_draft_block
-
-    if parse_draft_block(response) is not None:
-        return False
+    """Conservative guard; explanations, plans, examples and real results pass."""
     if not _REQUEST.search(request) or _ADVICE.search(request):
         return False
     answer = response.strip().lstrip("* ")
@@ -124,37 +120,6 @@ _OFFER_CORRECTION = (
     "Honor any answers already received, including a decision to stop or change scope. "
     "Do not repeat completed actions or invent success.\nOriginal request:\n"
 )
-
-_PARTIAL_STOP_END = re.compile(
-    r"(?:"
-    r"would you like me to (?:continue|proceed|finish|complete|keep going|"
-    r"do the rest|write the rest)"
-    r"|shall i (?:continue|proceed|finish|complete|go ahead and finish|do the rest)"
-    r"|want me to (?:continue|proceed|finish|keep going|do the rest)"
-    r"|let me know if you(?:'d| would)? (?:want|like) me to "
-    r"(?:continue|proceed|finish|do the rest|write the rest)"
-    r"|soll ich (?:weitermachen|fortfahren|"  # i18n-allow
-    r"den rest (?:erledigen|machen|schreiben)|fertigstellen)"  # i18n-allow
-    r"|m[oö]chtest du, dass ich (?:weitermache|fortfahre|den rest)"  # i18n-allow
-    r"|sag(?: mir)? bescheid, wenn ich (?:weitermachen|fortfahren|den rest)"  # i18n-allow
-    r")[^.!?\n]{0,60}[.?!]?\s*$",
-    re.I,
-)
-
-_PARTIAL_STOP_CORRECTION = (
-    "The previous answer did only part of the requested work and stopped to ask whether "
-    "to continue. Finish the remaining work now within your existing permissions without "
-    "asking permission to proceed. Preserve what is already done and deliver the complete, "
-    "verified result.\nOriginal request:\n"
-)
-
-
-def partial_stop_instead_of_finishing(request: str, response: str) -> bool:
-    """Catch replies that did partial work and paused with 'shall I continue?'."""
-    if not _REQUEST.search(request) or _ADVICE.search(request):
-        return False
-    tail = (response or "").strip()[-260:]
-    return bool(tail and _PARTIAL_STOP_END.search(tail))
 
 
 class TurnCompletion:
@@ -406,19 +371,16 @@ class TurnCompletion:
     def _offer_or_partial_correction(self, sid: str) -> str | None:
         """One follow-up when the agent offered instead of acting, or paused mid-task."""
         if (
-            not self.allow_correction
-            or self.corrected
-            or self.receipts.declined
-            or self.receipts.blocked
-            or self.service.pending_approvals(sid)
+            self.allow_correction
+            and not self.corrected
+            and not self.did_work
+            and not self.receipts.declined
+            and not self.receipts.blocked
+            and not self.service.pending_approvals(sid)
+            and offer_instead_of_action(self.request, self.last_text)
         ):
-            return None
-        if not self.did_work and offer_instead_of_action(self.request, self.last_text):
             self.corrected = True
             return _OFFER_CORRECTION + self.context
-        if self.did_work and partial_stop_instead_of_finishing(self.request, self.last_text):
-            self.corrected = True
-            return _PARTIAL_STOP_CORRECTION + self.context
         return None
 
     async def _lead_correction(self, sid: str) -> str | None:
@@ -429,7 +391,6 @@ class TurnCompletion:
         still unproven after its follow-up is not left standing silently: one
         notice says so.
         """
-        from .draft_cards import strip_draft_blocks
         from .lead_turn_contract import language_correction, unbacked_claim_instruction
 
         if (
@@ -438,8 +399,7 @@ class TurnCompletion:
             or self.service.pending_approvals(sid)
         ):
             return None
-        prose = strip_draft_blocks(self.last_text)
-        unbacked = unbacked_claim_instruction(prose, tuple(self.tool_log)) if prose else None
+        unbacked = unbacked_claim_instruction(self.last_text, tuple(self.tool_log))
         if unbacked is not None:
             instruction, detail = unbacked
             if not self.claim_corrected:
@@ -458,19 +418,16 @@ class TurnCompletion:
                 )
             )
             return None
-        if not self.corrected and not self.receipts.blocked:
-            if not self.did_work and offer_instead_of_action(self.request, self.last_text):
-                self.corrected = True
-                return _OFFER_CORRECTION + self.context
-            if self.did_work and partial_stop_instead_of_finishing(self.request, self.last_text):
-                self.corrected = True
-                return _PARTIAL_STOP_CORRECTION + self.context
+        if (
+            not self.corrected
+            and not self.did_work
+            and not self.receipts.blocked
+            and offer_instead_of_action(self.request, self.last_text)
+        ):
+            self.corrected = True
+            return _OFFER_CORRECTION + self.context
         language = getattr(self.handle, "output_language", "")
-        wrong = (
-            None
-            if self.language_corrected or not prose
-            else language_correction(prose, language)
-        )
+        wrong = None if self.language_corrected else language_correction(self.last_text, language)
         if wrong is not None:
             self.language_corrected = True
             return wrong

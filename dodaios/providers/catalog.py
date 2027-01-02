@@ -484,6 +484,21 @@ PROVIDERS: tuple[ProviderSpec, ...] = (
         ),
     ),
     ProviderSpec(
+        id="omniroute",
+        label="OmniRoute",
+        tier="brain",
+        auth_mode="api_key",
+        secret_keys=("omniroute_api_key",),
+        dashboard_url="http://localhost:20128",
+        supports_base_url=True,
+        default_base_url="http://localhost:20128/v1",
+        credential_help=(
+            "OmniRoute gateway key. Set the server URL to your gateway (the "
+            "default is OmniRoute on this machine). One key reaches every "
+            "model that gateway is configured to serve."
+        ),
+    ),
+    ProviderSpec(
         id="grok",
         label="xAI Grok",
         tier="brain",
@@ -833,6 +848,24 @@ PROVIDERS: tuple[ProviderSpec, ...] = (
             "voices sound good rather "
             "than indistinguishable from a person; a hosted provider is still "
             "the more natural-sounding option."
+        ),
+    ),
+    ProviderSpec(
+        id="kokoro-local",
+        label="Kokoro (on this machine)",
+        tier="tts",
+        auth_mode="none",
+        secret_keys=(),
+        dashboard_url=None,
+        signup_url=None,
+        credential_help=(
+            "Speaks on this machine: no API key, no cloud account, nothing "
+            "sent anywhere. Kokoro-82M is an open model whose English voices "
+            "sound more natural than Piper's; the default is George, a British "
+            "English man. The download is about 350 MB. It needs more processor "
+            "time than Piper: on an older CPU a long answer can pause briefly "
+            "between sentences. Replies in other languages use the Piper voice "
+            "for that language when it is downloaded."
         ),
     ),
     # ── STT ───────────────────────────────────────────────────────────────

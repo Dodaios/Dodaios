@@ -1,4 +1,8 @@
 import { useState } from "react";
+import { LookPickerRow } from "@/views/settings/LookPickerRow";
+import { OrbOnlyCallRow, SpeakCallsRow } from "@/views/settings/CallBehaviorRows";
+import { HtmlLinkRow } from "@/views/settings/HtmlLinkRow";
+import { ThreadColumnsRow } from "@/views/settings/ThreadColumnsRow";
 import { AppWindow, ExternalLink, MessageCircleQuestion, Monitor, Moon, Sun, Zap } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Switch } from "@/components/ui/switch";
@@ -32,6 +36,11 @@ export function AppSettingsGroup() {
     <SettingsSection title={t("settings_view.app_settings_group_title")}>
       <SettingsCard>
         <AppearanceRow />
+        <LookPickerRow />
+        <OrbOnlyCallRow />
+        <SpeakCallsRow />
+        <HtmlLinkRow />
+        <ThreadColumnsRow />
         <AutostartRow />
         <KeepAwakeRow />
         {canOpenLinksInApp() && <LinksRow />}

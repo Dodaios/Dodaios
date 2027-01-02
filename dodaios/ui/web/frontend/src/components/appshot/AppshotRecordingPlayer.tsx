@@ -1,14 +1,19 @@
 import * as Dialog from "@radix-ui/react-dialog";
 import { Download, X } from "lucide-react";
 
+import { useCapabilities } from "@/hooks/useCapabilities";
 import { useT } from "@/i18n";
 import { appshotLibraryFileName, appshotLibraryImageUrl, type AppshotLibraryItem } from "@/lib/appshotApi";
+import { saveAppUrlOrDownload } from "@/lib/clipboard";
+import { useEventStore } from "@/store/events";
 
 export function AppshotRecordingPlayer({ item, onClose }: {
   item: AppshotLibraryItem | null;
   onClose: () => void;
 }) {
   const t = useT();
+  const native = useCapabilities().data?.native_file_actions === true;
+  const pushToast = useEventStore((s) => s.pushToast);
   return (
     <Dialog.Root open={item !== null} onOpenChange={(open) => { if (!open) onClose(); }}>
       {item && (
@@ -25,11 +30,32 @@ export function AppshotRecordingPlayer({ item, onClose }: {
               aria-label={t("appshot_editor.close")}>
               <X className="h-5 w-5" aria-hidden />
             </Dialog.Close>
-            <video key={item.id} src={appshotLibraryImageUrl(item)} controls preload="metadata"
+            <video key={item.id} src={appshotLibraryImageUrl(item)} controls controlsList={native ? "nodownload" : undefined} preload="metadata"
               poster={appshotLibraryImageUrl(item, true)}
               className="min-h-0 w-full flex-1 rounded-lg bg-secondary object-contain"
               aria-label={t("appshots.recording_title")} data-testid="appshot-library-player" />
             <a href={appshotLibraryImageUrl(item)} download={appshotLibraryFileName(item)}
+              onClick={(event) => {
+                if (!native) return;
+                event.preventDefault();
+                void saveAppUrlOrDownload({
+                  url: appshotLibraryImageUrl(item),
+                  filename: appshotLibraryFileName(item),
+                  native: true,
+                  strict: true,
+                })
+                  .then((saved) => {
+                    if (saved) {
+                      pushToast("success", `${t("session_detail.saved_to_downloads")} ${saved.savedPath}`, {
+                        filePath: saved.savedPath,
+                        filename: saved.filename,
+                      });
+                    }
+                  })
+                  .catch(() => {
+                    pushToast("error", t("common.error"));
+                  });
+              }}
               className="inline-flex items-center gap-2 self-start text-sm underline underline-offset-4">
               <Download className="h-4 w-4" aria-hidden />{t("appshots.recording_download")}
             </a>

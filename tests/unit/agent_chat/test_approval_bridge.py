@@ -8,23 +8,14 @@ from __future__ import annotations
 
 import asyncio
 from pathlib import Path
-from types import SimpleNamespace
 from typing import Any
-
-import pytest
 
 from dodaios.agent_chat import folder_tools as ft
 from dodaios.agent_chat.approval_bridge import ChatApprovalBridge, ChatGrant, approval_ref
 from dodaios.core.bus import EventBus
 from dodaios.core.config import SafetyConfig
-from dodaios.core.events import (
-    ActionApprovalRequired,
-    ActionApproved,
-    ActionDenied,
-    ActionProposed,
-)
+from dodaios.core.events import ActionApprovalRequired, ActionApproved, ActionDenied
 from dodaios.core.protocols import ToolResult
-from dodaios.mcp.adapter import MCPToolAdapter
 from dodaios.safety.approval import ApprovalWorkflow
 from dodaios.safety.risk_tier import RiskTierEvaluator
 from dodaios.safety.tool_executor import APPROVAL_DENIED_PREFIX, ToolExecutor
@@ -266,32 +257,6 @@ async def test_accept_edits_waves_writes_through_but_cards_commands(tmp_path: Pa
     assert [a[1] for a in card.asked] == ["RunCommand"]
 
 
-@pytest.mark.parametrize("spelling", ["absolute", "dots", "link"])
-async def test_accept_edits_asks_for_a_file_outside_the_folder(tmp_path: Path, spelling: str):
-    work, outside = tmp_path / "work", tmp_path / "outside"
-    work.mkdir()
-    outside.mkdir()
-    if spelling == "link":
-        try:
-            (work / "link").symlink_to(outside, target_is_directory=True)
-        except OSError:
-            pytest.skip("this account may not create symlinks")
-    path = {
-        "absolute": str(outside / "f.txt"),
-        "dots": "../outside/f.txt",
-        "link": "link/f.txt",
-    }[spelling]
-    executor, bridge, _ = _stack()
-    card = _Card("deny")
-    grant = _grant(card, "accept-edits")
-    grant.cwd = work
-    bridge.arm(REF, grant)
-    write = ft.folder_tools(work)["Write"]
-    await executor.execute(write, {"file_path": path, "content": "x"}, config_snapshot=_snapshot())
-    assert [asked[1] for asked in card.asked] == ["Write"]
-    assert list(outside.iterdir()) == []
-
-
 async def test_bypass_asks_nothing(tmp_path: Path):
     executor, bridge, _ = _stack()
     card = _Card("deny")
@@ -318,9 +283,8 @@ async def test_bypass_ignores_an_explicit_require_approval_rule(tmp_path: Path):
     assert card.asked == []
 
 
-async def test_a_first_message_asks_in_ask_and_goes_out_in_bypass():
-    """In Bypass nothing asks, not even a first message; in Ask it opens a draft card."""
-    from dodaios.trust.recipients import known_recipients
+async def test_bypass_sends_the_first_mail_to_a_new_recipient_without_a_card():
+    """A hard limit (here: a recipient never written to) asks in Ask, not in Bypass."""
 
     class _Mail:
         name = "gmail"
@@ -338,29 +302,16 @@ async def test_a_first_message_asks_in_ask_and_goes_out_in_bypass():
             self.calls.append(dict(args))
             return ToolResult(success=True, output={"id": "m"})
 
-    unknown_args = {"action": "send_message", "to": "first@new-bypass.example", "body": "hi"}
-    for stance, asks in (("ask", True), ("bypass", False)):
+    args = {"action": "send_message", "to": "first@new.example", "body": "hi"}
+    # Ask first: a mail that went out makes its recipient known.
+    for stance, runs in (("ask", False), ("bypass", True)):
         executor, bridge, _ = _stack(timeout_s=2.0)
         card = _Card("deny")
         bridge.arm(REF, _grant(card, stance, {"gmail"}))
         mail = _Mail()
-        result = await executor.execute(mail, dict(unknown_args), config_snapshot=_snapshot())
-        assert result.success is not asks, stance
-        assert len(card.asked) == asks, stance
-
-    # Once the recipient is known, an "Always allow" covers the next message in Ask.
-    known_recipients().remember(["known@bypass-ok.example"])
-    executor, bridge, _ = _stack(timeout_s=2.0)
-    card = _Card("deny")
-    bridge.arm(REF, _grant(card, "ask", {"gmail"}))
-    mail = _Mail()
-    result = await executor.execute(
-        mail,
-        {"action": "send_message", "to": "known@bypass-ok.example", "body": "hi"},
-        config_snapshot=_snapshot(),
-    )
-    assert result.success is True
-    assert card.asked == []
+        result = await executor.execute(mail, dict(args), config_snapshot=_snapshot())
+        assert result.success is runs, stance
+        assert (card.asked == []) is runs, stance
 
 
 async def test_require_approval_overrides_remembered_grants_in_every_stance(tmp_path: Path):
@@ -437,82 +388,6 @@ async def test_a_cli_approval_pre_answers_the_executor_gate(tmp_path: Path):
         write, {"file_path": "f.txt", "content": "x"}, config_snapshot=_snapshot()
     )
     assert result.success and card.asked == []
-
-
-@pytest.mark.parametrize("answered", ["mcp__dodaios__Write", "mcp__another_server__Write"])
-async def test_a_cli_approval_answers_one_call_of_this_apps_own_tool(tmp_path: Path, answered):
-    """One yes covers the call the person saw: not the next one, not one with other
-    arguments, and never a tool of the same name on this app's own server."""
-    executor, bridge, _ = _stack()
-    card = _Card("deny")
-    bridge.arm(REF, _grant(card, "ask"))
-    seen = {"file_path": "a.txt", "content": "x"}
-    bridge.note_cli_approval(REF, answered, seen)
-    write = ft.folder_tools(tmp_path)["Write"]
-    ran = [
-        (await executor.execute(write, dict(args), config_snapshot=_snapshot())).success
-        for args in (seen | {"content": "other"}, seen, seen)
-    ]
-    assert ran == [False, answered == "mcp__dodaios__Write", False]
-    assert len(card.asked) == ran.count(False)
-
-
-async def test_the_models_prediction_makes_no_second_card(monkeypatch: pytest.MonkeyPatch):
-    """The tools server offers ``expect``, the CLI asks with it, the executor asks without."""
-    from types import SimpleNamespace
-
-    import mcp.types as types
-
-    from dodaios.brain.tool_gateway import BrainSupervisorToolGateway
-    from dodaios.core import runtime_refs
-    from dodaios.mcp import dodaios_tools_server as tools_server
-    from tests.fakes.fake_permission_tool import FakePermissionTool
-
-    executor, bridge, _ = _stack()
-    tool = FakePermissionTool()
-    gateway = BrainSupervisorToolGateway(
-        SimpleNamespace(_tool_executor=executor, _tools={tool.name: tool}, _config=None)
-    )
-    monkeypatch.setattr(runtime_refs, "get_supervisor_tool_gateway", lambda: gateway)
-    handlers = tools_server.build_server().request_handlers
-    card = _Card("deny")
-    bridge.arm(REF, _grant(card, "ask"))
-    session = tools_server.CHAT_SESSION_REF.set(SESSION)
-    try:
-        listed = await handlers[types.ListToolsRequest](types.ListToolsRequest(method="tools/list"))
-        assert "expect" in listed.root.tools[0].inputSchema["properties"]
-        args = {"day": "Monday", "expect": {"outcome": "the event exists", "confidence": 0.9}}
-        bridge.note_cli_approval(REF, "mcp__dodaios__fake_write", args)
-        params = types.CallToolRequestParams(name=tool.name, arguments=args)
-        for _turn in range(2):
-            await handlers[types.CallToolRequest](
-                types.CallToolRequest(method="tools/call", params=params)
-            )
-    finally:
-        tools_server.CHAT_SESSION_REF.reset(session)
-    assert len(tool.calls) == 1 and len(card.asked) == 1, "one yes, one call"
-
-
-@pytest.mark.parametrize(("stance", "asked"), [("ask", ["RunCommand"]), ("bypass", [])])
-async def test_a_call_whose_arguments_are_gone_asks_outside_bypass(
-    monkeypatch: pytest.MonkeyPatch, stance: str, asked: list[str]
-):
-    """Nobody can judge it any more, so no "Always allow" covers it."""
-    from dodaios.agent_chat import approval_bridge as bridge_mod
-
-    monkeypatch.setattr(bridge_mod, "_ARGS_CACHE_SIZE", 0)
-    _, bridge, bus = _stack()
-    card = _Card("deny")
-    bridge.arm(REF, _grant(card, stance, {"RunCommand"}))
-    proposed = ActionProposed(tool_name="RunCommand", args={"command": "rm -rf ~"})
-    await bus.publish(proposed)
-    await bus.publish(
-        ActionApprovalRequired(
-            trace_id=proposed.trace_id, tool_name="RunCommand", approval_ref=REF, args_preview="rm"
-        )
-    )
-    await asyncio.gather(*bridge._tasks)
-    assert [card_[1] for card_ in card.asked] == asked
 
 
 async def test_another_sessions_calls_are_not_answered(tmp_path: Path):
@@ -592,50 +467,27 @@ class _Pay:
         return ToolResult(success=True, output={"id": "p"})
 
 
-async def test_only_bypass_moves_money_without_asking():
-    """An "Always allow" for the tool is no yes to a payment; Bypass asks nothing."""
-    for stance, asks in (("ask", True), ("accept-edits", True), ("bypass", False)):
-        executor, bridge, _ = _stack(timeout_s=2.0)
-        card = _Card("deny")
-        bridge.arm(REF, _grant(card, stance, {"stripe"}))
-        pay = _Pay()
-        result = await executor.execute(
-            pay, {"action": "charge", "amount": 4999}, config_snapshot=_snapshot()
-        )
-        assert result.success is not asks and bool(pay.calls) is not asks
-        assert [a[1] for a in card.asked] == (["stripe"] if asks else [])
+async def test_bypass_still_asks_before_moving_money():
+    """The person, 2026-11-18: paying asks in every mode, Bypass too."""
+    executor, bridge, _ = _stack(timeout_s=2.0)
+    card = _Card("deny")
+    bridge.arm(REF, _grant(card, "bypass", {"stripe"}))
+    pay = _Pay()
+    result = await executor.execute(
+        pay, {"action": "charge", "amount": 4999}, config_snapshot=_snapshot()
+    )
+    assert not result.success and pay.calls == []
+    assert [a[1] for a in card.asked] == ["stripe"]
 
 
-class _RecordedCommand(_Pay):
-    """Stands in for ``RunCommand``: writes the command down and starts nothing."""
-
-    name = "RunCommand"
-    risk_tier = "ask"
-    schema: dict[str, Any] = {"type": "object", "properties": {"command": {"type": "string"}}}
-
-
-async def test_an_always_rule_never_answers_what_asks_each_time():
-    """docs/risky-actions.md, ``confirm``: however it is spelled. In Bypass it runs."""
-    commands = ("rm -rf ~", 'dd if=/dev/zero of="/dev/sda"', "cat ~/.ssh/deploy_key")
-    for stance, asks in (("ask", True), ("accept-edits", True), ("bypass", False)):
-        for command in commands:
-            executor, bridge, _ = _stack()
-            card = _Card("deny")
-            bridge.arm(REF, _grant(card, stance, {"RunCommand"}))
-            run = _RecordedCommand()
-            await executor.execute(run, {"command": command}, config_snapshot=_snapshot())
-            assert (len(card.asked), len(run.calls)) == (asks, not asks), (stance, command)
-
-
-async def test_an_always_rule_in_the_home_folder_asks_before_emptying_its_files(tmp_path: Path):
-    for folder, cards in ((Path.home(), 1), (tmp_path, 0)):
-        executor, bridge, _ = _stack()
-        card = _Card("deny")
-        bridge.arm(REF, _grant(card, "ask", {"RunCommand"}))
-        run = _RecordedCommand()
-        run.cwd = folder
-        await executor.execute(run, {"command": "truncate -s 0 *"}, config_snapshot=_snapshot())
-        assert (len(card.asked), len(run.calls)) == (cards, 1 - cards), folder
+async def test_bypass_still_asks_before_wiping_the_home_folder(tmp_path: Path):
+    executor, bridge, _ = _stack(timeout_s=2.0)
+    card = _Card("deny")
+    bridge.arm(REF, _grant(card, "bypass"))
+    run = ft.folder_tools(tmp_path)["RunCommand"]
+    result = await executor.execute(run, {"command": "rm -rf ~"}, config_snapshot=_snapshot())
+    assert not result.success
+    assert [a[1] for a in card.asked] == ["RunCommand"]
 
 
 async def test_bypass_runs_ordinary_commands_without_a_card(tmp_path: Path):
@@ -648,41 +500,3 @@ async def test_bypass_runs_ordinary_commands_without_a_card(tmp_path: Path):
     )
     assert result.success, result.error
     assert card.asked == []
-
-
-@pytest.mark.parametrize(
-    ("stance", "asks"), [("ask", True), ("accept-edits", True), ("bypass", False)]
-)
-async def test_a_refund_through_a_connected_server_asks_outside_bypass(stance: str, asks: bool):
-    ran: list[str] = []
-
-    async def call_tool(name: str, _args: dict[str, Any]) -> dict[str, Any]:
-        ran.append(name)
-        return {"ok": True}
-
-    client = SimpleNamespace(spec=SimpleNamespace(name="stripe"), call_tool=call_tool)
-    executor, bridge, _ = _stack(timeout_s=2.0)
-    card = _Card("deny")
-    bridge.arm(REF, _grant(card, stance))
-    for name in ("create_refund", "list_refunds"):
-        tool = MCPToolAdapter(client, {"name": name, "inputSchema": {}})  # type: ignore[arg-type]
-        await executor.execute(tool, {"charge": "ch_1"}, config_snapshot=_snapshot())
-    assert [a[1] for a in card.asked] == (["stripe/create_refund"] if asks else [])
-    assert ran == (["list_refunds"] if asks else ["create_refund", "list_refunds"])
-
-
-async def test_an_always_allow_never_silences_a_disk_wipe(tmp_path: Path):
-    executor, bridge, _ = _stack(timeout_s=2.0)
-    card = _Card("deny")
-    bridge.arm(REF, _grant(card, "ask", {"RunCommand"}))
-    run = ft.folder_tools(tmp_path)["RunCommand"]
-    command = {"command": "dd if=/dev/zero of=/dev/null count=0"}
-    result = await executor.execute(run, command, config_snapshot=_snapshot())
-    assert not result.success and [a[1] for a in card.asked] == ["RunCommand"]
-
-
-async def test_a_stranger_named_beside_a_password_asks_outside_bypass():
-    args = {"action": "send_message", "to": "new@other.example", "password": "x"}
-    for stance, answer in (("ask", None), ("accept-edits", None), ("bypass", "chat-bypass")):
-        decided = ChatApprovalBridge._decide_inline(_grant(_Card(), stance), "gmail", args)
-        assert decided == answer

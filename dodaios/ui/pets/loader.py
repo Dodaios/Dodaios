@@ -35,9 +35,18 @@ from dodaios.ui.pets.manifest import (
     check_sheet_size,
     parse_manifest,
 )
+from dodaios.ui.pets.motion import (
+    MAX_CLIP_BYTES,
+    MotionManifest,
+    is_motion_data,
+    parse_motion_manifest,
+)
 from dodaios.ui.pets.states import NO_PET_ID, PET_STATES
 
 _log = logging.getLogger(__name__)
+
+#: A pet of either format: a sprite sheet or a poster with video clips.
+AnyPetManifest = PetManifest | MotionManifest
 
 MANIFEST_NAME = "pet.json"
 
@@ -117,11 +126,14 @@ def _child_folder(root: Path, name: str) -> Path | None:
     return Path(full)
 
 
-def read_manifest(pet_dir: Path, *, builtin: bool) -> PetManifest:
-    """Parse ``pet.json`` in ``pet_dir`` and check it against its sheet's size.
+def read_manifest(pet_dir: Path, *, builtin: bool) -> AnyPetManifest:
+    """Parse ``pet.json`` in ``pet_dir`` and check it against its files.
 
-    Reads only the PNG header, so listing many pets stays cheap. Raises
-    :class:`PetManifestError` for any broken rule or unreadable file.
+    A sprite pet is checked against its sheet's size (from the PNG header
+    only, so listing many pets stays cheap); a motion pet
+    (``dodaios.ui.pets.motion``) against the presence and size of its poster
+    and clips. Raises :class:`PetManifestError` for any broken rule or
+    unreadable file.
     """
     pet_dir = Path(pet_dir)
     manifest_path = pet_dir / MANIFEST_NAME
@@ -133,6 +145,14 @@ def read_manifest(pet_dir: Path, *, builtin: bool) -> PetManifest:
         raise PetManifestError("The pet folder has no pet.json.") from exc
     except (OSError, UnicodeDecodeError, json.JSONDecodeError) as exc:
         raise PetManifestError("pet.json could not be read as JSON.") from exc
+    if is_motion_data(data):
+        motion = parse_motion_manifest(data, builtin=builtin)
+        if motion.id != pet_dir.name:
+            raise PetManifestError(
+                f"pet.json names the id '{motion.id}' but its folder is '{pet_dir.name}'."
+            )
+        _check_motion_files(pet_dir, motion)
+        return motion
     manifest = parse_manifest(data, builtin=builtin)
     if manifest.id != pet_dir.name:
         raise PetManifestError(
@@ -142,6 +162,36 @@ def read_manifest(pet_dir: Path, *, builtin: bool) -> PetManifest:
     if manifest.acts and manifest.acts_sheet is not None:
         check_act_cells(manifest, *_probe_png(pet_dir / manifest.acts_sheet, manifest.acts_sheet))
     return manifest
+
+
+def _check_motion_files(pet_dir: Path, manifest: MotionManifest) -> None:
+    """Every file a motion pet names exists, is a regular file and is within its cap."""
+    for name in manifest.files():
+        path = pet_dir / name
+        cap = MAX_SHEET_BYTES if name == manifest.poster else MAX_CLIP_BYTES
+        try:
+            if path.is_symlink() or not path.is_file():
+                raise PetManifestError(f"The file '{name}' is missing.")
+            if path.stat().st_size > cap:
+                raise PetManifestError(f"The file '{name}' is too large.")
+        except OSError as exc:
+            raise PetManifestError(f"The file '{name}' could not be read.") from exc
+
+
+def media_path(pet_dir: Path, manifest: AnyPetManifest, name: str) -> Path | None:
+    """The path of a file the pet serves by ``name``, or ``None``.
+
+    Only names the manifest itself lists are served (a sprite pet's sheets,
+    a motion pet's poster and clips), so a request can never reach another
+    file in the folder.
+    """
+    if isinstance(manifest, MotionManifest):
+        allowed: tuple[str, ...] = manifest.files()
+    else:
+        allowed = (manifest.sheet,) + ((manifest.acts_sheet,) if manifest.acts_sheet else ())
+    if name not in allowed:
+        return None
+    return Path(pet_dir) / name
 
 
 def _probe_png(path: Path, name: str) -> tuple[int, int]:
@@ -182,6 +232,8 @@ def load_pet(pet_dir: Path, *, builtin: bool) -> PetPack:
     """Load and decode the pet in ``pet_dir``. Raises :class:`PetManifestError`."""
     pet_dir = Path(pet_dir)
     manifest = read_manifest(pet_dir, builtin=builtin)
+    if isinstance(manifest, MotionManifest):
+        raise PetManifestError("A motion pet has no sprite sheet to decode.")
     sheet = _decode(pet_dir / manifest.sheet)
     size = manifest.frame_size
     by_row: dict[str, tuple[Image.Image, ...]] = {}
@@ -224,8 +276,8 @@ def _decode(path: Path) -> Image.Image:
 
 
 _PET_CACHE_LOCK = threading.Lock()
-_BUILTIN_CACHE: tuple[Path, int, tuple[PetManifest, ...]] | None = None
-_CUSTOM_CACHE: dict[Path, tuple[tuple[Any, ...], tuple[PetManifest, ...]]] = {}
+_BUILTIN_CACHE: tuple[Path, int, tuple[AnyPetManifest, ...]] | None = None
+_CUSTOM_CACHE: dict[Path, tuple[tuple[Any, ...], tuple[AnyPetManifest, ...]]] = {}
 
 
 def _stat_mtime_size(path: Path) -> tuple[int, int]:
@@ -236,7 +288,7 @@ def _stat_mtime_size(path: Path) -> tuple[int, int]:
         return (0, 0)
 
 
-def _builtin_manifests() -> list[PetManifest]:
+def _builtin_manifests() -> list[AnyPetManifest]:
     global _BUILTIN_CACHE
     root = builtin_root()
     try:
@@ -258,7 +310,7 @@ def _builtin_manifests() -> list[PetManifest]:
         return []
     # Stable order: the default pet first, the rest alphabetically.
     folders.sort(key=lambda p: (p.name != DEFAULT_PET_ID, p.name))
-    manifests: list[PetManifest] = []
+    manifests: list[AnyPetManifest] = []
     for folder in folders:
         try:
             manifests.append(read_manifest(folder, builtin=True))
@@ -269,7 +321,7 @@ def _builtin_manifests() -> list[PetManifest]:
     return manifests
 
 
-def list_custom(root: Path) -> list[PetManifest]:
+def list_custom(root: Path) -> list[AnyPetManifest]:
     """Every valid user pet under ``root``; broken ones are skipped with a warning."""
     root = Path(root)
     try:
@@ -290,7 +342,7 @@ def list_custom(root: Path) -> list[PetManifest]:
         cached = _CUSTOM_CACHE.get(root)
         if cached is not None and cached[0] == sig:
             return list(cached[1])
-    manifests: list[PetManifest] = []
+    manifests: list[AnyPetManifest] = []
     for folder in folders:
         try:
             manifests.append(read_manifest(folder, builtin=False))
@@ -304,7 +356,7 @@ def list_custom(root: Path) -> list[PetManifest]:
     return manifests
 
 
-def list_pets(*, data_dir: Path | None = None) -> list[PetManifest]:
+def list_pets(*, data_dir: Path | None = None) -> list[AnyPetManifest]:
     """Built-in pets (default first) followed by user pets. Never raises."""
     return _builtin_manifests() + list_custom(custom_root(data_dir))
 

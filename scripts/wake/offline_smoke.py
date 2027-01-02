@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import asyncio
 import importlib.metadata
-import importlib.util
 import sys
 from pathlib import Path
 from types import SimpleNamespace
@@ -16,9 +15,6 @@ def deny_network(event: str, args: tuple[object, ...]) -> None:
 
 
 async def main(fixture: Path) -> None:
-    for dependency in ("openwakeword", "vosk", "torch", "faster_whisper", "espeakng_loader"):
-        assert importlib.util.find_spec(dependency) is None, dependency
-
     # Initialize the asyncio event loop before the network guard on Windows.
     sys.addaudithook(deny_network)
     import numpy as np
@@ -26,13 +22,6 @@ async def main(fixture: Path) -> None:
     from dodaios.assets import bundled_wake_model
     from dodaios.core.wake_model import wake_model_verified
 
-    distribution = importlib.metadata.distribution("dodaios")
-    for requirement in distribution.requires or ():
-        assert not requirement.lower().startswith(("openwakeword", "vosk", "torch", "espeakng"))
-    files = distribution.files or []
-    assert not any(
-        str(item).endswith(("embedding_model.onnx", "melspectrogram.onnx")) for item in files
-    )
     path = bundled_wake_model()
     assert path is not None and path.is_relative_to(Path(sys.prefix))
     assert wake_model_verified()

@@ -74,7 +74,6 @@ class BootStacksMixin(_HostBase):
         # on the boot path before the voice pipeline could start. Fold it into
         # the front of the (already background) retention task so _init returns
         # immediately; the same task reference is still cancelled on shutdown.
-        # It waits a minute first, so the start's own work goes ahead of it.
         async def _boot_sweep_then_retain() -> None:
             await asyncio.sleep(SCREENSHOT_SWEEP_FIRST_RUN_DELAY_S)
             try:
@@ -703,17 +702,6 @@ class BootStacksMixin(_HostBase):
     async def _run_society_routine(
         self, task_id: str, tags: tuple[str, ...], prompt: str, cancel: Any
     ) -> str | None:
-        if tags[:1] == ("thread-loop",):
-            from dodaios.agent_chat.app_service import service_from_state
-            from dodaios.agent_chat.thread_loop import dispatch
-
-            return await dispatch(service_from_state(self.app.state), task_id, tags, prompt)
-        if tags[:1] == ("thread-limit-resume",):
-            from dodaios.agent_chat import limit_resume
-            from dodaios.agent_chat.app_service import service_from_state
-
-            return await limit_resume.dispatch(service_from_state(self.app.state), tags)
-
         from dodaios.society.routine_runner import run_owned_routine
         from dodaios.society.routines import agent_id_from_tags
         from dodaios.society.runtime import current_runtime
@@ -859,6 +847,14 @@ class BootStacksMixin(_HostBase):
         data_dir = Path(getattr(getattr(self.cfg, "memory", None), "data_dir", None) or "data")
         store = AgentChatStore(data_dir / "agent_chat.db")
         self._queue_chat_blob_migration(store, app_loop)
+        # Opt-in: shorten old tool output in the background (off at 0, the default).
+        retention_days = int(
+            getattr(getattr(self.cfg, "memory", None), "chat_tool_output_retention_days", 0) or 0
+        )
+        if retention_days > 0:
+            from dodaios.agent_chat.retention import start_retention
+
+            start_retention(store, retention_days)
 
         def _name() -> str:
             try:
@@ -871,14 +867,9 @@ class BootStacksMixin(_HostBase):
         # Install on first chat use, keeping result tracking off the boot path.
         self.bus.unsubscribe(DelegationResultReady, self._forward_delegation_to_chat)
         self.bus.subscribe(DelegationResultReady, self._forward_delegation_to_chat)
-        from dodaios.agentic_ide.thread_folders import private_chat_folder, require_chat_folder
-
         service = AgentChatService(
-            store,
-            assistant_name=_name,
-            default_cwd=private_chat_folder,
-            folder_guard=require_chat_folder,
-            bus=lambda: self.bus,
+            store, assistant_name=_name, bus=lambda: self.bus,
+            home_lights=lambda: self.cfg.home_lights,
         )
         # Messages and delegation waits a restart interrupted go on from here.
         service.start_restart_recovery()
@@ -906,10 +897,6 @@ class BootStacksMixin(_HostBase):
             publish=self.bus.publish,
             society=lambda: getattr(self.app.state, "society", None),
         )
-        # A coding thread a usage limit stopped can go on by itself at the reset.
-        from dodaios.agent_chat.limit_resume import install as install_limit_resume
-
-        install_limit_resume(service, self.app.state, self.bus)
         # Waiting approvals also reach the owner's Telegram (dodaios/notify).
         try:
             from dodaios.notify import wiring as notify_wiring

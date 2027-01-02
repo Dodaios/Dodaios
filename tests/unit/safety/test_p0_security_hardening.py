@@ -154,6 +154,11 @@ def test_cli_ctl_client_blocks_encoded_traversal_and_url_injection(
 
 
 def test_turn_host_mcp_proxy_rejects_traversal_and_cross_origin() -> None:
+    assert (
+        _normalize_allowed_mcp_target("/api/control/assistant-tools")
+        == "/api/control/assistant-tools"
+    )
+    assert _normalize_allowed_mcp_target("/api/control/assistant-tools/other") is None
     assert _normalize_allowed_mcp_target("/api/control/mcp") == "/api/control/mcp"
     assert _normalize_allowed_mcp_target("/api/control/mcp/agents?x=1") == (
         "/api/control/mcp/agents?x=1"
@@ -396,9 +401,11 @@ def test_drops_rejects_symlink_escape(tmp_path: Path) -> None:
     jarvis_dir = ws / ".jarvis"
     jarvis_dir.mkdir()
     try:
-        (jarvis_dir / "drops").symlink_to(outside)
-    except OSError:
-        pytest.skip("this account may not create symlinks")
+        (jarvis_dir / "drops").symlink_to(outside, target_is_directory=True)
+    except OSError as exc:
+        if os.name == "nt" and exc.winerror == 1314:
+            pytest.skip("Creating symlinks requires Windows developer mode or privilege")
+        raise
     with pytest.raises(DropError):
         _verified_drop_dir(ws, create=True)
 

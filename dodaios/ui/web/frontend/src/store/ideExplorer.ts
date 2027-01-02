@@ -22,6 +22,8 @@ export interface OpenedFile {
   workspaceId: string;
   /** Workspace-relative POSIX path. */
   path: string;
+  /** Open the path's own row too when it is a folder, so its contents show. */
+  expandSelf?: boolean;
 }
 
 export interface RevealRequest extends OpenedFile {

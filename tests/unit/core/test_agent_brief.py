@@ -25,6 +25,13 @@ def test_rule_asks_for_the_work_and_reserves_read_only_for_an_explicit_ask():
     assert "deep dive" in rule
 
 
+def test_rule_names_the_mcp_skill_loading_tool():
+    assert "agent-brief" in AGENT_BRIEF_RULE
+    assert "Dodaios MCP server's run-skill tool" in AGENT_BRIEF_RULE
+    assert "skill:agent-brief" not in AGENT_BRIEF_RULE
+    assert "load skill:agent-brief" not in AGENT_BRIEF_RULE
+
+
 def test_workspace_prompt_field_carries_the_rule():
     prompt = WorkspaceOrchestrationTool.schema["properties"]["prompt"]
     assert prompt["type"] == "string"

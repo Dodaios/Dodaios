@@ -676,3 +676,97 @@ async def test_a_failure_is_reported_once_however_many_frames_hit_it():
     ]
 
 
+class _StrictWS(_FakeWS):
+    """Refuses writes after close, as the ASGI server does."""
+
+    async def send_json(self, m) -> None:
+        if self.closed is not None:
+            raise RuntimeError("Unexpected ASGI message 'websocket.send'")
+        self.sent_json.append(m)
+
+    async def close(self, code: int = 1000, reason: str = "") -> None:
+        if self.closed is not None:
+            raise RuntimeError("Unexpected ASGI message 'websocket.close'")
+        self.closed = (code, reason)
+
+
+class _ClosingSession(_RecSession):
+    """Tells the page the call is over while ending, like the live sessions."""
+
+    def __init__(self, send_json) -> None:
+        super().__init__()
+        self._send_json = send_json
+
+    async def end(self, reason: str = "") -> None:
+        await super().end(reason=reason)
+        await self._send_json({"type": "audio_closed"})
+
+
+def _closing_state(**attributes):
+    built: list[_ClosingSession] = []
+
+    def factory(**kw):
+        session = _ClosingSession(kw["send_json"])
+        for name, value in attributes.items():
+            setattr(session, name, value)
+        built.append(session)
+        return session
+
+    state = _state(None)
+    state.test_session_factory = factory
+    return state, built
+
+
+async def test_failure_reason_is_sent_before_the_page_is_told_the_call_closed() -> None:
+    state, _built = _closing_state(is_realtime=True, failed=True, failure_detail="stream ended")
+    ws = _StrictWS(
+        [
+            {"type": "websocket.receive", "bytes": b"\x01\x00"},
+            {"type": "websocket.disconnect", "code": 1000},
+        ],
+        state=state,
+    )
+    await browser_voice_ws(ws)
+    kinds = [m["type"] for m in ws.sent_json]
+    assert kinds.index("provider_error") < kinds.index("audio_closed")
+    assert ws.closed == (1011, "realtime voice failed")
+
+
+async def test_ending_on_a_closed_socket_does_not_raise() -> None:
+    state, built = _closing_state()
+    ws = _StrictWS([{"type": "websocket.disconnect", "code": 1000}], state=state)
+    ws.closed = (1006, "peer gone")
+    await browser_voice_ws(ws)
+    assert built[0].ended
+
+
+async def test_stopped_sender_does_not_hold_the_teardown(monkeypatch, caplog) -> None:
+    monkeypatch.setattr(route_mod, "_AUDIO_DRAIN_TIMEOUT_S", 30.0)
+    monkeypatch.setattr(route_mod, "_TRANSPORT_SEND_TIMEOUT_S", 0.05)
+
+    class _StuckSession(_RecSession):
+        async def handle_audio_frame(self, data: bytes) -> None:
+            await asyncio.sleep(30)
+
+    session = _StuckSession()
+    ws = _FakeWS(
+        [{"type": "websocket.receive", "bytes": bytes([i, 0])} for i in range(4)]
+        + [{"type": "websocket.disconnect", "code": 1000}],
+        state=_state(session),
+    )
+    with caplog.at_level("WARNING", logger="dodaios.browser_voice.route"):
+        await asyncio.wait_for(browser_voice_ws(ws), timeout=5)
+    assert session.ended
+    assert "TimeoutError" in caplog.text
+    assert "audio sender stopped" in caplog.text
+
+
+async def test_stalled_write_is_not_mistaken_for_a_closed_socket(monkeypatch) -> None:
+    monkeypatch.setattr(route_mod, "_TRANSPORT_SEND_TIMEOUT_S", 0.01)
+
+    class _StalledWS:
+        async def send_bytes(self, _data: bytes) -> None:
+            await asyncio.sleep(30)
+
+    with pytest.raises(TimeoutError):
+        await route_mod._SafeWebSocket(_StalledWS()).send_binary(b"x")

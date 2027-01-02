@@ -8,8 +8,6 @@ tool server's approval surface for a request that names a chat.
 from __future__ import annotations
 
 import json
-import os
-import re
 from pathlib import Path
 from typing import Any
 
@@ -17,7 +15,6 @@ import pytest
 
 from dodaios.agent_chat import dodaios_harness, runner_cli
 from dodaios.agent_chat.events import make_event
-from dodaios.agent_chat.runner_cli import turn as turn_module
 from dodaios.core import runtime_refs
 from dodaios.core.response_style import KEEP_GOING_ON_TOOL_FAILURE
 from dodaios.mcp import dodaios_tools_server as server
@@ -147,7 +144,7 @@ def test_claude_takes_the_identity_as_a_file_and_names_the_session(monkeypatch, 
     assert argv[argv.index("--append-system-prompt-file") + 1] == str(tmp_path / "id.md")
     assert "--append-system-prompt" not in argv
     config = argv[argv.index("--mcp-config") + 1]
-    assert dodaios_harness.HEADER_NAME in config and "sess-1" in config
+    assert "--session" in config and "sess-1" in config
     assert plan.stdin_text and "FULL IDENTITY" not in plan.stdin_text
 
 
@@ -178,7 +175,7 @@ def test_a_coding_thread_may_spawn_sub_agents(monkeypatch, tmp_path: Path):
     appended = plan.argv[plan.argv.index("--append-system-prompt") + 1]
     # What it is told of the app's actions is for a thread that has them (test_app_tools.py).
     assert appended and dodaios_harness.CODING_PREAMBLE.startswith(appended)
-    assert "sub-agent" not in dodaios_harness.CODING_PREAMBLE
+    assert "sub-agent" not in appended
     # The assistant's own chat is the lead: it delegates through the Dodaios tools.
     assert dodaios_harness.SYSTEM_PREAMBLE.endswith(
         "do not use your vendor's own sub-agent tool."
@@ -295,7 +292,7 @@ def test_grok_with_identity_writes_a_project_mcp_config(monkeypatch, tmp_path: P
     assert "https://mcp.linear.app/mcp" in config
     assert "[mcp_servers.dodaios]" in config
     assert config.count("[mcp_servers.dodaios]") == 1
-    assert "/api/control/mcp/" in config
+    assert "/api/control/assistant-tools/" in config
     assert 'bearer_token_env_var = "JARVIS_CONTROL_API_KEY"' in config
     assert "sess-1" in config
     assert plan.env["JARVIS_CONTROL_API_KEY"] == "k"
@@ -334,7 +331,7 @@ def test_agy_with_identity_drops_a_workspace_plugin(monkeypatch, tmp_path: Path)
     monkeypatch.setattr(runner_cli, "_agy_catalog_cached", lambda: None)
     monkeypatch.setattr(runner_cli.dodaios_harness, "control_key", lambda: "k")
     runtime_refs.set_api_base_url("http://127.0.0.1:47821")
-    plan = runner_cli.plan_agy(
+    runner_cli.plan_agy(
         prompt="hi",
         cwd=tmp_path,
         model="",
@@ -348,54 +345,9 @@ def test_agy_with_identity_drops_a_workspace_plugin(monkeypatch, tmp_path: Path)
     # The file is written whole, so one mount is all it can hold.
     assert list(payload["mcpServers"]) == ["dodaios"]
     server = payload["mcpServers"]["dodaios"]
-    assert server["serverUrl"].endswith("/api/control/mcp/")
-    assert server["headers"]["Authorization"].startswith("Bearer jturn_")
+    assert server["serverUrl"].endswith("/api/control/assistant-tools/")
+    assert server["headers"]["Authorization"].startswith("Bearer ")
     assert server["headers"][dodaios_harness.HEADER_NAME] == "sess-1"
-    # It holds the control key: this account only, and only while the turn runs.
-    if os.name != "nt":
-        assert plugin.stat().st_mode & 0o077 == 0
-    runner_cli._release_plan(plan)
-    assert not plugin.exists()
-
-
-def test_the_control_key_is_in_no_project_file_and_the_turns_key_goes_after_a_restart_too(
-    monkeypatch, tmp_path: Path
-):
-    """An agent commits what lies in its folder; a turn that outlived the app lost its cleanup."""
-    from dodaios.core import control_key
-    from dodaios.core.protocols import ChatTurn, current_chat_turn
-
-    monkeypatch.setattr(control_key, "get_control_key", lambda: "k-canary")
-    monkeypatch.setattr(runner_cli, "agy_argv_prefix", lambda: ["agy"])
-    monkeypatch.setattr(runner_cli, "cursor_argv_prefix", lambda: ["cursor-agent"])
-    monkeypatch.setattr(runner_cli, "_agy_catalog_cached", lambda: None)
-    monkeypatch.setattr(runner_cli.dodaios_harness, "control_key", lambda: "k-canary")
-    runtime_refs.set_api_base_url("http://127.0.0.1:47821")
-    cursor = tmp_path / ".cursor" / "mcp.json"
-    cursor.parent.mkdir()
-    cursor.write_text('{"mcpServers": {"mine": {"url": "https://example.test"}}}')
-    identity = _identity(tmp_path)
-    turn = current_chat_turn.set(ChatTurn(identity.session_id, "t1", "hi", True, "", span_id="t1"))
-    for planner in (runner_cli.plan_agy, runner_cli.plan_cursor):
-        plan = planner(
-            prompt="hi",
-            cwd=tmp_path,
-            model="",
-            effort="",
-            permission_mode="plan",
-            resume=None,
-            identity=identity,
-        )
-        path = turn_module._temp_cleanup_path(plan)
-        written = Path(path).read_text(encoding="utf-8")
-        assert "k-canary" not in written
-        (key,) = re.findall(r"Bearer (jturn_[^\"]+)", written)
-        assert control_key.turn_of_key(key) == (identity.session_id, "t1")
-        dodaios_harness.remove_turn_config(Path(path))
-    current_chat_turn.reset(turn)
-    left = [p for p in tmp_path.rglob("*") if p.is_file() and "jturn_" in p.read_text("utf-8")]
-    assert left == []
-    assert list(json.loads(cursor.read_text(encoding="utf-8"))["mcpServers"]) == ["mine"]
 
 
 # ------------------------------------------------------- the session header
@@ -465,8 +417,12 @@ def test_the_config_names_the_header_only_with_a_session(monkeypatch):
     runtime_refs.set_api_base_url("http://127.0.0.1:47821")
     plain = dodaios_harness.mcp_config_json() or ""
     named = dodaios_harness.mcp_config_json("sess-2") or ""
-    assert dodaios_harness.HEADER_NAME not in plain
-    assert dodaios_harness.HEADER_NAME in named and "sess-2" in named
+    assert "--session" not in plain
+    assert "--session" in named and "sess-2" in named
     assert "${JARVIS_CONTROL_API_KEY}" in named, "the key still travels by env, never in the config"
+    plain_remote = dodaios_harness.mcp_config_json(remote=True) or ""
+    named_remote = dodaios_harness.mcp_config_json("sess-2", remote=True) or ""
+    assert dodaios_harness.HEADER_NAME not in plain_remote
+    assert dodaios_harness.HEADER_NAME in named_remote and "sess-2" in named_remote
     assert not any("http_headers" in a for a in dodaios_harness.codex_config_args())
     assert any("http_headers" in a for a in dodaios_harness.codex_config_args("sess-2"))

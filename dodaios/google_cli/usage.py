@@ -22,6 +22,7 @@ Four rules keep that background call harmless:
 
 from __future__ import annotations
 
+import json
 import os
 import re
 import shutil
@@ -49,6 +50,8 @@ ACCOUNT_ID: Final = "antigravity:default"
 
 #: The first agy that answers ``-p /usage`` itself (its changelog).
 MIN_VERSION: Final[tuple[int, int, int]] = (1, 1, 11)
+#: Versions with the native ``agy usage --json`` subcommand (0-turn JSON).
+JSON_USAGE_MIN_VERSION: Final[tuple[int, int, int]] = (1, 6, 0)
 
 SUCCESS_TTL_S: Final = 300.0
 #: After the first failure in a row, and after every further one. The first
@@ -126,38 +129,110 @@ def _reset_time(raw: str, now: float) -> str | None:
     return raw if at.timestamp() > now - _PAST_RESET_S else None
 
 
-def windows_from_table(text: str, *, now: float | None = None) -> tuple[UsageWindow, ...]:
-    """The table as usage windows, in percent *used*. A limit of unknown length is left out."""
+def _build_window(
+    *,
+    group: str,
+    minutes: int,
+    remaining_percent: float,
+    resets_at: str | None,
+    now: float,
+) -> UsageWindow:
     from dodaios.agent_usage import UsageWindow, usage_severity
 
+    percent = round(min(100.0, max(0.0, 100.0 - remaining_percent)), 1)
+    weekly = minutes == _WEEKLY_MINUTES
+    scope = raw = None
+    if group.lower() == _PRIMARY_GROUP:
+        kind = "weekly" if weekly else "session"
+    elif weekly:
+        kind, scope = "weekly_scoped", group
+    else:
+        kind, raw = "other", f"{group} · 5 h"
+    return UsageWindow(
+        kind=kind,
+        percent=percent,
+        severity=usage_severity(percent),
+        resets_at=_reset_time(resets_at, now) if resets_at else None,
+        window_minutes=minutes,
+        scope_label=scope,
+        raw_label=raw,
+    )
+
+
+def windows_from_table(text: str, *, now: float | None = None) -> tuple[UsageWindow, ...]:
+    """The table as usage windows, in percent *used*. A limit of unknown length is left out."""
     stamp = time.time() if now is None else now
     windows: list[UsageWindow] = []
     for row in parse_table(text):
         minutes = _window_minutes(row["label"])
         if minutes is None:
             continue
-        percent = min(100.0, max(0.0, 100.0 - row["remaining"]))
-        weekly = minutes == _WEEKLY_MINUTES
-        group = row["group"]
-        scope = raw = None
-        if group.lower() == _PRIMARY_GROUP:
-            kind = "weekly" if weekly else "session"
-        elif weekly:
-            kind, scope = "weekly_scoped", group
-        else:
-            kind, raw = "other", f"{group} · 5 h"
         windows.append(
-            UsageWindow(
-                kind=kind,
-                percent=percent,
-                severity=usage_severity(percent),
-                resets_at=_reset_time(row["resets_at"], stamp),
-                window_minutes=minutes,
-                scope_label=scope,
-                raw_label=raw,
+            _build_window(
+                group=row["group"],
+                minutes=minutes,
+                remaining_percent=row["remaining"],
+                resets_at=row["resets_at"],
+                now=stamp,
             )
         )
     return tuple(windows)
+
+
+def _json_window_minutes(bucket: dict[str, Any]) -> int | None:
+    window = str(bucket.get("window") or "").strip().lower()
+    if window in ("5h", "five_hour", "five-hour"):
+        return _SESSION_MINUTES
+    if window == "weekly":
+        return _WEEKLY_MINUTES
+    return _window_minutes(str(bucket.get("name") or ""))
+
+
+def windows_from_json(text: str, *, now: float | None = None) -> tuple[UsageWindow, ...]:
+    """Parse ``agy usage --json`` output into usage windows, falling back to its ``response``."""
+    raw = text.strip()
+    if not raw:
+        return ()
+    try:
+        payload = json.loads(raw)
+    except ValueError as exc:
+        logger.debug("Antigravity usage: invalid JSON from agy usage --json ({})", exc)
+        return ()
+    if not isinstance(payload, dict):
+        return ()
+    stamp = time.time() if now is None else now
+    command = payload.get("command")
+    data = command.get("data") if isinstance(command, dict) else None
+    groups = data.get("groups") if isinstance(data, dict) else None
+    windows: list[UsageWindow] = []
+    if isinstance(groups, list):
+        for group in groups:
+            if not isinstance(group, dict):
+                continue
+            group_name = str(group.get("name") or "").strip()
+            buckets = group.get("buckets")
+            if not group_name or not isinstance(buckets, list):
+                continue
+            for bucket in buckets:
+                if not isinstance(bucket, dict) or bucket.get("disabled"):
+                    continue
+                minutes = _json_window_minutes(bucket)
+                frac = bucket.get("remaining_fraction")
+                if minutes is None or not isinstance(frac, (int, float)) or isinstance(frac, bool):
+                    continue
+                windows.append(
+                    _build_window(
+                        group=group_name,
+                        minutes=minutes,
+                        remaining_percent=float(frac) * 100.0,
+                        resets_at=str(bucket.get("reset_time") or "") or None,
+                        now=stamp,
+                    )
+                )
+    if windows:
+        return tuple(windows)
+    response = payload.get("response")
+    return windows_from_table(response, now=stamp) if isinstance(response, str) else ()
 
 
 # ------------------------------------------------------------------- the run
@@ -290,6 +365,11 @@ def read_windows() -> tuple[tuple[UsageWindow, ...], str]:
     if version < MIN_VERSION:
         wanted = ".".join(str(part) for part in MIN_VERSION)
         return (), f"Update Antigravity to {wanted} or newer to see its limits."
+    if version >= JSON_USAGE_MIN_VERSION:
+        out = _run([binary, "usage", "--json"], env=env, cwd=work, timeout_s=RUN_TIMEOUT_S)
+        windows = windows_from_json(out or "")
+        if windows:
+            return windows, ""
     out = _run([binary, "-p", "/usage"], env=env, cwd=work, timeout_s=RUN_TIMEOUT_S)
     windows = windows_from_table(out or "")
     return windows, "" if windows else failed

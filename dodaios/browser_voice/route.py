@@ -114,6 +114,57 @@ def _enqueue_audio_frame(queue: asyncio.Queue[bytes | None], data: bytes) -> boo
     return dropped
 
 
+class _SafeWebSocket:
+    """Skip writes once the socket is gone, so teardown never raises into the call.
+
+    A stalled write still raises ``TimeoutError``: the call must not go on silently.
+    """
+
+    def __init__(self, ws: WebSocket) -> None:
+        self._ws = ws
+        self._closed = False
+
+    async def _write(self, write: Any, *args: Any, **kwargs: Any) -> None:
+        try:
+            await asyncio.wait_for(write(*args, **kwargs), timeout=_TRANSPORT_SEND_TIMEOUT_S)
+        except (WebSocketDisconnect, RuntimeError) as exc:
+            self._closed = True
+            log.debug("browser_voice: write skipped, the socket is closed: %s", exc)
+
+    async def send_binary(self, data: bytes) -> None:
+        if not self._closed:
+            await self._write(self._ws.send_bytes, data)
+
+    async def send_json(self, msg: dict[str, Any]) -> None:
+        if not self._closed:
+            await self._write(self._ws.send_json, msg)
+
+    async def close(self, *, code: int, reason: str) -> None:
+        if not self._closed:
+            self._closed = True
+            await self._write(self._ws.close, code=code, reason=reason)
+
+
+async def _drain_and_stop_sender(
+    queue: asyncio.Queue[bytes | None], sender: asyncio.Task[None]
+) -> None:
+    """Let queued mic frames finish, without waiting on a sender that already stopped."""
+    join = asyncio.create_task(queue.join())
+    await asyncio.wait(
+        {join, sender}, timeout=_AUDIO_DRAIN_TIMEOUT_S, return_when=asyncio.FIRST_COMPLETED
+    )
+    if not join.done():
+        log.warning(
+            "browser_voice: audio sender %s; dropping %d queued frames",
+            "stopped" if sender.done() else "timed out",
+            queue.qsize(),
+        )
+        # A failing sender may still be ending the session; give it time to finish.
+        await asyncio.wait({sender}, timeout=_TRANSPORT_SEND_TIMEOUT_S)
+    await _cancel_socket_task(join)
+    await _cancel_socket_task(sender)
+
+
 async def _cancel_socket_task(task: asyncio.Task[Any]) -> None:
     """Cancel and reap one temporary WebSocket receive/wait task."""
     if not task.done():
@@ -331,15 +382,7 @@ async def browser_voice_ws(ws: WebSocket) -> None:
 
     session_id = str(uuid4())
 
-    async def _send_binary(data: bytes) -> None:
-        await asyncio.wait_for(
-            ws.send_bytes(data), timeout=_TRANSPORT_SEND_TIMEOUT_S
-        )
-
-    async def _send_json(msg: dict[str, Any]) -> None:
-        await asyncio.wait_for(
-            ws.send_json(msg), timeout=_TRANSPORT_SEND_TIMEOUT_S
-        )
+    safe_ws = _SafeWebSocket(ws)
 
     from dodaios.browser_voice.output_control import BrowserOutputControl
 
@@ -349,7 +392,8 @@ async def browser_voice_ws(ws: WebSocket) -> None:
 
         pipeline = get_speech_pipeline()
     output = BrowserOutputControl(
-        bus=bus, pipeline=pipeline, send_json=_send_json, send_binary=_send_binary,
+        bus=bus, pipeline=pipeline, send_json=safe_ws.send_json,
+        send_binary=safe_ws.send_binary,
         volume=float(getattr(getattr(cfg, "tts", None), "volume", 1.0)),
     )
     from dodaios.core.voice_startup import run_startup_io
@@ -366,12 +410,12 @@ async def browser_voice_ws(ws: WebSocket) -> None:
     if session is None:
         log.warning("browser_voice: no realtime voice connection can hold this call")
         try:
-            await _send_json(
+            await safe_ws.send_json(
                 {"type": "provider_error", "error": _SELECTED_VOICE_NOT_READY_DETAIL}
             )
         except Exception:  # noqa: BLE001 - the close below still ends the call
             log.debug("browser_voice: unavailable-engine notice not sent", exc_info=True)
-        await ws.close(code=1011, reason="realtime access unavailable")
+        await safe_ws.close(code=1011, reason="realtime access unavailable")
         return
 
     audio_queue: asyncio.Queue[bytes | None] = asyncio.Queue(
@@ -392,6 +436,8 @@ async def browser_voice_ws(ws: WebSocket) -> None:
         if failure_reported:
             return
         failure_reported = True
+        if not reason:  # Some errors, such as a timeout, carry no text.
+            reason = type(error).__name__ if error is not None else "unknown error"
         from dodaios.speech import provider_refusal
 
         log.warning("browser_voice: realtime voice failed; ending the call: %s", reason)
@@ -407,9 +453,9 @@ async def browser_voice_ws(ws: WebSocket) -> None:
                 language=str(getattr(session, "_language", "") or ""),
                 continued_on=provider_refusal.CONTINUED_NONE,
             )
-        await session.end(reason=HANGUP_ERROR)
+        # Before the session ends: its "audio_closed" makes the page stop listening.
         try:
-            await _send_json(
+            await safe_ws.send_json(
                 {
                     "type": "provider_error",
                     "error": _voice_failed_detail(error if error is not None else reason),
@@ -417,7 +463,10 @@ async def browser_voice_ws(ws: WebSocket) -> None:
             )
         except Exception:  # noqa: BLE001 - the provider may have torn down the wire
             log.debug("browser_voice: failure status could not be sent", exc_info=True)
-        await ws.close(code=1011, reason="realtime voice failed")
+        try:
+            await session.end(reason=HANGUP_ERROR)
+        finally:
+            await safe_ws.close(code=1011, reason="realtime voice failed")
 
     async def _send_audio_frame(data: bytes) -> None:
         if bool(getattr(session, "failed", False)):
@@ -500,7 +549,9 @@ async def browser_voice_ws(ws: WebSocket) -> None:
                                     "browser_voice: rejected invalid WebRTC offer: %s",
                                     exc,
                                 )
-                                await ws.close(code=1008, reason="invalid WebRTC offer")
+                                await safe_ws.close(
+                                    code=1008, reason="invalid WebRTC offer"
+                                )
                                 break
                     try:
                         await session.handle_control(control)
@@ -512,27 +563,7 @@ async def browser_voice_ws(ws: WebSocket) -> None:
                         break
     finally:
         output.close()
-        try:
-            await asyncio.wait_for(
-                audio_queue.join(), timeout=_AUDIO_DRAIN_TIMEOUT_S
-            )
-        except TimeoutError:
-            log.warning(
-                "browser_voice: audio drain timed out; dropping %d queued frames",
-                audio_queue.qsize(),
-            )
-        if not audio_sender_task.done():
-            try:
-                audio_queue.put_nowait(None)
-            except asyncio.QueueFull:  # Cancellation already makes the terminal sentinel redundant.
-                audio_sender_task.cancel()
-            try:
-                await asyncio.wait_for(
-                    audio_sender_task, timeout=_TRANSPORT_SEND_TIMEOUT_S
-                )
-            except (TimeoutError, asyncio.CancelledError):
-                # Bounded teardown cancels a stuck sender.
-                audio_sender_task.cancel()
+        await _drain_and_stop_sender(audio_queue, audio_sender_task)
         if dropped_audio_frames:
             log.warning(
                 "browser_voice: dropped %d stale mic frames under backpressure",

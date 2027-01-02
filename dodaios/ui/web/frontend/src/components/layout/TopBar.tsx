@@ -1,7 +1,9 @@
-import { LayoutGrid, MessagesSquare } from "lucide-react";
+import { LayoutGrid, Menu, MessagesSquare } from "lucide-react";
 import { useEventStore } from "@/store/events";
 import { CodingModeBadge } from "@/components/layout/CodingModeBadge";
+import { EmergencyStopButton } from "@/components/layout/EmergencyStopButton";
 import { ReadAloudBadge } from "@/components/layout/ReadAloudBadge";
+import { LayoutMenuButton } from "@/components/layout/tiling/LayoutMenuButton";
 import { SectionNavButtons } from "@/components/layout/SectionNavButtons";
 import { AssistantPanelToggle } from "@/components/home/AssistantPanelToggle";
 import { IDE_SECTIONS } from "@/lib/ideSections";
@@ -25,8 +27,10 @@ import { useDesktopChrome, WindowControls } from "@/components/layout/WindowCont
  * of what the main area shows: the IDE's chat, terminal drawer and side
  * panel, or the assistant's panel beside its conversation.
  */
-export function TopBar() {
+export function TopBar({ onOpenNavigation }: { onOpenNavigation?: () => void } = {}) {
+  const t = useT();
   const chrome = useDesktopChrome();
+  const solo = useEventStore((s) => s.solo);
   const preview = document.querySelector<HTMLMetaElement>("meta#preview-identity")?.content;
   const controls = chrome.frameless ? chrome.controls : "none";
 
@@ -38,8 +42,22 @@ export function TopBar() {
       {controls === "leading" && (
         <WindowControls controls={controls} maximized={chrome.maximized} onCommand={chrome.command} />
       )}
-      <SectionNavButtons />
+      {onOpenNavigation && (
+        <button
+          type="button"
+          data-testid="topbar-mobile-menu"
+          className="inline-flex w-10 shrink-0 items-center justify-center text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring md:hidden"
+          aria-label={t("topbar.sidebar_show")}
+          aria-haspopup="dialog"
+          onClick={onOpenNavigation}
+        >
+          <Menu className="h-5 w-5" aria-hidden />
+        </button>
+      )}
+      <div className={onOpenNavigation ? "hidden md:flex" : "flex"}><SectionNavButtons /></div>
       <IdeModeToggle />
+      {/* Arrange sections side by side; tool windows show one view only. */}
+      {!solo && <LayoutMenuButton />}
       <div
         className="pywebview-drag-region flex min-w-0 flex-1 items-center justify-center"
         onDoubleClick={() => {
@@ -57,6 +75,7 @@ export function TopBar() {
       </div>
       <div className="flex shrink-0 items-center gap-1">
         <ReadAloudBadge />
+        <EmergencyStopButton />
         <CodingModeBadge />
         <CaptionPanelToggles />
         {controls === "trailing" && (

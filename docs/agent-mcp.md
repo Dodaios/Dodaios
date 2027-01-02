@@ -15,11 +15,12 @@ the roster a client reads normally holds the assistant alone.
 
 ---
 
-## 1. Three surfaces, one mount
+## 1. Four URLs (three surfaces), one mount
 
 | URL | What it offers | For whom |
 |---|---|---|
 | `/api/control/mcp` | Dodaios' **tools** — `open-app`, `google-calendar`, `memory-search` and other registered tools; only `find-app-action` and `run-app-action` with the header `X-Jarvis-Tool-Set: app-actions` | a session Dodaios itself spawned, reaching back in |
+| `/api/control/assistant-tools/` | The same tools, on the URL used by spawned chat sessions | a session Dodaios itself spawned, reaching back in |
 | `/api/control/mcp/agents` | the **ecosystem** — roster, board, rooms, assignments, approvals | any client holding the control key |
 | `/api/control/mcp/threads` | one tool, `create_agent_threads`: open other coding agents as threads | a coding thread of the IDE, while its turn runs |
 
@@ -68,12 +69,27 @@ agent whose protocol takes no HTTP server reaches the surface through the stdio 
 which the app starts with `DODAIOS_MCP_SURFACE=threads`. What the tool does:
 [threads a coding agent opens](agentic-ide-threads.md#threads-a-coding-agent-opens).
 
-They share one Starlette mount and dispatch on the rest of the path. This is
+Note the trailing slash on both tools URLs. Without it Starlette answers a
+redirect that MCP clients do not follow. The original URL remains available
+to existing clients. Spawned chats use `/api/control/assistant-tools/` because a local HTTP
+interceptor was observed rewriting the response framing only on
+`/api/control/mcp/` (2026-12-14). Local Claude Code sessions additionally run
+through the stdlib `stdio` bridge (`dodaios/mcp/stdio_bridge.py`), which omits
+the `MCP-Protocol-Version` header on loopback POSTs: on Windows hosts with
+local HTTP inspection (2026-12-21), that header caused `Content-Length` to be
+replaced with a bogus `Transfer-Encoding: chunked` header over an unchunked
+JSON body, breaking `tools/list` in both Bun `fetch()` and Python
+`http.client`. Remote planning and other CLIs keep direct HTTP. The agents URL
+needs no slash because it is a path inside the original mount.
+
+The original tools URL and the agents URL share one Starlette mount and dispatch
+on the rest of the path. This is
 not a stylistic choice. A `Mount` on `/api/control/mcp/agents` compiles to
 `^/api/control/mcp/agents(?P<path>/.*)$` — it requires a segment *after* the
 prefix, so a plain `POST /api/control/mcp/agents` never matches it and falls
 through to the shorter mount. The client would then get the tools catalog on
 the agents URL: same transport, same auth, wrong tools, no error anywhere.
+The chat URL is a separate tools-only mount and uses the same Control API key.
 
 ## 2. Connecting a client
 

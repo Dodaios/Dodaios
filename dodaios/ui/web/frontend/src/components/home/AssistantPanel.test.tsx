@@ -4,6 +4,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { EMPTY_TIMELINE, type TimelineItem } from "@/components/agentchat/reduce";
 import { takePluginFocus } from "@/lib/customConnector";
 import { RITUAL_LIMITS, ritual, ritualDay } from "@/lib/ritualsApi.testkit";
+import { usePresenceDriver } from "@/components/presence/usePresenceDriver";
+import { usePresenceStore } from "@/store/presence";
 import { useAgentChatStore } from "@/store/agentChat";
 import { useEventStore } from "@/store/events";
 import { useIdeThreadsStore } from "@/store/ideThreads";
@@ -64,6 +66,12 @@ vi.mock("@/lib/openLocalPath", () => ({ openLocalPath: local.open }));
 
 import AssistantPanel from "./AssistantPanel";
 
+/** The app mounts the driver once; the panel's faces read the presence it feeds. */
+function PresenceDriver() {
+  usePresenceDriver();
+  return null;
+}
+
 function chat(id: string, title: string, updatedMs: number) {
   return { kind: "agent" as const, id, title, preview: "", updatedMs, messageCount: 2, provider: "", raw: null };
 }
@@ -92,7 +100,7 @@ function mount(routines: unknown[], backend: Backend = {}) {
   }));
   const onConversation = vi.fn();
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-  render(<QueryClientProvider client={client}><AssistantPanel onConversation={onConversation} /></QueryClientProvider>);
+  render(<QueryClientProvider client={client}><PresenceDriver /><AssistantPanel onConversation={onConversation} /></QueryClientProvider>);
   return onConversation;
 }
 
@@ -138,6 +146,7 @@ beforeEach(() => {
   useEventStore.setState({ activeSection: "chats", connected: true, visualStage: null, assistantName: "Nova" });
   useAgentChatStore.setState({ activeSessionId: null, timeline: EMPTY_TIMELINE, sessions: [] });
   useIdeThreadsStore.setState({ seen: {} });
+  usePresenceStore.getState().reset();
 });
 afterEach(() => {
   cleanup();

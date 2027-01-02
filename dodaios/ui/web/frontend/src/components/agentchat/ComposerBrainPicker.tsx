@@ -46,7 +46,21 @@ export interface BrainSection {
   installed?: boolean | null;
   /** Drawn above the provider's models while it is not connected: how to connect it. */
   connect?: ReactNode;
+  /** Compact subscription quota gauge drawn on the rail button. */
+  quota?: {
+    percent: number;
+    severity: "normal" | "warning" | "critical";
+    label: string;
+  };
+  /** Drawn above the provider's models when this section is active. */
+  quotaHeader?: ReactNode;
 }
+
+const RAIL_QUOTA_TONE: Record<string, string> = {
+  normal: "bg-primary",
+  warning: "bg-warning",
+  critical: "bg-destructive",
+};
 
 // "Use a free local model" — loaded only when the panel offers it.
 const LocalModelQuickstart = lazy(() => import("@/components/onboarding/localModel/LocalModelQuickstart"));
@@ -311,7 +325,12 @@ export function ComposerBrainPicker({
         <Star className={cn("h-4 w-4", favoritesOnly && "fill-current")} aria-hidden />
       </RailButton>
       <span className="mx-1 my-0.5 border-b border-border" aria-hidden />
-      {railFamilies.map(({ family, entries, brand: s, uninstalled }, index) => (
+      {railFamilies.map(({ family, entries, brand: s, uninstalled }, index) => {
+        const quota = !(agentRail && uninstalled) ? entries.find((entry) => entry.quota)?.quota : undefined;
+        const railLabel = agentRail && uninstalled
+          ? `${s.label} · ${t("agent_chat.provider_not_installed")}`
+          : quota ? `${s.label} · ${quota.label}` : s.label;
+        return (
         <RailButton
           key={family}
           reorder={{
@@ -325,7 +344,7 @@ export function ComposerBrainPicker({
             },
           }}
           active={activeFamily?.family === family}
-          label={agentRail && uninstalled ? `${s.label} · ${t("agent_chat.provider_not_installed")}` : s.label}
+          label={railLabel}
           muted={agentRail && entries.some((entry) => entry.installed != null) ? uninstalled : entries.every((entry) => entry.muted)}
           onActions={agentRail ? (anchor) => openActions(family, anchor) : undefined}
           onSelect={() => setSection(s.id)}
@@ -334,8 +353,22 @@ export function ComposerBrainPicker({
           <span className={cn("inline-flex scale-[1.3]", agentRail && uninstalled && "grayscale")}>{s.icon}</span>
           {agentRail && !favoritesOnly && !showHidden && prefFavorites.includes(family) &&
             <Star className="absolute right-0 top-0 h-2.5 w-2.5 fill-current text-warning" aria-hidden />}
+          {quota && (
+            <span
+              aria-hidden
+              data-testid={`composer-model-rail-usage-${s.id}`}
+              data-severity={quota.severity}
+              className="absolute inset-x-1.5 bottom-0.5 h-[3px] overflow-hidden rounded-full bg-muted"
+            >
+              <span
+                className={cn("block h-full rounded-full", RAIL_QUOTA_TONE[quota.severity] ?? RAIL_QUOTA_TONE.normal)}
+                style={{ width: `${Math.max(4, quota.percent)}%` }}
+              />
+            </span>
+          )}
         </RailButton>
-      ))}
+        );
+      })}
       {agentRail && activeFamily && <RailButton active={Boolean(actions)} label={t("ide_threads.agent_picker_actions")}
         onSelect={(anchor) => openActions(activeFamily.family, anchor)} testId="composer-model-rail-actions">
         <MoreHorizontal className="h-4 w-4" aria-hidden />
@@ -402,6 +435,7 @@ export function ComposerBrainPicker({
             value={activeFamily.selected.kind}
             onChange={(kind) => rememberAccess(activeFamily.family, kind)} />
           {activeConnect}
+          {activeFamily.selected.quotaHeader}
           {offerLocal && (
             <Suspense fallback={null}>
               <LocalModelQuickstart compact className="m-2" onReady={(plan) => onLocalModelReady?.(plan.model)} />
@@ -432,7 +466,7 @@ export function ComposerBrainPicker({
         triggerIcon={false}
         triggerPrefix={triggerPrefix}
         chevron={chevron}
-        panelMinWidth={360}
+        panelMinWidth={420}
         className={cn(COMPOSER_CONTROL_CLASS, "min-w-0 max-w-full")}
       />
     </span>

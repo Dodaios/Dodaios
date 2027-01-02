@@ -1,11 +1,11 @@
 {
   "folio": {
-    "title": "创意与实现",
+    "title": "Folio",
     "subtitle": "{name} 在你的代码项目里提议和构建的工作。什么可以运行、什么可以合并，由你在这里决定。",
-    "loading": "正在加载 创意与实现",
+    "loading": "正在加载 Folio",
     "error": {
-      "unavailable": "创意与实现 还没有在这个应用里运行。请重启应用。如果这条消息仍然出现，应用日志里写着原因。",
-      "load": "无法加载 创意与实现（{detail}）。请确认应用正在运行，然后重试。",
+      "unavailable": "Folio 还没有在这个应用里运行。请重启应用。如果这条消息仍然出现，应用日志里写着原因。",
+      "load": "无法加载 Folio（{detail}）。请确认应用正在运行，然后重试。",
       "retry": "重试"
     },
     "status": {
@@ -127,7 +127,8 @@
         "pending": "仍在运行",
         "running": "仍在运行",
         "none": "无"
-      }
+      },
+      "ready": "可以合并"
     },
     "local": {
       "note": "不在 GitHub 上。这项工作在本地分支上等待："
@@ -205,11 +206,19 @@
       "label": "你对这个项目的想法",
       "placeholder": "描述一个关于这个项目的想法…",
       "added": "你的想法已在列表中。",
-      "send": "添加这个想法"
+      "send": "添加提议",
+      "open": "添加我自己的想法",
+      "title_label": "要做什么？",
+      "title_placeholder": "一行字，例如：列表为空时导出按钮没有反应",
+      "prompt_label": "给编码代理的指令",
+      "prompt_placeholder": "说说之后应该有什么不同。用平常的话就够了。",
+      "cancel": "取消",
+      "missing": "请写一行标题，再用几句话写下指令。"
     },
     "building": {
       "empty": "没有正在构建的工作。已批准的提议会在几分钟内开始。",
-      "empty_paused": "没有正在构建的工作。已全部暂停。"
+      "empty_paused": "没有正在构建的工作。已全部暂停。",
+      "title": "进行中"
     },
     "loop": {
       "title": "工作进行到哪一步",
@@ -357,7 +366,8 @@
     "chronicle": {
       "title": "历史记录",
       "empty": "已完成和已放弃的工作记录在这里，最新的在前。",
-      "declined": "代理没有做任何改动，并说明了原因："
+      "declined": "代理没有做任何改动，并说明了原因：",
+      "more": "显示更早的 {n} 条"
     },
     "visual": {
       "agent": "构建它的编码代理",
@@ -386,7 +396,7 @@
       "watching": "正在关注你的项目",
       "paused": "已暂停",
       "open_pr": "在 GitHub 上打开",
-      "status_title": "创意与实现 最近做了什么",
+      "status_title": "Folio 最近做了什么",
       "pr": {
         "draft": "草稿",
         "open": "打开",
@@ -407,7 +417,15 @@
       "all_kinds": "全部",
       "view_all": "查看全部",
       "view_fewer": "收起",
-      "kind_empty": "这里还没有这种类型的工作。"
+      "kind_empty": "这里还没有这种类型的工作。",
+      "next": "接下来",
+      "learned_row": "检查与教训",
+      "learned_meta": "{checks} 项检查，{lessons} 条教训",
+      "review_meta": "等待你审阅",
+      "queued_meta": "已批准，等待编码代理",
+      "select": "在左侧选择一个条目，在这里阅读。",
+      "goals_meta": "{open} 个进行中，{done} 个已评定",
+      "record_meta": "已统计 {n} 次完成的运行"
     },
     "outcome": {
       "merged": "已合并",
@@ -422,7 +440,10 @@
       "when": "适用于：{trigger}",
       "tally": "通过 {passes} 次，未通过 {fails} 次",
       "origin": "来自：{origin}",
-      "archived": "已归档"
+      "archived": "已归档",
+      "title": "检查与教训",
+      "checks": "检查",
+      "empty": "同一个错误再次出现时，{name} 会为它写一项检查。这些检查会出现在这里。"
     },
     "goals": {
       "title": "{name} 给自己定的目标",
@@ -462,7 +483,9 @@
       "row": {
         "runs": "{span} 次中的 {counted} 次运行",
         "proposals": "{span} 项中的 {counted} 项提议"
-      }
+      },
+      "about": "{name} 根据自己的记录写下这些目标。一个目标要等它的运行都结束后才评定，并附上数字；目标值定下之后绝不更改。",
+      "empty": "还没有目标。{name} 下次查看这个项目时会定下第一个。"
     },
     "record": {
       "title": "它对自己工作的了解",
@@ -483,7 +506,6 @@
       },
       "nudges": "每次运行的督促次数，中位数：{value}",
       "mastered_title": "最近五次运行中至少有四次未经改动就被合并，最近一次也是。",
-      "mastered_title_at": "最近 {of} 次运行中至少有 {clean} 次未经改动就被合并，最近一次也是。",
       "sources": "提议的来源",
       "source": {
         "proposed": "已提出：{n}",
@@ -516,7 +538,12 @@
         "losing_at": "在退步：在最近 {n} 次运行中的某一次之前它已被掌握，现在不再是。"
       },
       "last_one": "它最近的一次运行",
-      "last": "它最近的 {n} 次运行，最新的在前"
+      "last": "它最近的 {n} 次运行，最新的在前",
+      "cells": "按工作类型",
+      "empty": "这里还没有运行结束，所以没有可数的东西。",
+      "mastered": "已掌握",
+      "sources_empty": "这里还没有写下任何提议。",
+      "mastered_title_at": "最近 {of} 次运行中至少有 {clean} 次未经改动就被合并，最近一次也是。"
     },
     "research": {
       "scope": "确定研究问题",
@@ -569,6 +596,10 @@
       "collapse_all": "全部折叠",
       "expand_all": "全部展开",
       "viewed": "已查看"
+    },
+    "lessons": {
+      "title": "教训",
+      "empty": "{name} 从失败的或不得不修改的工作中学到的东西会写在这里。"
     },
     "worth": {
       "state": "一个问题想问你",

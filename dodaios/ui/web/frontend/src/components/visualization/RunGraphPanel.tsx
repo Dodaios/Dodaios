@@ -24,6 +24,7 @@ import { ScrollArea } from "@/components/ui/scroll-area";
 import { useT } from "@/i18n";
 import { cn } from "@/lib/utils";
 import { useEventStore } from "@/store/events";
+import { saveAppUrlOrDownload } from "@/lib/clipboard";
 import { openExternalUrl } from "@/lib/openExternal";
 import {
   artifactDownloadUrl,
@@ -797,6 +798,27 @@ function NodeInspector({
                     href={artifactDownloadUrl(slug, artifact.path)}
                     download
                     title={t("visualization.download")}
+                    onClick={(event) => {
+                      if (!capabilities.data?.native_file_actions) return;
+                      event.preventDefault();
+                      void saveAppUrlOrDownload({
+                        url: artifactDownloadUrl(slug, artifact.path),
+                        filename: artifact.path.split("/").pop() ?? "",
+                        native: true,
+                        strict: true,
+                      })
+                        .then((saved) => {
+                          if (saved) {
+                            pushToast("success", `${t("session_detail.saved_to_downloads")} ${saved.savedPath}`, {
+                              filePath: saved.savedPath,
+                              filename: saved.filename,
+                            });
+                          }
+                        })
+                        .catch(() => {
+                          pushToast("error", t("common.error"));
+                        });
+                    }}
                   >
                     <Download className="h-3.5 w-3.5" aria-hidden />
                   </a>

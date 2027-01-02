@@ -22,27 +22,42 @@ Three pieces, in the order they are useful:
 ## Pairing and access
 
 There is no open access. Every phone call to `/api/mobile/app/*` carries a
-device token (`Authorization: Bearer mdt_...`), and only that prefix accepts it
-(`SurfaceSecurity._mobile_token_accepted`). The token never opens the desktop
-routes, the Control API or a WebSocket.
+device credential: an HttpOnly `SameSite=Strict` cookie (`jarvis_mobile`,
+scoped to that prefix) that JavaScript never sees. A legacy
+`Authorization: Bearer mdt_...` header is still accepted and is upgraded to
+the cookie on the first `/api/mobile/app/me` call; only that prefix accepts
+either form (`SurfaceSecurity._mobile_token_accepted`). The credential never
+opens the desktop routes, the Control API or a WebSocket.
 
-Flow:
+Flow (the restricted `mobile_decisions_v1` grant):
 
-1. **Phone → Show pairing code.** The Phone page opens inside Settings, but the
-   Settings menu has no entry for it: open the quick switcher (Ctrl+Space, on a
-   Mac Option+Space) and type "Phone". The desktop mints a ten-character
-   code (`POST /api/mobile/pair/code`, desktop credentials only). It lives five
-   minutes in memory and works once. Twenty wrong guesses drop every open code.
-2. The code is shown as a QR that carries `http://<lan-ip>:<port>/m/#pair=CODE`.
-   The code travels in the URL fragment, so it never reaches a server log.
-3. The phone opens the link (or types the code), and `POST /api/mobile/pair/redeem`
-   answers once with the device token. Only the token's SHA-256 digest is
-   stored (`<data dir>/mobile/devices.json`); the phone keeps the token in its
-   browser storage.
-4. **Phone → Paired phones** lists every device (name, paired,
-   last seen, notifications on/off). **Remove** revokes it: the next call from
-   that phone answers 401 and its push subscription is deleted. The phone can
-   also unpair itself from its menu.
+1. **Settings → Phone** lists the existing conversations
+   (`GET /api/mobile/sessions`) and the owner picks which ones the phone may
+   see. The page states the fixed capability summary — notifications,
+   question answers and one-time approvals; no new messages, microphone,
+   settings or standing grants — and that access expires 7 days after
+   pairing (24 h idle) and ends on revoke.
+2. **Show pairing code** mints a five-minute, single-use code bound to that
+   session snapshot (`POST /api/mobile/pair/code`, desktop credentials
+   only). Twenty wrong guesses drop every open code.
+3. The code is shown as a QR. Over HTTPS the link carries the configured
+   origin the app is served on (`scheme://host/m/#pair=CODE` — the private
+   ingress hostname when one fronts the app); over plain LAN HTTP it carries
+   one `http://<lan-ip>:<port>/m/#pair=CODE` per LAN address. The code
+   travels in the URL fragment, so it never reaches a server log.
+4. The phone opens the link (or types the code), and
+   `POST /api/mobile/pair/redeem` answers once and sets the device cookie.
+   Only the token's SHA-256 digest is stored
+   (`<data dir>/mobile/devices.json`); the phone keeps no token in browser
+   storage.
+5. **Settings → Phone → Paired phones** lists every device (name, policy,
+   enrolled conversation count, grant expiry, paired, last seen,
+   notifications on/off). A `legacy` row is a pre-V1 credential with no
+   decision authority — the page marks it and the remedy is re-pairing or
+   **Remove**, which revokes it: the next call answers 401 and its push
+   subscription is deleted. The phone can also unpair itself; when the
+   server cannot be reached the phone says remote access may remain active
+   instead of claiming a revocation it never confirmed.
 
 Transport rule: HTTPS anywhere; plain HTTP only from a private (LAN) or
 loopback address. From a public address over plain HTTP, pairing and every
@@ -50,7 +65,10 @@ phone route answer 403, also behind a proxy that names its client
 (`X-Forwarded-For`, `X-Real-IP`, `Forwarded`). Such a proxy that serves HTTPS must say
 so with `X-Forwarded-Proto: https` or `Forwarded: proto=https`. A proxy that adds no
 header cannot be told from a phone in the network: put TLS in front of it. An address of
-`100.64.0.0/10` (providers and private VPNs) is no private one here: use HTTPS there.
+`100.64.0.0/10` (providers and private VPNs) is no private one here: use HTTPS there. For private HTTPS ingress the recommended topology
+keeps the browser login lock on (`ui.require_browser_login`) so the app
+itself asks for the Control Key; the Phone page reports the flag and shows
+the guidance when HTTPS is served without it.
 
 ### Reaching the computer from the phone
 
@@ -74,28 +92,28 @@ app is served from; on HTTPS it also installs and receives pushes.
 | HTTPS (tunnel, reverse proxy, paired server) | yes | yes | yes |
 
 Service workers and the Push API need a secure context, so over plain LAN HTTP
-the page is just a page. The app says this on its pairing screen and on the
-Phone page; nothing pretends otherwise.
+the page is just a page. The app says this on its pairing screen and in
+Settings; nothing pretends otherwise.
 
 ## The phone app
 
-`GET /m/` serves `dist/m/index.html`. The app:
+`GET /m/` serves `dist/m/index.html`. The app is a restricted decision
+surface (no composer, no microphone — those routes answer 403 for every
+phone credential):
 
 - reads `#pair=CODE`, removes it from the address and redeems it;
-- polls `GET /api/mobile/app/lead?tail=160`, which returns the conversation
-  folded into phone rows (`dodaios/mobile/timeline.py`: user, assistant,
-  approval, question, notice, error) plus `pending_approvals`, `waiting`,
-  `running`; every 2.5 s while a turn runs or something waits, every 7 s when
-  idle, never while the page is hidden; a push nudges it to refresh;
-- sends typed text with `POST /api/mobile/app/lead/messages` (the same
-  `send_or_queue` as the desktop: a running turn queues the message);
-- answers approval cards with `POST .../approvals/{id}` (`allow` or `deny`,
-  never a standing rule; questions are shown and answered on the desktop);
-- records a voice note with the phone's microphone, decodes and resamples it
-  in the browser to 16 kHz mono int16 PCM and posts it to
-  `POST .../lead/voice-note`; the computer transcribes it with the dictation
-  lane's recognizer (local first) and sends the text. Without a recognizer the
-  phone is told so (503);
+- shows the decision inbox (`GET /api/mobile/app/decisions`): pending
+  questions and once-only approvals on the enrolled conversations only,
+  polled every 3 s while something waits and 10 s when idle, never while
+  the page is hidden; a push nudges it to refresh;
+- reviews a whole question card and submits it once
+  (`POST .../decisions/{id}/answers` with `operation_id` + `revision`);
+- reviews the exact action preview and answers `allow_once` / `deny_once`
+  (`POST .../decisions/{id}/approval`) — never a standing rule, never an
+  edited argument;
+- reconciles uncertain deliveries by `GET .../operations/{id}` and
+  `.../receipts/{id}`; it never queues or replays a submission offline, and
+  drafts live only in memory;
 - turns push on and off from its menu (`PUT/DELETE .../push/subscription`).
 
 The phone's strings are the `mobile.app` namespace of the five locale files,
@@ -132,7 +150,7 @@ way Telegram is built:
 
 - off by default (`<data dir>/mobile/whatsapp.json` `enabled`, or
   `DODAIOS_WHATSAPP_ENABLED=1`); a disabled channel starts silently so the
-  channel manager stays green; the switch on the Phone page writes the flag and takes
+  channel manager stays green; the Settings switch writes the flag and takes
   effect on the next start;
 - exactly one sender is answered: the owner. The first private message sent
   within the ten-minute pairing window after the channel comes up claims the
@@ -154,7 +172,7 @@ official Cloud API needs a business phone number (excluded), and the
 browser-automation route runs a hidden browser on the person's machine (ruled
 out for this product). So the adapter is complete and tested against a fake
 transport, and `enabled=true` starts it in a "waiting for the bridge" state
-that the Phone page reports honestly. A bridge candidate must: run locally, expose
+that Settings reports honestly. A bridge candidate must: run locally, expose
 the contract above, keep the session on disk the person controls, and show the
 linking QR itself. When one is chosen, nothing in this adapter needs to change.
 
@@ -171,4 +189,4 @@ linking QR itself. When one is chosen, nothing in this adapter needs to change.
   the handler.
 - `dodaios/channels/whatsapp.py` — the owner-only channel and bridge contract.
 - `frontend/m/index.html`, `frontend/public/m/*`, `frontend/src/mobile/*` — the
-  phone app; `frontend/src/views/PhoneView.tsx` — the Phone page.
+  phone app; `frontend/src/views/PhoneView.tsx` — Settings → Phone.

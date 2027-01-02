@@ -172,7 +172,7 @@ async def test_workspace_file_route_uses_explicit_media_types_even_when_os_mimet
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     # Windows registries frequently return (None, None) for .webp and modern codecs.
-    monkeypatch.setattr(routes.mimetypes, "guess_type", lambda _name: (None, None))
+    monkeypatch.setattr("mimetypes.guess_type", lambda _name: (None, None))
     webp = workspace / "hero.webp"
     webp.write_bytes(b"RIFF\x00\x00\x00\x00WEBP")
     video = workspace / "demo.mp4"

@@ -70,4 +70,4 @@ Old rows move in small paced batches on the boot queue (`LATER`), resumable from
 cursor in `agent_chat_blob_migration`. SQLite reuses the freed pages but does not shrink
 the file. To give the space back, stop the app and run once:
 `sqlite3 data/agent_chat.db "VACUUM;"` (needs free disk of about the database size).
-Deleting a thread leaves its blob files; they are shared by content.
+Deleting a thread removes exactly the blob files no other thread still references.

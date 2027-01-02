@@ -234,7 +234,7 @@
       },
       "calm": "Weniger Kamerabewegung",
       "calm_note": "Kein Wippen beim Gehen und keine schwankenden Figuren; die Bahn wartet am ersten Halt.",
-      "sound_note": "Optionale industrielle Klangkulisse; standardmäßig stummgeschaltet und im HUD umschaltbar.",
+      "sound_note": "Die Fabrik hat keinen Ton.",
       "start_over": "Den Besuch neu beginnen"
     },
     "viewer": {

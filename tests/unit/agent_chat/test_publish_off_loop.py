@@ -139,3 +139,29 @@ async def test_cancellation_during_final_commit_keeps_exactly_one_delivery(tmp_p
     await svc._publish_event_off_loop(sid, event)
     assert inbox.get_nowait()["kind"] == "turn_finished"
     assert inbox.empty()
+
+
+@pytest.mark.asyncio
+async def test_limit_resume_schedules_on_loop_when_completion_persists_off_loop(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from dodaios.agent_chat import limit_resume
+
+    store = _SlowStore()
+    svc = AgentChatService(store)
+    sid = svc.create_session(provider="openai-codex", cwd=str(tmp_path)).session_id
+    loop_thread = threading.get_ident()
+    seen: list[tuple[int, str, str]] = []
+    done = asyncio.Event()
+
+    async def _fake_consider(_svc: Any, got_sid: str, got_tid: str, got_err: str) -> None:
+        seen.append((threading.get_ident(), got_sid, got_tid))
+        assert "limit" in got_err
+        done.set()
+
+    monkeypatch.setattr(limit_resume, "enabled", lambda: True)
+    monkeypatch.setattr(limit_resume, "_consider", _fake_consider)
+    event = make_event("turn_finished", {"turn_id": "turn-lim", "error": "rate limit reached"})
+    await svc._publish_event_off_loop(sid, event)
+    await asyncio.wait_for(done.wait(), timeout=3)
+    assert seen == [(loop_thread, sid, "turn-lim")]

@@ -84,6 +84,7 @@ vi.mock("@/views/TelephonyView", () => ({
   TelephonySetupView: stub("TAB_TELEPHONY_SETUP"),
 }));
 vi.mock("@/views/ComputersView", () => ({ ComputersView: stub("TAB_COMPUTERS") }));
+vi.mock("@/views/PetsView", () => ({ PetsView: stub("TAB_PETS") }));
 vi.mock("@/views/CostsView", () => ({ CostsView: stub("TAB_COSTS") }));
 vi.mock("@/views/NotificationsView", () => ({ NotificationsView: stub("TAB_NOTIFICATIONS") }));
 vi.mock("@/views/ShortcutsView", () => ({ ShortcutsView: stub("TAB_SHORTCUTS") }));
@@ -113,6 +114,7 @@ const NAV_IDS = [
   "apikeys",
   "computers",
   "agent-instructions",
+  "pets",
   "trust",
   "plugins",
 ] as const;
@@ -201,7 +203,6 @@ describe("SettingsHubView header and navigation", () => {
     for (const omitted of [
       "settings",
       "socials",
-      "pets",
       "designs",
       "phone",
       "feedback",
@@ -279,6 +280,7 @@ describe("SettingsHubView tab resolution", () => {
     ["socials", "TAB_SOCIALS"],
     ["apikeys", "TAB_APIKEYS"],
     ["computers", "TAB_COMPUTERS"],
+    ["pets", "TAB_PETS"],
     ["costs", "TAB_COSTS"],
     ["feedback", "TAB_FEEDBACK"],
     // Merged-in ids land on the tab hosting their content.

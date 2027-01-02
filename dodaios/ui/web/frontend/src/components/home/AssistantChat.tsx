@@ -1,13 +1,12 @@
 import { lazy, Suspense, useEffect } from "react";
 
 import { useT } from "@/i18n";
-import { AssistantHistory } from "./conversationHistory";
 import { useAgentChatStore } from "@/store/agentChat";
 import { useEventStore } from "@/store/events";
 import { useHomeStore } from "@/store/home";
 
-const DodaiosChatView = lazy(() =>
-  import("@/components/dodaiosChat/DodaiosChatView").then((module) => ({ default: module.DodaiosChatView })),
+const ChatStage = lazy(() =>
+  import("@/components/home/ChatStage").then((module) => ({ default: module.ChatStage })),
 );
 // An agent's own chat, opened from the sidebar — society code, its own chunk.
 const HomeAgentChat = lazy(() => import("@/components/home/HomeAgentChat"));
@@ -61,23 +60,13 @@ export function AssistantChat({ compact = false }: { compact?: boolean } = {}) {
 
   // The browser stage (components/home/chatBrowser) wraps the chat: a live
   // tile in its corner while the assistant browses, the chat on the left and
-  // the browser on the right once the person opens it large. Compact bar
-  // overlays skip the side-by-side browser stage and lazy waterfall so the
-  // chat mounts in one frame.
-  const conversation = (
+  // the browser on the right once the person opens it large. The quick chat
+  // window is too narrow for that, so it shows the chat alone.
+  return (
     <div className="relative flex min-h-0 flex-1 flex-col" data-testid="assistant-chat">
-      {compact ? (
-        <Suspense fallback={loading}>
-          <DodaiosChatView compact />
-        </Suspense>
-      ) : (
-        <Suspense fallback={loading}>
-          <ChatWithBrowser>
-            <DodaiosChatView />
-          </ChatWithBrowser>
-        </Suspense>
-      )}
+      <Suspense fallback={loading}>
+        {compact ? <ChatStage /> : <ChatWithBrowser><ChatStage /></ChatWithBrowser>}
+      </Suspense>
     </div>
   );
-  return <AssistantHistory.Provider value>{conversation}</AssistantHistory.Provider>;
 }

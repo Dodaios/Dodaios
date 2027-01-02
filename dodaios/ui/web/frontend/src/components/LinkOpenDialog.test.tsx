@@ -1,4 +1,4 @@
-import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const external = vi.hoisted(() => ({ open: vi.fn(async (_url: string) => true) }));
@@ -148,7 +148,7 @@ describe("the setting", () => {
     useLinkChoiceStore.getState().setPreference("browser");
     render(<AppSettingsGroup />);
     expect(screen.getByText("Open links")).toBeTruthy();
-    fireEvent.click(screen.getByRole("radio", { name: "Ask" }));
+    fireEvent.click(within(screen.getByRole("radiogroup", { name: "Open links" })).getByRole("radio", { name: "Ask" }));
     expect(useLinkChoiceStore.getState().preference).toBe("ask");
     expect(localStorage.getItem("dodaios.links.openIn")).toBe("ask");
   });

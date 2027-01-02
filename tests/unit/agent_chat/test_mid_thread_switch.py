@@ -10,6 +10,7 @@ import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
+from dodaios.agent_chat import provider_failover
 from dodaios.agent_chat.context_handover import HANDOVER_CLOSE, HANDOVER_OPEN
 from dodaios.agent_chat.events import make_event
 from dodaios.agent_chat.mid_thread_switch import (
@@ -75,6 +76,7 @@ def test_cross_family_switch_preserves_session_clears_vendor_and_builds_handover
         surface="agent",
     )
     svc.store.update_session(session.session_id, vendor_session="codex-native-123")
+    svc.store.set_cli_title(session.session_id, "JWT Refresh Investigation")
     _seed_conversation(
         svc,
         session.session_id,
@@ -108,9 +110,12 @@ def test_cross_family_switch_preserves_session_clears_vendor_and_builds_handover
     assert reloaded.provider == "antigravity"
     assert reloaded.model == "gemini-3-pro"
     assert reloaded.vendor_session == ""
+    assert reloaded.cli_title == "JWT Refresh Investigation"
     assert reloaded.pending_handover == result.pending_handover
 
     events = svc.store.list_events(session.session_id)
+    session_updates = [ev for ev in events if ev["kind"] == "session_updated"]
+    assert session_updates[-1]["payload"]["cli_title"] == "JWT Refresh Investigation"
     switched = [ev for ev in events if ev["kind"] == RUNNER_SWITCHED_EVENT]
     assert len(switched) == 1
     assert switched[0]["payload"]["from_runner"] == "codex-cli"
@@ -271,3 +276,26 @@ def test_http_switch_runner_route(tmp_path: Path) -> None:
         json={"runner": "bogus-runner", "model": ""},
     )
     assert invalid.status_code == 400
+
+
+def test_http_switch_runner_retries_cached_exhausted_provider(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(provider_failover, "_state_path", lambda: tmp_path / "failover.json")
+    provider_failover.reset(clear_disk=True)
+    provider_failover.mark_exhausted("claude", None)
+    svc = _make_service(tmp_path)
+    session = svc.create_session(
+        provider="openai-codex", model="gpt-6-sol", cwd=str(tmp_path), surface="agent"
+    )
+    app = FastAPI()
+    app.state.agent_chat = svc
+    app.include_router(switch_router)
+
+    response = TestClient(app).post(
+        f"/api/agent-chat/sessions/{session.session_id}/switch-runner",
+        json={"runner": "claude-cli", "model": "claude-opus-5-6"},
+    )
+
+    assert response.status_code == 200
+    assert not provider_failover.is_exhausted("claude")

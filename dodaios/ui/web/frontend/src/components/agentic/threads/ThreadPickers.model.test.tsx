@@ -1,4 +1,4 @@
-import { cleanup, render, screen } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import type { ComposerDraft, ProviderOption } from "@/store/agentChat";
@@ -58,5 +58,33 @@ describe("AgentModelPicker names what runs", () => {
     expect(shown("claude-api", "claude-opus-5-5[1m]", "claude-api")).toContain("Opus 5.5");
     cleanup();
     expect(shown("openai-codex", "my-own-model", "openai-codex")).toContain("my-own-model");
+  });
+
+  it("renders model cost tag, usage badge and usage tip when opened", () => {
+    const pricedProviders = [
+      {
+        id: "claude-api",
+        agent: "claude",
+        label: "Anthropic Claude",
+        family: "claude",
+        runner: "api",
+        keyless: false,
+        connected: true,
+        curated_models: [
+          {
+            id: "claude-opus-5-5",
+            label: "Claude Opus 5.5",
+            pricing: { billing: "api", input_per_mtok: 4, output_per_mtok: 20, cost_tier: "high" },
+            use_case: "thinking",
+          },
+        ],
+      },
+    ] as unknown as ProviderOption[];
+    const draft = { provider: "claude-api", model: "claude-opus-5-5" } as unknown as ComposerDraft;
+    render(<AgentModelPicker providers={pricedProviders} liveModels={{}} draft={draft} lockedProvider={null} onPick={() => undefined} />);
+    fireEvent.click(screen.getByTestId("thread-model-picker"));
+    expect(screen.getByTestId("model-cost-tag")).toBeTruthy();
+    expect(screen.getByText("agent_chat.model_use_thinking")).toBeTruthy();
+    expect(screen.getByText(/agent_chat\.model_use_thinking_tip/)).toBeTruthy();
   });
 });

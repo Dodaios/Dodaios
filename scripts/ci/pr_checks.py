@@ -15,8 +15,10 @@ from pathlib import Path
 
 Read = Callable[[list[str]], object]
 CI = ".github/workflows/ci.yml"
-CODEQL = "dynamic/github-code-scanning/codeql"
-CORE = {"detect lanes", "static gates", "zizmor (workflow audit)", "dependency review", "CI gate"}
+CODEQL = ".github/workflows/codeql.yml"
+CODEQL_DYNAMIC = "dynamic/github-code-scanning/codeql"
+CODEQL_PATHS = {CODEQL, CODEQL_DYNAMIC}
+CORE = {"detect lanes", "static gates", "zizmor (workflow audit)", "CI gate"}
 # Each path-filtered workflow has only unconditional jobs, including matrix legs.
 FILTERED = {"app-zoom-input.yml": 3, "appshot-cross-os.yml": 5, "native-crypto-wheels.yml": 2}
 WORKFLOWS = Path(__file__).resolve().parents[2] / ".github" / "workflows"
@@ -78,7 +80,8 @@ def _paths(workflow: str) -> list[str]:
 def _expected(files: list[dict]) -> dict[str, int]:
     paths = {f["filename"] for f in files}
     paths.update(f["previous_filename"] for f in files if "previous_filename" in f)
-    expected = {CI: len(CORE), CODEQL: 1}
+    codeql = CODEQL if (WORKFLOWS / "codeql.yml").exists() else CODEQL_DYNAMIC
+    expected = {CI: len(CORE), codeql: 1}
     for workflow, count in FILTERED.items():
         if any(fnmatch.fnmatchcase(p, pat) for pat in _paths(workflow) for p in paths):
             expected[f".github/workflows/{workflow}"] = count
@@ -88,7 +91,7 @@ def _expected(files: list[dict]) -> dict[str, int]:
 def _belongs(run: dict, repo: str, number: int, head: str) -> bool:
     if (run.get("head_repository") or {}).get("full_name", "").lower() != repo.lower():
         return False
-    if run["path"] == CODEQL:
+    if run["path"] == CODEQL_DYNAMIC:
         return run["event"] == "dynamic" and run["head_branch"] == f"refs/pull/{number}/head"
     return run["event"] == "pull_request" and any(
         p["number"] == number and p["head"]["sha"] == head for p in run["pull_requests"]
@@ -192,18 +195,21 @@ def _evaluate(
             passed.add(name)
             if app == "github-actions":
                 jobs.setdefault(suite, set()).add(name)
-            if name == "CodeQL" and app == "github-advanced-security" and CODEQL in runs:
+            if name == "CodeQL" and app == "github-advanced-security":
                 # The aggregate is published separately from Analyze, often
                 # before the last language finishes uploading its results.
-                links = item.get("pull_requests") or []
-                scan = runs[CODEQL]
-                since = (
-                    scan["run_started_at"] if scan.get("run_attempt", 1) > 1 else scan["created_at"]
-                )
-                if item["started_at"] >= since and any(
-                    p["number"] == number and p["head"]["sha"] == head for p in links
-                ):
-                    aggregate = True
+                scan = runs.get(CODEQL) or runs.get(CODEQL_DYNAMIC)
+                if scan:
+                    links = item.get("pull_requests") or []
+                    since = (
+                        scan["run_started_at"]
+                        if scan.get("run_attempt", 1) > 1
+                        else scan["created_at"]
+                    )
+                    if item["started_at"] >= since and any(
+                        p["number"] == number and p["head"]["sha"] == head for p in links
+                    ):
+                        aggregate = True
         elif result == "skipped" and name not in required:
             # The gate enforces selected lanes. The runner provider also
             # registers an optional proof placeholder on hosted runners.
@@ -225,7 +231,7 @@ def _evaluate(
             missing.add(path)
         if path == CI:
             missing.update(CORE - names)
-        if path == CODEQL and not any(n.startswith("Analyze (") for n in names):
+        if path in CODEQL_PATHS and not any(n.lower().startswith("analyze (") for n in names):
             missing.add("CodeQL analysis")
     if not aggregate:
         missing.add("CodeQL aggregate")

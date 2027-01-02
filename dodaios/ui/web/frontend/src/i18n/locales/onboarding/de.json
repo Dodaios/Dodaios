@@ -8,6 +8,13 @@
       "progress": "Fortschritt der Einrichtung",
       "language": "Sprache"
     },
+    "name": {
+      "pill": "Name",
+      "title": "Hey! Wie möchtest du mich nennen?",
+      "lede": "Such dir einen Namen aus. Er ist auch mein Weckwort: Sag ihn laut, und ich höre zu. Du kannst ihn jederzeit in den Einstellungen ändern.",
+      "label": "Name des Assistenten",
+      "placeholder": "Namen eingeben…"
+    },
     "connect": {
       "pill": "Verbinden",
       "title": "Bereit zum Coden mit {name}",
@@ -79,9 +86,9 @@
       "login_title": "Beim Anmelden starten",
       "login_detail": "Öffnet {name}, wenn dein Computer startet, damit es dich gleich hören kann.",
       "preview_note": "Das ist eine Wiederholung, es wird nichts neu gestartet.",
-      "no_restart_note": "Kein Neustart nötig – du landest direkt in deinem Arbeitsbereich.",
       "restart_note": "Die App startet einmal neu (etwa zehn Sekunden), um deine Sprach- oder Weckwort-Änderungen zu übernehmen.",
-      "start": "Loslegen"
+      "start": "Loslegen",
+      "no_restart_note": "Kein Neustart nötig – du landest direkt in deinem Arbeitsbereich."
     },
     "tour": {
       "title": "Ein Rundgang durch {name}",
@@ -102,7 +109,7 @@
         "voice": "Lieber reden? Das ist der Sprach-Chat. Klick auf die Leiste, sag dein Weckwort oder drück dein Anruf-Tastenkürzel und sprich einfach los. Die Welle zeigt, wer gerade spricht.",
         "ide": "Die Agentic IDE lässt Coding-Agents wie Claude Code und Codex in echten Terminals an deinen eigenen Projekten arbeiten. Schreib ihnen direkt, oder lass {name} sie per Stimme steuern.",
         "plugins": "Plugins verbinden {name} mit den Apps, die du nutzt: Mail, Kalender, Notizen, Smart Home und mehr. Jedes wird zu einem neuen Werkzeug. In Fragen fragt dich alles vorher, was etwas sendet oder ändert; in Bypass fragt nichts nach.",
-        "wake": "Schalte hier die lokale Erkennung ein und sag „Dodaios“, um ein Gespräch zu starten. Hier kannst du auch das Modell und das Mikrofon prüfen.",
+        "wake": "Dein Weckwort findest du hier in den Einstellungen. Sag „Hey {name}“, und {name} hört zu. Ändere das Wort, wähle seine Sprache oder teste es jederzeit.",
         "done": "Das war der Rundgang! Sprich mit {name}, wann immer du willst, und wenn du mal nicht weiterweißt, frag einfach. Unter Einstellungen → App startest du diese Einführung erneut."
       }
     },

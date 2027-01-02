@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import asyncio
+import os
+from pathlib import Path
 from typing import Any
 
 from fastapi import (
@@ -141,10 +143,6 @@ def _validate_computer(raw: str | None, surface: str, *, runner: str = "") -> st
         return _validate_cloud_computer(value, surface, runner)
     if surface != "agent":
         raise HTTPException(400, "Only coding threads can run on another computer")
-    from dodaios.agent_chat.runner_cli.plans import supports_cli_runner
-
-    if runner and not supports_cli_runner(runner):
-        raise HTTPException(409, "Select a coding CLI to run on another computer.")
     return _lookup_computer(value)
 
 
@@ -154,33 +152,23 @@ def _validate_cwd(raw: str | None) -> str | None:
     text = raw.strip()
     if not text:
         return None
-    from dodaios.agentic_ide.thread_folders import approved_chat_roots
-    from dodaios.platform.approved_paths import approved_path
-
-    folder = approved_path(text, approved_chat_roots(), allow_missing=True)
-    if folder is None:
-        raise HTTPException(403, "Select a connected project or choose an approved folder.")
-    if not folder.is_dir():
-        raise HTTPException(400, "The selected folder is unavailable.")
-    return str(folder)
+    p = Path(os.path.expanduser(text))
+    if not p.is_dir():
+        raise HTTPException(status_code=400, detail=f"Not a folder: {text}")
+    return str(p.resolve())
 
 
 def chat_working_folder(service: Any, surface: str, raw: str | None) -> str:
-    """Only an empty selection can use the default. A refused path stays refused."""
-    return _r._validate_cwd(raw) or chat_default_folder(service, surface)
-
-
-def chat_default_folder(service: Any, surface: str) -> str:
-    """Never use the whole home directory as an implicit file-access grant."""
+    """Resolve an explicit folder, or the service's approved default."""
+    selected = _r._validate_cwd(raw)
+    if selected:
+        return selected
     from dodaios.agentic_ide.thread_folders import approved_chat_roots, private_chat_folder
     from dodaios.platform.approved_paths import approved_path
 
-    try:
-        default = service.default_cwd(surface)
-        target = approved_path(default, approved_chat_roots()) if default else None
-        return str(target) if target is not None and target.is_dir() else private_chat_folder()
-    except (OSError, RuntimeError) as exc:
-        raise HTTPException(403, "Choose an approved working folder.") from exc
+    default = service.default_cwd(surface)
+    target = approved_path(default, approved_chat_roots()) if default else None
+    return str(target) if target is not None and target.is_dir() else private_chat_folder()
 
 
 async def _session_or_bound_agent_chat(svc: Any, session_id: str) -> Any | None:
@@ -223,11 +211,9 @@ def _lookup_computer(value: str) -> str:
     from dodaios.computers.service import get_service
 
     try:
-        computer = get_service().get(value)
+        get_service().get(value)
     except Exception as exc:
         raise HTTPException(400, "Unknown computer") from exc
-    if not computer.enabled or computer.health.status == "provisioning":
-        raise HTTPException(409, "This computer is switched off or still being prepared.")
     return value
 
 

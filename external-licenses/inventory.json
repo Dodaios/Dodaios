@@ -1,5 +1,9 @@
 {
   "inputs": {
+    ".github/agent-resolver-claude/package-lock.json": "0e4b60d55fad96e3b512c5d3b55b9f6f26d42b60cd9b10eb8ce72c0697b7541e",
+    ".github/agent-resolver-claude/package.json": "77ef4abc11d2283c7c49df82d5708d429e6afb425680df2d6f7e2ae334f25a43",
+    ".github/agent-resolver-codex/package-lock.json": "22e3f96e748ed832c72dcd6fd181c3b9e97f41afd56ed76092524fe8e9af05a6",
+    ".github/agent-resolver-codex/package.json": "e780448457e404003bb2360002ab78a16e2c66286efbaca775a2ab5463693c84",
     ".github/stargazer-map/gazetteer.json": "84dbd8dcb5d0e39001a107c7972e1767afa3b2fc278bcfa1490ce14d2d3578a1",
     "LICENSE": "c71d239df91726fc519c6eb72d318ec65820627232b2f796219e87dcf35d0ab4",
     "NOTICE": "37b09835f5380bdc85302aa1080989724921b82866311157e172225adc03a460",
@@ -42,15 +46,21 @@
     "assets/readme/method-overview.png": "3aba90b2ee3b9b1f2b85f269ee94cd135d2feadc4a28bf4a5ff1878b400dc2dd",
     "assets/readme/pets.png": "75d222347749d982c839e62152c29921fad958492e9bc927c762e9aea37b9b34",
     "assets/readme/plugins.png": "e57fda07fc0d8c529a091b97a10d73605a65d0fe1d55d23ea0df0df0e9db424f",
+    "assets/readme/results-learning-dark.png": "3f954c4e771779f26d0c10dc63d015983b03dc981908b230fb316fa8019a3b7c",
     "assets/readme/results-learning.png": "b16ad3431aa45f73b67149c467a4d100b88c0e44dec784ab97a5b3de87a73279",
+    "assets/readme/results-shipping-dark.png": "6d16d13ac338f1ae682621fdc95adf190daa14b153bfe1c9efdf437ffcfe5dd8",
     "assets/readme/results-shipping.png": "699232b90256b189148070e83ea8e2c61c72aede52d48e2b0996254a29f86512",
     "assets/readme/side-by-side.png": "03241b05172001ebeca42cb37f9e3d94dda0ab259be133f8f2f8bd8259f9f1d7",
+    "board-backend/pyproject.toml": "ee8a3ef8404141cf862ebca2a1eab042da2401246f1929f5adcae2d8f557caf0",
+    "board-backend/requirements-build.lock": "ac4046869453d1b3c23acec234bc7e9e52bdfa3e0f0efe825cfefed02c9062a2",
+    "board-backend/requirements.lock": "8ae529c08ff856e841b14c5cb9bfb4bb42ef4796ba3d997a38f04165abe22c65",
     "canopy/Docs/Horizon-01/Horizon-01-Blueprint.png": "8290abd8c32a977866824ec1b7b892d2044cf369feb3d79487e2d12c0ab7e7ab",
     "canopy/Docs/Horizon-01/Horizon-01.png": "b8384e1d09c7f811a3e1145c298fed1554af3ef2d474b7367d3572571c468acd",
     "canopy/Portal/redwood.jpg": "90e16bc1c72c274690bfac90e272d2bdbdcac17bcc4c552f9b8557b078a3fe01",
     "canopy/package-lock.json": "d8602ab7f20f73bdc600bbe7c0f468bbd24f52be5c88aebf0e41f513e9c04098",
     "canopy/package.json": "fd47ea282f0b707d76d439f7bb85f524f8dd9a4b8195200044989f725d983d85",
-    "canopy/requirements-qa.txt": "7bee0e6851804e6a615260be81085f349fd32880d5a49f2c5adc9e124073abff",
+    "canopy/requirements-qa.lock": "29f61984a7ed7d0f9b5aa4c0c207f7b4ab3e00e7fee870ed89cb88e9b467188a",
+    "canopy/requirements-qa.txt": "c8fe46707c74248bf8ab86f5735bc780e6207dbdae3c3fad531d4d11c5c04958",
     "canopy/requirements-win64.lock": "bc871bf2ec7849f6049ef7678d1389e1fb8062a9c37d3572fca5c362829024d3",
     "canopy/requirements.txt": "9f06aed356127f1fafc10638a38fcc2eb2b1fbe5ae62e58d50c9fa367ace7e04",
     "docs/legal/LICENSE-MIT-5.7.0.txt": "e591401d6bdba6400e2987c275a07a84d1e484fcb4b1556f43e1e7ac4f36cf2d",
@@ -72,17 +82,35 @@
     "dodaios/assets/vad/silero_vad.onnx": "1a153a22f4509e292a94e67d6f9b85e8deb25b4988682b7e174c65279d8788e3",
     "dodaios/assets/wakeword/NOTICE.txt": "139b4bd4e9e0c2de71be99791fba18b4a653a5eaaedf13a4d71784c1b9101060",
     "dodaios/assets/wakeword/dodaios.npz": "b93727fdd5dfcb4d3dd8a8205197a71fa475ab42669e5aad4082f1d54653dc76",
+    "dodaios/assets/wakeword/embedding_model.onnx": "70d164290c1d095d1d4ee149bc5e00543250a7316b59f31d056cff7bd3075c1f",
+    "dodaios/assets/wakeword/melspectrogram.onnx": "ba2b0e0f8b7b875369a2c89cb13360ff53bac436f2895cced9f479fa65eb176f",
     "dodaios/looks/builtin/pulse-ring/preview.svg": "e56e891e784e992274d9abbcd356917b3576ee708b8a4572645abe2ae3b8e86a",
+    "dodaios/looks/builtin/sentinel-ring/preview.svg": "4a315e1c5db505334dd464c04aa50b5042691c8687e92c496164d95e633bc0f7",
+    "dodaios/marketplace/drafts/amplitude/mcp.template.json": "7cd8b6f75ba4b3aec6a92484459cb5c525e293890adda5367a7a24432434f98c",
+    "dodaios/marketplace/drafts/attio/mcp.template.json": "e21cfea1eb62a4fdaea09f3372d7ff6b79df3d1d43441a14e473c7c8bafefa06",
     "dodaios/marketplace/drafts/buildkite/mcp.template.json": "3b6cc00b4513cf47b8a2cef7166976646359f20e5468234dbb6db70c7d3a3aab",
     "dodaios/marketplace/drafts/datadog/mcp.template.json": "a2477f6cbf46a4fda7b95e043e80b8aee47fd513a594878a8715eb37ece4f7a8",
+    "dodaios/marketplace/drafts/fireflies/mcp.template.json": "c934a3422769ffb27e137ab7f1d38b0dd9e8fef12ee810de719a27cdee6729de",
     "dodaios/marketplace/drafts/grafana/mcp.template.json": "7b19d59cfe74965d6fe21803fa0365ef6f25a77ec72bb45e9c0fa4e1da9cb698",
+    "dodaios/marketplace/drafts/intercom/mcp.template.json": "ae4b1132fb6a205d2c791b91cccf4130714dc82e7719aa82795150313286e7e0",
     "dodaios/marketplace/drafts/jam/mcp.template.json": "2cfb790442c3837c7de33baebf04a09de28f3b2745c1c95da5e628c4b7ced2b0",
+    "dodaios/marketplace/drafts/klaviyo/mcp.template.json": "834599c229f990608b478d8770760b87f043bffb018b5b5e3ff10d1bd03c74af",
+    "dodaios/marketplace/drafts/mercury/mcp.template.json": "f3f135eeafdc1066e3f458b9abf224f77dd4fa8522e6bfdd90ea6cbe339f69d1",
+    "dodaios/marketplace/drafts/miro/mcp.template.json": "53ad0532de30c346ffde5cc67319985a6f948b1a31dabfc4d9907c6bf57909d8",
+    "dodaios/marketplace/drafts/mixpanel/mcp.template.json": "097318da3d8e92803605b7a76f1a71c67086e61505a64cd0d2435b3bcafb6102",
     "dodaios/marketplace/drafts/neon/mcp.template.json": "496c89ba28e7628b2f7c477c4ed7a890504f7d5772ab22ce8426f369129b43a4",
     "dodaios/marketplace/drafts/netlify/mcp.template.json": "9351f173afd512e06f7c7ae531ace3d0b15f35d89d600a6eff12a88a1ba7d4cb",
+    "dodaios/marketplace/drafts/paypal/mcp.template.json": "78cc3709dad04b49afff227e581d0d9997eaf34f9c851a76d49d6e2234e5e9ee",
     "dodaios/marketplace/drafts/pipedream/mcp.template.json": "becbb2c75a64f7539687d38586327daa8f0904b8e8b5a44e4642e003b3612bd6",
     "dodaios/marketplace/drafts/prisma/mcp.template.json": "c784057e48c5c3678beafd5270847f366a09500c88ddc0980ac7d3bcbd1e960d",
     "dodaios/marketplace/drafts/railway/mcp.template.json": "e6019ad8992ddcec7a2441ed0cb6a37a09f77da2e91cfdea18da06eb2cae7d59",
+    "dodaios/marketplace/drafts/ramp/mcp.template.json": "58a0ce89fe228ec390d57496e17cd551198ceee7efb85ee308c5982069c3ba71",
     "dodaios/marketplace/drafts/sentry/mcp.template.json": "9b96764f36b873d64460ba91a87826389bfbde9795c88af846dddafe49884f9b",
+    "dodaios/marketplace/drafts/shopify/mcp.template.json": "4d935b97dea3c5e893aa918277b28560a212851a1b09315175309c1f0d7abeb9",
+    "dodaios/marketplace/drafts/square/mcp.template.json": "2e89f3bd0ad323d321d8fce10d4e5d1081f61bef49c3566290294eb0a95ab150",
+    "dodaios/marketplace/drafts/vimeo/mcp.template.json": "60539c2a3689d321a668f8ce156b1dc78234214652d1718c165905f85d6a4d88",
+    "dodaios/marketplace/drafts/webflow/mcp.template.json": "f168f068e4c39638e28124009bb91a67a1ad5cbc8b1c0a6b3c4d3f32bfadba93",
+    "dodaios/marketplace/drafts/wix/mcp.template.json": "e1e6f287e663e0ef5a774505767d2361c0c9f0f1fec8ce25f8a068ad11c92dc2",
     "dodaios/marketplace/drafts/zapier/mcp.template.json": "65683715653d096972910d21af6ac3bf5cb39b295459494e3fb31cf5846023ef",
     "dodaios/realtime/local_server/install.py": "d2d5de6cc499c2f3f556840046acb813336d9ff63e9b14094b6231902a080a74",
     "dodaios/realtime/local_server/model_catalog.py": "b98979f4d906e67ead57254e25563540033b181d340c8463b1befe9b5ff619ea",
@@ -127,6 +155,8 @@
     "dodaios/ui/pets/builtin/miso/sheet.png": "dac1c5d6ce0895fee81aedd550926e59a37dd160446d7f57efe48500762f2b4f",
     "dodaios/ui/pets/builtin/mochi/acts.png": "cdf16d5a3220e15c346de02fdf2c4111e13a21f88255a7c3272194f686ed95c3",
     "dodaios/ui/pets/builtin/mochi/sheet.png": "643ae69fe7c91d10afa0190d089e4caa0b79284f047ceebd402d66bf9e0e6c15",
+    "dodaios/ui/pets/builtin/nelson/acts.png": "2c8ee77fb7e6ef0cfd87f2d6960363833fb3d80e65c4164def8548a9bc74a821",
+    "dodaios/ui/pets/builtin/nelson/sheet.png": "14df8a001692ffdc40be82e331ce9724f6bf2d58208f258a2b3a5f4a2892dafd",
     "dodaios/ui/pets/builtin/nox/acts.png": "ed2a200d2a83aca56b53d17eef0a0ae0388c97df3cc738e045babb50a961081c",
     "dodaios/ui/pets/builtin/nox/sheet.png": "da2ff67c097de1fd697e7709673e3e97ead0876ea1a95310101aa345268a73b7",
     "dodaios/ui/pets/builtin/otto/acts.png": "2b4a4c6c4d5222aaf879c67d79f11b7ec602f936740cbe26dad3e91c12bb2870",
@@ -140,8 +170,8 @@
     "dodaios/ui/pets/builtin/toasty/acts.png": "39adb09c6331506c78bb10e55dd99ccfd5394c407675328283487aea2ca95582",
     "dodaios/ui/pets/builtin/toasty/sheet.png": "9402ce15c0ff70457b20fcb75f1fde466c3b58e583afd58db94466815fb91c5a",
     "dodaios/ui/pets/template/template.png": "379cf8411e9d3b404a6467b09c4bc5995d143b89c7e313e24e3def44460aa737",
-    "dodaios/ui/web/frontend/package-lock.json": "58b21346bcbddab55daa9ffa06ca18cbf287f079ba3dcb7e462fd0da33630a66",
-    "dodaios/ui/web/frontend/package.json": "c110d36d1b8e14565a90e5e9899fd927b987b5ccf18d3ff1df4245035c0fb4a7",
+    "dodaios/ui/web/frontend/package-lock.json": "3ba81998009a94a162508d4bcac0abd39ec38c00e3ca5adb1e29641f2e3f40c3",
+    "dodaios/ui/web/frontend/package.json": "7d8c66c1ccbaac10fca73e4fed82fadcafb181a204fae8866064342f4027dcb0",
     "dodaios/ui/web/frontend/public/THIRD_PARTY_NOTICES.txt": "089ae675a94787287e3e5d03294dd54cda9898a6f02f99b5cdaa79d068a8c63f",
     "dodaios/ui/web/frontend/public/dodaios-gigi-256.png": "4f1e3423b647efbd5638fba893f69a8faf600e7995fa89aa923d108885f4575f",
     "dodaios/ui/web/frontend/public/dodaios-gigi.ico": "8c14535b043038ba822d944f41f2d0378a2e1bbfa841078ce5c0754c026f958c",
@@ -153,10 +183,11 @@
     "dodaios/ui/web/frontend/public/m/icon-maskable-512.png": "1bff32841f8db3758a7e2b76bab9d01f3f0895ef5dd3950aad0a05f03e3e9ba9",
     "dodaios/ui/web/frontend/public/plugin-assets/LOGOS.md": "e4072ade905905187fcfbfb53b4616c6f24ced976055898902ef44031f480c62",
     "dodaios/ui/web/frontend/public/plugin-assets/agentmail.ico": "510420a1cc0fa7bde9134860b819295c31e6e34d15917193c740b9c1eb6f3466",
-    "dodaios/ui/web/frontend/src/assets/agents/LOGOS.md": "7ba13ef5b6ee2e6ce8441d60f29fd241f1e6df14d3647cd99e4f3a9fb45ca4ea",
+    "dodaios/ui/web/frontend/src/assets/agents/LOGOS.md": "f4d96c815230e62dc85b8bd3f5a3c5a5d00122a2d63f720101ba485e413b1b4d",
     "dodaios/ui/web/frontend/src/assets/agents/claude-code.svg": "313b393f1c0d9cf744ce83875ac977fdccc55239cd0520cec1584088307ca970",
     "dodaios/ui/web/frontend/src/assets/agents/codex.svg": "02c01fbd1d3e500c23f6db14ed8f06cfc72fb32395c8dbfd293b71fbe1bb26b2",
     "dodaios/ui/web/frontend/src/assets/agents/cursor.svg": "d9d03dd42e8a21cbeec875b0cec3bd425ddb856eba373c12b74425420cbf83ba",
+    "dodaios/ui/web/frontend/src/assets/agents/devin.svg": "75ec24202a77ce5ba70b84e26f669f8f8a51bb82923f5976b42adfbfa744d87e",
     "dodaios/ui/web/frontend/src/assets/agents/grok-build.svg": "9d5f4eef3cefedbb6e08c254d1d49487a35edf80eaa75c495f11e0d006d15212",
     "dodaios/ui/web/frontend/src/assets/agents/kimi.svg": "01fb4be70032974e2c9a4f2af9688ea505ad7d996de8866cea0844c4b0581091",
     "dodaios/ui/web/frontend/src/assets/agents/opencode.svg": "89b5a82104497ca3050f82ef57d6b5be72853f115d4e92a3a6aa6018e8b9dce4",
@@ -263,7 +294,7 @@
     "dodaios/ui/web/frontend/src/assets/editors/vscode.svg": "522c38640dcbe0710c0d208a6b865f831f80a7a9fe962e174056cdfc36c37257",
     "dodaios/ui/web/frontend/src/assets/gigi-companion-avatar.png": "e140feec7fdb16861248a6375a22e02d119474c127773cc8f9fbfa92e846de84",
     "dodaios/ui/web/frontend/src/assets/octicons-LICENSE.txt": "da259c8bd0de62713ccdcf88910aebca810644f98c2c912bad814fc79ea778df",
-    "dodaios/ui/web/frontend/src/assets/providers/LOGOS.md": "a4a5e04de49c61fb6d7b4805c14038273b0b44fe852c44567ea520749f61c493",
+    "dodaios/ui/web/frontend/src/assets/providers/LOGOS.md": "03de5561d4cc9e93ea5a659c3ff096eed00eb25e9109759fee712e4a6f8fb134",
     "dodaios/ui/web/frontend/src/assets/providers/antigravity.svg": "16c7844306f06d38c3b51215528251700ea823bb59a4673c61012ad2a637fae6",
     "dodaios/ui/web/frontend/src/assets/providers/aws.svg": "988fdd7e49d508974bc5bcefa089ba81305d72bf43b514474d8d41e02bababa9",
     "dodaios/ui/web/frontend/src/assets/providers/cartesia.svg": "eee321144a6f9ad2611e2594fc0e88c3f67a7b2209d2a3889eac293bbb32486b",
@@ -314,7 +345,7 @@
     "dodaios/ui/web/frontend/src/assets/tool-brands/stripe.svg": "130c6d957b8977f5eda2928267b9df531ca038a400a801765d263801bb1bd870",
     "dodaios/voice_engine/models.py": "9aea1fa3cf0ff682602e5bc473df574a5d3ad9c53a96b9d51dfc2171ba8258f1",
     "dodaios/voice_engine/requirements-engine.txt": "fd0416bf699b350dc1dd10a1f71fa95f60e0d89a79ca807369cd0d90568505ad",
-    "external-licenses/config.json": "894edfdfa68cdda1a5b01693bba948b7628eeb54ac193b2d0de12d69d6de5d4d",
+    "external-licenses/config.json": "d843eb751701bc5c4f1553f9166e452157e430f3c09e094eb2e284de82214605",
     "external-licenses/sources/CC-BY-4.0.txt": "d557539df68e771cc1eedcc91d13f70fca930e508d11eedcafa4b15db49e3744",
     "external-licenses/sources/CC-BY-NC-SA-4.0.txt": "600ca4e25fe11762b75a97e714707fab48bb778374e92d24c6ca068791661c11",
     "external-licenses/sources/CC0-1.0.txt": "a2010f343487d3f7618affe54f789f5487602331c0a8d03f49e9a7c547cf0499",
@@ -327,8 +358,13 @@
     "external-licenses/sources/cython.txt": "657443fd2340ed2d45d44ceb57df718bc810abcc060a9032f93759c4afab9fa2",
     "external-licenses/sources/loguru.txt": "b35d026cc7aca9d5859a02eb87ddf7a386a24c986838651bd1f283f94e003327",
     "external-licenses/sources/nano.txt": "d778449603bdbad130dd30311f9ea971f694eaeba05dfb8b453cee59fa5a55b0",
+    "external-licenses/sources/packageurl-python.txt": "8e442c79545ac0c0a1a2cf0cf213312a45826acd6cdc6af223447dd5f708ee5d",
     "external-licenses/sources/paho-epl.txt": "8c349f80764d0648e645f41ef23772a70c995a0924b5235f735f4a3d09df127c",
     "external-licenses/sources/paho.txt": "e67a91b5489cd78292d2654f1b587fe68296e28df7c766b9b675614fbdce4fd1",
+    "external-licenses/sources/pip-requirements-parser-packaging-apache.txt": "0d542e0c8804e39aa7f37eb00da5a762149dc682d7829451287e11b938e94594",
+    "external-licenses/sources/pip-requirements-parser-packaging-bsd.txt": "b70e7e9b742f1cc6f948b34c16aa39ffece94196364bc88ff0d2180f0028fac5",
+    "external-licenses/sources/pip-requirements-parser-packaging-dual.txt": "cad1ef5bd340d73e074ba614d26f7deaca5c7940c3d8c34852e65c4909686c48",
+    "external-licenses/sources/pip-requirements-parser.txt": "18081c2c82771ca09d99d08cdac405924309e09fd19b16f1eea59cbc6ab809ed",
     "external-licenses/sources/primp.txt": "64f0fdb426abd21f75b48e2ff93b9976b8c374bab3538af33d3c6d3f7c7efae7",
     "external-licenses/sources/proxy.txt": "f96cf2b17c9b0cede77438165fdc6ea2f91bedb248d1779538727a2b93d71e12",
     "external-licenses/sources/pygetwindow.txt": "f8c2193c7e92df1a8335548a69653fa56b0ea3536586d93932f8c79c206df9fd",
@@ -339,16 +375,26 @@
     "external-licenses/sources/strictdom.txt": "2c0cd14e6202a458ca4831c68bbd5c6f22458fb95e9edce3c48a25db8cbb9273",
     "external-licenses/sources/uri.txt": "c03c6bc1445ed4283d9334d648cb8de3baa3c66da1aeb786a33fbe9ef5cda235",
     "install/requirements-bootstrap.txt": "5f9a7d1662bb98edf0850884ede2020cefe2bc943cedae31ccefd38e6d19b57f",
-    "pyproject.toml": "599db64748c92040ac72a3b65c11813bd0f9cbee7c5b09657243f08d8be7438b",
+    "pyproject.toml": "efe86858e9b5f9442f451747f04c0962e57615b3b7a9da1d4fb15adc9a889561",
     "requirements-full.txt": "0f3c413bb2892d4ece1af670b4edbacc00ac026e4e5c22f8642861615a53dabf",
-    "requirements.in": "b1a480d1748ba7638e36c02d79d4ec20440884933a9120c0e27d25ee3329097a",
-    "requirements.txt": "353c0454f18302f6e32f8c4e1bf6460f9a1ec25c20e074f3be704aadc9944475",
+    "requirements.in": "bc5343f03fa26837652d321ffa4cabe195f5d15598f6f1fc81e569fe583499b6",
+    "requirements.txt": "784e3bb5e9e550b75f98166a91034d5802a26b8f07d000474178aa49202d3bf8",
     "scripts/bench/data/dictation_synthetic_1.wav": "2aacf47e71051dc73258646427cd66b6c3537d0c1c1bfce57e3d65be57fbf239",
     "scripts/bench/data/dictation_synthetic_2.wav": "91edcfa69cc3c3d2c5df3bbed5c550864bd627bd1744ab2a1c2ba124f9b3377c",
     "scripts/bench/data/dictation_synthetic_3.wav": "5fbfba8a4558a20fd9c1bbdb0945700eab5d4a7b16ee7b411b2c0a5ed6721c70",
-    "scripts/ci/requirements-build.txt": "24eec00b2fa33f6f85f84ba6fd890a1c7fd3dd240cfaf04bc775e318cb07d41d",
+    "scripts/ci/requirements-build.in": "2cd9067c45194dffd8f1ae14ab01d6e257cf3a7d4e06aebf32a8d7f7e0d075a0",
+    "scripts/ci/requirements-build.txt": "f6ede915f3a8a915697dbec930c166157e787396355240ff98527a05d8efa0df",
+    "scripts/ci/requirements-ci-tools.in": "04ec679edd36c8956c7fa333657b7b8fbd4973681d715ada72cd119181a13d3e",
+    "scripts/ci/requirements-ci-tools.txt": "4c684c2b96f7bb27b46b502358f5b4fff5ec64d513dbd5f89f05039ae57ca2cb",
     "scripts/ci/requirements-desktop-uv.txt": "1769ce960a2de68b938b454aea54db18682e6ed437636e4f229e85b40b027d59",
+    "scripts/ci/requirements-native-crypto-test.in": "679c8e2063395686dbd38b5770e76d5ccef7f77a4460dff1b6fa30df65609d3c",
+    "scripts/ci/requirements-native-crypto-test.txt": "c977e23127c6a445105ea5f3e5f27191625512a2ecc406ad9053c5df891d28e2",
+    "scripts/ci/requirements-pip-audit.in": "7101821bf6fdb1aaf2eb48a25856b8937a0de622198b9edd7ce35df09db66db0",
+    "scripts/ci/requirements-pip-audit.txt": "0191ee6beb8d3e7e4caed18093b0e109481aff3931c9001b0fda56649f82d10b",
+    "scripts/ci/requirements-playwright.in": "af5bbe476b7cf6ac43a8d0d0dee9dd72eba08a3314a3059c07328a3dbf64d3ca",
     "scripts/ci/requirements-playwright.txt": "44bc35ec29f2a89893df02d1f301844e9fc80dd6311d4fd81750dee5e2ccc52d",
+    "scripts/ci/requirements-python-build.in": "c0f20d49197bdc7b849b1d3c240894a74b42ad051777654e836e57889378e43c",
+    "scripts/ci/requirements-python-build.txt": "8eb62f392cbecd1deaace41bf653471a333fda4059924062dffb70c7dfe881c3",
     "scripts/figures/sources/kaykit-adventurers.json": "03f8e8644b474fd87413249042aa5f99495d7e5ba3570c78bdc40415264d225a",
     "sdk/LICENSE": "e591401d6bdba6400e2987c275a07a84d1e484fcb4b1556f43e1e7ac4f36cf2d",
     "sdk/examples/hello_tts/pyproject.toml": "5bd51d4917d446197f08dffa6dc4cc24b640191616e9c2805bf32d3a98e9f29b",
@@ -507,7 +553,7 @@
     "unreal/FjordWorks/SourceArt/Terrain/Scans/shrub_02/textures/shrub_02_diff_1k.jpg": "9956eff294034d70516d867e9668428a23d782feb3d4c34061dce5e44bacd5a8",
     "unreal/FjordWorks/SourceArt/Terrain/Scans/shrub_02/textures/shrub_02_nor_gl_1k.jpg": "54c24e433365d5410223b7ebd2b33042b80831f80976e10768114db5ef6911d7",
     "unreal/FjordWorks/SourceArt/Terrain/T_Bathymetry.png": "691394bc9363c86e3bce849b6a678b1568d8f0be196ef212369f08854069da06",
-    "uv.lock": "90409ead7e1b627ac2daff6a76c017f6bda4065086e876a3e2d12389e2fa1c98"
+    "uv.lock": "8c941049dd9d683c53d7781fa64cd00c14b2af8d23c000fc119b4f2b36e388ed"
   },
   "manual_review": {
     "canopy": "Check the separate native game, engine runtime, embedded browser, monitor fonts and studio assets for each platform before distributing a Canopy release.",
@@ -539,6 +585,18 @@
         "dodaios/ui/web/frontend/package-lock.json"
       ],
       "url": "https://registry.npmjs.org/@antfu/install-pkg/-/install-pkg-2.1.0.tgz"
+    },
+    "npm:@anthropic-ai/claude-code-linux-x64@2.1.292": {
+      "documents": {
+        "package/LICENSE.md": "8ce94b9478bb9868f9641f818e06cd722fbe55d4c22e2d2ed11971b20146173a"
+      },
+      "integrity": "sha512-DNQrJZomQAX23jkJXnfYtIyJdSf5CBnexXwO2hABCs7oiZpa3IbPWIo7K6SPk5tzRIERzbwpfK3tmija1C7+kQ==",
+      "license": "SEE LICENSE IN LICENSE.md",
+      "risk": "CI-only merge-train resolver, never bundled in Dodaios artifacts. The package is proprietary and points to external Anthropic terms; any product embedding or redistribution needs separate permission review.",
+      "scopes": [
+        ".github/agent-resolver-claude/package-lock.json"
+      ],
+      "url": "https://registry.npmjs.org/@anthropic-ai/claude-code-linux-x64/-/claude-code-linux-x64-2.1.292.tgz"
     },
     "npm:@asamuzakjp/css-color@3.2.0": {
       "documents": {
@@ -1557,6 +1615,25 @@
         "dodaios/ui/web/frontend/package-lock.json (dev)"
       ],
       "url": "https://registry.npmjs.org/@nodelib/fs.walk/-/fs.walk-1.2.8.tgz"
+    },
+    "npm:@openai/codex@0.160.1-linux-x64": {
+      "documents": {
+        "package/vendor/x86_64-unknown-linux-musl/codex-resources/voice/NOTICE.md": "40097a1799441051aa0b6645cdc819cceb19be73cdd265eb602aa2b15e0b1f48",
+        "package/vendor/x86_64-unknown-linux-musl/codex-resources/voice/licenses/LGPL-2.1.txt": "dc6013c44dc7c273a124abd3391f4599948559423c86046a5f15421af6047ef7",
+        "package/vendor/x86_64-unknown-linux-musl/codex-resources/voice/licenses/Opus.txt": "01e1167d54a096d123cf6dfbbeb19587278845c6481d2d66d545669846079551",
+        "package/vendor/x86_64-unknown-linux-musl/codex-resources/voice/licenses/PCRE2.md": "197d8a73ffee0d6b09adba2f9c677b5f5aede24edf89258a68e48248d010d811",
+        "package/vendor/x86_64-unknown-linux-musl/codex-resources/voice/licenses/libffi.txt": "17b64dc60f3b6897a60f971e288b973f655c2edcdf08b25f3c3dd5549857881c",
+        "package/vendor/x86_64-unknown-linux-musl/codex-resources/voice/licenses/proxy-libintl.txt": "7458ad3c9a4c6ab22ea2a137d770c59166904fc7f23513cfdc2c1e8366a0d461",
+        "package/vendor/x86_64-unknown-linux-musl/codex-resources/voice/licenses/sljit.txt": "5f216505c0f6ea3273caec89e766eef93cdeb7bbb0c429f9360116d7c938feeb",
+        "package/vendor/x86_64-unknown-linux-musl/codex-resources/voice/licenses/zlib.txt": "e32ff4e00d9d94930537635291da39e7e612703334bf6fde8c7f1686fe8a45a2"
+      },
+      "integrity": "sha512-sIDhqV+bsZKKVaVFVY5iB+pAzyOz2XRm3H1KXCsSJwGj5p98qnrT0Fweo1Hfe7WnyTp8mfBNdbVzUeO+mHYugA==",
+      "license": "Apache-2.0",
+      "risk": "CI-only merge-train resolver, never bundled in Dodaios artifacts. Its archive carries dynamically linked LGPL voice libraries; any redistribution needs a separate artifact-level review.",
+      "scopes": [
+        ".github/agent-resolver-codex/package-lock.json"
+      ],
+      "url": "https://registry.npmjs.org/@openai/codex/-/codex-0.160.1-linux-x64.tgz"
     },
     "npm:@protobuf-ts/runtime@2.11.1": {
       "documents": {
@@ -4317,6 +4394,28 @@
       ],
       "url": "https://registry.npmjs.org/assertion-error/-/assertion-error-2.0.1.tgz"
     },
+    "npm:async-function@1.0.0": {
+      "documents": {
+        "package/LICENSE": "eab1e270ad6ecc6fdd64f9c149e019633fb6e59b2445002cb33d14f93092c42f"
+      },
+      "integrity": "sha512-hsU18Ae8CDTR6Kgu9DYf0EbCr/a5iGL0rytQDobUcdpYOKokk8LEjVphnXkDkgpi0wYVsqrXuP0bZxJaTqdgoA==",
+      "license": "MIT",
+      "scopes": [
+        "dodaios/ui/web/frontend/package-lock.json (dev)"
+      ],
+      "url": "https://registry.npmjs.org/async-function/-/async-function-1.0.0.tgz"
+    },
+    "npm:async-generator-function@1.0.0": {
+      "documents": {
+        "package/LICENSE": "eab1e270ad6ecc6fdd64f9c149e019633fb6e59b2445002cb33d14f93092c42f"
+      },
+      "integrity": "sha512-+NAXNqgCrB95ya4Sr66i1CL2hqLVckAk7xwRYWdcm39/ELQ6YNn1aw5r0bdQtqNZgQpEWzc5yc/igXc7aL5SLA==",
+      "license": "MIT",
+      "scopes": [
+        "dodaios/ui/web/frontend/package-lock.json (dev)"
+      ],
+      "url": "https://registry.npmjs.org/async-generator-function/-/async-generator-function-1.0.0.tgz"
+    },
     "npm:asynckit@0.4.0": {
       "documents": {
         "package/LICENSE": "1953150d5d4b10c7542cee6f6e0c613b2682545233f069d75cfff1936386ce10"
@@ -4793,17 +4892,6 @@
         "dodaios/ui/web/frontend/package-lock.json"
       ],
       "url": "https://registry.npmjs.org/cross-spawn/-/cross-spawn-7.1.2.tgz"
-    },
-    "npm:cssesc@3.0.0": {
-      "documents": {
-        "package/LICENSE-MIT.txt": "483acb265f182907d1caf6cff9c16c96f31325ed23792832cc5d8b12d5f88c8a"
-      },
-      "integrity": "sha512-/Tb/JcjK111nNScGob5MNtsntNM1aCNUDipB/TkwZFhyDrrE47SOx/18wF2bbjgc3ZzCSKW1T5nt5EbFoAz/Vg==",
-      "license": "MIT",
-      "scopes": [
-        "dodaios/ui/web/frontend/package-lock.json (dev)"
-      ],
-      "url": "https://registry.npmjs.org/cssesc/-/cssesc-3.0.0.tgz"
     },
     "npm:cssstyle@4.6.0": {
       "documents": {
@@ -5601,17 +5689,6 @@
       ],
       "url": "https://registry.npmjs.org/es-module-lexer/-/es-module-lexer-2.3.2.tgz"
     },
-    "npm:es-object-atoms@1.1.1": {
-      "documents": {
-        "package/LICENSE": "5e325595b4ea8cfec3802f545b1def5d7b73e4a5b8e9ba63e32a320f67732292"
-      },
-      "integrity": "sha512-FGgH2h8zKNim9ljj7dankFPcICIK9Cp5bm+c2gQSYePhpaG5+esrLODihIorn+Pe6FGJzWhXQotPv73jTaldXA==",
-      "license": "MIT",
-      "scopes": [
-        "dodaios/ui/web/frontend/package-lock.json (dev)"
-      ],
-      "url": "https://registry.npmjs.org/es-object-atoms/-/es-object-atoms-1.1.1.tgz"
-    },
     "npm:es-object-atoms@1.1.2": {
       "documents": {
         "package/LICENSE": "5e325595b4ea8cfec3802f545b1def5d7b73e4a5b8e9ba63e32a320f67732292"
@@ -5619,7 +5696,8 @@
       "integrity": "sha512-HWcBoN6NileqtSydK2FqHbS/LoDd2pqrnQHLyJzBj4kOp/ky2MWMN694xOfkK8/SnUsW2DH7EfyVlydKCsm1Zw==",
       "license": "MIT",
       "scopes": [
-        "canopy/package-lock.json (dev)"
+        "canopy/package-lock.json (dev)",
+        "dodaios/ui/web/frontend/package-lock.json (dev)"
       ],
       "url": "https://registry.npmjs.org/es-object-atoms/-/es-object-atoms-1.1.2.tgz"
     },
@@ -5635,16 +5713,17 @@
       ],
       "url": "https://registry.npmjs.org/es-set-tostringtag/-/es-set-tostringtag-2.1.0.tgz"
     },
-    "npm:es-toolkit@1.46.0": {
+    "npm:es-toolkit@1.53.1": {
       "documents": {
-        "package/LICENSE": "ed68888a2a28f32a05e88f24d4d4ee75075a1bda2b6372a1f2e00fa0576a5524"
+        "package/LICENSE": "51f3674294d988d89dbebd31273baaeb3c697a15482d9699b14d1fded2e132a7",
+        "package/NOTICE": "11ee5e3bce9b0a4dde7f73811caf98978e710228d891c3111ad8ef8d7d2a916f"
       },
-      "integrity": "sha512-IToJ6ct9OLl5zz6WsC/1vZEwfSZ7Myil+ygl5Tf30Xjn9AEkzNB4kqp2G7VUJKF1DtTx/ra5M5KLlXvzOg51BA==",
+      "integrity": "sha512-VhMc6IXmexu8iYFfL2aaAww6IvJTdHlqBLruLoEUs33YD4IcP5DdZcLOybMsMmmLsiy1c8PsiLsrM0DdIuuRUA==",
       "license": "MIT",
       "scopes": [
         "dodaios/ui/web/frontend/package-lock.json"
       ],
-      "url": "https://registry.npmjs.org/es-toolkit/-/es-toolkit-1.46.0.tgz"
+      "url": "https://registry.npmjs.org/es-toolkit/-/es-toolkit-1.53.1.tgz"
     },
     "npm:es6-promise-pool@2.5.0": {
       "documents": {
@@ -5855,17 +5934,6 @@
       ],
       "url": "https://registry.npmjs.org/flatbuffers/-/flatbuffers-25.9.23.tgz"
     },
-    "npm:form-data@4.0.6": {
-      "documents": {
-        "package/License": "e5b780d4f38d1d3328e3e53186c4e62d3fa149ea6f2bacd5de5ad0c30ac85343"
-      },
-      "integrity": "sha512-vKatAh4SlVfgbv+YtmhiRjhEMJsYpsG1Y2rMQtR+SVSbytsSD1YGzDIcrAJmdFec88u/+VoGmxnl+80gL1tRCQ==",
-      "license": "MIT",
-      "scopes": [
-        "dodaios/ui/web/frontend/package-lock.json (dev)"
-      ],
-      "url": "https://registry.npmjs.org/form-data/-/form-data-4.0.6.tgz"
-    },
     "npm:form-data@4.0.7": {
       "documents": {
         "package/License": "e5b780d4f38d1d3328e3e53186c4e62d3fa149ea6f2bacd5de5ad0c30ac85343"
@@ -5873,7 +5941,8 @@
       "integrity": "sha512-ih1mhUKO67ZUiadFzRnVmvt++G5h/Cvz2+NBUrxB9ll8z89J3sTnvxRWFXPNttCUE0+XYUnWm8zrBx2xJ89J5g==",
       "license": "MIT",
       "scopes": [
-        "canopy/package-lock.json (dev)"
+        "canopy/package-lock.json (dev)",
+        "dodaios/ui/web/frontend/package-lock.json (dev)"
       ],
       "url": "https://registry.npmjs.org/form-data/-/form-data-4.0.7.tgz"
     },
@@ -5945,6 +6014,17 @@
       ],
       "url": "https://registry.npmjs.org/fuzzy/-/fuzzy-0.1.3.tgz"
     },
+    "npm:generator-function@2.0.1": {
+      "documents": {
+        "package/LICENSE.md": "1ac0263302bfb8eedc54a10a44175b0df51419306d5bc1539bfd7a7da121bd08"
+      },
+      "integrity": "sha512-SFdFmIJi+ybC0vjlHN0ZGVGHc3lgE0DxPAT0djjVg+kjOnSqclqmj0KQ7ykTOLP6YxoqOvuAODGdcHJn+43q3g==",
+      "license": "MIT",
+      "scopes": [
+        "dodaios/ui/web/frontend/package-lock.json (dev)"
+      ],
+      "url": "https://registry.npmjs.org/generator-function/-/generator-function-2.0.1.tgz"
+    },
     "npm:gensync@1.0.0-beta.2": {
       "documents": {
         "package/LICENSE": "e3a956681ee067f971ac413994171b3d90ca801ec6324e76c9c55366cfe31cb0"
@@ -5963,10 +6043,20 @@
       "integrity": "sha512-9fSjSaos/fRIVIp+xSJlE6lfwhES7LNtKaCBIamHsjr2na1BiABJPo0mOjjz8GJDURarmCPGqaiVg5mfjb98CQ==",
       "license": "MIT",
       "scopes": [
-        "canopy/package-lock.json (dev)",
-        "dodaios/ui/web/frontend/package-lock.json (dev)"
+        "canopy/package-lock.json (dev)"
       ],
       "url": "https://registry.npmjs.org/get-intrinsic/-/get-intrinsic-1.3.0.tgz"
+    },
+    "npm:get-intrinsic@1.3.2": {
+      "documents": {
+        "package/LICENSE": "39c5ec504cf6bd5cd782a7c695828e09189df79f5d94840e4f08feb97b9fd416"
+      },
+      "integrity": "sha512-o5Gl5nl0wVPUgfrwuy7ALBD75jqN3BmAYUmd0+nn5OiRaJByHKuJJBh2VTqny43STuxj3UPsjXnXPzBklwpLYQ==",
+      "license": "MIT",
+      "scopes": [
+        "dodaios/ui/web/frontend/package-lock.json (dev)"
+      ],
+      "url": "https://registry.npmjs.org/get-intrinsic/-/get-intrinsic-1.3.2.tgz"
     },
     "npm:get-nonce@1.0.1": {
       "documents": {
@@ -7639,17 +7729,6 @@
       ],
       "url": "https://registry.npmjs.org/normalize-path/-/normalize-path-3.0.0.tgz"
     },
-    "npm:nwsapi@2.2.23": {
-      "documents": {
-        "package/LICENSE": "a638b65e65f2f9941636dce014e668bb4050f76a88a455f522b9fb9d2c797fec"
-      },
-      "integrity": "sha512-7wfH4sLbt4M0gCDzGE6vzQBo0bfTKjU7Sfpqy/7gs1qBfYz2vEJH6vXcBKpO3+6Yu1telwd0t9HpyOoLEQQbIQ==",
-      "license": "MIT",
-      "scopes": [
-        "dodaios/ui/web/frontend/package-lock.json (dev)"
-      ],
-      "url": "https://registry.npmjs.org/nwsapi/-/nwsapi-2.2.23.tgz"
-    },
     "npm:nwsapi@2.2.28": {
       "documents": {
         "package/LICENSE": "2aebdf8ae67777ccb2fa66b32066c1a16bd71085011bb4085dc7408e2947d2c2"
@@ -7657,7 +7736,8 @@
       "integrity": "sha512-IlVB7OS7qrOsVYlpnFIkETjMwT9jwvmocJmmM+GZU/PAB3uGi9Ezd7vcWhWBUnSc0ya4ppmQITOyP1ez9gg8cg==",
       "license": "MIT",
       "scopes": [
-        "canopy/package-lock.json (dev)"
+        "canopy/package-lock.json (dev)",
+        "dodaios/ui/web/frontend/package-lock.json (dev)"
       ],
       "url": "https://registry.npmjs.org/nwsapi/-/nwsapi-2.2.28.tgz"
     },
@@ -8048,16 +8128,16 @@
       ],
       "url": "https://registry.npmjs.org/postcss-nested/-/postcss-nested-6.2.0.tgz"
     },
-    "npm:postcss-selector-parser@6.1.5": {
+    "npm:postcss-selector-parser@6.1.6": {
       "documents": {
         "package/LICENSE-MIT": "2998094b38f7ace25f141fb36f334d8338f65a1812978d618b1161f4d77ae10e"
       },
-      "integrity": "sha512-TEHFzb5KRDKaOgJ4TYE+0jyJtFbjLvkdVOu0fZ2b6MTWzoqZd4Le+61aEppWkvTlYePgOX4ATL1wsAIPMLTw6Q==",
+      "integrity": "sha512-BK87/Qgti3DIcgS2PaCVoteFIkjIFvCJBizZDIVSjdlFNg4Jv+SRqbN2JONb/qQUH4ZFqfXYF+izg15W2HVRvA==",
       "license": "MIT",
       "scopes": [
         "dodaios/ui/web/frontend/package-lock.json (dev)"
       ],
-      "url": "https://registry.npmjs.org/postcss-selector-parser/-/postcss-selector-parser-6.1.5.tgz"
+      "url": "https://registry.npmjs.org/postcss-selector-parser/-/postcss-selector-parser-6.1.6.tgz"
     },
     "npm:postcss-value-parser@4.2.0": {
       "documents": {
@@ -8880,16 +8960,16 @@
       ],
       "url": "https://registry.npmjs.org/sdp/-/sdp-3.2.3.tgz"
     },
-    "npm:semver@6.3.1": {
+    "npm:semver@6.3.2": {
       "documents": {
         "package/LICENSE": "4ec3d4c66cd87f5c8d8ad911b10f99bf27cb00cdfcff82621956e379186b016b"
       },
-      "integrity": "sha512-BR7VvDCVHO+q2xBEWskxS6DJE1qRnb7DxzUrogb71CWoSficBxYsiAGd+Kl0mmq/MprG9yArRkyrQxTO6XjMzA==",
+      "integrity": "sha512-GYrCADwpu6yV5OAvchkQ27Z5wwMxWAEMg5NNWjyHh/5DboFFqbdbvYNIvZouQpxXyeMPoTOh0vdPYKlf0ZswdQ==",
       "license": "ISC",
       "scopes": [
         "dodaios/ui/web/frontend/package-lock.json (dev)"
       ],
-      "url": "https://registry.npmjs.org/semver/-/semver-6.3.1.tgz"
+      "url": "https://registry.npmjs.org/semver/-/semver-6.3.2.tgz"
     },
     "npm:semver@7.8.6": {
       "documents": {
@@ -9703,16 +9783,16 @@
       ],
       "url": "https://registry.npmjs.org/victory-vendor/-/victory-vendor-37.3.6.tgz"
     },
-    "npm:vite@6.4.5": {
+    "npm:vite@6.4.6": {
       "documents": {
         "package/LICENSE.md": "4ac5cbeaa01f1f0fa060608f3b55ac48e98b443a0824b10bb8e3c31cb9d8cf89"
       },
-      "integrity": "sha512-4enwjFfi4IwtEh0w+jPzpLVOFQiPHmmzPxcHXQOyEur47o6u0jE573DmGpjA+7irXoMLYRZD5ZaFUEneS3abPg==",
+      "integrity": "sha512-RtsraAwEG68idOA6iUOoIpOlcSKROnf815aIq9qHTSrDNpLoBrBa12suyfcEd8qn0xwOVQI1Yhm1GbmTjF600A==",
       "license": "MIT",
       "scopes": [
         "dodaios/ui/web/frontend/package-lock.json (dev)"
       ],
-      "url": "https://registry.npmjs.org/vite/-/vite-6.4.5.tgz"
+      "url": "https://registry.npmjs.org/vite/-/vite-6.4.6.tgz"
     },
     "npm:vitest@4.1.12": {
       "documents": {
@@ -9941,10 +10021,20 @@
       "integrity": "sha512-k8Zc7HsqpROHbKpQHKLrwhmxCjtQjinQaM0+9KTmMvwl+kKvLKS3DZWvJYcBVcc1bRX0lo9T0zgVwmmclQ9V7g==",
       "license": "MIT",
       "scopes": [
-        "canopy/package-lock.json (dev)",
-        "dodaios/ui/web/frontend/package-lock.json"
+        "canopy/package-lock.json (dev)"
       ],
       "url": "https://registry.npmjs.org/ws/-/ws-8.23.2.tgz"
+    },
+    "npm:ws@8.23.4": {
+      "documents": {
+        "package/LICENSE": "2b29dcfe0d6471f7e8c92c5fb38c9f93edee10330937055440192f1832b1ecef"
+      },
+      "integrity": "sha512-fCvBW950sCPQdxt9hnxMvBNfEuoVX+yoX47AfFV1lrNkH2UVa51ek9M44MbNYqJ8yL6akB3JNdzSYGjeDv3DMw==",
+      "license": "MIT",
+      "scopes": [
+        "dodaios/ui/web/frontend/package-lock.json"
+      ],
+      "url": "https://registry.npmjs.org/ws/-/ws-8.23.4.tgz"
     },
     "npm:xml-name-validator@5.0.0": {
       "documents": {
@@ -10055,7 +10145,9 @@
       },
       "license": "Apache-2.0",
       "scopes": [
-        "dodaios/assets/browser/requirements.lock"
+        "dodaios/assets/browser/requirements.lock",
+        "requirements.txt",
+        "uv.lock"
       ],
       "sha256": "abe311e527c862958650f9438e859c1fa7568a141b22abcd015e120e86a85695",
       "url": "https://files.pythonhosted.org/packages/bc/8a/340a1555ae33d7354dbca4faa54948d76d89a27ceef032c8c3bc661d003e/aiofiles-25.1.0-py3-none-any.whl"
@@ -10078,6 +10170,7 @@
       },
       "license": "PSF-2.0",
       "scopes": [
+        "canopy/requirements-qa.lock",
         "dodaios/assets/browser/requirements.lock"
       ],
       "sha256": "9243213661e29250eb41368e5daa826fc017156c3b8a11440826b2e3ed376472",
@@ -10127,11 +10220,23 @@
       },
       "license": "Apache-2.0 AND MIT",
       "scopes": [
+        "canopy/requirements-qa.lock",
         "requirements-full.txt",
         "uv.lock"
       ],
       "sha256": "efc21a454892828368b11c2c780de0ff8bc991f73f6b99c6b66e56205470929b",
       "url": "https://files.pythonhosted.org/packages/68/30/173960c42b05a6c59f7558e4b12a4b0d9ba376cf6aa9bde7f9e08a30ca8d/aiohttp-3.14.5-py3-none-any.whl"
+    },
+    "pypi:aioice@0.15.1": {
+      "documents": {
+        "aioice-0.15.1.dist-info/licenses/LICENSE": "0569dfb61e866ffac17db4032d89b2e0285894e3d9b482b200aa26c0132dc284"
+      },
+      "license": "BSD-3-Clause",
+      "scopes": [
+        "canopy/requirements-qa.lock"
+      ],
+      "sha256": "f1830fde71051f2cd91405c8a306a263be55967c65da248495380f53c56aca55",
+      "url": "https://files.pythonhosted.org/packages/af/37/66a9f0298c5e4012bc5f71ef05b541d3d33eed76999db4e78fc7507f5282/aioice-0.15.1-py3-none-any.whl"
     },
     "pypi:aiokafka@0.14.0": {
       "documents": {
@@ -10144,6 +10249,18 @@
       ],
       "sha256": "bcf3a8f6592d73f45965ca0750bfdfccf2555c8625358175c92f75f2cce1261a",
       "url": "https://files.pythonhosted.org/packages/a3/fb/7802a0ed69200e3e8e8791df06bd6daf9b00523839d045662de4ff061b18/aiokafka-0.14.0-cp312-cp312-win_amd64.whl"
+    },
+    "pypi:aiolimiter@1.2.1": {
+      "documents": {
+        "aiolimiter-1.2.1.dist-info/LICENSE.txt": "738bacef848b9e5890c0558c71fe86510289a00e0de77686fcd4b6f0b1731fee"
+      },
+      "license": "MIT",
+      "scopes": [
+        "requirements.txt",
+        "uv.lock"
+      ],
+      "sha256": "d3f249e9059a20badcb56b61601a83556133655c11d1eb3dd3e04ff069e5f3c7",
+      "url": "https://files.pythonhosted.org/packages/f3/ba/df6e8e1045aebc4778d19b8a3a9bc1808adb1619ba94ca354d9ba17d86c3/aiolimiter-1.2.1-py3-none-any.whl"
     },
     "pypi:aiormq@6.9.4": {
       "documents": {
@@ -10162,6 +10279,7 @@
       },
       "license": "BSD-3-Clause",
       "scopes": [
+        "canopy/requirements-qa.lock",
         "canopy/requirements-qa.txt"
       ],
       "sha256": "4e1e54bff31a9c2cb654c7b7edc068085a7df53365e5df24a5cb24168e3f95f7",
@@ -10173,6 +10291,7 @@
       },
       "license": "Apache 2.0",
       "scopes": [
+        "canopy/requirements-qa.lock",
         "dodaios/assets/browser/requirements.lock",
         "requirements-full.txt",
         "uv.lock"
@@ -10200,6 +10319,7 @@
       },
       "license": "MIT",
       "scopes": [
+        "canopy/requirements-qa.lock",
         "uv.lock"
       ],
       "sha256": "f3a22400bce1b0c701683820ac4f3b159cd301acab067c51c653e06961600597",
@@ -10229,6 +10349,17 @@
       "sha256": "117bac03a25ede5df5440e855b32d556049ca169ead221505badf432fed4b101",
       "url": "https://files.pythonhosted.org/packages/3e/30/e900b21425a860e195f32e37657aa1f7c7f2b1bfb26f03ca209b90933c06/annotated_doc-0.0.5-py3-none-any.whl"
     },
+    "pypi:annotated-doc@0.0.7": {
+      "documents": {
+        "annotated_doc-0.0.7.dist-info/licenses/LICENSE": "fff170779a6acbf65abdb405c087f1cee1786691e4a96a4034517e4a504a0cdf"
+      },
+      "license": "MIT",
+      "scopes": [
+        "board-backend/requirements.lock"
+      ],
+      "sha256": "6bc31bbbec6dfaaedc1676dbc11dbda96fe22a2b5c400e9ebad113fec44a9dc6",
+      "url": "https://files.pythonhosted.org/packages/5e/b1/9530d6bee606979d54501adcc767d958a38929827f11a524b0d93429d2ad/annotated_doc-0.0.7-py3-none-any.whl"
+    },
     "pypi:annotated-types@0.7.0": {
       "documents": {
         "annotated_types-0.7.0.dist-info/licenses/LICENSE": "fe1049884b1a0d9342901e88e07f32925d24b3121d9972b6a6805fb9824b095d"
@@ -10253,6 +10384,17 @@
       ],
       "sha256": "f072f4d804ea359e4eaf198b1af7a8b0943881a87f31bb764f8bf219bb9419e0",
       "url": "https://files.pythonhosted.org/packages/99/91/8acff4f5e50511b911bbccb72b8628a49c68ce14148cd9f6431094859a90/annotated_types-0.8.0-py3-none-any.whl"
+    },
+    "pypi:annotated-types@0.9.0": {
+      "documents": {
+        "annotated_types-0.9.0.dist-info/licenses/LICENSE": "fe1049884b1a0d9342901e88e07f32925d24b3121d9972b6a6805fb9824b095d"
+      },
+      "license": "MIT",
+      "scopes": [
+        "board-backend/requirements.lock"
+      ],
+      "sha256": "aaec44242fa1ca64010f6ee8b9f5c19108ad9d0ffed1bdf51a6676c639261ed0",
+      "url": "https://files.pythonhosted.org/packages/55/0d/2169574afa94e34f477ceba1e739ae508ddc920b8a54c9e8fa6427054fda/annotated_types-0.9.0-py3-none-any.whl"
     },
     "pypi:anthropic@0.111.0": {
       "documents": {
@@ -10318,6 +10460,18 @@
       "sha256": "6152fdbbf9a77fdec97731721bebf7c4c44f7c29b424b0065826173efc7ed101",
       "url": "https://files.pythonhosted.org/packages/12/b8/4bd346e22b28902df4d651910f5242c28d84e4a5c2435ca5c3f797ed7e2e/anyio-4.15.1-py3-none-any.whl"
     },
+    "pypi:anyio@4.17.0": {
+      "documents": {
+        "anyio-4.17.0.dist-info/licenses/LICENSE": "5361ac9dc58f2ef5fd2e9b09c68297c17f04950909bbc8023bdb82eacf22c2b0"
+      },
+      "license": "MIT",
+      "scopes": [
+        "board-backend/requirements.lock",
+        "pyproject.toml [base] anyio>=4.14.2"
+      ],
+      "sha256": "211f4001d0faeb9c51acbb0555f063aa074a1b19f93ae577af258c1a4b6db765",
+      "url": "https://files.pythonhosted.org/packages/7f/91/e3093099b1b5fc519da2d0a3c08068408f0e9693481ae7bce5ccfd444280/anyio-4.17.0-py3-none-any.whl"
+    },
     "pypi:ast-serialize@0.5.0": {
       "documents": {
         "ast_serialize-0.5.0.dist-info/licenses/LICENSE": "0105734bec61b8396baa9c16a202379368ef243502524f5001fba0229d478b8d"
@@ -10348,6 +10502,7 @@
       "scopes": [
         "requirements-full.txt",
         "requirements.txt",
+        "scripts/ci/requirements-native-crypto-test.txt",
         "uv.lock",
         "pyproject.toml [base] asyncssh[bcrypt]>=2.24.0"
       ],
@@ -10367,6 +10522,17 @@
       ],
       "sha256": "c647aa4a12dfbad9333ca4e71fe62ddc36f4e63b2d260a37a8b83d2f043ac309",
       "url": "https://files.pythonhosted.org/packages/64/b4/17d4b0b2a2dc85a6df63d1157e028ed19f90d4cd97c36717afef2bc2f395/attrs-26.1.0-py3-none-any.whl"
+    },
+    "pypi:attrs@26.2.0": {
+      "documents": {
+        "attrs-26.2.0.dist-info/licenses/LICENSE": "882115c95dfc2af1eeb6714f8ec6d5cbcabf667caff8729f42420da63f714e9f"
+      },
+      "license": "MIT",
+      "scopes": [
+        "canopy/requirements-qa.lock"
+      ],
+      "sha256": "8ce5fc34601b12750c76ec11f80e940ae90a292b2f881d7f20a2a5a7a6a5f410",
+      "url": "https://files.pythonhosted.org/packages/92/bc/6d77147126e7a81d55e070bd81afc89fdfaf515864afa20c1c63c4b9188b/attrs-26.2.0-py3-none-any.whl"
     },
     "pypi:audioop-lts@0.2.2": {
       "documents": {
@@ -10410,6 +10576,7 @@
       "license": "BSD-3-Clause",
       "risk": "Review FFmpeg and codec build terms separately.",
       "scopes": [
+        "canopy/requirements-qa.lock",
         "requirements-full.txt",
         "requirements.txt",
         "pyproject.toml [base] av>=14; sys_platform != 'win32' or platform_machine != 'ARM64'",
@@ -10437,6 +10604,7 @@
       "scopes": [
         "requirements-full.txt",
         "requirements.txt",
+        "scripts/ci/requirements-build.txt",
         "uv.lock"
       ],
       "sha256": "77e284d754527b01fb1e6fa8a1afe577858ebe4e9dad8919e34c862cb399bc34",
@@ -10450,6 +10618,7 @@
       "scopes": [
         "requirements-full.txt",
         "requirements.txt",
+        "scripts/ci/requirements-native-crypto-test.txt",
         "uv.lock"
       ],
       "sha256": "35a77ec55b541e5e583eb3436ffbbf53b0ffa1fa16ca6782279daf95d146dcd9",
@@ -10466,6 +10635,19 @@
       ],
       "sha256": "d6f88de62e1d4e38ecb1077eb9724cd0eff29d2a08ca16a401e9b9e93f117cf9",
       "url": "https://files.pythonhosted.org/packages/88/c6/92fcd42f1ba33e1184263f25bfabf3d27c383410470f169e4b8163bf9c17/beautifulsoup4-4.15.0-py3-none-any.whl"
+    },
+    "pypi:boolean-py@5.0": {
+      "documents": {
+        "boolean_py-5.0.dist-info/licenses/CHANGELOG.rst": "f24b81e1965f11336a09d57e5a0ddf1d59cb62f3756d18711b5b070ec520baa2",
+        "boolean_py-5.0.dist-info/licenses/LICENSE.txt": "5ea0cdf8cfc824b446cccf597ff6518c3607a659e9804bc75f1261f9c6ac4ada",
+        "boolean_py-5.0.dist-info/licenses/README.rst": "0ebf0c6156a4c0a6c081bfb2a45df1c07d5937ec2df659098356a03112f84937"
+      },
+      "license": "BSD-2-Clause",
+      "scopes": [
+        "scripts/ci/requirements-pip-audit.txt"
+      ],
+      "sha256": "ef28a70bd43115208441b53a045d1549e2f0ec6e3d08a9d142cbc41c1938e8d9",
+      "url": "https://files.pythonhosted.org/packages/e5/ca/78d423b324b8d77900030fa59c4aa9054261ef0925631cd2501dd015b7b7/boolean_py-5.0-py3-none-any.whl"
     },
     "pypi:bottle@0.13.4": {
       "documents": {
@@ -10532,10 +10714,22 @@
       },
       "license": "MIT",
       "scopes": [
+        "scripts/ci/requirements-build.in",
         "scripts/ci/requirements-build.txt"
       ],
       "sha256": "ecd351a4be9d35a9eaaba244a7687143c9c7d4aea6ac964e7e7ddab20cbcf4e7",
       "url": "https://files.pythonhosted.org/packages/ad/9b/9fb3585dabcd73a1b2a6267f63f62649347c9e6d072c9fde365b105abb2c/build-1.6.1-py3-none-any.whl"
+    },
+    "pypi:cachecontrol@0.15.0": {
+      "documents": {
+        "cachecontrol-0.15.0.dist-info/licenses/LICENSE.txt": "86eeee87be2a43f3ff1f56496f451f69243926f025fedbb033666c304c4c161b"
+      },
+      "license": "Apache-2.0",
+      "scopes": [
+        "scripts/ci/requirements-pip-audit.txt"
+      ],
+      "sha256": "10b7ab4387355ad9361d5b89bc0f6758e48099017be173241c4e0f20d9e1dad2",
+      "url": "https://files.pythonhosted.org/packages/8d/4b/fb590767eef526df867d79f1ebfaf737ce85365a752fa1f4cc428497da7d/cachecontrol-0.15.0-py3-none-any.whl"
     },
     "pypi:cdp-use@1.4.5": {
       "documents": {
@@ -10563,6 +10757,19 @@
       "sha256": "e9b54de76e530bb6cf0ccd036787103acb58fd42ba930ea8bf948ddbaa2f61d1",
       "url": "https://files.pythonhosted.org/packages/32/d1/a3652fe2c19134d0d15922177821d863cbd7e842d53a21bbe7e8e3a1b5ac/certifi-2026.10.23-py3-none-any.whl"
     },
+    "pypi:certifi@2026.11.20": {
+      "documents": {
+        "certifi-2026.11.20.dist-info/licenses/LICENSE": "e93716da6b9c0d5a4a1df60fe695b370f0695603d21f6f83f053e42cfc10caf7"
+      },
+      "license": "MPL-2.0",
+      "scopes": [
+        "board-backend/requirements.lock",
+        "scripts/ci/requirements-build.txt",
+        "scripts/ci/requirements-pip-audit.txt"
+      ],
+      "sha256": "7422df25243767b9877031a2248cb14d09ddac9beee846f4cef3d5c9191d488f",
+      "url": "https://files.pythonhosted.org/packages/6d/39/5eec3296860b94ac20bb8ed807725b88f6adfab3f343df592afd975f5f86/certifi-2026.11.20-py3-none-any.whl"
+    },
     "pypi:cffi@2.0.0": {
       "documents": {
         "cffi-2.0.0.dist-info/licenses/AUTHORS": "2a67a60bbfb33759d67d645ff131b8e6d6bc4cafc232d751fcac3eda4d314cc8",
@@ -10572,6 +10779,7 @@
       "scopes": [
         "requirements-full.txt",
         "requirements.txt",
+        "scripts/ci/requirements-native-crypto-test.txt",
         "uv.lock"
       ],
       "sha256": "da68248800ad6320861f129cd9c1bf96ca849a2771a59e0344e88681905916f5",
@@ -10583,7 +10791,10 @@
       },
       "license": "MIT-0",
       "scopes": [
-        "dodaios/assets/browser/requirements.lock"
+        "board-backend/requirements.lock",
+        "canopy/requirements-qa.lock",
+        "dodaios/assets/browser/requirements.lock",
+        "scripts/ci/requirements-build.txt"
       ],
       "sha256": "f53e442b08449d42821fa4a4fba000095af9f62742a500f978a9f557ec44339a",
       "url": "https://files.pythonhosted.org/packages/d9/79/615cc094e2fb508cade7de88d3b4f6c4ec2bab695c97bce9153dc65aadf5/cffi-2.1.1-cp312-cp312-win_amd64.whl"
@@ -10625,6 +10836,19 @@
       ],
       "sha256": "b6b751274acb69d77b3323d6b7dbaa3c7fdfc1eb829b7eb61d262f32e1af9685",
       "url": "https://files.pythonhosted.org/packages/fc/ad/d07d7862a62ffa6d79d68074d14823243dd235a77c45262acbf6adeb28bf/charset_normalizer-3.5.2-py3-none-any.whl"
+    },
+    "pypi:charset-normalizer@3.5.3": {
+      "documents": {
+        "charset_normalizer-3.5.3.dist-info/licenses/LICENSE": "6d0d41bfe170ac6c7dc248c9a63e254d0fb45a60d50a8257d0af92c6e249b887"
+      },
+      "license": "MIT",
+      "scopes": [
+        "scripts/ci/requirements-build.txt",
+        "scripts/ci/requirements-pip-audit.txt",
+        "pyproject.toml [base] charset-normalizer>=3.4"
+      ],
+      "sha256": "96e268b0cbda016ac519513294fcd17032264085b600abaac58b93049477e132",
+      "url": "https://files.pythonhosted.org/packages/d2/0d/07ab8eb9b7015274353eac2add4067bde1ab1b51912bbae505392905eedd/charset_normalizer-3.5.3-py3-none-any.whl"
     },
     "pypi:click@8.3.3": {
       "documents": {
@@ -10675,6 +10899,18 @@
       "sha256": "255bc9599cf7748b4b1a446ccc735421bd08a2ae529a8b88597d3de5664ee360",
       "url": "https://files.pythonhosted.org/packages/58/50/6c0d534c5f134586a8e1ba4e330569e32f057e33372ae556463212fb4cd3/click-8.5.0-py3-none-any.whl"
     },
+    "pypi:click@8.5.1": {
+      "documents": {
+        "click-8.5.1.dist-info/licenses/LICENSE.txt": "9a8ad106a394e853bfe21f42f4e72d592819a22805d991b5f3275029292b658d"
+      },
+      "license": "BSD-3-Clause",
+      "scopes": [
+        "board-backend/requirements.lock",
+        "pyproject.toml [base] click>=8.1"
+      ],
+      "sha256": "8bb5376d2006950386f8c6427613334a2acadc5f559cb80e638d00b4df957e37",
+      "url": "https://files.pythonhosted.org/packages/31/7d/164b7ffc8624fe9efb4221bf9af485d5c1e41b9ae118045d2b6dc5457d8b/click-8.5.1-py3-none-any.whl"
+    },
     "pypi:cloudpickle@3.1.2": {
       "documents": {
         "cloudpickle-3.1.2.dist-info/licenses/LICENSE": "3029ea34173e9fdc233ad315dc6b100bd1ea71f529b1c1af97664a272fdc55f5"
@@ -10685,6 +10921,18 @@
       ],
       "sha256": "9acb47f6afd73f60dc1df93bb801b472f05ff42fa6c84167d25cb206be1fbf4a",
       "url": "https://files.pythonhosted.org/packages/88/39/799be3f2f0f38cc727ee3b4f1445fe6d5e4133064ec2e4115069418a5bb6/cloudpickle-3.1.2-py3-none-any.whl"
+    },
+    "pypi:cloudpickle@3.1.3": {
+      "documents": {
+        "cloudpickle-3.1.3.dist-info/licenses/LICENSE": "3029ea34173e9fdc233ad315dc6b100bd1ea71f529b1c1af97664a272fdc55f5"
+      },
+      "license": "BSD-3-Clause",
+      "scopes": [
+        "requirements.txt",
+        "uv.lock"
+      ],
+      "sha256": "1654f4f18e416447210a63c5c25a135d65a292156aa5fa519dfa4baf7726dddb",
+      "url": "https://files.pythonhosted.org/packages/a4/42/3b121b42b114919ffc6195a81c1c7065a465f62f46477fbdb87a07699e51/cloudpickle-3.1.3-py3-none-any.whl"
     },
     "pypi:clr-loader@0.3.1": {
       "documents": {
@@ -10709,6 +10957,9 @@
         "dodaios/voice_engine/requirements-engine.txt",
         "requirements-full.txt",
         "requirements.txt",
+        "scripts/ci/requirements-build.txt",
+        "scripts/ci/requirements-ci-tools.txt",
+        "scripts/ci/requirements-native-crypto-test.txt",
         "uv.lock"
       ],
       "sha256": "4f1d9991f5acc0ca119f9d443620b77f9d6b33703e51011c16baf57afb285fc6",
@@ -10784,16 +11035,33 @@
       },
       "license": "Apache-2.0 OR BSD-3-Clause",
       "scopes": [
+        "canopy/requirements-qa.lock",
         "canopy/requirements-qa.txt",
         "dodaios/assets/browser/requirements.lock",
         "requirements-full.txt",
         "requirements.txt",
+        "scripts/ci/requirements-native-crypto-test.txt",
         "uv.lock",
         "dodaios/assets/browser/pyproject.toml [base] cryptography>=50.0.2",
         "pyproject.toml [base] cryptography>=50.0.2"
       ],
       "sha256": "7afa5a6602a9f29af1f3a2965f831bae7c9d5d597b7cbb716d41ab3b7d89879c",
       "url": "https://files.pythonhosted.org/packages/9a/4f/adfc442765721292fff86d314ce385d3249d22db42295c0dd057727b60f3/cryptography-50.0.2-cp311-abi3-win_amd64.whl"
+    },
+    "pypi:cryptography@51.0.1": {
+      "documents": {
+        "cryptography-51.0.1.dist-info/licenses/LICENSE": "3e0c7c091a948b82533ba98fd7cbb40432d6f1a9acbf85f5922d2f99a93ae6bb",
+        "cryptography-51.0.1.dist-info/licenses/LICENSE.APACHE": "34cb75d73943f10a7f9a3b0e3e7bf8ef271065eedcb0d47481e7c831b637aeae",
+        "cryptography-51.0.1.dist-info/licenses/LICENSE.BSD": "602c4c7482de6479dd2e9793cda275e5e63d773dacd1eca689232ab7008fb4fb"
+      },
+      "license": "Apache-2.0 OR BSD-3-Clause",
+      "scopes": [
+        "scripts/ci/requirements-build.txt",
+        "dodaios/assets/browser/pyproject.toml [base] cryptography>=50.0.2",
+        "pyproject.toml [base] cryptography>=50.0.2"
+      ],
+      "sha256": "4cff43c6fde29acf0466adca952a9be5832e08fc4486d2e2bc500578b15c4854",
+      "url": "https://files.pythonhosted.org/packages/18/83/bf4889a36372945397435ab22b9129de03c8c3c6ae5f511fdb160e97797f/cryptography-51.0.1-cp311-abi3-win_amd64.whl"
     },
     "pypi:ctranslate2@4.8.1": {
       "documents": {
@@ -10806,6 +11074,18 @@
       ],
       "sha256": "49f96e861b57301f0b76a082109bde2cac8204a6b4fedc870883008271e82251",
       "url": "https://files.pythonhosted.org/packages/c0/82/0a5f7f2b03b4e10aacb3146715724e1b96bb993cc7d199be28c9825aa120/ctranslate2-4.8.1-cp312-cp312-win_amd64.whl"
+    },
+    "pypi:cyclonedx-python-lib@11.14.0": {
+      "documents": {
+        "cyclonedx_python_lib-11.14.0.dist-info/licenses/LICENSE": "50e6751797c50dedd75ef1b8a0d9e42f5f8472e9fbce91f34718e9f97b0c780a",
+        "cyclonedx_python_lib-11.14.0.dist-info/licenses/NOTICE": "1c3bd67b96888a4ca25f3a94683d929b3f66d7e4cdfe6c04d24f16501a9375c3"
+      },
+      "license": "Apache-2.0",
+      "scopes": [
+        "scripts/ci/requirements-pip-audit.txt"
+      ],
+      "sha256": "c0ead422aba6888b749fa167e05fb08914d08eca54e68790099efd68637263f6",
+      "url": "https://files.pythonhosted.org/packages/08/91/125e78ce5fc4727a42c66d13d5acfb43a0863a88b6db3d9c2759284f6fcd/cyclonedx_python_lib-11.14.0-py3-none-any.whl"
     },
     "pypi:cython@3.3.0": {
       "documents": {
@@ -10832,6 +11112,17 @@
       ],
       "sha256": "670f464512b5bcaa5182d2ab0cea688f23df58d7338083d68f6f37747434f53b",
       "url": "https://files.pythonhosted.org/packages/3a/db/717efa01e0412c80b68798ff0e980003884adb33749d7e0c3135b9e172c2/ddgs-9.14.3-py3-none-any.whl"
+    },
+    "pypi:defusedxml@0.7.1": {
+      "documents": {
+        "defusedxml-0.7.1.dist-info/LICENSE": "bc35cb420ea1987a413e08ad979366dfc60d27cceded779b55ee19c3231285df"
+      },
+      "license": "PSFL",
+      "scopes": [
+        "scripts/ci/requirements-pip-audit.txt"
+      ],
+      "sha256": "a352e7e428770286cc899e2542b6cdaedb2b4953ff269a210103ec58f6198a61",
+      "url": "https://files.pythonhosted.org/packages/07/6c/aa3f2f849e01cb6a001cd8554a88d4c77c5c1a31c95bdf1cf9301e6d9ef4/defusedxml-0.7.1-py2.py3-none-any.whl"
     },
     "pypi:discord-py@2.7.1": {
       "documents": {
@@ -10861,6 +11152,17 @@
       "sha256": "7bffd925d65168f85027d8da9af6bddab658135b840670a223589bc0c8ef02b2",
       "url": "https://files.pythonhosted.org/packages/12/b3/231ffd4ab1fc9d679809f356cebee130ac7daa00d6d6f3206dd4fd137e9e/distro-1.9.0-py3-none-any.whl"
     },
+    "pypi:dnspython@2.9.2": {
+      "documents": {
+        "dnspython-2.9.2.dist-info/licenses/LICENSE": "c3ea3ff5654b329c19d3bc5f7481af623c3dded4a6145585499f843ad3d741cd"
+      },
+      "license": "ISC",
+      "scopes": [
+        "canopy/requirements-qa.lock"
+      ],
+      "sha256": "af15f7d385a6ae2fb35a796fde2138004c8c42c7389090e2addc83e3b3340fd8",
+      "url": "https://files.pythonhosted.org/packages/1e/0c/5346358b3a20275d256978c35203ddc2c8617f78c1b23795b79ba22ced6d/dnspython-2.9.2-py3-none-any.whl"
+    },
     "pypi:docopt@0.6.2": {
       "documents": {
         "docopt-0.6.2/LICENSE-MIT": "f4360ca8f779e6a673cd2882f73419bc2c5f74184fd9db91d2e86a368cc04e0b"
@@ -10888,6 +11190,20 @@
       "sha256": "b3fcbed555c47d8479be0796ef7e19c2670d428d72e96da63f3a40122860374b",
       "url": "https://files.pythonhosted.org/packages/a7/5f/ed01f9a3cdffbd5a008556fc7b2a08ddb1cc6ace7effa7340604b1d16699/docstring_parser-0.18.0-py3-none-any.whl"
     },
+    "pypi:docutils@0.23.2": {
+      "documents": {
+        "docutils-0.23.2.dist-info/licenses/COPYING.rst": "6ab4f27c76c74f96e5e692da5944a6f82968f3bddaac5660a4aa723e70eb5d8f",
+        "docutils-0.23.2.dist-info/licenses/licenses/BSD-0-Clause.rst": "42ac50251ab8a6738f77d5707f2a788dbf3446a6ed68edecb6ac17489a78e163",
+        "docutils-0.23.2.dist-info/licenses/licenses/BSD-2-Clause.rst": "b8f3b31a2f4312401fe4122fe932a333ec0d7e47d849c02da0404e8048fe74d0",
+        "docutils-0.23.2.dist-info/licenses/licenses/gpl-3-0.txt": "c0e192fdb6671d51cc645d81b74a1da5b7762bbf79d8dc75a85411b816b87c15"
+      },
+      "license": "BSD License / GNU General Public License (GPL) / Public Domain",
+      "scopes": [
+        "scripts/ci/requirements-build.txt"
+      ],
+      "sha256": "6a1fd7a2f948c0f79c004e7667a1e33a7bd201c3eacdcdede797bf5d5ac23d57",
+      "url": "https://files.pythonhosted.org/packages/47/c2/147f3302953496a8cd6e4ae53f51b8d1633e684f3bf2f298507a7e9cf5eb/docutils-0.23.2-py3-none-any.whl"
+    },
     "pypi:einops@0.8.2": {
       "documents": {
         "einops-0.8.2.dist-info/licenses/LICENSE": "30d984364296f51ffaecad4b01ee127e95250c5068918d4b66fc96206723e434"
@@ -10898,6 +11214,28 @@
       ],
       "sha256": "54058201ac7087911181bfec4af6091bb59380360f069276601256a76af08193",
       "url": "https://files.pythonhosted.org/packages/2a/09/f8d8f8f31e4483c10a906437b4ce31bdf3d6d417b73fe33f1a8b59e34228/einops-0.8.2-py3-none-any.whl"
+    },
+    "pypi:elevenlabs@2.53.0": {
+      "documents": {
+        "elevenlabs-2.53.0.dist-info/LICENSE": "b410ac9c4d4eda292f5130e104d69b04803ff4e7ee15aa0728f8db7dc3f7571a"
+      },
+      "license": "MIT",
+      "scopes": [
+        "uv.lock"
+      ],
+      "sha256": "c1cb3bce2134ddc42375de77d88a8154c92bef497593ece2634b23e616ef057e",
+      "url": "https://files.pythonhosted.org/packages/a7/ab/56c99ee7701ab4c2c587637a32b2f9b0afbfe3373069c02ecf524f752e16/elevenlabs-2.53.0-py3-none-any.whl"
+    },
+    "pypi:elevenlabs@2.55.0": {
+      "documents": {
+        "elevenlabs-2.55.0.dist-info/LICENSE": "b410ac9c4d4eda292f5130e104d69b04803ff4e7ee15aa0728f8db7dc3f7571a"
+      },
+      "license": "MIT",
+      "scopes": [
+        "requirements.txt"
+      ],
+      "sha256": "e88a2673842dcc43bb415fc47b8064ba6cefb1b39962a52f8bc723c1a2a8ce07",
+      "url": "https://files.pythonhosted.org/packages/0b/f0/a827675768c443cd866db34e7a0a288787d08ef81afeaaf95c30b9fc3eba/elevenlabs-2.55.0-py3-none-any.whl"
     },
     "pypi:evdev@1.9.3": {
       "documents": {
@@ -10918,6 +11256,7 @@
       "license": "MIT",
       "scopes": [
         "uv.lock",
+        "board-backend/pyproject.toml [base] fastapi>=0.115",
         "pyproject.toml [base] fastapi>=0.115"
       ],
       "sha256": "b6f54fd1bd72c80b0f899f172c61a600f6f7af9b43d4d772a018f35624048cb0",
@@ -10931,6 +11270,7 @@
       "scopes": [
         "requirements-full.txt",
         "requirements.txt",
+        "board-backend/pyproject.toml [base] fastapi>=0.115",
         "pyproject.toml [base] fastapi>=0.115"
       ],
       "sha256": "db90c1ffb5517fba5d4a9f80e866daa008747e646310c9ce155c8c535f9d1615",
@@ -10943,10 +11283,24 @@
       "license": "MIT",
       "scopes": [
         "dodaios/voice_engine/requirements-engine.txt",
+        "board-backend/pyproject.toml [base] fastapi>=0.115",
         "pyproject.toml [base] fastapi>=0.115"
       ],
       "sha256": "bd5f4d81f1e93a88bcd77caf4dfe3c2dbffc3805407a0007e9a114c18b3a670b",
       "url": "https://files.pythonhosted.org/packages/a0/b6/78aaf9141fb46742928c113f3cf6ef2259d538cb02b604b7656c1dc9883c/fastapi-0.142.2-py3-none-any.whl"
+    },
+    "pypi:fastapi@0.170.9": {
+      "documents": {
+        "fastapi-0.170.9.dist-info/licenses/LICENSE": "4ec89ffc81485b97fec584b2d4a961032eeffe834453894fd9c1274906cc744e"
+      },
+      "license": "MIT",
+      "scopes": [
+        "board-backend/requirements.lock",
+        "board-backend/pyproject.toml [base] fastapi>=0.115",
+        "pyproject.toml [base] fastapi>=0.115"
+      ],
+      "sha256": "b2bf329442b4689cc48d9f9661fb233836406e737cba69be08b014ed57e137ec",
+      "url": "https://files.pythonhosted.org/packages/04/da/82074fce093bdd2c73fcc701647c237950ed0cf447edb42feff6f4def3d5/fastapi-0.170.9-py3-none-any.whl"
     },
     "pypi:faster-qwen3-tts@0.3.2": {
       "documents": {
@@ -10999,6 +11353,18 @@
       "sha256": "a03c1dac54ffe24bd0e8478b37aa19d8f89186a9ccc90e2acac88ad809deb3b3",
       "url": "https://files.pythonhosted.org/packages/89/27/26e0ff3ad56081f0b33527ca308ff7ca75bbb6783013f63ba4f1f6cfa894/filelock-4.3.3-py3-none-any.whl"
     },
+    "pypi:filelock@4.7.0": {
+      "documents": {
+        "filelock-4.7.0.dist-info/licenses/LICENSE": "608c89d5060ae9921adccf3236695bc654a9946e12323ef6c021dfa04e294d48"
+      },
+      "license": "MIT",
+      "scopes": [
+        "scripts/ci/requirements-pip-audit.txt",
+        "pyproject.toml [base] filelock>=4.3.0"
+      ],
+      "sha256": "4683ff145006a0a568ae9ebcacedab5b7c36974ff1852beb8d24eb543b68769b",
+      "url": "https://files.pythonhosted.org/packages/98/67/9a25620cfe8714d1cbc824dfa137726f51c3f96907d03481d59dc4b9a826/filelock-4.7.0-py3-none-any.whl"
+    },
     "pypi:flatbuffers@25.12.19": {
       "documents": {
         "Apache-2.0 (standard text, see package source for additional materials)": "50e6751797c50dedd75ef1b8a0d9e42f5f8472e9fbce91f34718e9f97b0c780a"
@@ -11019,6 +11385,7 @@
       },
       "license": "Apache-2.0",
       "scopes": [
+        "canopy/requirements-qa.lock",
         "dodaios/assets/browser/requirements.lock",
         "requirements-full.txt",
         "uv.lock"
@@ -11169,6 +11536,17 @@
       "sha256": "eada68dfd52b3b81191827601e2a0c3fa12540c818534b630ddc5355769c3995",
       "url": "https://files.pythonhosted.org/packages/e8/1d/f6d3ca1ad0725f2e08a1c6915640748a52de2e66596160a4d53b010cccf0/google_auth-2.55.1-py3-none-any.whl"
     },
+    "pypi:google-crc32c@1.9.1": {
+      "documents": {
+        "google_crc32c-1.9.1.dist-info/licenses/LICENSE": "50e6751797c50dedd75ef1b8a0d9e42f5f8472e9fbce91f34718e9f97b0c780a"
+      },
+      "license": "Apache-2.0",
+      "scopes": [
+        "canopy/requirements-qa.lock"
+      ],
+      "sha256": "0064698c7e3610f6ddbe957095891bea4b17cc74a72fa0f080c91938eb823f90",
+      "url": "https://files.pythonhosted.org/packages/ce/e9/28b2dc36dd795941e40846109e9770f3cb7c8b93333ceab6ebd0c6842d7f/google_crc32c-1.9.1-cp312-cp312-win_amd64.whl"
+    },
     "pypi:google-genai@1.65.0": {
       "documents": {
         "google_genai-1.65.0.dist-info/licenses/LICENSE": "50e6751797c50dedd75ef1b8a0d9e42f5f8472e9fbce91f34718e9f97b0c780a"
@@ -11236,6 +11614,7 @@
       },
       "license": "MIT AND PSF-2.0",
       "scopes": [
+        "canopy/requirements-qa.lock",
         "scripts/ci/requirements-playwright.txt"
       ],
       "sha256": "7ac4abb3877c43af320392c664774eef6fa2cc063c79a55fc02d844a3cbe7395",
@@ -11258,6 +11637,7 @@
       },
       "license": "MIT",
       "scopes": [
+        "board-backend/requirements.lock",
         "dodaios/assets/browser/requirements.lock",
         "dodaios/voice_engine/requirements-engine.txt",
         "requirements-full.txt",
@@ -11307,6 +11687,7 @@
       },
       "license": "BSD-3-Clause",
       "scopes": [
+        "board-backend/requirements.lock",
         "dodaios/assets/browser/requirements.lock",
         "dodaios/voice_engine/requirements-engine.txt",
         "requirements-full.txt",
@@ -11326,6 +11707,19 @@
       ],
       "sha256": "dc6705cacdf3fb0a2aba7629fa33c90fd93e30035db0c157325826be177e4816",
       "url": "https://files.pythonhosted.org/packages/33/a0/550eec327e5f5c7b732531c489f5307efec41f047b0d703bd4ca1e5ad2db/httplib2-0.32.0-py3-none-any.whl"
+    },
+    "pypi:httptools@0.9.0": {
+      "documents": {
+        "httptools-0.9.0.dist-info/licenses/LICENSE": "f4573e7cb7676745fb5b8d36fa548aa93e391cfb6872ddacd65130c45ea6a92d",
+        "httptools-0.9.0.dist-info/licenses/vendor/http-parser/LICENSE-MIT": "2580ca6f428e469f8f6626f621ea867d5356638d97dc748b5790df8ae52b3926",
+        "httptools-0.9.0.dist-info/licenses/vendor/llhttp/LICENSE": "628168d68bb5a8a17e0bbefb3bd74e326e1edc20583d76f52f457c82c921867d"
+      },
+      "license": "MIT",
+      "scopes": [
+        "board-backend/requirements.lock"
+      ],
+      "sha256": "7e32b83bd8c2f8b6fa726ef34e63e21c4d7eddc277d40d4ef7245ea3ed28e5b6",
+      "url": "https://files.pythonhosted.org/packages/8b/69/813f1bf90be507d4166c437be1a413574d0e0abf36e2fec10c266661b0ee/httptools-0.9.0-cp312-cp312-win_amd64.whl"
     },
     "pypi:httpx-sse@0.4.3": {
       "documents": {
@@ -11373,10 +11767,24 @@
         "requirements-full.txt",
         "requirements.txt",
         "uv.lock",
+        "board-backend/pyproject.toml [base] httpx>=0.27",
         "pyproject.toml [base] httpx>=0.27"
       ],
       "sha256": "d909fcccc110f8c7faf814ca82a9a4d816bc5a6dbfea25d6591d6985b8ba59ad",
       "url": "https://files.pythonhosted.org/packages/2a/39/e50c7c3a983047577ee07d2a9e53faf5a69493943ec3f6a384bdc792deb2/httpx-0.28.1-py3-none-any.whl"
+    },
+    "pypi:httpx@0.29.0": {
+      "documents": {
+        "httpx-0.29.0.dist-info/licenses/LICENSE.md": "4ec59d544f12b5f539a3a716fd321ac58ccd8030b465221f2c880200cdf28d8d"
+      },
+      "license": "BSD-3-Clause",
+      "scopes": [
+        "board-backend/requirements.lock",
+        "board-backend/pyproject.toml [base] httpx>=0.27",
+        "pyproject.toml [base] httpx>=0.27"
+      ],
+      "sha256": "6734dcf742ced6e8018e45d3f9f7728975b6b3e1085a24f3e2c056069d858bd1",
+      "url": "https://files.pythonhosted.org/packages/82/c6/dddba524648da23345e446e6413530474e19e44122dba752d34ae7c4ae57/httpx-0.29.0-py3-none-any.whl"
     },
     "pypi:huggingface-hub@1.16.1": {
       "documents": {
@@ -11426,6 +11834,17 @@
       "sha256": "ad0c92c8c60f51f8407884305bd225343f8a641683304d29211b11140d4610d4",
       "url": "https://files.pythonhosted.org/packages/52/38/d94fafc7b24246aaa96813a089e72a34cb2b17e2edf858bf4ffffd42a9ac/hypothesis-6.156.9-cp312-cp312-win_amd64.whl"
     },
+    "pypi:id@1.6.1": {
+      "documents": {
+        "id-1.6.1.dist-info/licenses/LICENSE": "50e6751797c50dedd75ef1b8a0d9e42f5f8472e9fbce91f34718e9f97b0c780a"
+      },
+      "license": "Apache Software License",
+      "scopes": [
+        "scripts/ci/requirements-build.txt"
+      ],
+      "sha256": "f5ec41ed2629a508f5d0988eda142e190c9c6da971100612c4de9ad9f9b237ca",
+      "url": "https://files.pythonhosted.org/packages/42/77/de194443bf38daed9452139e960c632b0ef9f9a5dd9ce605fdf18ca9f1b1/id-1.6.1-py3-none-any.whl"
+    },
     "pypi:idna@3.18": {
       "documents": {
         "idna-3.18.dist-info/licenses/LICENSE.md": "1a9a4f0e3d479a27240ddd59a9137a66ab4a0f9dfdc8ca6188cc0bfd85187f04"
@@ -11461,16 +11880,42 @@
       "sha256": "ab7ae7122974553370f0bdb919e1a960b2cd1bc1ef0276416d896db81c14582c",
       "url": "https://files.pythonhosted.org/packages/58/a2/bb081bab032533a855d44de1d56f8e8426114ff1ba5d1f07a438a0a654f8/idna-3.20-py3-none-any.whl"
     },
+    "pypi:idna@3.22": {
+      "documents": {
+        "idna-3.22.dist-info/licenses/LICENSE.md": "1a9a4f0e3d479a27240ddd59a9137a66ab4a0f9dfdc8ca6188cc0bfd85187f04"
+      },
+      "license": "BSD-3-Clause",
+      "scopes": [
+        "board-backend/requirements.lock",
+        "canopy/requirements-qa.lock",
+        "scripts/ci/requirements-build.txt",
+        "scripts/ci/requirements-pip-audit.txt"
+      ],
+      "sha256": "31a31af1332d71003834bba75d6ace36b5c68932a27e803d745d3fb0e78988e4",
+      "url": "https://files.pythonhosted.org/packages/30/a7/caf58945e4b58d65a2e1600a58874c054186ed409c4ea39de423a0862dcb/idna-3.22-py3-none-any.whl"
+    },
     "pypi:ifaddr@0.2.0": {
       "documents": {
         "ifaddr-0.2.0.dist-info/LICENSE.txt": "8700856576ae2bc80c63bc970250510d9213fb02fed006d5f22742c9ddde24d7"
       },
       "license": "MIT",
       "scopes": [
+        "canopy/requirements-qa.lock",
         "canopy/requirements-qa.txt"
       ],
       "sha256": "085e0305cfe6f16ab12d72e2024030f5d52674afad6911bb1eee207177b8a748",
       "url": "https://files.pythonhosted.org/packages/9c/1f/19ebc343cc71a7ffa78f17018535adc5cbdd87afb31d7c34874680148b32/ifaddr-0.2.0-py3-none-any.whl"
+    },
+    "pypi:importlib-metadata@10.2.0": {
+      "documents": {
+        "importlib_metadata-10.2.0.dist-info/licenses/LICENSE": "e2f7bb0557e7a381499f15baa7c1d776d83d6616599179d71d3109b8e39f7b25"
+      },
+      "license": "Apache-2.0",
+      "scopes": [
+        "scripts/ci/requirements-build.txt"
+      ],
+      "sha256": "c7a4bf1c7479601f6b8e437cfc14f4f77028ba62a8f34ae95cd93d9774dfba51",
+      "url": "https://files.pythonhosted.org/packages/7f/61/0c0fae37eb561d8fddb788cbae0f227051628d70d67498a8a116c1f547d7/importlib_metadata-10.2.0-py3-none-any.whl"
     },
     "pypi:importlib-metadata@9.0.0": {
       "documents": {
@@ -11496,6 +11941,18 @@
       "sha256": "f631c04d2c48c52b84d0d0549c99ff3859c98df65b3101406327ecc7d53fbf12",
       "url": "https://files.pythonhosted.org/packages/cb/b1/3846dd7f199d53cb17f49cba7e651e9ce294d8497c8c150530ed11865bb8/iniconfig-2.3.0-py3-none-any.whl"
     },
+    "pypi:iniconfig@2.3.1": {
+      "documents": {
+        "iniconfig-2.3.1.dist-info/licenses/LICENSE": "3409fa91f7ace557894632676656e32264fe5ef7581535725dc9a23774551bd4"
+      },
+      "license": "MIT",
+      "scopes": [
+        "scripts/ci/requirements-ci-tools.txt",
+        "scripts/ci/requirements-native-crypto-test.txt"
+      ],
+      "sha256": "9121e2c1fdb355232495be3194c8dfe87ccc2d5dee45947b78e68f499790d7a7",
+      "url": "https://files.pythonhosted.org/packages/56/43/4ca9e49d27a1fcf6bece6f6aec0ea46bb9112489b93d4b688fb415457bdb/iniconfig-2.3.1-py3-none-any.whl"
+    },
     "pypi:inquirerpy@0.3.4": {
       "documents": {
         "inquirerpy-0.3.4.dist-info/LICENSE": "7ff5f5be50bb1968989931eddbfa7d112c531c48ff577cb8c406ec091182c7a2"
@@ -11515,6 +11972,7 @@
       "scopes": [
         "requirements-full.txt",
         "requirements.txt",
+        "scripts/ci/requirements-build.txt",
         "uv.lock"
       ],
       "sha256": "f662826b6bed8cace05e7ff873ce0f9283b5c924470fe664fff1c2f00f581790",
@@ -11528,6 +11986,7 @@
       "scopes": [
         "requirements-full.txt",
         "requirements.txt",
+        "scripts/ci/requirements-build.txt",
         "uv.lock"
       ],
       "sha256": "bf8150b79a2d5d91ae48629d8b427a8f7ba0e1097dd6202a9059f29a36379535",
@@ -11545,6 +12004,17 @@
       ],
       "sha256": "79ce39246eddbde4b3a03b77ea5f0f7878dc669b166a66cf3fa8e266aa3fa2f4",
       "url": "https://files.pythonhosted.org/packages/96/9a/982e48afcffcd727a9144506720ffd4224b6b7e355c98641866f38b7c043/jaraco_functools-4.5.0-py3-none-any.whl"
+    },
+    "pypi:jaraco-functools@4.6.0": {
+      "documents": {
+        "jaraco_functools-4.6.0.dist-info/licenses/LICENSE": "9755a18519666e5f0f4cae3daad3d7012bcae48a600b31237d75e9fe134e6683"
+      },
+      "license": "MIT",
+      "scopes": [
+        "scripts/ci/requirements-build.txt"
+      ],
+      "sha256": "99e3dc0060c5cbe8fcd1cdb36258e2a65ca40f1566b2033b12abb1bb44dd3c30",
+      "url": "https://files.pythonhosted.org/packages/02/36/ecc85bc96c273dc8a11273ed4782272975e6338d4a3e9228621175edf0e3/jaraco_functools-4.6.0-py3-none-any.whl"
     },
     "pypi:jedi@0.20.0": {
       "documents": {
@@ -11571,6 +12041,7 @@
       "scopes": [
         "requirements-full.txt",
         "requirements.txt",
+        "scripts/ci/requirements-build.txt",
         "uv.lock"
       ],
       "sha256": "97e5714520c16fc0a45695e5365a2e11b81ea79bba796e26f9f1d178cb182683",
@@ -11614,6 +12085,18 @@
       ],
       "sha256": "1878349266f8ee36ecb1375cc5ba2f115f35fd9f0a1a4119e725e379126647f7",
       "url": "https://files.pythonhosted.org/packages/2d/05/2909a8b10699a4d560f8c502b6b2c5f3991b682b1922c1eedda242b225bd/jiter-0.16.0-cp312-cp312-win_amd64.whl"
+    },
+    "pypi:joblib@1.6.0": {
+      "documents": {
+        "joblib-1.6.0.dist-info/licenses/LICENSE.txt": "42612911c1872c5e4b43f6ae0e8ee59467cd350332241cf72ce90640264fae6a"
+      },
+      "license": "BSD-3-Clause",
+      "scopes": [
+        "requirements.txt",
+        "uv.lock"
+      ],
+      "sha256": "3dbbf9f6e4b592a2357b854608e980fe6390d131d7a82f011a377ef2ebef7aba",
+      "url": "https://files.pythonhosted.org/packages/18/53/84099323c2ec4be98d935f63c033ac4151ee83836ca1050ede3b3aadf155/joblib-1.6.0-py3-none-any.whl"
     },
     "pypi:jsonschema-specifications@2025.9.1": {
       "documents": {
@@ -11664,11 +12147,23 @@
       "scopes": [
         "requirements-full.txt",
         "requirements.txt",
+        "scripts/ci/requirements-build.txt",
         "uv.lock",
         "pyproject.toml [base] keyring>=25.5"
       ],
       "sha256": "be4a0b195f149690c166e850609a477c532ddbfbaed96a404d4e43f8d5e2689f",
       "url": "https://files.pythonhosted.org/packages/81/db/e655086b7f3a705df045bf0933bdd9c2f79bb3c97bfef1384598bb79a217/keyring-25.7.0-py3-none-any.whl"
+    },
+    "pypi:lazy-importer@0.1.0": {
+      "documents": {
+        "lazy_importer-0.1.0.dist-info/licenses/LICENSE": "50e6751797c50dedd75ef1b8a0d9e42f5f8472e9fbce91f34718e9f97b0c780a"
+      },
+      "license": "Apache-2.0",
+      "scopes": [
+        "scripts/ci/requirements-build.txt"
+      ],
+      "sha256": "bd93fab7bef18e842eea02b839410954d37889140dc64ca4d9680aec6880c739",
+      "url": "https://files.pythonhosted.org/packages/0a/28/7ded071d0975dcc6d5d106ffbf7b3ca420f7caa3b8a235fa604b6e37032a/lazy_importer-0.1.0-py3-none-any.whl"
     },
     "pypi:librt@0.11.0": {
       "documents": {
@@ -11680,6 +12175,23 @@
       ],
       "sha256": "75672f0bc524ede266287d532d7923dbce94c7514ad07627bac3d0c6d92cc4d9",
       "url": "https://files.pythonhosted.org/packages/37/33/8a745436944947575b584231750a41417de1a38cf6a2e9251d1065651c09/librt-0.11.0-cp312-cp312-win_amd64.whl"
+    },
+    "pypi:license-expression@30.4.4": {
+      "documents": {
+        "license_expression-30.4.4.dist-info/licenses/AUTHORS.rst": "d281b77e2e6dd089de830c623cf1c31e029d8232d0bd762005bf69bd5417f8e9",
+        "license_expression-30.4.4.dist-info/licenses/CHANGELOG.rst": "8e85fc5fc45b41223088ee1886fdaafd4866d9ba547759465f64ab4b5905a466",
+        "license_expression-30.4.4.dist-info/licenses/CODE_OF_CONDUCT.rst": "c570d3169618dd8ec9a31ad60038a189e52f84697025cfe8c6c6e62c9681bc4e",
+        "license_expression-30.4.4.dist-info/licenses/NOTICE": "ef97db07e32f6e5d34363461acf5acc7d72db924533bce3d9f3b87046313363c",
+        "license_expression-30.4.4.dist-info/licenses/README.rst": "a9e0795bea474aa8910292fc1dc84b2c1435fb30bd7e7ec303026fd6c59c3437",
+        "license_expression-30.4.4.dist-info/licenses/apache-2.0.LICENSE": "50e6751797c50dedd75ef1b8a0d9e42f5f8472e9fbce91f34718e9f97b0c780a",
+        "license_expression/data/license_key_index.json.ABOUT": "fb5ce1f2dbd2bedc01fad9507be71ca19ec37b4d6f8dfb9516fbfefee410d85d"
+      },
+      "license": "Apache-2.0",
+      "scopes": [
+        "scripts/ci/requirements-pip-audit.txt"
+      ],
+      "sha256": "421788fdcadb41f049d2dc934ce666626265aeccefddd25e162a26f23bcbf8a4",
+      "url": "https://files.pythonhosted.org/packages/af/40/791891d4c0c4dab4c5e187c17261cedc26285fd41541577f900470a45a4d/license_expression-30.4.4-py3-none-any.whl"
     },
     "pypi:loguru@0.7.3": {
       "documents": {
@@ -11727,6 +12239,7 @@
       },
       "license": "MIT",
       "scopes": [
+        "canopy/requirements-qa.lock",
         "uv.lock"
       ],
       "sha256": "da1a3fa8266e30f0ce7e97c6a54eefaae8edd1e5f86f3eb8b95457cae90265ea",
@@ -11743,10 +12256,24 @@
         "dodaios/voice_engine/requirements-engine.txt",
         "requirements-full.txt",
         "requirements.txt",
+        "scripts/ci/requirements-ci-tools.txt",
         "uv.lock"
       ],
       "sha256": "9f7ebbcd14fe59494226453aed97c1070d83f8d24b6fc3a3bcf9a38092641c4a",
       "url": "https://files.pythonhosted.org/packages/b3/81/4da04ced5a082363ecfa159c010d200ecbd959ae410c10c0264a38cac0f5/markdown_it_py-4.2.0-py3-none-any.whl"
+    },
+    "pypi:markdown-it-py@4.4.0": {
+      "documents": {
+        "markdown_it_py-4.4.0.dist-info/licenses/LICENSE": "4a2260d6e2cd0f5a151a1e86dbfe7d3ed552b1e2beabf9941c1ba5c49cbce484",
+        "markdown_it_py-4.4.0.dist-info/licenses/LICENSE.markdown-it": "792c48c5a849a15fdf9e37e8bcf9e6d1dd13b32b46c642a748a0a46a9919d473"
+      },
+      "license": "MIT License",
+      "scopes": [
+        "scripts/ci/requirements-build.txt",
+        "scripts/ci/requirements-pip-audit.txt"
+      ],
+      "sha256": "54aabf22be5c222fb6267aa11bed4c616658c7cee1ba0dc9bd87a1e3258395ad",
+      "url": "https://files.pythonhosted.org/packages/18/9e/fe8e0e95757f448e97099819bdfcd0efeea28b85abb4944c13fa9165fe16/markdown_it_py-4.4.0-py3-none-any.whl"
     },
     "pypi:markdown@3.10.2": {
       "documents": {
@@ -11845,6 +12372,9 @@
         "dodaios/voice_engine/requirements-engine.txt",
         "requirements-full.txt",
         "requirements.txt",
+        "scripts/ci/requirements-build.txt",
+        "scripts/ci/requirements-ci-tools.txt",
+        "scripts/ci/requirements-pip-audit.txt",
         "uv.lock"
       ],
       "sha256": "84008a41e51615a49fc9966191ff91509e3c40b939176e643fd50a5c2196b8f8",
@@ -11862,6 +12392,17 @@
       ],
       "sha256": "4b65538ae22f6fed0ce4874efd317463a7489796a0939fa66824dd542125a192",
       "url": "https://files.pythonhosted.org/packages/e8/3d/1087453384dbde46a8c7f9356eead2c58be8a7bf156bca40243377c85715/more_itertools-11.1.0-py3-none-any.whl"
+    },
+    "pypi:more-itertools@11.2.1": {
+      "documents": {
+        "more_itertools-11.2.1.dist-info/licenses/LICENSE": "09f1c8c9e941af3e584d59641ea9b87d83c0cb0fd007eb5ef391a7e2643c1a46"
+      },
+      "license": "MIT",
+      "scopes": [
+        "scripts/ci/requirements-build.txt"
+      ],
+      "sha256": "35a7377edd1dd6608dcb2cdf534ded55ea32d49448875ad042cd3f879fb1ded0",
+      "url": "https://files.pythonhosted.org/packages/5d/57/3c4b1c6f2e0cc29ba023802458ea3d2a996f87085559e4a5f2192d549532/more_itertools-11.2.1-py3-none-any.whl"
     },
     "pypi:mouseinfo@0.1.3": {
       "documents": {
@@ -11890,6 +12431,17 @@
       "sha256": "a0b2b9fe80bbcd81a6647ff13108738cfb482d481d826cc0e02f5b35e5c88d2c",
       "url": "https://files.pythonhosted.org/packages/43/e3/7d92a15f894aa0c9c4b49b8ee9ac9850d6e63b03c9c32c0367a13ae62209/mpmath-1.3.0-py3-none-any.whl"
     },
+    "pypi:msgpack@1.2.4": {
+      "documents": {
+        "msgpack-1.2.4.dist-info/licenses/COPYING": "9e98249234446e96ab6cd2ac59cbb2f7bfcb15a8e21a00548e1e14da939b6927"
+      },
+      "license": "Apache-2.0",
+      "scopes": [
+        "scripts/ci/requirements-pip-audit.txt"
+      ],
+      "sha256": "6e38b123681df22373d545520f54bbeddc4706d9235a1161061f12bd6648497d",
+      "url": "https://files.pythonhosted.org/packages/81/c5/dd0e78eb04f9a0773a810d25ef2cd8f16bb941487567d0c63f814881133c/msgpack-1.2.4-cp312-cp312-win_amd64.whl"
+    },
     "pypi:mss@10.2.0": {
       "documents": {
         "mss-10.2.0.dist-info/licenses/LICENSE.txt": "479b38354134f96c0b5f84e5449ae3497c1c585594bcca48a1164e8b819c8c38"
@@ -11915,6 +12467,17 @@
       ],
       "sha256": "7bf6478188f4e47bf5686e8a33da4ae28bf43b1b2528d9ee144d28492bfac60b",
       "url": "https://files.pythonhosted.org/packages/be/59/e26cb779be4c591d1a910f59d29aca9fba4de70349840a833beba2652371/multidict-6.9.1-py3-none-any.whl"
+    },
+    "pypi:multidict@7.3.0": {
+      "documents": {
+        "multidict-7.3.0.dist-info/licenses/LICENSE": "2e4be5fc6c4c72a466fcb665d726e049a6891981fe536c4f04b6366749461d23"
+      },
+      "license": "Apache-2.0",
+      "scopes": [
+        "canopy/requirements-qa.lock"
+      ],
+      "sha256": "d1d864bdcc5bc0e1cbd1d0c2a4ade7ce7e5474955440a60fb1fd6d0196657fdb",
+      "url": "https://files.pythonhosted.org/packages/ec/38/b3f8b95b76e9d02532d6fffce4ff475ab2e0968b9d25fbcb1041424f5fac/multidict-7.3.0-py3-none-any.whl"
     },
     "pypi:mypy-extensions@1.1.0": {
       "documents": {
@@ -11953,6 +12516,18 @@
       "sha256": "f5a379882769239d18127da0d2cdf13e25665da72c4240a6e9f0b49cb2bdbba5",
       "url": "https://files.pythonhosted.org/packages/3a/d4/f834568d8243c4a349c5b706c071d04c0a120db4ebf9d1bfeef9f9ede255/nano_parakeet-0.2.1-py3-none-any.whl"
     },
+    "pypi:narwhals@2.31.0": {
+      "documents": {
+        "narwhals-2.31.0.dist-info/licenses/LICENSE.md": "811445f30147b8f0c9d444c9025fd528f9532c54b7b83f6e2368473dc91cfdf0"
+      },
+      "license": "MIT",
+      "scopes": [
+        "requirements.txt",
+        "uv.lock"
+      ],
+      "sha256": "0c24d825592f8dee23e9fc869d7a129456481f6e7708def3091d04f68efafde6",
+      "url": "https://files.pythonhosted.org/packages/c5/2f/297c88698964b0d8453bd95848228729418334c2754fdeecb0f1de3a4e44/narwhals-2.31.0-py3-none-any.whl"
+    },
     "pypi:networkx@3.7": {
       "documents": {
         "networkx-3.7.dist-info/licenses/LICENSE.txt": "6025f323ea29dc2f0ee0abd9523bf910186f55b0e148e6ebf646c55566278e2e"
@@ -11963,6 +12538,17 @@
       ],
       "sha256": "e3fd2c13a7814cee3746340d8d7f8598a67f16a58bf47fb7f8793fab6efca1b0",
       "url": "https://files.pythonhosted.org/packages/7e/cd/fe58041e9011f307c490e3e17dd48cc516448f7c698a3f2d9d9d65d7e6a8/networkx-3.7-py3-none-any.whl"
+    },
+    "pypi:nh3@0.3.8": {
+      "documents": {
+        "nh3-0.3.8.dist-info/licenses/LICENSE": "1c5bbd459c8f73e10e39602ac595e8981fb3dd3e895ecfc62e57410f9fbfd47b"
+      },
+      "license": "MIT",
+      "scopes": [
+        "scripts/ci/requirements-build.txt"
+      ],
+      "sha256": "835514cc418afe7815af9855b7461bd050a0eaa5a40487fc369b69d63b60dbff",
+      "url": "https://files.pythonhosted.org/packages/e7/9c/157a8a08787ff95f9b9b775466c4da5b853132357d76b3acf46cf9d59327/nh3-0.3.8-cp39-abi3-win_amd64.whl"
     },
     "pypi:num2words@0.5.14": {
       "documents": {
@@ -12047,6 +12633,36 @@
       ],
       "sha256": "0a59a421a32580a009e8a1751345bf829631b990dc1794b80514ab722b435def",
       "url": "https://files.pythonhosted.org/packages/3c/a1/accf6d4f0c80c5d9ba9735d6b1550e444180599f34dec69ca01360f717ad/numpy-2.5.3-cp312-cp312-win_amd64.whl"
+    },
+    "pypi:numpy@2.6.0": {
+      "documents": {
+        "numpy-2.6.0.dist-info/licenses/LICENSE.txt": "c7de20d5cf656f123955fad400c12210dfc67eee8d36029ed0ab3935df0fb8c4",
+        "numpy-2.6.0.dist-info/licenses/numpy/_core/src/common/pythoncapi-compat/COPYING": "3f2c1ffa76383a55ae0aac01c9737cd70050dff63e1f026694fbe9d662573c98",
+        "numpy-2.6.0.dist-info/licenses/numpy/_core/src/highway/LICENSE": "b8b1fae5894cfbe213b47f1378bb2269cf82de18b34447e871c0225ace0d3ad7",
+        "numpy-2.6.0.dist-info/licenses/numpy/_core/src/multiarray/dragon4_LICENSE.txt": "f7b14309e5f54e5022b26448eefd419988ada2aec01d3c1162d84a0ea8f21f2c",
+        "numpy-2.6.0.dist-info/licenses/numpy/_core/src/npysort/x86-simd-sort/LICENSE.md": "211e7d737d6179a08f791ebb0a99897ce7cd2457410c542876d125576edfe910",
+        "numpy-2.6.0.dist-info/licenses/numpy/_core/src/umath/svml/LICENSE": "c17011467b4fe6e20fbfbeda4df09e58c2bca5480a063e55735a4000a379aad9",
+        "numpy-2.6.0.dist-info/licenses/numpy/fft/pocketfft/LICENSE.md": "a85ca13fdf90160b64a0698215868c13b74d835ad0a4e2ba44713b8c5058a056",
+        "numpy-2.6.0.dist-info/licenses/numpy/linalg/lapack_lite/LICENSE.txt": "a14cc25e10d40a3aa705b7de2fb764a6535d8ee9b2db4e1724900585457dfd55",
+        "numpy-2.6.0.dist-info/licenses/numpy/ma/LICENSE": "4a765ceefcddd40d6518f2f22f0fe2c6d532890be821d8bb1f2c21ebafed8817",
+        "numpy-2.6.0.dist-info/licenses/numpy/random/LICENSE.md": "1900269b4c2f0ff0c7ad01ecf13f5ded5610968a0cf1fb6bc3a83bccc2b4c38d",
+        "numpy-2.6.0.dist-info/licenses/numpy/random/src/distributions/LICENSE.md": "5f6ed77cd0326d7a2598962550123657845db4e8095ee29904f70e2717c0816e",
+        "numpy-2.6.0.dist-info/licenses/numpy/random/src/mt19937/LICENSE.md": "ef21afaad4bb20d2020491dc27ed55ba0d042f1b9487911a57f28b46b407a2b7",
+        "numpy-2.6.0.dist-info/licenses/numpy/random/src/pcg64/LICENSE.md": "d7e9361b9533f48dd1e60ff7e4ab4dd1b53230ca2d4bf8d79bf3efa5f53336be",
+        "numpy-2.6.0.dist-info/licenses/numpy/random/src/philox/LICENSE.md": "6f5828a57223d4cc7f8ea505a2623e7b978b242752c1515e355f46ba2cec1800",
+        "numpy-2.6.0.dist-info/licenses/numpy/random/src/sfc64/LICENSE.md": "9d4098846018319cd68e228ee6220361787f73bccbf00237a85e4fc9621b998f",
+        "numpy-2.6.0.dist-info/licenses/numpy/random/src/splitmix64/LICENSE.md": "82606ac1b37d264a2260639f8a1646f2a66b713941447e01362e1fef587b73a8",
+        "numpy/ma/LICENSE": "4a765ceefcddd40d6518f2f22f0fe2c6d532890be821d8bb1f2c21ebafed8817",
+        "numpy/random/LICENSE.md": "1900269b4c2f0ff0c7ad01ecf13f5ded5610968a0cf1fb6bc3a83bccc2b4c38d"
+      },
+      "license": "BSD-3-Clause AND 0BSD AND MIT AND CC0-1.0",
+      "scopes": [
+        "canopy/requirements-qa.lock",
+        "pyproject.toml [base] numpy>=1.26,<2.2; python_version < '3.14' and (sys_platform != 'win32' or platform_machine != 'ARM64')",
+        "pyproject.toml [base] numpy>=2.3.5,<2.4; python_version >= '3.14' or (sys_platform == 'win32' and platform_machine == 'ARM64')"
+      ],
+      "sha256": "ab5d5c7f89194f1d0dc7c3595ec2394e47e3ff2633d954393bf2a2de84e209e4",
+      "url": "https://files.pythonhosted.org/packages/ae/11/23aa5d640f133b5927b5a013c2b1f05952e12b9ecd35ddc10026864119c9/numpy-2.6.0-cp312-cp312-win_amd64.whl"
     },
     "pypi:nvidia-cublas-cu12@12.9.2.10": {
       "documents": {
@@ -12234,6 +12850,68 @@
       "sha256": "2cbd737377e710ee740d261c94e93fa0f08e6d037c18f17513cc0a2d94479a34",
       "url": "https://files.pythonhosted.org/packages/a9/2d/610db864d7513158cebb8f36cc88e67e73bd6c7aa1905ef18d89e1281c81/opentelemetry_api-1.45.2-py3-none-any.whl"
     },
+    "pypi:opentelemetry-api@1.46.2": {
+      "documents": {
+        "opentelemetry_api-1.46.2.dist-info/licenses/LICENSE": "50e6751797c50dedd75ef1b8a0d9e42f5f8472e9fbce91f34718e9f97b0c780a"
+      },
+      "license": "Apache-2.0",
+      "scopes": [
+        "board-backend/requirements.lock",
+        "pyproject.toml [base] opentelemetry-api>=1.45.1,<1.46"
+      ],
+      "sha256": "fabde235081afc2c5a5203d5df75e15297720295c423a6258ac729b60d6ac15e",
+      "url": "https://files.pythonhosted.org/packages/df/7a/5fb1f2575720f2eede57a24fa0b30a44b12e38d3ca1ca1268a4df2b6475b/opentelemetry_api-1.46.2-py3-none-any.whl"
+    },
+    "pypi:opentelemetry-sdk@1.45.2": {
+      "documents": {
+        "opentelemetry_sdk-1.45.2.dist-info/licenses/LICENSE": "50e6751797c50dedd75ef1b8a0d9e42f5f8472e9fbce91f34718e9f97b0c780a"
+      },
+      "license": "Apache-2.0",
+      "scopes": [
+        "requirements.txt",
+        "uv.lock"
+      ],
+      "sha256": "ff974ea70ee4f1d51e2ec152db37c2b626c7bf82bb3f7d86114fd8704e7199c6",
+      "url": "https://files.pythonhosted.org/packages/9f/a5/9a3b793ef48245f2336a16beb2324c2397dbb3f987cd68942f77cca06156/opentelemetry_sdk-1.45.2-py3-none-any.whl"
+    },
+    "pypi:opentelemetry-semantic-conventions@0.66b2": {
+      "documents": {
+        "opentelemetry_semantic_conventions-0.66b2.dist-info/licenses/LICENSE": "50e6751797c50dedd75ef1b8a0d9e42f5f8472e9fbce91f34718e9f97b0c780a"
+      },
+      "license": "Apache-2.0",
+      "scopes": [
+        "requirements.txt",
+        "uv.lock"
+      ],
+      "sha256": "4cbe61e5f9275d57ab31708446e7938ef4291ebbe6a7fca6f7a629c5acae87d8",
+      "url": "https://files.pythonhosted.org/packages/67/bd/6bf33ed31521c565931c037e9e81bac47c1acb000e850c6e24220e2a0c00/opentelemetry_semantic_conventions-0.66b2-py3-none-any.whl"
+    },
+    "pypi:openwakeword@0.6.0": {
+      "documents": {
+        "openwakeword-0.6.0.dist-info/LICENSE": "50e6751797c50dedd75ef1b8a0d9e42f5f8472e9fbce91f34718e9f97b0c780a"
+      },
+      "license": "Apache Software License",
+      "scopes": [
+        "requirements.txt",
+        "uv.lock",
+        "unlocked sample",
+        "pyproject.toml [base] openwakeword>=0.6; sys_platform != 'linux' and (sys_platform != 'darwin' or (python_version < '3.14' and platform_machine == 'arm64'))",
+        "pyproject.toml [base] openwakeword>=0.6; sys_platform == 'linux' and platform_machine == 'x86_64' and python_version < '3.12'"
+      ],
+      "sha256": "6f423a4e3ae9dd0e3cd12b50ff8abf69679f687b4ab349d7c82c021c0e2abc9d",
+      "url": "https://files.pythonhosted.org/packages/8a/33/dafd6822bebe463a9098951d06a0d88fb4f8c946ce087025bc4fa132e533/openwakeword-0.6.0-py3-none-any.whl"
+    },
+    "pypi:packageurl-python@0.17.6": {
+      "documents": {
+        "https://github.com/package-url/packageurl-python/blob/04b755ccc388d6a53bb5277d1f95de4baa727deb/mit.LICENSE": "79911c70a86bb521691b67fd09ada068beada62b478b82c9cc69d0b0dc3083d6"
+      },
+      "license": "MIT",
+      "scopes": [
+        "scripts/ci/requirements-pip-audit.txt"
+      ],
+      "sha256": "31a85c2717bc41dd818f3c62908685ff9eebcb68588213745b14a6ee9e7df7c9",
+      "url": "https://files.pythonhosted.org/packages/b1/2f/c7277b7615a93f51b5fbc1eacfc1b75e8103370e786fd8ce2abf6e5c04ab/packageurl_python-0.17.6-py3-none-any.whl"
+    },
     "pypi:packaging@26.2": {
       "documents": {
         "packaging-26.2.dist-info/licenses/LICENSE": "cad1ef5bd340d73e074ba614d26f7deaca5c7940c3d8c34852e65c4909686c48",
@@ -12245,6 +12923,8 @@
         "install/requirements-bootstrap.txt",
         "requirements-full.txt",
         "requirements.txt",
+        "scripts/ci/requirements-ci-tools.txt",
+        "scripts/ci/requirements-native-crypto-test.txt",
         "uv.lock",
         "pyproject.toml [base] packaging>=24.0"
       ],
@@ -12264,6 +12944,24 @@
       ],
       "sha256": "d7193f7c8e4e93f444fde0262bf90af30e16fa0ad0ad44cb553c87339b23cd1c",
       "url": "https://files.pythonhosted.org/packages/63/34/ba1c580383c9eada3711951fef0795c80b829a078d72188184bcab9dd527/packaging-26.3-py3-none-any.whl"
+    },
+    "pypi:packaging@26.4": {
+      "documents": {
+        "packaging-26.4.dist-info/licenses/LICENSE": "cad1ef5bd340d73e074ba614d26f7deaca5c7940c3d8c34852e65c4909686c48",
+        "packaging-26.4.dist-info/licenses/LICENSE.APACHE": "bb28c48e3e078166e91cfc2b6db7ffebb8a0973b9e23b3df060561292d8d69ec",
+        "packaging-26.4.dist-info/licenses/LICENSE.BSD": "b70e7e9b742f1cc6f948b34c16aa39ffece94196364bc88ff0d2180f0028fac5"
+      },
+      "license": "Apache-2.0 OR BSD-2-Clause",
+      "scopes": [
+        "board-backend/requirements-build.lock",
+        "canopy/requirements-qa.lock",
+        "scripts/ci/requirements-build.txt",
+        "scripts/ci/requirements-pip-audit.txt",
+        "scripts/ci/requirements-python-build.txt",
+        "pyproject.toml [base] packaging>=24.0"
+      ],
+      "sha256": "81383611a09c1bc0b08b76e0fd5829d7c6824c65b27a6aee339da133f4233ea2",
+      "url": "https://files.pythonhosted.org/packages/ba/7b/5504f91c9c2733f693d7759e50ede5d27119d4da7e5836c46d3b5ff81d56/packaging-26.4-py3-none-any.whl"
     },
     "pypi:paho-mqtt@2.1.0": {
       "documents": {
@@ -12321,6 +13019,7 @@
       },
       "license": "MIT",
       "scopes": [
+        "canopy/requirements-qa.lock",
         "uv.lock"
       ],
       "sha256": "76f8b485dcd3b1bb8166f1128d395fa3d87af26360c2358fb75b80019b957c6f",
@@ -12355,6 +13054,7 @@
       },
       "license": "MIT-CMU",
       "scopes": [
+        "canopy/requirements-qa.lock",
         "canopy/requirements-win64.lock",
         "requirements-full.txt",
         "requirements.txt",
@@ -12363,6 +13063,45 @@
       ],
       "sha256": "ff3fe9eb621fbb9db4c4be33ab946f6bac5f98ab50ca8d3260503653656c961b",
       "url": "https://files.pythonhosted.org/packages/ff/cd/73a79ecdc822076002eb24b5e1e4a530b0bb5310fcb6d239abbec877110b/pillow-13.0.0-cp312-cp312-win_amd64.whl"
+    },
+    "pypi:pip-api@0.0.35": {
+      "documents": {
+        "pip_api-0.0.35.dist-info/licenses/LICENSE": "dcb058e1702f3bb0dc7c1e0c7df595e5c04ad727187ffa8ff0a39e4c5a0519fe"
+      },
+      "license": "Apache Software License",
+      "scopes": [
+        "scripts/ci/requirements-pip-audit.txt"
+      ],
+      "sha256": "66990d0da25378555cbb538db79384bab92d4617c6350dfd7a2126ba2a3a9894",
+      "url": "https://files.pythonhosted.org/packages/1d/2e/d424c5b5877be862dd9a2c8b7e9ddb13382bb25e132e6dd50cc09c0a7dde/pip_api-0.0.35-py3-none-any.whl"
+    },
+    "pypi:pip-audit@2.10.0": {
+      "documents": {
+        "pip_audit-2.10.0.dist-info/licenses/LICENSE": "bb28c48e3e078166e91cfc2b6db7ffebb8a0973b9e23b3df060561292d8d69ec"
+      },
+      "license": "Apache Software License",
+      "scopes": [
+        "scripts/ci/requirements-pip-audit.in",
+        "scripts/ci/requirements-pip-audit.txt"
+      ],
+      "sha256": "16e02093872fac97580303f0848fa3ad64f7ecf600736ea7835a2b24de49613f",
+      "url": "https://files.pythonhosted.org/packages/be/f3/4888f895c02afa085630a3a3329d1b18b998874642ad4c530e9a4d7851fe/pip_audit-2.10.0-py3-none-any.whl"
+    },
+    "pypi:pip-requirements-parser@32.0.1": {
+      "documents": {
+        "https://github.com/nexB/pip-requirements-parser/blob/c009a483a899f0b39b474be434ef5c9cf7fe0a41/mit.LICENSE": "18081c2c82771ca09d99d08cdac405924309e09fd19b16f1eea59cbc6ab809ed",
+        "https://github.com/nexB/pip-requirements-parser/blob/c009a483a899f0b39b474be434ef5c9cf7fe0a41/src/packaging_legacy_version.py.LICENSE": "cad1ef5bd340d73e074ba614d26f7deaca5c7940c3d8c34852e65c4909686c48",
+        "https://github.com/nexB/pip-requirements-parser/blob/c009a483a899f0b39b474be434ef5c9cf7fe0a41/src/packaging_legacy_version.py.LICENSE.APACHE": "bb28c48e3e078166e91cfc2b6db7ffebb8a0973b9e23b3df060561292d8d69ec",
+        "https://github.com/nexB/pip-requirements-parser/blob/c009a483a899f0b39b474be434ef5c9cf7fe0a41/src/packaging_legacy_version.py.LICENSE.BSD": "b70e7e9b742f1cc6f948b34c16aa39ffece94196364bc88ff0d2180f0028fac5",
+        "pip_requirements_parser-32.0.1.dist-info/AUTHORS.rst": "3861effd5a916b869622b70aa274a233bb4921c091f37e9c587d6e7527d49f51"
+      },
+      "license": "MIT",
+      "risk": "Includes packaging_legacy_version.py under BSD-2-Clause or Apache-2.0; supplementary license texts are recorded.",
+      "scopes": [
+        "scripts/ci/requirements-pip-audit.txt"
+      ],
+      "sha256": "4659bc2a667783e7a15d190f6fccf8b2486685b6dba4c19c3876314769c57526",
+      "url": "https://files.pythonhosted.org/packages/54/d0/d04f1d1e064ac901439699ee097f58688caadea42498ec9c4b4ad2ef84ab/pip_requirements_parser-32.0.1-py3-none-any.whl"
     },
     "pypi:pip@26.2.1": {
       "documents": {
@@ -12464,7 +13203,8 @@
       },
       "license": "MIT",
       "scopes": [
-        "install/requirements-bootstrap.txt"
+        "install/requirements-bootstrap.txt",
+        "scripts/ci/requirements-pip-audit.txt"
       ],
       "sha256": "5a08f47025d7d2502ca1434017098ba9ad26ab253cbfde8065aa4accc0d22afb",
       "url": "https://files.pythonhosted.org/packages/81/58/267b69da183283de67d6f1567dca30b7725f556a5a96451a096e426097e4/pip-26.3.1-py3-none-any.whl"
@@ -12483,6 +13223,18 @@
       "sha256": "fb516cdb12eb0d857d0cd85a7c57cea4d060bee4578d6cf5a14dfdf8cbf8784a",
       "url": "https://files.pythonhosted.org/packages/81/e6/cd9575ac904136b3cbf7aa7ee819ef86eedb7274e46f230e94ea4342e729/platformdirs-4.10.0-py3-none-any.whl"
     },
+    "pypi:platformdirs@4.16.0": {
+      "documents": {
+        "platformdirs-4.16.0.dist-info/licenses/LICENSE": "29e0fd62e929850e86eb28c3fdccf0cefdf4fa94879011cffb3d0d4bed6d4db6"
+      },
+      "license": "MIT",
+      "scopes": [
+        "scripts/ci/requirements-pip-audit.txt",
+        "pyproject.toml [base] platformdirs>=4"
+      ],
+      "sha256": "b1e850499b77dd0c1d949a34c72f54efa964c59e66eb94bcc9ea05ceeb33dc18",
+      "url": "https://files.pythonhosted.org/packages/f3/6a/0fa5bfa0587d7d9285b6d07bfbd1b27bd73cfd934119bd58998e77550c4d/platformdirs-4.16.0-py3-none-any.whl"
+    },
     "pypi:playwright@1.62.0": {
       "documents": {
         "playwright-1.62.0.dist-info/licenses/LICENSE": "37bdf4db7e3aad1c8775b0aaf09baddfe442a8c621afd5eca9da2d7cc6e51f42",
@@ -12493,8 +13245,11 @@
       },
       "license": "Apache-2.0",
       "scopes": [
+        "canopy/requirements-qa.lock",
+        "canopy/requirements-qa.txt",
         "dodaios/assets/browser/requirements.in",
         "dodaios/assets/browser/requirements.lock",
+        "scripts/ci/requirements-playwright.in",
         "scripts/ci/requirements-playwright.txt",
         "dodaios/assets/browser/pyproject.toml [base] playwright==1.62.0"
       ],
@@ -12511,6 +13266,18 @@
       ],
       "sha256": "e920276dd6813095e9377c0bc5566d94c932c33b27a3e3945d8389c374dd4746",
       "url": "https://files.pythonhosted.org/packages/54/20/4d324d65cc6d9205fabedc306948156824eb9f0ee1633355a8f7ec5c66bf/pluggy-1.6.0-py3-none-any.whl"
+    },
+    "pypi:pluggy@1.7.0": {
+      "documents": {
+        "pluggy-1.7.0.dist-info/licenses/LICENSE": "d6b65e6c213a5d0b577911d34d6e5949b9f59d76c238c5071a2f3fc16cfb2606"
+      },
+      "license": "MIT",
+      "scopes": [
+        "scripts/ci/requirements-ci-tools.txt",
+        "scripts/ci/requirements-native-crypto-test.txt"
+      ],
+      "sha256": "7dd7b0d8832ba3cb632c306926ded123429211b83641b35dc5c41ad2d34f9bec",
+      "url": "https://files.pythonhosted.org/packages/40/9e/2b38731e0fc536806f16490e1a12d7f0dc2a1235aa8cc07bcc75416a7daa/pluggy-1.7.0-py3-none-any.whl"
     },
     "pypi:pocket-tts@2.1.0": {
       "documents": {
@@ -12571,6 +13338,19 @@
       "sha256": "c0d1e294466cd5ec7ef173eedf8df25cbdc050138d40447a906e92b8553e7765",
       "url": "https://files.pythonhosted.org/packages/8f/68/f0c6a60fadff0c185aef232b951a6fa4bbb64511facc48d34734db14f16f/primp-1.3.1-cp310-abi3-win_amd64.whl"
     },
+    "pypi:prometheus-client@0.25.0": {
+      "documents": {
+        "prometheus_client-0.25.0.dist-info/licenses/LICENSE": "50e6751797c50dedd75ef1b8a0d9e42f5f8472e9fbce91f34718e9f97b0c780a",
+        "prometheus_client-0.25.0.dist-info/licenses/NOTICE": "4efa1874aeaa60f365f5797e617f1ff933e15e508eaf751e9848ed4413d7a7ae"
+      },
+      "license": "Apache-2.0 AND BSD-2-Clause",
+      "scopes": [
+        "requirements.txt",
+        "uv.lock"
+      ],
+      "sha256": "d5aec89e349a6ec230805d0df882f3807f74fd6c1a2fa86864e3c2279059fed1",
+      "url": "https://files.pythonhosted.org/packages/8d/9b/d4b1e644385499c8346fa9b622a3f030dce14cd6ef8a1871c221a17a67e7/prometheus_client-0.25.0-py3-none-any.whl"
+    },
     "pypi:prompt-toolkit@3.0.53": {
       "documents": {
         "prompt_toolkit-3.0.53.dist-info/licenses/AUTHORS.rst": "7e986b6ae405c69e7bb42a31291476f0d64e87ea9800165d2c68a2c967945a3a",
@@ -12596,6 +13376,18 @@
       ],
       "sha256": "be1ddfcbb376e3de5d2e2db1d58d6d67463e6b4f9f040c000de8e300295465fe",
       "url": "https://files.pythonhosted.org/packages/3a/ed/1cdcab6ba3d6ab7feca11fc14f0eeea80755bb53ef4e892079f31b10a25f/propcache-0.5.2-py3-none-any.whl"
+    },
+    "pypi:propcache@0.5.4": {
+      "documents": {
+        "propcache-0.5.4.dist-info/licenses/LICENSE": "50e6751797c50dedd75ef1b8a0d9e42f5f8472e9fbce91f34718e9f97b0c780a",
+        "propcache-0.5.4.dist-info/licenses/NOTICE": "42205088a265b992eda47039779e856e1f0d9ac819415bb6dc37bee47994ef44"
+      },
+      "license": "Apache-2.0",
+      "scopes": [
+        "canopy/requirements-qa.lock"
+      ],
+      "sha256": "62c60aec739ed00124573cce1178138fd690c7676352d67a37328c1cf51d7468",
+      "url": "https://files.pythonhosted.org/packages/f5/cd/785c64ed382f3f04201870267b02783f63b4678c2acfddc177a3ebcc2727/propcache-0.5.4-py3-none-any.whl"
     },
     "pypi:proto-plus@1.28.4": {
       "documents": {
@@ -12662,6 +13454,7 @@
       },
       "license": "BSD-3-Clause",
       "scopes": [
+        "canopy/requirements-qa.lock",
         "dodaios/assets/browser/requirements.lock",
         "requirements-full.txt",
         "requirements.txt",
@@ -12683,6 +13476,17 @@
       ],
       "sha256": "4b41f3967fce3af57cc7e94b888626c18bf37a083e3651ca8feeb66d492fef35",
       "url": "https://files.pythonhosted.org/packages/22/a6/858897256d0deac81a172289110f31629fc4cee19b6f01283303e18c8db3/ptyprocess-0.7.0-py2.py3-none-any.whl"
+    },
+    "pypi:py-serializable@2.2.0": {
+      "documents": {
+        "py_serializable-2.2.0.dist-info/licenses/LICENSE": "50e6751797c50dedd75ef1b8a0d9e42f5f8472e9fbce91f34718e9f97b0c780a"
+      },
+      "license": "Apache-2.0",
+      "scopes": [
+        "scripts/ci/requirements-pip-audit.txt"
+      ],
+      "sha256": "2cce775abc5aac12115f9ff572a145c7276d04a770090334bd4e51ed9c782415",
+      "url": "https://files.pythonhosted.org/packages/7e/56/94f6a9ac81193713e6be0d41c62d6b916b53c814c05d8b3a0d90976db0d6/py_serializable-2.2.0-py3-none-any.whl"
     },
     "pypi:pyasn1-modules@0.4.2": {
       "documents": {
@@ -12749,10 +13553,24 @@
         "dodaios/assets/browser/requirements.lock",
         "requirements-full.txt",
         "requirements.txt",
+        "scripts/ci/requirements-native-crypto-test.txt",
         "uv.lock"
       ],
       "sha256": "b727414169a36b7d524c1c3e31839a521725078d7b2ff038656844266160a992",
       "url": "https://files.pythonhosted.org/packages/0c/c3/44f3fbbfa403ea2a7c779186dc20772604442dde72947e7d01069cbe98e3/pycparser-3.0-py3-none-any.whl"
+    },
+    "pypi:pycparser@3.12": {
+      "documents": {
+        "pycparser-3.12.dist-info/licenses/LICENSE": "5be5ebd3dece39db29ac8d217fa9c4007da6afd676779a0b815bc9ffcdd2818d"
+      },
+      "license": "BSD-3-Clause",
+      "scopes": [
+        "board-backend/requirements.lock",
+        "canopy/requirements-qa.lock",
+        "scripts/ci/requirements-build.txt"
+      ],
+      "sha256": "a076f3f489b39b43ed13563a1dafe42447445bec2e294154ec5c57fcdda4c85e",
+      "url": "https://files.pythonhosted.org/packages/b6/ae/315bbeee126a769cbde43cf4908acb4b40408d8bf8bbf334dd7368d8dadf/pycparser-3.12-py3-none-any.whl"
     },
     "pypi:pydantic-core@2.46.4": {
       "documents": {
@@ -12779,6 +13597,17 @@
       "sha256": "5e81740c09e310f5aa5cbd3e434a01c154d4bef93241c7877b39f211d2b78ba8",
       "url": "https://files.pythonhosted.org/packages/cf/c9/4c19f41b84cf6b622a72fbeed7665b25d47a187d68d47d0d430c07f23268/pydantic_core-2.46.5-cp312-cp312-win_amd64.whl"
     },
+    "pypi:pydantic-core@2.50.5": {
+      "documents": {
+        "pydantic_core-2.50.5.dist-info/licenses/LICENSE": "2afdd30d54b4d62b6f488a6bcc1546e84ec5061f13f4209c03d012348783795a"
+      },
+      "license": "MIT",
+      "scopes": [
+        "board-backend/requirements.lock"
+      ],
+      "sha256": "baa107902f8e38011a5f79836d905eb6bfaac1d4b0bd09fc86509b711d0b09c8",
+      "url": "https://files.pythonhosted.org/packages/65/9d/666343e8bf3c1540f82e3a7bd1d3a844746e6827889c9b0a68561795e933/pydantic_core-2.50.5-cp312-cp312-win_amd64.whl"
+    },
     "pypi:pydantic-settings@2.14.2": {
       "documents": {
         "pydantic_settings-2.14.2.dist-info/licenses/LICENSE": "eb355a753e020346d33d83bf9769135b89fc610568ac531a01c295bcee7fd998"
@@ -12787,7 +13616,8 @@
       "scopes": [
         "requirements-full.txt",
         "requirements.txt",
-        "uv.lock"
+        "uv.lock",
+        "board-backend/pyproject.toml [base] pydantic-settings>=2.4"
       ],
       "sha256": "a20c97b37910b6550d5ea50fbcc2d4187defe58cd57070b73863d069419c9440",
       "url": "https://files.pythonhosted.org/packages/77/c1/6e422f34e569cf8e18df68d1939c81c099d2b61e4f7d9621c8a77560799c/pydantic_settings-2.14.2-py3-none-any.whl"
@@ -12798,10 +13628,23 @@
       },
       "license": "MIT",
       "scopes": [
-        "dodaios/assets/browser/requirements.lock"
+        "dodaios/assets/browser/requirements.lock",
+        "board-backend/pyproject.toml [base] pydantic-settings>=2.4"
       ],
       "sha256": "0ba092c291c94baceb5eff768aa0d56400a457585bc0175925a5a5510303da42",
       "url": "https://files.pythonhosted.org/packages/30/a4/2bffa9f8e804325a09867f0e9d30795c80ea9f8d62560bd1b6ad6220eb2f/pydantic_settings-2.15.0-py3-none-any.whl"
+    },
+    "pypi:pydantic-settings@2.16.4": {
+      "documents": {
+        "pydantic_settings-2.16.4.dist-info/licenses/LICENSE": "eb355a753e020346d33d83bf9769135b89fc610568ac531a01c295bcee7fd998"
+      },
+      "license": "MIT",
+      "scopes": [
+        "board-backend/requirements.lock",
+        "board-backend/pyproject.toml [base] pydantic-settings>=2.4"
+      ],
+      "sha256": "4847e7bee4579e8cc3c74beb22e462807270811e6aaadb4d07271a481e9daa75",
+      "url": "https://files.pythonhosted.org/packages/d3/35/b4540541f66c9bd9508e44e1147af2032a43bed1f279a696c22dfa4e0e4e/pydantic_settings-2.16.4-py3-none-any.whl"
     },
     "pypi:pydantic@2.13.4": {
       "documents": {
@@ -12812,6 +13655,7 @@
         "requirements-full.txt",
         "requirements.txt",
         "uv.lock",
+        "board-backend/pyproject.toml [base] pydantic>=2.7",
         "pyproject.toml [base] pydantic>=2.9,<3.0"
       ],
       "sha256": "45a282cde31d808236fd7ea9d919b128653c8b38b393d1c4ab335c62924d9aba",
@@ -12825,10 +13669,24 @@
       "scopes": [
         "dodaios/assets/browser/requirements.lock",
         "dodaios/voice_engine/requirements-engine.txt",
+        "board-backend/pyproject.toml [base] pydantic>=2.7",
         "pyproject.toml [base] pydantic>=2.9,<3.0"
       ],
       "sha256": "346a034f080da3755d8e9cb5e00e8b07de1d39e4f6e2c87d8ab7cafa0b269a73",
       "url": "https://files.pythonhosted.org/packages/eb/47/c95ffc2009878c7aac0c5e08528022dcb885933252a88b5f170058014464/pydantic-2.13.5-py3-none-any.whl"
+    },
+    "pypi:pydantic@2.14.4": {
+      "documents": {
+        "pydantic-2.14.4.dist-info/licenses/LICENSE": "a9e186f3ca16b5eef84318e7a701721351a00cb7b8ae3a4394b67b49e3529ef3"
+      },
+      "license": "MIT",
+      "scopes": [
+        "board-backend/requirements.lock",
+        "board-backend/pyproject.toml [base] pydantic>=2.7",
+        "pyproject.toml [base] pydantic>=2.9,<3.0"
+      ],
+      "sha256": "653a2ad9f6d8858529c77c72717d0ea991d6c6837fe683246b2f4b2bbfc3fadc",
+      "url": "https://files.pythonhosted.org/packages/8a/8c/824a686c4ba815ddb0722f9e66272088bccd4e1ae1d2f7015375e4a4fc7f/pydantic-2.14.4-py3-none-any.whl"
     },
     "pypi:pyee@13.0.1": {
       "documents": {
@@ -12836,6 +13694,7 @@
       },
       "license": "MIT",
       "scopes": [
+        "canopy/requirements-qa.lock",
         "dodaios/assets/browser/requirements.lock",
         "scripts/ci/requirements-playwright.txt"
       ],
@@ -12863,6 +13722,8 @@
       "scopes": [
         "requirements-full.txt",
         "requirements.txt",
+        "scripts/ci/requirements-ci-tools.txt",
+        "scripts/ci/requirements-native-crypto-test.txt",
         "uv.lock"
       ],
       "sha256": "81a9e26dd42fd28a23a2d169d86d7ac03b46e2f8b59ed4698fb4785f946d0176",
@@ -12880,6 +13741,30 @@
       ],
       "sha256": "2363c69b61c4a97c838da3b130dcd6468f4848992b21a82f2a63ec34377137d9",
       "url": "https://files.pythonhosted.org/packages/71/46/17f022dd3e953bf20a04a028a21ec746d942f8d2af30fa0f124fa0e6a684/pygments-2.21.0-py3-none-any.whl"
+    },
+    "pypi:pygments@2.21.1": {
+      "documents": {
+        "pygments-2.21.1.dist-info/licenses/AUTHORS": "ea74b9158f4587191549080d5713701859bf6f7b61ce491020338128131847f3",
+        "pygments-2.21.1.dist-info/licenses/LICENSE": "a9d66f1d526df02e29dce73436d34e56e8632f46c275bbdffc70569e882f9f17"
+      },
+      "license": "BSD-2-Clause",
+      "scopes": [
+        "scripts/ci/requirements-build.txt",
+        "scripts/ci/requirements-pip-audit.txt"
+      ],
+      "sha256": "25abec17e464ad42ce80606a0f2f9d9097c59868e168ec41f28620c1d74f15e6",
+      "url": "https://files.pythonhosted.org/packages/1e/69/7571ad1e4f4bc84a53d917d18e4cf0b75c2c71b2ee5baeb44637a91c47f6/pygments-2.21.1-py3-none-any.whl"
+    },
+    "pypi:pyinstaller-hooks-contrib@2026.11": {
+      "documents": {
+        "pyinstaller_hooks_contrib-2026.11.dist-info/licenses/LICENSE": "6871a17d6dfa0eb062b8f9a07db527993f9e8deedb258f22ff90e7762475a48c"
+      },
+      "license": "Apache Software License / GNU General Public License v2 (GPLv2)",
+      "scopes": [
+        "canopy/requirements-qa.lock"
+      ],
+      "sha256": "20709535dc4e30d19b1767097ce622f40e12c3112b88d084a1289d01f1183f1b",
+      "url": "https://files.pythonhosted.org/packages/7d/4b/999373355238e75063445b3ac917c03047a4e9ced0e9d470180553a0c250/pyinstaller_hooks_contrib-2026.11-py3-none-any.whl"
     },
     "pypi:pyinstaller-hooks-contrib@2026.6": {
       "documents": {
@@ -12916,6 +13801,18 @@
       "sha256": "6e5f3656de100954bf5db25536c43e097e46d482843a96d03a0852bf266e4853",
       "url": "https://files.pythonhosted.org/packages/3a/a7/0ea60e966a0da82961ecba80177627fae28fdda5127993281db479ee46fc/pyinstaller-6.22.0-py3-none-win_amd64.whl"
     },
+    "pypi:pyinstaller@6.22.3": {
+      "documents": {
+        "pyinstaller-6.22.3.dist-info/licenses/COPYING.txt": "bc49763f7b581d65c379801c29ca930449aa0cb965ea9dc6c08c93f50999e39b"
+      },
+      "license": "GPLv2-or-later with a special exception which allows to use PyInstaller to build and distribute non-free programs (including commercial ones)",
+      "scopes": [
+        "canopy/requirements-qa.lock",
+        "pyproject.toml [dev] pyinstaller>=6.11"
+      ],
+      "sha256": "500bd58c7bf7e584a8435adccbd763a0b918d5c12b08d74ff50fd79b2915458b",
+      "url": "https://files.pythonhosted.org/packages/24/83/c5422204772a27aef643280fdc887b7ef55679989096b21dceb1b9625fc4/pyinstaller-6.22.3-py3-none-win_amd64.whl"
+    },
     "pypi:pyjwt@2.15.1": {
       "documents": {
         "pyjwt-2.15.1.dist-info/licenses/AUTHORS.rst": "1ebf87c6d3a73a635ab70815024749e629a6bc8fb8fa88735770fa84223b10cf",
@@ -12931,6 +13828,17 @@
       ],
       "sha256": "42d59d631f7768a1028a64c7ff581a9bf7519804daf91fc5b6c56e30eec5e193",
       "url": "https://files.pythonhosted.org/packages/50/ca/44de4e75f8aadc457f0634be3b542815078ded46dca30efb960edeecad6e/pyjwt-2.15.1-py3-none-any.whl"
+    },
+    "pypi:pylibsrtp@1.2.0": {
+      "documents": {
+        "pylibsrtp-1.2.0.dist-info/licenses/LICENSE": "b771054910fe6a0ebf7e646e59f4190ad9a9379f17c75afceeb0d1818fe73740"
+      },
+      "license": "BSD-3-Clause",
+      "scopes": [
+        "canopy/requirements-qa.lock"
+      ],
+      "sha256": "8b8c5e49b21665228182d1dbe0c847a5da978fa9c9a3859d6a3019a6f735ef14",
+      "url": "https://files.pythonhosted.org/packages/64/5b/5db65a63b8cc7c1c5899e5bc003db877508d7b1e09ff025f6b93173defa9/pylibsrtp-1.2.0-cp311-abi3-win_amd64.whl"
     },
     "pypi:pymsgbox@2.0.1": {
       "documents": {
@@ -12953,7 +13861,9 @@
       },
       "license": "Apache-2.0",
       "scopes": [
-        "unlocked sample"
+        "board-backend/requirements.lock",
+        "unlocked sample",
+        "board-backend/pyproject.toml [base] pynacl>=1.5"
       ],
       "sha256": "62985f233210dee6548c223301b6c25440852e13d59a8b81490203c3227c5ba0",
       "url": "https://files.pythonhosted.org/packages/41/ad/334600e8cacc7d86587fe5f565480fde569dfb487389c8e1be56ac21d8ac/pynacl-1.6.2-cp38-abi3-win_amd64.whl"
@@ -14966,6 +15876,17 @@
       "sha256": "6f8c36cf87b1159d2ca1aa387ffc3efcd51cc3da13ef47c65f45e6d9fbccc729",
       "url": "https://files.pythonhosted.org/packages/ef/00/1085de7b73abf37ec27ad59f7a1d7a406e6e6da45720bced2e198fdf1ddf/pyobjc-12.1-py3-none-any.whl"
     },
+    "pypi:pyopenssl@26.5.1": {
+      "documents": {
+        "pyopenssl-26.5.1.dist-info/licenses/LICENSE": "50e6751797c50dedd75ef1b8a0d9e42f5f8472e9fbce91f34718e9f97b0c780a"
+      },
+      "license": "Apache-2.0",
+      "scopes": [
+        "canopy/requirements-qa.lock"
+      ],
+      "sha256": "4bac4bdf7c4a8004318afbf6291b0a67da0ac5c83c70a277215cd7a846f5df1c",
+      "url": "https://files.pythonhosted.org/packages/7b/8e/39d2bdd0bf6fb2c454cecacfeeb593f38e3f082d6516d41de72f10b05f37/pyopenssl-26.5.1-py3-none-any.whl"
+    },
     "pypi:pyotp@2.9.0": {
       "documents": {
         "pyotp-2.9.0.dist-info/LICENSE": "795885123341458172aad6ebfab31b071cc7b40524929e6901662d5dbbf57ea3"
@@ -14987,6 +15908,17 @@
       ],
       "sha256": "850ba148bd908d7e2411587e247a1e4f0327839c40e2e5e6d05a007ecc69911d",
       "url": "https://files.pythonhosted.org/packages/10/bd/c038d7cc38edc1aa5bf91ab8068b63d4308c66c4c8bb3cbba7dfbc049f9c/pyparsing-3.3.2-py3-none-any.whl"
+    },
+    "pypi:pyparsing@3.3.4": {
+      "documents": {
+        "pyparsing-3.3.4.dist-info/licenses/LICENSE": "a5425f9dc14ac74d4c5f0b679e941f2442e32cca7452a4418d5b1a49893ebe4e"
+      },
+      "license": "MIT",
+      "scopes": [
+        "scripts/ci/requirements-pip-audit.txt"
+      ],
+      "sha256": "908d480b884e4c8418067f47abf4c4a90ac920b2b4e9436d6ca18080337b2dac",
+      "url": "https://files.pythonhosted.org/packages/ec/8b/ce4d6756098c77d74e9a6d7c9c3f705d72c66f9e05f4af7a0305c6a2dbb3/pyparsing-3.3.4-py3-none-any.whl"
     },
     "pypi:pypdf@6.16.2": {
       "documents": {
@@ -15036,6 +15968,17 @@
       ],
       "sha256": "67adf399debc1d5d14dffc1ab5acacb800da569754fafdc576b2a039485aa775",
       "url": "https://files.pythonhosted.org/packages/d0/1b/2f292bbd742e369a100c91faa0483172cd91a1a422a6692055ac920946c5/pypiwin32-223-py3-none-any.whl"
+    },
+    "pypi:pyproject-hooks@1.3.3": {
+      "documents": {
+        "pyproject_hooks-1.3.3.dist-info/licenses/LICENSE": "1b22b049b5267d6dfc23a67bf4a84d8ec04b9fdfb1a51d360e42b4342c8b4154"
+      },
+      "license": "MIT",
+      "scopes": [
+        "scripts/ci/requirements-build.txt"
+      ],
+      "sha256": "5fc53fdac9f7bd63fbcdc868fb5f90b4784d78a53a3d3388cd738b807441a20b",
+      "url": "https://files.pythonhosted.org/packages/85/11/044d1ae1b4ec0d7af88ee5bc91e081be1022533032b906a7bdabdbb60977/pyproject_hooks-1.3.3-py3-none-any.whl"
     },
     "pypi:pyrect@0.2.0": {
       "documents": {
@@ -15134,10 +16077,25 @@
       "license": "Apache-2.0",
       "scopes": [
         "uv.lock",
+        "board-backend/pyproject.toml [dev] pytest-asyncio>=0.23",
         "pyproject.toml [dev] pytest-asyncio>=0.24"
       ],
       "sha256": "933ca923a23075a87fb7070c0ec272a6848489824d887c85c812670932835aa1",
       "url": "https://files.pythonhosted.org/packages/03/e2/08a497ef684b88559c9cc5f4ad53a37e7b99e727094a86d6ea32536d5d3c/pytest_asyncio-1.4.0-py3-none-any.whl"
+    },
+    "pypi:pytest-asyncio@1.5.0": {
+      "documents": {
+        "pytest_asyncio-1.5.0.dist-info/licenses/LICENSE": "a8ad31b1c3f40dca5a84119351b8fa8ddc868edd77fad8a8ebf6d8f2d16fa4ae"
+      },
+      "license": "Apache-2.0",
+      "scopes": [
+        "scripts/ci/requirements-ci-tools.txt",
+        "scripts/ci/requirements-native-crypto-test.txt",
+        "board-backend/pyproject.toml [dev] pytest-asyncio>=0.23",
+        "pyproject.toml [dev] pytest-asyncio>=0.24"
+      ],
+      "sha256": "557f255ee03cc84f84a8d5f438bc9c6e0f714bf86970ae743c7ecb5a38d7e07d",
+      "url": "https://files.pythonhosted.org/packages/27/2d/e600d8f47597a803641704aba367c7266cd621f86561ec36da9888f160ec/pytest_asyncio-1.5.0-py3-none-any.whl"
     },
     "pypi:pytest-cov@7.1.0": {
       "documents": {
@@ -15152,6 +16110,18 @@
       "sha256": "a0461110b7865f9a271aa1b51e516c9a95de9d696734a2f71e3e78f46e1d4678",
       "url": "https://files.pythonhosted.org/packages/9d/7a/d968e294073affff457b041c2be9868a40c1c71f4a35fcc1e45e5493067b/pytest_cov-7.1.0-py3-none-any.whl"
     },
+    "pypi:pytest-timeout@2.4.0": {
+      "documents": {
+        "pytest_timeout-2.4.0.dist-info/licenses/LICENSE": "1e66470a1b2dbf6395b236bb2c14a4fbd563812101447558d317d2cd4281cece"
+      },
+      "license": "MIT",
+      "scopes": [
+        "scripts/ci/requirements-ci-tools.txt",
+        "scripts/ci/requirements-native-crypto-test.txt"
+      ],
+      "sha256": "c42667e5cdadb151aeb5b26d114aff6bdf5a907f176a007a30b940d3d865b5c2",
+      "url": "https://files.pythonhosted.org/packages/fa/b6/3127540ecdf1464a00e5a01ee60a1b09175f6913f0644ac748494d9c4b21/pytest_timeout-2.4.0-py3-none-any.whl"
+    },
     "pypi:pytest@9.1.1": {
       "documents": {
         "pytest-9.1.1.dist-info/licenses/LICENSE": "ca836a5f9ecca3b2f350230faa20a48fb8b145653b5568d784862df864706b9b"
@@ -15159,10 +16129,25 @@
       "license": "MIT",
       "scopes": [
         "uv.lock",
+        "board-backend/pyproject.toml [dev] pytest>=8.0",
         "pyproject.toml [dev] pytest>=8.3"
       ],
       "sha256": "37a86b45efb9a47a61a36449063e8e18d0cab3161329fc099eb21783169c4f0c",
       "url": "https://files.pythonhosted.org/packages/24/25/1de2678b631f5a49215c6c96fff41ba892b0a34df68d6d80292b1b48aa7f/pytest-9.1.1-py3-none-any.whl"
+    },
+    "pypi:pytest@9.2.0": {
+      "documents": {
+        "pytest-9.2.0.dist-info/licenses/LICENSE": "ca836a5f9ecca3b2f350230faa20a48fb8b145653b5568d784862df864706b9b"
+      },
+      "license": "MIT",
+      "scopes": [
+        "scripts/ci/requirements-ci-tools.txt",
+        "scripts/ci/requirements-native-crypto-test.txt",
+        "board-backend/pyproject.toml [dev] pytest>=8.0",
+        "pyproject.toml [dev] pytest>=8.3"
+      ],
+      "sha256": "07acdcf88ec174f907dc01af70bf52d49b014bbab03faeeade31c96b18c2e588",
+      "url": "https://files.pythonhosted.org/packages/51/39/1f5d8c8877a0fa327db959c19341d4be61660de1ab6b7391f9eb805bcd67/pytest-9.2.0-py3-none-any.whl"
     },
     "pypi:python-dateutil@2.9.0.post0": {
       "documents": {
@@ -15204,6 +16189,17 @@
       "sha256": "1d8214789a24de455a8b8bd8ae6fe3c6b69a5e3d64aa8a8e5d68e694bbcb285a",
       "url": "https://files.pythonhosted.org/packages/0b/d7/1959b9648791274998a9c3526f6d0ec8fd2233e4d4acce81bbae76b44b2a/python_dotenv-1.2.2-py3-none-any.whl"
     },
+    "pypi:python-dotenv@1.2.5": {
+      "documents": {
+        "python_dotenv-1.2.5.dist-info/licenses/LICENSE": "80619b7049f08c81683ad0e01f08f257a840652dd71ee83146d36658c7d2c2b9"
+      },
+      "license": "BSD-3-Clause",
+      "scopes": [
+        "board-backend/requirements.lock"
+      ],
+      "sha256": "073c49d7fb901a4825ab4a42bb8c4b18e1a13b7b920344888a6f40dc1f9ae300",
+      "url": "https://files.pythonhosted.org/packages/d8/a4/fcf237989bf55cbec89815d0520bc804748ff216537b905b8bc1efa902b6/python_dotenv-1.2.5-py3-none-any.whl"
+    },
     "pypi:python-multipart@0.0.32": {
       "documents": {
         "python_multipart-0.0.32.dist-info/licenses/LICENSE.txt": "50e6751797c50dedd75ef1b8a0d9e42f5f8472e9fbce91f34718e9f97b0c780a"
@@ -15214,10 +16210,23 @@
         "dodaios/voice_engine/requirements-engine.txt",
         "requirements-full.txt",
         "requirements.txt",
-        "uv.lock"
+        "uv.lock",
+        "board-backend/pyproject.toml [base] python-multipart>=0.0.9"
       ],
       "sha256": "ff6d3f776f16878c894e52e107296ffc890e913c611b1a4ec6c44e2821fe2e23",
       "url": "https://files.pythonhosted.org/packages/e1/04/e8135ebd1ad02c56ec633277529b2602ff99ff634be76cdba5744cf554fd/python_multipart-0.0.32-py3-none-any.whl"
+    },
+    "pypi:python-multipart@0.0.37": {
+      "documents": {
+        "python_multipart-0.0.37.dist-info/licenses/LICENSE.txt": "50e6751797c50dedd75ef1b8a0d9e42f5f8472e9fbce91f34718e9f97b0c780a"
+      },
+      "license": "Apache-2.0",
+      "scopes": [
+        "board-backend/requirements.lock",
+        "board-backend/pyproject.toml [base] python-multipart>=0.0.9"
+      ],
+      "sha256": "d5b93904aa435d764f9fe8136daf870671aeaba51655be8c1112131bfe8369cd",
+      "url": "https://files.pythonhosted.org/packages/ba/0c/7cac656d268ae5b1c7626759d5481e1235656c6dfd21db32d0c8cdd9f066/python_multipart-0.0.37-py3-none-any.whl"
     },
     "pypi:python-telegram-bot@22.8": {
       "documents": {
@@ -15305,8 +16314,10 @@
       },
       "license": "BSD-3-Clause",
       "scopes": [
+        "canopy/requirements-qa.lock",
         "requirements-full.txt",
         "requirements.txt",
+        "scripts/ci/requirements-build.txt",
         "uv.lock"
       ],
       "sha256": "8a1513379d709975552d202d942d9837758905c8d01eb82b8bcc30918929e7b8",
@@ -15382,6 +16393,18 @@
       "sha256": "5fcd34e47f6e0b794d17de1b4ff496c00986e1c83f7ab2fb8fcfe9616ff7477b",
       "url": "https://files.pythonhosted.org/packages/86/bf/899e81e4cce32febab4fb42bb97dcdf66bc135272882d1987881a4b519e9/pyyaml-6.0.3-cp312-cp312-win_amd64.whl"
     },
+    "pypi:pyyaml@6.0.5": {
+      "documents": {
+        "pyyaml-6.0.5.dist-info/licenses/LICENSE": "8d3928f9dc4490fd635707cb88eb26bd764102a7282954307d3e5167a577e8a4"
+      },
+      "license": "MIT",
+      "scopes": [
+        "board-backend/requirements.lock",
+        "pyproject.toml [base] pyyaml>=6.0"
+      ],
+      "sha256": "f570b8a68c24563f835c398a63114daabc93edac6d96500018bf944ebe6b3e17",
+      "url": "https://files.pythonhosted.org/packages/53/e8/1f393fa258c0f26d284e8d511b928106754871d2b62a1bb3365aaf220540/pyyaml-6.0.5-cp312-cp312-win_amd64.whl"
+    },
     "pypi:qtpy@2.4.3": {
       "documents": {
         "QtPy-2.4.3.dist-info/AUTHORS.md": "46149d191d4be4fcf944ed349b46dc9bf8089bd2afa79ec089363d63bf1aec74",
@@ -15405,6 +16428,17 @@
       ],
       "sha256": "11a290d8dabc7ef91a90c54478c8ab19b3edb1d85c0882313721892bdc4af15d",
       "url": "https://files.pythonhosted.org/packages/31/01/95f3ae26f5b7eb2105f69ad2c15af5a28b9ebdd1258a0b27541f5ebd6225/qwen_tts-0.1.1-py3-none-any.whl"
+    },
+    "pypi:readme-renderer@46.0": {
+      "documents": {
+        "readme_renderer-46.0.dist-info/licenses/LICENSE": "2efd6a447c8c5d5f27b34282a9b2bfa999b2c56b450cb25e336553da6eb0d1cd"
+      },
+      "license": "Apache-2.0",
+      "scopes": [
+        "scripts/ci/requirements-build.txt"
+      ],
+      "sha256": "d0dae1f74bb273b534770cb4cccb6bb78735540afdb03c2146f4e19dcd412560",
+      "url": "https://files.pythonhosted.org/packages/4b/72/ac5ca81fe9121fcaa9d828d21017cba00a16a98e4ea5fb60c878f93dda4f/readme_renderer-46.0-py3-none-any.whl"
     },
     "pypi:redis@8.1.0": {
       "documents": {
@@ -15454,6 +16488,18 @@
       "sha256": "7dd8a5c40426b779b0868c404bdef9768deccf22749cde15852df527e6269b36",
       "url": "https://files.pythonhosted.org/packages/3b/5d/63d4ae3b9daea098d5d6f5da83984853c1bbacd5dc826764b249fe119d24/requests_oauthlib-2.0.0-py2.py3-none-any.whl"
     },
+    "pypi:requests-toolbelt@1.0.0": {
+      "documents": {
+        "requests_toolbelt-1.0.0.dist-info/AUTHORS.rst": "57df198f62c9098aac95c9b8ec1f0b8efc024080f61d5a0ed89ef4c5da3cf031",
+        "requests_toolbelt-1.0.0.dist-info/LICENSE": "1f8cf8bdacd98ed6d36d0fec0c07f7765acebd6e81205962ab5146023b3c858d"
+      },
+      "license": "Apache 2.0",
+      "scopes": [
+        "scripts/ci/requirements-build.txt"
+      ],
+      "sha256": "cccfdd665f0a24fcf4726e690f65639d272bb0637b9b92dfd91a5568ccf6bd06",
+      "url": "https://files.pythonhosted.org/packages/3f/51/d4db610ef29373b879047326cbf6fa98b6c1969d6f6dc423279de2b1be2c/requests_toolbelt-1.0.0-py2.py3-none-any.whl"
+    },
     "pypi:requests@2.33.0": {
       "documents": {
         "requests-2.33.0.dist-info/licenses/LICENSE": "81932e77fef4cec306da54caf7d4d221dfd0f6fb6da214c712e36cb95ac47906",
@@ -15476,10 +16522,23 @@
         "dodaios/voice_engine/requirements-engine.txt",
         "requirements-full.txt",
         "requirements.txt",
+        "scripts/ci/requirements-build.txt",
+        "scripts/ci/requirements-pip-audit.txt",
         "uv.lock"
       ],
       "sha256": "2a0d60c172f83ac6ab31e4554906c0f3b3588d37b5cb939b1c061f4907e278e0",
       "url": "https://files.pythonhosted.org/packages/a0/f4/c67b0b3f1b9245e8d266f0f112c500d50e5b4e83cb6f3b71b6528104182a/requests-2.34.2-py3-none-any.whl"
+    },
+    "pypi:rfc3986@2.0.0": {
+      "documents": {
+        "rfc3986-2.0.0.dist-info/LICENSE": "c0ddce33bfac480a66bde40c590ede2647a4c8a729dcb0d2ce46c014473d5dd8"
+      },
+      "license": "Apache 2.0",
+      "scopes": [
+        "scripts/ci/requirements-build.txt"
+      ],
+      "sha256": "50b1502b60e289cb37883f3dfd34532b8873c7de9f49bb546641ce9cbd256ebd",
+      "url": "https://files.pythonhosted.org/packages/ff/9a/9afaade874b2fa6c752c36f1548f718b5b83af81ed9b76628329dab81c1b/rfc3986-2.0.0-py2.py3-none-any.whl"
     },
     "pypi:rich@14.3.3": {
       "documents": {
@@ -15502,6 +16561,9 @@
         "dodaios/voice_engine/requirements-engine.txt",
         "requirements-full.txt",
         "requirements.txt",
+        "scripts/ci/requirements-build.txt",
+        "scripts/ci/requirements-ci-tools.txt",
+        "scripts/ci/requirements-pip-audit.txt",
         "uv.lock",
         "pyproject.toml [base] rich>=13.9"
       ],
@@ -15567,6 +16629,18 @@
       "sha256": "dac80dc8d26b2257dbefabed62f5d255c3937b4ccb122da1fc634794fa3578b3",
       "url": "https://files.pythonhosted.org/packages/f3/51/805d9f6fb7970505c3504794a5ec350f605361b807fef4dcf214ebd35e72/ruff-0.15.18-py3-none-win_amd64.whl"
     },
+    "pypi:ruff@0.17.8": {
+      "documents": {
+        "ruff-0.17.8.dist-info/licenses/LICENSE": "f8cefa12192e013795946d1156753043cf70aeaf21995c2e0679e6abb7bed54e"
+      },
+      "license": "MIT",
+      "scopes": [
+        "canopy/requirements-qa.lock",
+        "pyproject.toml [dev] ruff>=0.7"
+      ],
+      "sha256": "8113402adfdac5d658656755bc8c56f457d28a9396aa6668c97d14df7f6a46d2",
+      "url": "https://files.pythonhosted.org/packages/78/5d/dea1523ad4c93242561f12253f1abf8007da8f065670190e1262fc6144a5/ruff-0.17.8-py3-none-win_amd64.whl"
+    },
     "pypi:safetensors@0.8.0": {
       "documents": {
         "safetensors-0.8.0.dist-info/licenses/LICENSE": "50e6751797c50dedd75ef1b8a0d9e42f5f8472e9fbce91f34718e9f97b0c780a"
@@ -15578,6 +16652,70 @@
       "sha256": "096ec1a98435df7beb08853bb5aa9081a84f23d0adc67ed1a0a10550f608373f",
       "url": "https://files.pythonhosted.org/packages/1b/6d/3fba214c1e5e0f69991677ec3bc17023f0421776975e1de0c682dca475e2/safetensors-0.8.0-cp310-abi3-win_amd64.whl"
     },
+    "pypi:scikit-learn@1.10.0": {
+      "documents": {
+        "scikit_learn-1.10.0.dist-info/licenses/COPYING": "5719a2519d3a84566249be006dab74930115934537ef0871a748eaa46b67e558",
+        "sklearn/externals/array_api_compat/LICENSE": "4ffd978e3fa18d058d98c66771cfea7ed634aaf7023cf9612b8b55eee9a8f0fe",
+        "sklearn/externals/array_api_extra/LICENSE": "58494398fe147fdce76a68b2decd4c08ce3a1ea237b6d6785001c15f822c6ed6",
+        "sklearn/svm/src/liblinear/COPYRIGHT": "0f195136a4bcede62f084107911fc1e1770edd07774b19e2345bde6d83e1c211"
+      },
+      "license": "BSD-3-Clause",
+      "scopes": [
+        "requirements.txt",
+        "uv.lock"
+      ],
+      "sha256": "3b5d917bf6bb63e5734b090b9a6b24ff686d04a220888c8de9e0dcf4c9af956e",
+      "url": "https://files.pythonhosted.org/packages/32/47/8d948270f42e8e6d64387e6c2317598429f0e290ad1d5fd937fdc6ad7eaa/scikit_learn-1.10.0-cp312-cp312-win_amd64.whl"
+    },
+    "pypi:scikit-learn@1.9.1": {
+      "documents": {
+        "scikit_learn-1.9.1.dist-info/licenses/COPYING": "5719a2519d3a84566249be006dab74930115934537ef0871a748eaa46b67e558",
+        "sklearn/externals/array_api_compat/LICENSE": "4ffd978e3fa18d058d98c66771cfea7ed634aaf7023cf9612b8b55eee9a8f0fe",
+        "sklearn/externals/array_api_extra/LICENSE": "58494398fe147fdce76a68b2decd4c08ce3a1ea237b6d6785001c15f822c6ed6",
+        "sklearn/svm/src/liblinear/COPYRIGHT": "0f195136a4bcede62f084107911fc1e1770edd07774b19e2345bde6d83e1c211"
+      },
+      "license": "BSD-3-Clause",
+      "scopes": [
+        "requirements.txt",
+        "uv.lock"
+      ],
+      "sha256": "4b59abb30618121cc46b45972d6bf53a7128b4df4cd346c6ca6f4d5f9031e49c",
+      "url": "https://files.pythonhosted.org/packages/72/8d/27c054166bac671770d1ea0ef7716134fe8119c0df224a58c89fd735a61c/scikit_learn-1.9.1-cp312-cp312-win_amd64.whl"
+    },
+    "pypi:scipy@1.17.1": {
+      "documents": {
+        "scipy-1.17.1.dist-info/LICENSE.txt": "a73fb3579d5e42018adf036d294f652563ee13364306df67d966562511c724b0",
+        "scipy/_lib/_uarray/LICENSE": "c80c39b5fce06ba4897e14e0b0a88b54458334d951eb1361402ffad2cfb863b4",
+        "scipy/fft/_pocketfft/LICENSE.md": "c254b2b5fd30ae3c89d36ba061730563b9760fca04f1b746a1b2c3157da2c789",
+        "scipy/integrate/LICENSE_DOP": "ed9bf58c6d74d3fad9d92d1d67d9bff8141d8ab60de784516b0711364fd43357",
+        "scipy/spatial/qhull_src/COPYING_QHULL.txt": "1f14450db991d622f7786952bbf4bd1850b577e5b13f992d26056c6067f7725d"
+      },
+      "license": "BSD License",
+      "scopes": [
+        "requirements.txt",
+        "uv.lock",
+        "pyproject.toml [base] scipy>=1.14"
+      ],
+      "sha256": "41b71f4a3a4cab9d366cd9065b288efc4d4f3c0b37a91a8e0947fb5bd7f31d87",
+      "url": "https://files.pythonhosted.org/packages/a2/84/dc08d77fbf3d87d3ee27f6a0c6dcce1de5829a64f2eae85a0ecc1f0daa73/scipy-1.17.1-cp312-cp312-win_amd64.whl"
+    },
+    "pypi:scipy@1.18.0": {
+      "documents": {
+        "scipy-1.18.0.dist-info/LICENSE.txt": "67a391314e31572f714d9f4fd76676904d7a30eb9b5129107d959c55c59f1c57",
+        "scipy/_lib/_uarray/LICENSE": "c80c39b5fce06ba4897e14e0b0a88b54458334d951eb1361402ffad2cfb863b4",
+        "scipy/fft/_duccfft/LICENSE.md": "c254b2b5fd30ae3c89d36ba061730563b9760fca04f1b746a1b2c3157da2c789",
+        "scipy/integrate/LICENSE_DOP": "ed9bf58c6d74d3fad9d92d1d67d9bff8141d8ab60de784516b0711364fd43357",
+        "scipy/spatial/qhull_src/COPYING_QHULL.txt": "1f14450db991d622f7786952bbf4bd1850b577e5b13f992d26056c6067f7725d"
+      },
+      "license": "BSD License",
+      "scopes": [
+        "requirements.txt",
+        "uv.lock",
+        "pyproject.toml [base] scipy>=1.14"
+      ],
+      "sha256": "71ccc8faa2dd16ac310233203474a8b5cb67f10dedd54a3116d34943f4b19132",
+      "url": "https://files.pythonhosted.org/packages/2b/54/9a9edb45345bd6744da5ddfb6628e5d5185920494c6a67ec45b6381004cb/scipy-1.18.0-cp312-cp312-win_amd64.whl"
+    },
     "pypi:scipy@1.18.1": {
       "documents": {
         "scipy-1.18.1.dist-info/LICENSE.txt": "67a391314e31572f714d9f4fd76676904d7a30eb9b5129107d959c55c59f1c57",
@@ -15588,7 +16726,8 @@
       },
       "license": "BSD License",
       "scopes": [
-        "dodaios/voice_engine/requirements-engine.txt"
+        "dodaios/voice_engine/requirements-engine.txt",
+        "pyproject.toml [base] scipy>=1.14"
       ],
       "sha256": "5e4d44984abc0020154ea81b247adeddcc3ac5527b975ff798bd1ba0adc513c2",
       "url": "https://files.pythonhosted.org/packages/39/e7/979fd14e75008623df31ba70d6bb144700f68feadcea042021c06a05bf82/scipy-1.18.1-cp312-cp312-win_amd64.whl"
@@ -15612,6 +16751,7 @@
       "scopes": [
         "requirements-full.txt",
         "requirements.txt",
+        "scripts/ci/requirements-build.txt",
         "uv.lock"
       ],
       "sha256": "0ce65888c0725fcb2c5bc0fdb8e5438eece02c523557ea40ce0703c266248137",
@@ -15665,6 +16805,7 @@
       "license": "MIT",
       "scopes": [
         "dodaios/voice_engine/requirements-engine.txt",
+        "board-backend/pyproject.toml [build] setuptools>=68.0",
         "pyproject.toml [build] setuptools>=84.1.0",
         "sdk/examples/hello_tts/pyproject.toml [build] setuptools>=68",
         "sdk/pyproject.toml [build] setuptools>=84.1.0"
@@ -15694,10 +16835,16 @@
       },
       "license": "MIT",
       "scopes": [
+        "board-backend/requirements-build.lock",
+        "canopy/requirements-qa.lock",
         "install/requirements-bootstrap.txt",
         "requirements-full.txt",
+        "scripts/ci/requirements-build.in",
         "scripts/ci/requirements-build.txt",
+        "scripts/ci/requirements-python-build.in",
+        "scripts/ci/requirements-python-build.txt",
         "uv.lock",
+        "board-backend/pyproject.toml [build] setuptools>=68.0",
         "pyproject.toml [build] setuptools>=84.1.0",
         "sdk/examples/hello_tts/pyproject.toml [build] setuptools>=68",
         "sdk/pyproject.toml [build] setuptools>=84.1.0"
@@ -15843,6 +16990,7 @@
       },
       "license": "Apache 2.0",
       "scopes": [
+        "scripts/ci/requirements-pip-audit.txt",
         "uv.lock"
       ],
       "sha256": "a163dcaede0f1c021485e957a39245190e74249897e2ae4b2aa38595db237ee0",
@@ -15918,10 +17066,24 @@
       },
       "license": "MIT",
       "scopes": [
-        "unlocked sample"
+        "board-backend/requirements.lock",
+        "unlocked sample",
+        "board-backend/pyproject.toml [base] sqlalchemy>=2.0"
       ],
       "sha256": "36e0fa81c6913ea27d3d7785a9ee93e3d136563cb70b24b87286de3cd37cf12c",
       "url": "https://files.pythonhosted.org/packages/1d/b2/f7d6a749946b0e032f322f2fa8088084717b5a1aa75432bd9496f2f58518/sqlalchemy-2.1.10-py3-none-any.whl"
+    },
+    "pypi:srt@3.5.3": {
+      "documents": {
+        "srt-3.5.3/LICENSE": "23fc2fec09b621a22699a1fa8685b5b21c64fde7f9385ca6e5f2f29d0a4bc776"
+      },
+      "license": "MIT",
+      "scopes": [
+        "requirements.txt",
+        "uv.lock"
+      ],
+      "sha256": "4884315043a4f0740fd1f878ed6caa376ac06d70e135f306a6dc44632eed0cc0",
+      "url": "https://files.pythonhosted.org/packages/66/b7/4a1bc231e0681ebf339337b0cd05b91dc6a0d701fa852bb812e244b7a030/srt-3.5.3.tar.gz"
     },
     "pypi:sse-starlette@3.4.11": {
       "documents": {
@@ -15948,6 +17110,17 @@
       ],
       "sha256": "e71bad53323f65573c3864a6c3bd0c1eb6e5f092b2e48082b0c35927d19ca296",
       "url": "https://files.pythonhosted.org/packages/78/75/c88d3f5dafd59c791da1ce27650d30bf5b70cbf1cbf01cd00e5f9e360915/sse_starlette-3.4.5-py3-none-any.whl"
+    },
+    "pypi:starlette@1.11.2": {
+      "documents": {
+        "starlette-1.11.2.dist-info/licenses/LICENSE.md": "dcb95677a02240243187e964f941847d19b17821cf99e5afae684fab328c19bf"
+      },
+      "license": "BSD-3-Clause",
+      "scopes": [
+        "board-backend/requirements.lock"
+      ],
+      "sha256": "90b90d0111f9dee1411d613b4a57efb31e6cd8c3f506efddd5f7b15dd32e1aa1",
+      "url": "https://files.pythonhosted.org/packages/4f/c5/fe416a5a1e7666ad242bfe3fc875a3e0bc41636d0dbe55392ea6cabdda36/starlette-1.11.2-py3-none-any.whl"
     },
     "pypi:starlette@1.3.1": {
       "documents": {
@@ -15984,6 +17157,20 @@
       "sha256": "67f8e99895493dd2911a03f11314af6ceebeae4e704bb9f43dfc6a9db151c93e",
       "url": "https://files.pythonhosted.org/packages/4e/d6/1ec1b290f9e0fb067899b61e1d37a30c923068bad260b216dbe37a7d2967/starlette-1.7.0-py3-none-any.whl"
     },
+    "pypi:structlog@26.1.0": {
+      "documents": {
+        "structlog-26.1.0.dist-info/licenses/LICENSE-APACHE": "bb28c48e3e078166e91cfc2b6db7ffebb8a0973b9e23b3df060561292d8d69ec",
+        "structlog-26.1.0.dist-info/licenses/LICENSE-MIT": "2bc12bb94eec2ccea211daebb763235bec3169276197a7be1f858963db31c5dd",
+        "structlog-26.1.0.dist-info/licenses/NOTICE": "274a71ae064275a87378f2a93ad2cf351b2929f016e280a33fc3c836a3f0f84c"
+      },
+      "license": "MIT OR Apache-2.0",
+      "scopes": [
+        "requirements.txt",
+        "uv.lock"
+      ],
+      "sha256": "e081a26d6c373e6d201eca24eede26d8ffab07f88f477822e679183428d3d91e",
+      "url": "https://files.pythonhosted.org/packages/a9/18/489c97b834dfff9cf2fc2507cede4bcd4b11e67f84bc462acd1992496f86/structlog-26.1.0-py3-none-any.whl"
+    },
     "pypi:sympy@1.14.0": {
       "documents": {
         "sympy-1.14.0.dist-info/licenses/AUTHORS": "82b1038521b0696c63c90b31ed4a0a2c9c4c16871c648b157b07ca44b6f18f8d",
@@ -16014,6 +17201,30 @@
       "sha256": "6095a360c919085f28c6527de529e76a06ad89b23659fa881ae0649b867a9d55",
       "url": "https://files.pythonhosted.org/packages/d7/c1/eb8f9debc45d3b7918a32ab756658a0904732f75e555402972246b0b8e71/tenacity-9.1.4-py3-none-any.whl"
     },
+    "pypi:tflite-runtime@2.14.0": {
+      "documents": {
+        "Apache-2.0 (standard text, see package source for additional materials)": "50e6751797c50dedd75ef1b8a0d9e42f5f8472e9fbce91f34718e9f97b0c780a"
+      },
+      "license": "Apache 2.0",
+      "scopes": [
+        "requirements.txt",
+        "uv.lock"
+      ],
+      "sha256": "195ab752e7e57329a68e54dd3dd5439fad888b9bff1be0f0dc042a3237a90e4d",
+      "url": "https://files.pythonhosted.org/packages/8f/a6/02d68cb62cd221589a0ff055073251d883936237c9c990e34a1d7cecd06f/tflite_runtime-2.14.0-cp311-cp311-manylinux2014_x86_64.whl"
+    },
+    "pypi:threadpoolctl@3.8.0": {
+      "documents": {
+        "threadpoolctl-3.8.0.dist-info/licenses/LICENSE": "ecd5f3320c3064582c4ebd53e413d8cd3ee5bb85f039e4137a3e9d3497a43cd4"
+      },
+      "license": "BSD-3-Clause",
+      "scopes": [
+        "requirements.txt",
+        "uv.lock"
+      ],
+      "sha256": "f1b49c82704d50f13ffae019c727b0fa4f6791a58f48f06a09c45face1be66da",
+      "url": "https://files.pythonhosted.org/packages/54/1b/831f2de4840a25db1dd7b1afea433ccafe6bb10aca07e13264f2079462d0/threadpoolctl-3.8.0-py3-none-any.whl"
+    },
     "pypi:tkinterdnd2@0.4.2": {
       "documents": {
         "tkinterdnd2-0.4.2.dist-info/LICENSE": "cb0b1019296ff5303a64a1611ed9da5fa738127119f7a4f92fedf3e61f572f05"
@@ -16021,6 +17232,8 @@
       "license": "MIT License",
       "scopes": [
         "requirements-full.txt",
+        "scripts/ci/requirements-ci-tools.in",
+        "scripts/ci/requirements-ci-tools.txt",
         "uv.lock",
         "pyproject.toml [desktop] tkinterdnd2==0.4.2"
       ],
@@ -16050,6 +17263,17 @@
       "sha256": "2e96f5699d5249c9c64aa8412e044f727aae3a4098cf830f9901ec1afc361cde",
       "url": "https://files.pythonhosted.org/packages/db/f7/0a69ac6b82dbccf3f71add938a161c497952749294b8dd6dfe03a819dc40/tokenizers-0.23.2-cp310-abi3-win_amd64.whl"
     },
+    "pypi:tomli-w@1.2.0": {
+      "documents": {
+        "tomli_w-1.2.0.dist-info/LICENSE": "b80816b0d530b8accb4c2211783790984a6e3b61922c2b5ee92f3372ab2742fe"
+      },
+      "license": "MIT License",
+      "scopes": [
+        "scripts/ci/requirements-pip-audit.txt"
+      ],
+      "sha256": "188306098d013b691fcadc011abd66727d3c414c571bb01b1a174ba8c983cf90",
+      "url": "https://files.pythonhosted.org/packages/c7/18/c86eb8e0202e32dd3df50d43d7ff9854f8e0603945ff398974c1d91ac1ef/tomli_w-1.2.0-py3-none-any.whl"
+    },
     "pypi:tomli@2.4.1": {
       "documents": {
         "tomli-2.4.1.dist-info/licenses/LICENSE": "b80816b0d530b8accb4c2211783790984a6e3b61922c2b5ee92f3372ab2742fe"
@@ -16060,6 +17284,17 @@
       ],
       "sha256": "0d85819802132122da43cb86656f8d1f8c6587d54ae7dcaf30e90533028b49fe",
       "url": "https://files.pythonhosted.org/packages/7b/61/cceae43728b7de99d9b847560c262873a1f6c98202171fd5ed62640b494b/tomli-2.4.1-py3-none-any.whl"
+    },
+    "pypi:tomli@2.5.0": {
+      "documents": {
+        "tomli-2.5.0.dist-info/licenses/LICENSE": "b80816b0d530b8accb4c2211783790984a6e3b61922c2b5ee92f3372ab2742fe"
+      },
+      "license": "MIT",
+      "scopes": [
+        "scripts/ci/requirements-pip-audit.txt"
+      ],
+      "sha256": "32a7b79ac57a2e83670ce329ccf675798bc5a2094783a63676866b70503f2e2b",
+      "url": "https://files.pythonhosted.org/packages/60/3f/3e3f8fd0919249b0200c80fbc4f9a1e70be19f9883da71dfb7f8b9ab8aca/tomli-2.5.0-py3-none-any.whl"
     },
     "pypi:tomlkit@0.15.0": {
       "documents": {
@@ -16389,6 +17624,7 @@
       },
       "license": "Apache-2.0",
       "scopes": [
+        "scripts/ci/requirements-build.in",
         "scripts/ci/requirements-build.txt"
       ],
       "sha256": "b854164df26db268af05f49aa5c0344b10e27a494343ff05b1e0bad3b135f5a7",
@@ -16451,9 +17687,14 @@
       },
       "license": "PSF-2.0",
       "scopes": [
+        "board-backend/requirements.lock",
+        "canopy/requirements-qa.lock",
         "dodaios/voice_engine/requirements-engine.txt",
         "requirements-full.txt",
         "requirements.txt",
+        "scripts/ci/requirements-ci-tools.txt",
+        "scripts/ci/requirements-native-crypto-test.txt",
+        "scripts/ci/requirements-pip-audit.txt",
         "scripts/ci/requirements-playwright.txt",
         "uv.lock"
       ],
@@ -16484,6 +17725,17 @@
       ],
       "sha256": "65b8397ba37ccbce054456aaccddfc91e6e3083c92824df348d96ca832f3f147",
       "url": "https://files.pythonhosted.org/packages/67/81/4add07e5172b7ac40d8ed5ff580409a7801a4fe26d529bdd915401dabfbe/typing_inspection-0.4.4-py3-none-any.whl"
+    },
+    "pypi:typing-inspection@0.4.5": {
+      "documents": {
+        "typing_inspection-0.4.5.dist-info/licenses/LICENSE": "804b59b25f2c31bd278f9202a19ae49a3945aa2664387e2d0a128c7cacc61ec3"
+      },
+      "license": "MIT",
+      "scopes": [
+        "board-backend/requirements.lock"
+      ],
+      "sha256": "bc210535442b39e1bf2805e0c7a17dfd6a4ace760c84c7f7d16245d23a6b1c39",
+      "url": "https://files.pythonhosted.org/packages/de/0c/ea2544850a7c135e15033a5c7a8e7211136184b7ae63e2239d557c2b3019/typing_inspection-0.4.5-py3-none-any.whl"
     },
     "pypi:tzdata@2026.3": {
       "documents": {
@@ -16529,6 +17781,19 @@
       "sha256": "0cf3cae568d36aa9576b28dfb35f11328f1cb974ca7647d9475ebb86c75ac6e3",
       "url": "https://files.pythonhosted.org/packages/92/9d/c4e665119135114480843e7ab388fa94d8480650450e6f8e26b70d323a4c/urllib3-2.8.0-py3-none-any.whl"
     },
+    "pypi:urllib3@2.8.1": {
+      "documents": {
+        "urllib3-2.8.1.dist-info/licenses/LICENSE.txt": "130e3a64d5fdd5d096a752694634a7d9df284469de86e5732100268041e3d686"
+      },
+      "license": "MIT",
+      "scopes": [
+        "scripts/ci/requirements-build.txt",
+        "scripts/ci/requirements-pip-audit.txt",
+        "pyproject.toml [base] urllib3>=2.8.0"
+      ],
+      "sha256": "12e17a1ecf5a4b92c85b50e43c624b039033bf0ffadb98f77cd8e53fa57b0435",
+      "url": "https://files.pythonhosted.org/packages/2a/6c/4df62db7d535c9b55abf7dfc92f86f15234eb82f7f45ce9ffc2be9f70743/urllib3-2.8.1-py3-none-any.whl"
+    },
     "pypi:uuid7@0.1.0": {
       "documents": {
         "uuid7-0.1.0.dist-info/LICENSE": "9e16fb555a2c456ac6af49bc25307bd070484527b78f59c6235854cf22dc093c"
@@ -16559,6 +17824,7 @@
       "license": "BSD-3-Clause",
       "scopes": [
         "uv.lock",
+        "board-backend/pyproject.toml [base] uvicorn[standard]>=0.30",
         "pyproject.toml [base] uvicorn>=0.32"
       ],
       "sha256": "ba3d14c3ee7e41c6c654c46c9eb489d33213cdd30aa1696eab1374337c13f68f",
@@ -16573,6 +17839,7 @@
         "dodaios/assets/browser/requirements.lock",
         "requirements-full.txt",
         "requirements.txt",
+        "board-backend/pyproject.toml [base] uvicorn[standard]>=0.30",
         "pyproject.toml [base] uvicorn>=0.32"
       ],
       "sha256": "f86e41a149d7d05a9969337e3946a9c171c06a5d42680896daaba624aeac8da1",
@@ -16585,10 +17852,48 @@
       "license": "BSD-3-Clause",
       "scopes": [
         "dodaios/voice_engine/requirements-engine.txt",
+        "board-backend/pyproject.toml [base] uvicorn[standard]>=0.30",
         "pyproject.toml [base] uvicorn>=0.32"
       ],
       "sha256": "505bdb0f318731d45f1f712071fc781a8981f6847a31c902c9f5e652d4f67faf",
       "url": "https://files.pythonhosted.org/packages/38/0c/b54a4fdd7f90a3af8b02ebc9ce6712c2c208b7926a2f7bad95c33ebbe943/uvicorn-0.54.0-py3-none-any.whl"
+    },
+    "pypi:uvicorn@0.58.0": {
+      "documents": {
+        "uvicorn-0.58.0.dist-info/licenses/LICENSE.md": "efe1acf3e62fb99c288b0ec73e5a773b7268ef4320fe757ea994214e4b63c371"
+      },
+      "license": "BSD-3-Clause",
+      "scopes": [
+        "board-backend/requirements.lock",
+        "board-backend/pyproject.toml [base] uvicorn[standard]>=0.30",
+        "pyproject.toml [base] uvicorn>=0.32"
+      ],
+      "sha256": "438461e63406d4d7688c70cfe5b83ac9bbb3dae0554e653fe4d154c64665603e",
+      "url": "https://files.pythonhosted.org/packages/0c/91/6f86d2781c752382f77f9b7f1dbbbaafd5172e9cc7b36a9804f99a0d9007/uvicorn-0.58.0-py3-none-any.whl"
+    },
+    "pypi:uvloop@0.24.0": {
+      "documents": {
+        "uvloop-0.24.0.dist-info/licenses/LICENSE-APACHE": "377025287798f9dcd819e1f826fa5fc5e2f382528691ab0528c5cf8c8c282c27",
+        "uvloop-0.24.0.dist-info/licenses/LICENSE-MIT": "6dd4c399f26de043d77a2ad7e31db4cb5bf08ea8368b0a42d6e158635cc8ab62"
+      },
+      "license": "MIT License",
+      "scopes": [
+        "board-backend/requirements.lock"
+      ],
+      "sha256": "fb7915b4a8cc198c5b52c04e48be9d8a11c30721f0e3700f7dd07ed1e5b78f70",
+      "url": "https://files.pythonhosted.org/packages/87/a2/68f58f62507c07d5c2ab18211140b86c0adae7f6d0c338731f5003edb962/uvloop-0.24.0-cp312-cp312-macosx_10_13_x86_64.whl"
+    },
+    "pypi:vosk@0.3.44": {
+      "documents": {},
+      "license": "Apache Software License",
+      "scopes": [
+        "requirements.txt",
+        "uv.lock",
+        "unlocked sample",
+        "pyproject.toml [base] vosk>=0.3.44,<0.3.45; sys_platform != 'win32' or platform_machine != 'ARM64'"
+      ],
+      "sha256": "45b1b1136a5cba6066c51da9f852dca7a855744db4ab72b23750c681d36f3202",
+      "url": "https://files.pythonhosted.org/packages/73/11/4c967c41f482bb081d1b8c1e578ed5f28ae17939422de313ceb42d2523a4/vosk-0.3.44-py3-none-win_amd64.whl"
     },
     "pypi:watchdog@6.0.0": {
       "documents": {
@@ -16605,6 +17910,17 @@
       ],
       "sha256": "cbafb470cf848d93b5d013e2ecb245d4aa1c8fd0504e863ccefa32445359d680",
       "url": "https://files.pythonhosted.org/packages/db/d9/c495884c6e548fce18a8f40568ff120bc3a4b7b99813081c8ac0c936fa64/watchdog-6.0.0-py3-none-win_amd64.whl"
+    },
+    "pypi:watchfiles@1.3.0": {
+      "documents": {
+        "watchfiles-1.3.0.dist-info/licenses/LICENSE": "4fd78355b67ce2677ede9fb6f63a250f377bb7e22088136a5f4699adb4bc069f"
+      },
+      "license": "MIT",
+      "scopes": [
+        "board-backend/requirements.lock"
+      ],
+      "sha256": "1acabde19b67e673274e89a04d613b7fb1f122e2c4b8ec9a581e59c149264b61",
+      "url": "https://files.pythonhosted.org/packages/48/a1/1c4a1b3c8030cd03206232612be8a6e8799093490c220b0fcb935d02b75a/watchfiles-1.3.0-cp310-abi3-win_amd64.whl"
     },
     "pypi:wcwidth@0.8.3": {
       "documents": {
@@ -16656,14 +17972,30 @@
       "sha256": "1637db62fad1dc833276dded54215f2c7fa46912301a24bd94d45d46a011ceec",
       "url": "https://files.pythonhosted.org/packages/6f/28/258ebab549c2bf3e64d2b0217b973467394a9cea8c42f70418ca2c5d0d2e/websockets-16.0-py3-none-any.whl"
     },
+    "pypi:websockets@17.4": {
+      "documents": {
+        "websockets-17.4.dist-info/licenses/LICENSE": "3d6a0c050d8bec52fabad502e45fb25bd02bcadbd70dea34d447b6a0ff4e6da8"
+      },
+      "license": "BSD-3-Clause",
+      "scopes": [
+        "board-backend/requirements.lock",
+        "pyproject.toml [base] websockets>=13"
+      ],
+      "sha256": "c6bd2c9781915592b209160d0f017d4c7c82ad53075e6b0c24d2a89299e7f9e9",
+      "url": "https://files.pythonhosted.org/packages/eb/27/9db924cb0dbf22eade78d98fbae77790f9bf6bc729e6ab29aef9d68e4156/websockets-17.4-py3-none-any.whl"
+    },
     "pypi:wheel@0.48.0": {
       "documents": {
         "wheel-0.48.0.dist-info/licenses/LICENSE.txt": "30c23618679108f3e8ea1d2a658c7ca417bdfc891c98ef1a89fa4ff0c9828654"
       },
       "license": "MIT",
       "scopes": [
+        "board-backend/requirements-build.lock",
         "install/requirements-bootstrap.txt",
+        "scripts/ci/requirements-build.in",
         "scripts/ci/requirements-build.txt",
+        "scripts/ci/requirements-python-build.in",
+        "scripts/ci/requirements-python-build.txt",
         "pyproject.toml [build] wheel"
       ],
       "sha256": "3217dcc807155e45db462d7ef2431f5ddda0d7273b700d05a67b271ceb1287ab",
@@ -16779,6 +18111,7 @@
       },
       "license": "Apache-2.0",
       "scopes": [
+        "canopy/requirements-qa.lock",
         "requirements-full.txt",
         "uv.lock"
       ],
@@ -16797,9 +18130,35 @@
       ],
       "sha256": "25ad4e16390cd314347dd8f1de67a2ac538ae658ed4ab9db16029c07c188e97f",
       "url": "https://files.pythonhosted.org/packages/3a/13/547360d81e6d88d58492968ffda9f9542854f11310ee556fef14260cc886/zipp-4.1.0-py3-none-any.whl"
+    },
+    "pypi:zipp@4.1.2": {
+      "documents": {
+        "zipp-4.1.2.dist-info/licenses/LICENSE": "9755a18519666e5f0f4cae3daad3d7012bcae48a600b31237d75e9fe134e6683"
+      },
+      "license": "MIT",
+      "scopes": [
+        "scripts/ci/requirements-build.txt"
+      ],
+      "sha256": "b30cb6cd253122169c47de245ca24a86bac2a5d3802ba15bf7ba6414eb9e144d",
+      "url": "https://files.pythonhosted.org/packages/b8/44/7bd2007260da11cccca29ba2d4c345f1287aa663db38ee7cefeabf6386a5/zipp-4.1.2-py3-none-any.whl"
     }
   },
   "review": {
+    "npm:@anthropic-ai/claude-code-linux-x64@2.1.292": {
+      "declared": "SEE LICENSE IN LICENSE.md",
+      "reasons": [
+        "Review terms: SEE LICENSE IN LICENSE.md",
+        "Missing full license evidence",
+        "CI-only merge-train resolver, never bundled in Dodaios artifacts. The package is proprietary and points to external Anthropic terms; any product embedding or redistribution needs separate permission review."
+      ]
+    },
+    "npm:@openai/codex@0.160.1-linux-x64": {
+      "declared": "Apache-2.0",
+      "reasons": [
+        "Check embedded copyleft or use restrictions, exceptions and alternatives",
+        "CI-only merge-train resolver, never bundled in Dodaios artifacts. Its archive carries dynamically linked LGPL voice libraries; any redistribution needs a separate artifact-level review."
+      ]
+    },
     "npm:@vscode/codicons@0.0.40": {
       "declared": "CC-BY-4.0",
       "reasons": [
@@ -16878,6 +18237,19 @@
         "Review terms: MPL-2.0"
       ]
     },
+    "pypi:certifi@2026.11.20": {
+      "declared": "MPL-2.0",
+      "reasons": [
+        "Review terms: MPL-2.0"
+      ]
+    },
+    "pypi:docutils@0.23.2": {
+      "declared": "BSD License / GNU General Public License (GPL) / Public Domain",
+      "reasons": [
+        "Review terms: BSD License / GNU General Public License (GPL) / Public Domain",
+        "Check embedded copyleft or use restrictions, exceptions and alternatives"
+      ]
+    },
     "pypi:fetch-use@0.4.0": {
       "declared": "MIT",
       "reasons": [
@@ -16919,6 +18291,12 @@
     },
     "pypi:numpy@2.5.3": {
       "declared": "BSD-3-Clause AND 0BSD AND MIT AND Zlib AND CC0-1.0",
+      "reasons": [
+        "Check embedded copyleft or use restrictions, exceptions and alternatives"
+      ]
+    },
+    "pypi:numpy@2.6.0": {
+      "declared": "BSD-3-Clause AND 0BSD AND MIT AND CC0-1.0",
       "reasons": [
         "Check embedded copyleft or use restrictions, exceptions and alternatives"
       ]
@@ -16973,10 +18351,23 @@
         "Check embedded copyleft or use restrictions, exceptions and alternatives"
       ]
     },
+    "pypi:pip-requirements-parser@32.0.1": {
+      "declared": "MIT",
+      "reasons": [
+        "Includes packaging_legacy_version.py under BSD-2-Clause or Apache-2.0; supplementary license texts are recorded."
+      ]
+    },
     "pypi:proxy-tools@0.1.0": {
       "declared": "MIT",
       "reasons": [
         "Metadata says MIT. Source and upstream text say BSD. Confirm terms."
+      ]
+    },
+    "pypi:pyinstaller-hooks-contrib@2026.11": {
+      "declared": "Apache Software License / GNU General Public License v2 (GPLv2)",
+      "reasons": [
+        "Review terms: Apache Software License / GNU General Public License v2 (GPLv2)",
+        "Check embedded copyleft or use restrictions, exceptions and alternatives"
       ]
     },
     "pypi:pyinstaller-hooks-contrib@2026.6": {
@@ -16994,6 +18385,13 @@
       ]
     },
     "pypi:pyinstaller@6.22.0": {
+      "declared": "GPLv2-or-later with a special exception which allows to use PyInstaller to build and distribute non-free programs (including commercial ones)",
+      "reasons": [
+        "Review terms: GPLv2-or-later with a special exception which allows to use PyInstaller to build and distribute non-free programs (including commercial ones)",
+        "Check embedded copyleft or use restrictions, exceptions and alternatives"
+      ]
+    },
+    "pypi:pyinstaller@6.22.3": {
       "declared": "GPLv2-or-later with a special exception which allows to use PyInstaller to build and distribute non-free programs (including commercial ones)",
       "reasons": [
         "Review terms: GPLv2-or-later with a special exception which allows to use PyInstaller to build and distribute non-free programs (including commercial ones)",
@@ -17086,6 +18484,18 @@
         "Check embedded copyleft or use restrictions, exceptions and alternatives"
       ]
     },
+    "pypi:scipy@1.17.1": {
+      "declared": "BSD License",
+      "reasons": [
+        "Check embedded copyleft or use restrictions, exceptions and alternatives"
+      ]
+    },
+    "pypi:scipy@1.18.0": {
+      "declared": "BSD License",
+      "reasons": [
+        "Check embedded copyleft or use restrictions, exceptions and alternatives"
+      ]
+    },
     "pypi:scipy@1.18.1": {
       "declared": "BSD License",
       "reasons": [
@@ -17169,6 +18579,12 @@
       "declared": "MPL-2.0 AND MIT",
       "reasons": [
         "Review terms: MPL-2.0 AND MIT"
+      ]
+    },
+    "pypi:vosk@0.3.44": {
+      "declared": "Apache Software License",
+      "reasons": [
+        "Missing full license evidence"
       ]
     },
     "pypi:win10toast-click@0.1.2": {

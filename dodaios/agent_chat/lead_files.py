@@ -39,10 +39,10 @@ def linked_paths(text: str) -> list[str]:
     return out
 
 
-def _existing_file(native: str, roots: tuple[Path, ...]) -> Path | None:
+def _existing_file(native: str) -> Path | None:
     """The exact file a link names, when a chat link may open it."""
     try:
-        target = prepare_chat_open(native, roots=roots)
+        target = prepare_chat_open(native)
     except ChatOpenRejected:  # no file a chat link may open: it is simply not listed
         return None
     # A link whose file is gone must not turn into a file of the same name
@@ -62,14 +62,11 @@ def handed_over(messages: list[tuple[int, str]], *, limit: int = 30) -> list[dic
     file linked more than once is listed once. Reads the filesystem: call it
     off the event loop.
     """
-    from dodaios.agentic_ide.thread_folders import approved_chat_roots
-
-    roots = approved_chat_roots()
     seen: set[str] = set()
     files: list[dict[str, Any]] = []
     for ts_ms, text in messages:
         for native in linked_paths(text):
-            target = _existing_file(native, roots)
+            target = _existing_file(native)
             if target is None or str(target) in seen:
                 continue
             seen.add(str(target))

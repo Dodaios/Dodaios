@@ -51,8 +51,12 @@ def _download_file(url: str, target: Path, *, timeout_s: float = 60.0) -> None:
     """Stream one file to *target*, raising with a usable message on failure."""
     import httpx
 
+    # The system's trust store too: antivirus or a company proxy that inspects
+    # TLS re-signs the download with a root the OS trusts and certifi does not.
+    trust = httpx.create_ssl_context()
+    trust.load_default_certs()
     with httpx.stream(
-        "GET", url, follow_redirects=True, timeout=timeout_s
+        "GET", url, follow_redirects=True, timeout=timeout_s, verify=trust
     ) as response:
         response.raise_for_status()
         with target.open("wb") as fh:
@@ -188,6 +192,13 @@ def download_sherpa_model(
                 progress(f"Unpacking {bundle.label}…")
             _extract_archive(archive, staging)
             archive.unlink(missing_ok=True)
+        elif bundle.file_url:
+            if progress is not None:
+                progress(f"Downloading {bundle.label}…")
+            (name,) = bundle.required_files
+            _download_file(bundle.file_url, staging / name)
+            if bundle.sha256:
+                _require_checksum(staging / name, bundle.sha256, bundle.label)
         else:
             total = len(bundle.required_files)
             for index, name in enumerate(bundle.required_files, start=1):

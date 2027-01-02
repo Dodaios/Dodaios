@@ -26,6 +26,7 @@ export function PkceConnectDialog({
   onClose,
   onProceed,
   onUseFallback,
+  notice = null,
 }: {
   plugin: Plugin;
   /** Open with the own-client form expanded (expert entry point). */
@@ -34,6 +35,9 @@ export function PkceConnectDialog({
   onProceed: (reservedTab?: ReservedExternalTab) => boolean | void | Promise<boolean | void>;
   /** Expert token fallback (browser-primary plugins only). */
   onUseFallback?: (() => void) | null;
+  /** Replaces the pending-setup intro when the reason is already known,
+   *  e.g. the provider stopped accepting the built-in client. */
+  notice?: string | null;
 }) {
   const fam = oauthClientFamily(plugin);
   const clientRequired = !(plugin.browserReady ?? plugin.oauthClientConfigured);
@@ -128,10 +132,11 @@ export function PkceConnectDialog({
           {clientRequired ? (
             <div className="rounded-md bg-secondary px-3 py-2 text-micro text-foreground">
               <p>
-                {fill(translate("plugins_view.pkce_pending_intro"), {
-                  family: fam?.label ?? translate("plugins_view.provider_fallback"),
-                  plugin: plugin.name,
-                })}
+                {notice ??
+                  fill(translate("plugins_view.pkce_pending_intro"), {
+                    family: fam?.label ?? translate("plugins_view.provider_fallback"),
+                    plugin: plugin.name,
+                  })}
               </p>
               {fam && OAUTH_CLIENT_CONSOLE[fam.family] && (
                 <button

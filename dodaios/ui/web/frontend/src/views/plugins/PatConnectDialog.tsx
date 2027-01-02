@@ -82,6 +82,7 @@ export function PatConnectDialog({
   const [userId, setUserId] = useState("");
   const [instanceUrl, setInstanceUrl] = useState("");
   const ownerLock = OWNER_LOCK_PLUGIN_IDS.has(plugin.id);
+  const telegramOwnerRequired = plugin.id === "telegram";
   const discordHelpers = plugin.id === "discord";
   const [discordIdLoading, setDiscordIdLoading] = useState(false);
   const [discordIdError, setDiscordIdError] = useState<string | null>(null);
@@ -150,7 +151,10 @@ export function PatConnectDialog({
     expectedPrefixes.length === 0 ||
     expectedPrefixes.some((p) => token.trim().startsWith(p));
   const userIdTrimmed = userId.trim();
-  const userIdOk = !ownerLock || userIdTrimmed === "" || /^\d+$/.test(userIdTrimmed);
+  const telegramId = /^[1-9][0-9]*$/.test(userIdTrimmed) ? Number(userIdTrimmed) : null;
+  const userIdOk = telegramOwnerRequired
+    ? telegramId !== null && Number.isSafeInteger(telegramId)
+    : !ownerLock || userIdTrimmed === "" || /^\d+$/.test(userIdTrimmed);
   const parsedUserId =
     ownerLock && /^\d+$/.test(userIdTrimmed) ? Number(userIdTrimmed) : null;
   // A self-hosted plugin cannot be reached at all without its address, so the
@@ -296,7 +300,7 @@ export function PatConnectDialog({
           </Step>
 
           {ownerLock && (
-            <Step num={3} title={translate("plugins_view.owner_lock_title")}>
+            <Step num={3} title={translate(telegramOwnerRequired ? "plugins_view.telegram_owner_title" : "plugins_view.owner_lock_title")}>
               <input
                 type="text"
                 inputMode="numeric"
@@ -313,7 +317,7 @@ export function PatConnectDialog({
                 disabled={isPending}
               />
               <p className="mt-1.5 text-micro text-muted-foreground">
-                {translate("plugins_view.owner_lock_hint")}
+                {translate(telegramOwnerRequired ? "plugins_view.telegram_owner_hint" : "plugins_view.owner_lock_hint")}
               </p>
               {discordHelpers && (
                 <div className="mt-2 flex flex-wrap gap-2">
@@ -340,9 +344,9 @@ export function PatConnectDialog({
                   {discordIdError ?? discordInviteError}
                 </p>
               )}
-              {userIdTrimmed !== "" && !userIdOk && (
+              {!userIdOk && (telegramOwnerRequired || userIdTrimmed !== "") && (
                 <p className="mt-1 text-micro text-foreground">
-                  {translate("plugins_view.owner_lock_digits")}
+                  {translate(telegramOwnerRequired ? "plugins_view.telegram_owner_required" : "plugins_view.owner_lock_digits")}
                 </p>
               )}
             </Step>

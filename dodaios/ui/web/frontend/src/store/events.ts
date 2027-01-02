@@ -1,6 +1,6 @@
 import { create } from "zustand";
 import { browserPlaybackIsActive } from "@/lib/voiceOutputLevel";
-import type { MessageRole } from "@/types/messages";
+import type { ChatMessage } from "./chatMessage";
 import {
   applyEventTopicPatch,
   deriveEventTopicSlots,
@@ -20,6 +20,8 @@ import {
   type ThinkingStep,
   type ThinkingTraceSnapshot,
 } from "@/lib/thinkingSteps";
+
+export type { ChatMessage };
 
 /** The typed chat's reply while it is still being written. */
 export interface LiveReply {
@@ -101,6 +103,9 @@ export type SectionId =
   // talking to Dodaios, and the way back to the standard look
   // (docs/designs.md). A Settings-hub page.
   | "designs"
+  // My Pets: which pet the app draws as the assistant, and custom pets from
+  // a sprite sheet (docs/pets.md). A Settings-hub page.
+  | "pets"
   // Phone: pair a phone with the companion app, its notifications and the
   // owner-only WhatsApp channel (docs/mobile-companion.md). A Settings-hub page.
   | "phone"
@@ -149,7 +154,14 @@ export type SectionId =
   | "factory"
   // Trust & privacy: what runs without asking (standing rules, revocable),
   // what is known and where it goes. A Settings-hub page.
-  | "trust";
+  | "trust"
+  // Work summary: every front the person left open — threads, teams,
+  // conversations, panes, routine runs — grouped by front state, with
+  // Concluir/Reabrir and Resume (docs/features/work-resume/spec.md).
+  | "work-resume"
+  // Command Center: the work ledger briefing, idea-to-project intake and
+  // staged memory proposals in one section.
+  | "command-center";
 
 export const SECTION_IDS = [
   "chats",
@@ -178,6 +190,7 @@ export const SECTION_IDS = [
   "agent-instructions",
   "appshots",
   "shortcuts",
+  "pets",
   "designs",
   "phone",
   "notifications",
@@ -200,6 +213,8 @@ export const SECTION_IDS = [
   "folio",
   "factory",
   "trust",
+  "work-resume",
+  "command-center",
 ] as const satisfies readonly SectionId[];
 
 export function isSectionId(value: unknown): value is SectionId {
@@ -329,23 +344,6 @@ export interface PushToastOptions {
   action?: ToastAction;
   /** How long the toast stays, in ms. Default: 3.5 s, or 12 s for a saved file. */
   ttlMs?: number;
-}
-
-export interface ChatMessage {
-  attachments?: import("@/components/agentchat/reduce").UserAttachment[];
-  id: string;
-  role: MessageRole;
-  content: string;
-  ts: number;
-  thread_id?: string;
-  /**
-   * The reasoning trace behind a stored assistant reply (replayed from the
-   * backend's record when a conversation is opened). Live replies carry
-   * theirs in `thinkingTraces` instead; this travels with a loaded message
-   * so every surface that seeds itself from the list — the voice lane, the
-   * chat column — can show the steps without a second lookup.
-   */
-  trace?: ThinkingTraceSnapshot;
 }
 
 // Mirror of dodaios/state/conversation_constants.py (5-layer anti-drift: this

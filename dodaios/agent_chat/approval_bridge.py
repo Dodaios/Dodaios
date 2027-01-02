@@ -344,13 +344,20 @@ class ChatApprovalBridge:
         bypass_counts: bool = True,
     ) -> str | None:
         """The ``approved_by`` label when the stance decides without a card, else None."""
-        # The executor made every refusal (blacklist, dark web, a secret in a message)
-        # before it asked, so in Bypass nothing is left to judge here.
-        if grant.stance == "bypass" and bypass_counts:
-            return "chat-bypass"
         name = _bare(tool_name)
-        args = args or {}
-        if grant.stance == "always_ask" or grant.force_ask(name, args):
+        # Fixed-human tools (admin elevation, plugin install, MCP server mutations)
+        # always require an explicit human confirmation per call, even in bypass.
+        if _requires_fixed_human(tool_name, args or {}):
+            return None
+        # Bypass means what it says (maintainer, 2026-11-13): nothing asks in
+        # this stance — no hard limit, no saved ask rule, no new recipient.
+        # Two exceptions (the person, 2026-11-18): a call that moves money and
+        # a catastrophic shell command (wiping a disk, reading stored
+        # passwords) ask in every stance (``action_policy.tool_call_risk``).
+        # The blacklist and the dark web stop a call before any approval.
+        if grant.stance == "bypass":
+            return None if _always_asks(tool_name, args or {}) else "chat-bypass"
+        if grant.stance == "always_ask" or grant.force_ask(name, args or {}):
             return None
         if rules_never_cover(tool_name, args, folder):
             return None

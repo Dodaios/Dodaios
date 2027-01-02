@@ -33,6 +33,9 @@ _HELPER = "dodaios/core/git_safe.py"
 
 #: ``file::function``, or ``file::Class`` for all of its methods, and the reason.
 ALLOWED: dict[str, str] = {
+    "dodaios/brain/workspace_status.py::WorkspaceStatusTool": (
+        "Schema enum string [\"git\", \"workspaces\"] only; _git_status runs passive_git."
+    ),
     "dodaios/agent_chat/handoff_workspace.py::git": (
         "isolated=True is for the temporary repositories the handoff makes itself."
     ),

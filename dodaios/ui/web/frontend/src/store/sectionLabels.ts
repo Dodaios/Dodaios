@@ -27,6 +27,7 @@ export const SECTION_LABELS: Record<SectionId, string> = {
   "agent-instructions": "Assistant",
   appshots: "Appshots",
   shortcuts: "Keyboard shortcuts",
+  pets: "My Pets",
   designs: "Designs",
   phone: "Phone",
   notifications: "Notifications",
@@ -46,7 +47,9 @@ export const SECTION_LABELS: Record<SectionId, string> = {
   "learning-book": "Learning book",
   "self-build": "Built for you",
   "self-improvement": "Self-improvement",
-  folio: "Ideas & Implementation",
+  folio: "Folio",
   factory: "Factory",
   trust: "Trust and privacy",
+  "work-resume": "Work summary",
+  "command-center": "Command Center",
 };

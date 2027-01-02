@@ -11,7 +11,7 @@ from collections.abc import Awaitable, Callable, Iterable, Mapping
 from pathlib import Path
 from typing import Any, Final
 
-from dodaios.agent_chat import app_tools, dodaios_harness
+from dodaios.agent_chat import account_connectors, app_tools, dodaios_harness
 from dodaios.agent_chat import runner_cli as _rc
 from dodaios.agent_chat.approval_card import exact_command
 from dodaios.agent_chat.events import make_event
@@ -952,6 +952,9 @@ def plan_claude(
     resume: str | None,
     identity: dodaios_harness.Identity | None = None,
 ) -> CliPlan:
+    env = dodaios_harness.apply_env(_rc._account_env("claude"))
+    if identity is None:  # a coding thread
+        env = account_connectors.apply(env)
     return _plan_claude_code(
         prompt=prompt,
         cwd=cwd,
@@ -960,7 +963,7 @@ def plan_claude(
         permission_mode=permission_mode,
         resume=resume,
         identity=identity,
-        env=dodaios_harness.apply_env(_rc._account_env("claude")),
+        env=env,
         thinking_summaries=True,
         tool_summaries=True,
         # A coding thread's composer offers the agent's guess at the next
@@ -1114,10 +1117,11 @@ def _plan_claude_code(
         argv += ["--thinking-display", "summarized"]
     # Mount the assistant's identity file only with its tools. When the server
     # is still starting, the conversation can travel separately over stdin.
-    # A thread on another computer cannot reach the server, so it is not told about it.
-    unreachable = identity is None and _REMOTE_PLANNING.get()
+    sid_for_mcp = identity.session_id if identity else None
     mcp_config = (
-        None if unreachable else dodaios_harness.mcp_config_json(app_tools.session_for(identity))
+        dodaios_harness.mcp_config_json(sid_for_mcp, remote=True)
+        if _REMOTE_PLANNING.get()
+        else dodaios_harness.mcp_config_json(sid_for_mcp)
     )
     if mcp_config:
         argv += ["--mcp-config", _json_flag_value(prefix, mcp_config)]

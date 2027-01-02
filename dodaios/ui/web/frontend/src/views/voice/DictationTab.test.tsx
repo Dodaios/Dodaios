@@ -48,7 +48,6 @@ function dictation(overrides: Record<string, unknown> = {}) {
     refetch: vi.fn().mockResolvedValue(undefined),
     refetchStatus: vi.fn().mockResolvedValue(undefined),
     refetchHistory: vi.fn().mockResolvedValue(undefined),
-    refetchStats: vi.fn().mockResolvedValue(undefined),
     ...overrides,
   };
   return hook.value as Record<string, ReturnType<typeof vi.fn>>;
@@ -69,13 +68,11 @@ beforeAll(async () => {
 });
 
 beforeEach(() => {
-  vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockReturnValue(null);
   useEventStore.setState({ toasts: [], activeSection: "dictation" });
 });
 
 afterEach(() => {
   cleanup();
-  vi.restoreAllMocks();
   vi.useRealTimers();
 });
 
@@ -136,14 +133,14 @@ describe("the Dictation tab", () => {
     expect(start).not.toHaveBeenCalled();
   });
 
-  it("keeps checking whether a running dictation still runs", async () => {
+  it("keeps checking whether a running dictation still runs", () => {
     vi.useFakeTimers();
     const { refetchStatus } = dictation({ status: status({ active: true }) });
     render(<DictationTab />);
 
     expect(refetchStatus).not.toHaveBeenCalled();
-    await act(async () => {
-      await vi.advanceTimersByTimeAsync(4500);
+    act(() => {
+      vi.advanceTimersByTime(4500);
     });
     expect(refetchStatus).toHaveBeenCalledTimes(2);
   });
@@ -253,50 +250,6 @@ describe("the Dictation tab", () => {
     expect(screen.getByTestId("dictation-entry-remark").textContent).toContain(
       "Model unreachable",
     );
-  });
-});
-
-describe("the recording sound switch", () => {
-  const sound = () => screen.queryByTestId("dictation-sound");
-
-  it("waits for the settings, then shows what is saved", () => {
-    dictation();
-    const view = render(<DictationTab />);
-    expect(sound()).toBeNull();
-    view.unmount();
-
-    dictation({ settings: { sound: true }, soundMaster: true });
-    render(<DictationTab />);
-    expect(sound()?.getAttribute("aria-checked")).toBe("true");
-    expect(screen.queryByTestId("dictation-sound-muted")).toBeNull();
-  });
-
-  it("saves the choice at once", async () => {
-    const saveSettings = vi.fn().mockResolvedValue(undefined);
-    dictation({ settings: { sound: true }, soundMaster: true, saveSettings });
-    render(<DictationTab />);
-    await act(async () => {
-      fireEvent.click(sound()!);
-    });
-    expect(saveSettings).toHaveBeenCalledWith({ sound: false });
-    expect(toasts()).toEqual([]);
-  });
-
-  it("says when the choice could not be saved", async () => {
-    const saveSettings = vi.fn().mockRejectedValue(new Error("offline"));
-    dictation({ settings: { sound: false }, soundMaster: true, saveSettings });
-    render(<DictationTab />);
-    await act(async () => {
-      fireEvent.click(sound()!);
-    });
-    expect(saveSettings).toHaveBeenCalledWith({ sound: true });
-    expect(toasts().map((toast) => toast.kind)).toEqual(["error"]);
-  });
-
-  it("says why it has no effect while all sounds of the app are off", () => {
-    dictation({ settings: { sound: true }, soundMaster: false });
-    render(<DictationTab />);
-    expect(screen.getByTestId("dictation-sound-muted").textContent).toBeTruthy();
   });
 });
 

@@ -70,6 +70,7 @@ class Deferred:
     name: str
     args: dict[str, Any]
     summary: str
+    option_kinds: frozenset[str] | None = None
     #: A switch of the chat to Bypass answers it, as it does the chat's other open cards.
     bypass_answers: bool = False
 
@@ -152,13 +153,7 @@ class DeferredApprovals:
         new_args: dict[str, Any],
     ) -> None:
         svc = self._service
-        approved = decision in ("allow", "allow_always", "save_draft")
-        resolved_decision = (
-            "save_draft"
-            if decision == "save_draft"
-            else ("allow" if approved else "deny")
-        )
-        visible_changed = {k: v for k, v in changed.items() if not k.startswith("_")}
+        approved = decision in ("allow", "allow_always")
         try:
             await svc._emit(
                 item.session_id,
@@ -167,9 +162,9 @@ class DeferredApprovals:
                     {
                         "turn_id": item.turn_id,
                         "approval_id": item.approval_id,
-                        "decision": resolved_decision,
+                        "decision": "allow" if approved else "deny",
                         "deferred": True,
-                        **({"edited": visible_changed} if approved and visible_changed else {}),
+                        **({"edited": changed} if approved and changed else {}),
                     },
                 ),
             )

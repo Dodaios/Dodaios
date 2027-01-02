@@ -94,8 +94,7 @@ AuthLiteral = Literal["key", "password", "private_key"]
 LoginLiteral = Literal["key", "password", "private_key", "auto"]
 
 
-class AddServerBody(BaseModel):
-    name: str = Field(min_length=1, max_length=120)
+class _SshConnectionFields(BaseModel):
     host: str = Field(min_length=1, max_length=253)
     port: int = Field(default=22, ge=1, le=65535)
     username: str = Field(default="root", min_length=1, max_length=64)
@@ -107,20 +106,31 @@ class AddServerBody(BaseModel):
     provider: str = Field(default="generic", max_length=40)
     #: A ``Host`` alias from this PC's ``~/.ssh/config`` (``GET /ssh-hosts``).
     ssh_alias: str | None = Field(default=None, max_length=253)
+    #: Verified OpenSSH public host key pinned before sending credentials.
+    host_key: str | None = Field(default=None, max_length=4096)
+    require_host_key: bool = False
 
 
-class TestBody(BaseModel):
+class AddServerBody(_SshConnectionFields):
+    name: str = Field(min_length=1, max_length=120)
+
+
+class TestBody(_SshConnectionFields):
     name: str | None = Field(default=None, max_length=120)
+
+
+class ProbeHostKeyBody(BaseModel):
     host: str = Field(min_length=1, max_length=253)
     port: int = Field(default=22, ge=1, le=65535)
-    username: str = Field(default="root", min_length=1, max_length=64)
-    auth: LoginLiteral = "key"
-    password: str | None = Field(default=None, max_length=1024)
-    keep_password: bool = False
-    private_key: str | None = Field(default=None, max_length=32_000)
-    passphrase: str | None = Field(default=None, max_length=1024)
-    provider: str = Field(default="generic", max_length=40)
-    ssh_alias: str | None = Field(default=None, max_length=253)
+
+
+class TrustHostKeyBody(BaseModel):
+    host_key: str | None = Field(default=None, max_length=4096)
+
+
+class WolBody(BaseModel):
+    mac_address: str | None = Field(default=None, max_length=32)
+    wol_broadcast: str | None = Field(default=None, max_length=64)
 
 
 class CredentialsBody(BaseModel):
@@ -238,10 +248,21 @@ async def add_computer(body: AddServerBody) -> dict[str, Any]:
             passphrase=body.passphrase,
             provider=body.provider,
             ssh_alias=body.ssh_alias,
+            host_key=body.host_key,
+            require_host_key=body.require_host_key,
         )
     except ComputerError as exc:
         raise _fail(exc) from exc
     return _row(computer)
+
+
+@router.post("/probe-host-key")
+async def probe_host_key_route(body: ProbeHostKeyBody) -> dict[str, str]:
+    """Fetch a server's SSH host key and SHA-256 fingerprint without authenticating."""
+    try:
+        return await get_service().probe_host_key(host=body.host, port=body.port)
+    except ComputerError as exc:
+        raise _fail(exc) from exc
 
 
 @router.post("/test")
@@ -256,6 +277,8 @@ async def test_computer(body: TestBody) -> dict[str, Any]:
         private_key=body.private_key,
         passphrase=body.passphrase,
         ssh_alias=body.ssh_alias,
+        host_key=body.host_key,
+        require_host_key=body.require_host_key,
     )
 
 
@@ -593,10 +616,25 @@ async def install_key(computer_id: str, body: PasswordBody) -> dict[str, Any]:
         raise _fail(exc) from exc
 
 
-@router.post("/{computer_id}/trust-host-key")
-async def trust_host_key(computer_id: str) -> dict[str, Any]:
+@router.post("/{computer_id}/probe-host-key")
+async def probe_computer_host_key(computer_id: str) -> dict[str, Any]:
+    """Fetch a computer's current SSH host key without sending credentials."""
     try:
-        return _row(await get_service().trust_new_host_key(computer_id))
+        return await get_service().probe_computer_host_key(computer_id)
+    except ComputerError as exc:
+        raise _fail(exc) from exc
+
+
+@router.post("/{computer_id}/trust-host-key")
+async def trust_host_key(
+    computer_id: str, body: TrustHostKeyBody | None = None
+) -> dict[str, Any]:
+    try:
+        return _row(
+            await get_service().trust_new_host_key(
+                computer_id, host_key=body.host_key if body is not None else None
+            )
+        )
     except ComputerError as exc:
         raise _fail(exc) from exc
 
@@ -605,6 +643,30 @@ async def trust_host_key(computer_id: str) -> dict[str, Any]:
 async def power_computer(computer_id: str, body: PowerBody) -> dict[str, Any]:
     try:
         return _row(await get_service().power(computer_id, body.action))
+    except ComputerError as exc:
+        raise _fail(exc) from exc
+
+
+@router.put("/{computer_id}/wol")
+def set_computer_wol(computer_id: str, body: WolBody) -> dict[str, Any]:
+    """Save or clear a computer's Wake-on-LAN MAC address and optional broadcast IPv4."""
+    try:
+        return _row(
+            get_service().set_wol(
+                computer_id,
+                mac_address=body.mac_address,
+                wol_broadcast=body.wol_broadcast,
+            )
+        )
+    except ComputerError as exc:
+        raise _fail(exc) from exc
+
+
+@router.post("/{computer_id}/wake")
+async def wake_computer(computer_id: str) -> dict[str, Any]:
+    """Broadcast a Wake-on-LAN magic packet to turn on a sleeping/offline LAN machine."""
+    try:
+        return await get_service().wake(computer_id)
     except ComputerError as exc:
         raise _fail(exc) from exc
 

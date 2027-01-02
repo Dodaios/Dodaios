@@ -1,7 +1,7 @@
 # Supply-chain and workflow security scans.
 #
 # Free scanners for public repositories that write into the repository's
-# Security tab (code scanning), next to CodeQL's default setup. They run on
+# Security tab (code scanning), next to the CodeQL workflow. They run on
 # main, weekly and by hand:
 #
 #   zizmor             audits these workflow files themselves: template
@@ -61,10 +61,11 @@ jobs:
       security-events: write
     uses: google/osv-scanner-action/.github/workflows/osv-scanner-reusable.yml@b1d267aea5211fa648d9d442fa64b90dbdcbdd36 # v2.7.0
     with:
-      # Only what an installed Dodaios actually runs. The browser helper's two
-      # locks are pip requirement files under another name, so they are named
-      # with the parser to read them as. Accepted exceptions for them live in
-      # dodaios/assets/browser/osv-scanner.toml, each with its reason.
+      # What an installed Dodaios runs, plus every hash-pinned tool lock CI and
+      # the images install. Locks named `*.lock` are pip requirement files
+      # under another name, so they are named with the parser to read them
+      # as. Accepted exceptions live in the osv-scanner.toml beside each lock,
+      # each with its reason.
       scan-args: |-
         -L requirements.txt
         -L requirements-full.txt
@@ -73,7 +74,16 @@ jobs:
         -L scripts/ci/requirements-build.txt
         -L scripts/ci/requirements-playwright.txt
         -L scripts/ci/requirements-desktop-uv.txt
+        -L scripts/ci/requirements-native-crypto-test.txt
+        -L scripts/ci/requirements-pip-audit.txt
+        -L scripts/ci/requirements-playwright.txt
+        -L scripts/ci/requirements-python-build.txt
+        -L requirements.txt:canopy/requirements-qa.lock
+        -L requirements.txt:board-backend/requirements.lock
+        -L requirements.txt:board-backend/requirements-build.lock
         -L requirements.txt:dodaios/assets/browser/requirements.lock
         -L requirements.txt:dodaios/assets/browser/bootstrap.lock
         -L dodaios/ui/web/frontend/package-lock.json
+        -L .github/agent-resolver-claude/package-lock.json
+        -L .github/agent-resolver-codex/package-lock.json
       fail-on-vuln: false

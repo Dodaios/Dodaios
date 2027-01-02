@@ -65,4 +65,46 @@ describe("ThreadPlanUsage", () => {
     await vi.waitFor(() => expect(api.fetchAgentUsage).toHaveBeenCalled());
     expect(screen.queryByTestId("thread-plan-usage")).toBeNull();
   });
+
+  it("promotes an exhausted daily quota over a non-exhausted weekly quota and shows limit-reached state", async () => {
+    api.fetchAgentAccounts.mockResolvedValue({
+      platforms: [{
+        platform: "devin",
+        display_name: "Devin",
+        active_account: "devin:default",
+        accounts: [{ ...account("devin:default", "dev@example.com"), platform: "devin" }],
+      }],
+    });
+    api.fetchAgentUsage.mockResolvedValue({
+      accounts: [{
+        account_id: "devin:default",
+        platform: "devin",
+        status: "ok",
+        source: "live",
+        as_of: 0,
+        message: "",
+        plan: "Pro",
+        windows: [
+          { kind: "session", percent: 100, severity: "critical", resets_at: null, window_minutes: 1440, scope_label: null, raw_label: null },
+          { kind: "weekly", percent: 25, severity: "normal", resets_at: null, window_minutes: 10080, scope_label: null, raw_label: null },
+          { kind: "other", percent: 50, severity: "normal", resets_at: null, window_minutes: null, scope_label: null, raw_label: "25 / 50 ACU" },
+        ],
+      }],
+      ttl_seconds: 60,
+      generated_at: 0,
+    });
+    render(<ThreadPlanUsage platform="devin" className="" />);
+    const chip = await screen.findByTestId("thread-plan-usage");
+    expect(chip.textContent).toContain("Pro");
+    expect(chip.textContent).toContain("1 d 100%");
+    expect(chip.dataset.severity).toBe("critical");
+    expect(chip.dataset.exhausted).toBe("true");
+    fireEvent.click(chip);
+    const details = await screen.findByTestId("thread-plan-usage-details");
+    const rows = details.querySelectorAll("[data-testid=subscription-window]");
+    expect(rows).toHaveLength(3);
+    expect((rows[0] as HTMLElement).dataset.exhausted).toBe("true");
+    expect(rows[0].textContent).toContain("Limit reached (100%)");
+    expect(rows[2].textContent).toContain("25 / 50 ACU");
+  });
 });

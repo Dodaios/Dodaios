@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import asyncio
-import os
 import time
 from pathlib import Path
 from typing import Any
@@ -42,99 +41,33 @@ router = APIRouter()
 # ------------------------------------------------------------------ catalog
 
 
-_SHELL_LABEL_SWR: SwrCache[tuple[str, str, object], str] = SwrCache(maxsize=8, name="shell-label")
-_SHELL_LABEL_STALE_S = 60.0
-_SHELL_LABEL_EXPIRE_S = 3600.0
-
-
-def _cached_shell_label() -> str:
-    key = (os.environ.get("PATH", ""), os.environ.get("SHELL", ""), shell_label)
-    return _SHELL_LABEL_SWR.get_or_compute(
-        key,
-        shell_label,
-        stale_after_s=_SHELL_LABEL_STALE_S,
-        hard_expire_s=_SHELL_LABEL_EXPIRE_S,
-    )
-
-
-_CATALOG_ROWS_SWR: SwrCache[tuple[Any, ...], list[dict[str, Any]]] = SwrCache(
-    maxsize=32, name="chat-catalog-rows"
-)
-_CATALOG_ROWS_STALE_S = 15.0
-_CATALOG_ROWS_EXPIRE_S = 600.0
-
-
-def _catalog_rows_cached(
-    surface: str, live_models: dict[str, list[dict[str, Any]]]
+def _enrich_model_defaults(
+    provider_id: str,
+    models: Any,
+    row_efforts: Any,
 ) -> list[dict[str, Any]]:
-    from dodaios.agent_chat import agent_provider_prefs
-    from dodaios.core.config import secret_generation
+    """Attach resolved per-model ``default_effort`` without mutating cached rows."""
+    from dodaios.agent_chat.effort import default_effort_for_model
 
-    prefs = agent_provider_prefs.load()
-    live_sig = tuple((k, tuple(m.get("id", "") for m in v)) for k, v in sorted(live_models.items()))
-    cache_key = (
-        surface,
-        secret_generation(),
-        os.environ.get("PATH", ""),
-        repr(prefs),
-        live_sig,
-        # Keep the actual callbacks in the bounded cache. A released function's
-        # numeric ID can be reused by an unrelated probe while its row is fresh.
-        _r.resolve_runner,
-        _r._cli_installed,
-        _r._catalog_rows,
-    )
-    return _CATALOG_ROWS_SWR.get_or_compute(
-        cache_key,
-        lambda: _r._catalog_rows(surface, live_models),
-        stale_after_s=_CATALOG_ROWS_STALE_S,
-        hard_expire_s=_CATALOG_ROWS_EXPIRE_S,
-    )
-
-
-def _catalog_sync_bundle(
-    svc: Any, surface: str, live_models: dict[str, list[dict[str, Any]]]
-) -> tuple[list[dict[str, Any]], str, dict[str, Any] | None]:
-    rows = _catalog_rows_cached(surface, live_models)
-    shell = _cached_shell_label()
-    saved = svc.store.chat_selection()
-    if surface == "agent" and saved is not None and saved.model:
-        # A local server names no default model. The one the person chose for
-        # the front page starts a coding thread too, instead of "no model".
-        rows = [
-            {**row, "default_model": saved.model}
-            if row["id"] == saved.provider and row["keyless"] and not row["default_model"]
-            else row
-            for row in rows
-        ]
-    selection = saved.to_dict() if surface == "jarvis" and saved is not None else None
-    return rows, shell, selection
-
-
-_LIVE_MODELS_SWR: SwrCache[tuple[Any, ...], dict[str, list[dict[str, Any]]]] = SwrCache(
-    maxsize=32, name="chat-live-models"
-)
-_LIVE_MODELS_STALE_S = 15.0
-_LIVE_MODELS_EXPIRE_S = 600.0
-
-
-async def _live_cli_models_cached(
-    surface: str, account_id: str, folder: str
-) -> tuple[dict[str, list[dict[str, Any]]], bool]:
-    key = (surface, account_id, folder, os.environ.get("PATH", ""), _r._live_cli_models)
-    if _LIVE_MODELS_SWR.peek(key) is not None:
-        live_models = await _LIVE_MODELS_SWR.get_or_compute_async(
-            key,
-            _r._live_cli_models,
-            stale_after_s=_LIVE_MODELS_STALE_S,
-            hard_expire_s=_LIVE_MODELS_EXPIRE_S,
+    efforts = list(row_efforts or [])
+    enriched: list[dict[str, Any]] = []
+    for model in models or []:
+        if not isinstance(model, dict):
+            continue
+        model_id = str(model.get("id") or "")
+        ladder = model["efforts"] if "efforts" in model else efforts
+        resolved = default_effort_for_model(
+            provider_id,
+            model_id,
+            ladder,
+            explicit=str(model.get("default_effort") or ""),
         )
-        return live_models, False
-    live_models = await _r._live_cli_models()
-    loading = reads_running()
-    if not loading:
-        _LIVE_MODELS_SWR.put(key, live_models)
-    return live_models, loading
+        enriched.append(
+            {**model, "default_effort": resolved}
+            if resolved and model.get("default_effort") != resolved
+            else model
+        )
+    return enriched
 
 
 @router.get("/catalog")
@@ -175,72 +108,59 @@ async def get_catalog(
 
         if agent_accounts.resolve(account_id) is None:
             raise HTTPException(status_code=400, detail="Unknown subscription account")
-    folder = await asyncio.to_thread(_r._folder_for, surface, cwd)
-    if cli_seats:
-        with cli_catalog_scope(
-            account_id=account_id,
-            cwd=Path(folder) if folder else None,
-            ignore_user_config=kit_for(surface).brain_runner and cli_seats,
-        ):
-            live_models, models_loading = await _live_cli_models_cached(
-                surface, account_id, folder or ""
-            )
-    else:
-        live_models, models_loading = {}, False
-    rows, shell, selection = await asyncio.to_thread(
-        _catalog_sync_bundle, svc, surface, live_models
-    )
+    folder = _r._folder_for(surface, cwd)
+    with cli_catalog_scope(
+        account_id=account_id,
+        cwd=Path(folder) if folder else None,
+        ignore_user_config=kit_for(surface).brain_runner and cli_seats,
+    ):
+        live_models = await _r._live_cli_models() if cli_seats else {}
+        models_loading = cli_seats and reads_running()
+    # Off the event loop: every CLI row resolves its binary on PATH, and that
+    # many ``shutil.which`` walks cost ~0.3 s on a Windows PATH — a stall the
+    # whole app shared on every composer open (AP-26 spirit, async-def freeze).
+    rows = await asyncio.to_thread(_r._catalog_rows, surface, live_models)
     return {
         "providers": rows,
         # A CLI is still listing its models (``agy models`` can take half a
         # minute): the composer reads the catalog again shortly.
         "models_loading": models_loading,
-        "default_cwd": await asyncio.to_thread(_r.chat_default_folder, svc, surface),
-        "shell": shell,
+        "default_cwd": svc.default_cwd(surface),
+        "shell": shell_label(),
         # This backend takes a plan's review with its answer (plan_review.py).
         # A window newer than its backend reads the missing flag and keeps the
         # plan read-only, instead of sending edits that would be dropped.
         "plan_review": True,
         # Portable context handover across coding-agent runners and models.
         "context_handover": True,
-        "selection": selection,
+        "selection": (
+            selection.to_dict()
+            if surface == "jarvis" and (selection := svc.store.chat_selection()) is not None
+            else None
+        ),
     }
 
 
-def _enrich_model_defaults(
-    provider_id: str,
-    models: Any,
-    row_efforts: Any,
-) -> list[dict[str, Any]]:
-    """Attach resolved per-model ``default_effort`` without mutating cached rows."""
-    from dodaios.agent_chat.effort import default_effort_for_model
+def _devin_identity(row_id: str, installed: bool | None) -> dict[str, Any]:
+    """Read the display-safe identity of Devin's one shared account."""
+    if row_id not in ("devin", "devin-cloud") or not installed:
+        return {}
+    from dodaios.workspace import devin_cli
 
-    efforts = list(row_efforts or [])
-    enriched: list[dict[str, Any]] = []
-    for model in models or []:
-        if not isinstance(model, dict):
-            continue
-        model_id = str(model.get("id") or "")
-        ladder = model["efforts"] if "efforts" in model else efforts
-        resolved = default_effort_for_model(
-            provider_id,
-            model_id,
-            ladder,
-            explicit=str(model.get("default_effort") or ""),
-        )
-        enriched.append(
-            {**model, "default_effort": resolved}
-            if resolved and model.get("default_effort") != resolved
-            else model
-        )
-    return enriched
+    account = devin_cli.auth_status()
+    result: dict[str, Any] = {"auth_signed_in": account.signed_in if account else None}
+    if account and account.signed_in:
+        result["account_label"] = account.name or account.email
+    return result
 
 
 def _apply_coding_harness(
     d: dict[str, Any], surface: str, row: Any, runner: str, ladder: str, prefs: Any
 ) -> None:
     from dodaios.agent_chat.catalog import OLLAMA_IDS
+    from dodaios.agent_chat.thread_sessions import fork_capability_for_runner
 
+    d["thread_fork"] = fork_capability_for_runner(runner) if surface == "agent" else None
     if surface == "agent":
         from dodaios.orchestrator.verification.review import READ_ONLY_RUNNERS
 
@@ -279,22 +199,28 @@ def _catalog_rows(
 ) -> list[dict[str, Any]]:
     """The provider rows for ``surface`` with this machine's runner facts."""
     from dodaios.agent_chat import agent_provider_prefs
+    from dodaios.brain import enrich_model_dict
     from dodaios.core.config import get_provider_secret
     from dodaios.missions.worker_runtime.provider_map import JARVIS_TO_WORKER_SLUG
 
+    # Every surface's rows carry the models hidden on the API Keys page, and
+    # every model picker leaves them out. The on/off switch is the agents'
+    # own: other surfaces keep every seat.
     prefs = agent_provider_prefs.load()
-    from dodaios.agent_chat.catalog import OLLAMA_SEATS
+    agents = surface == agent_provider_prefs.AGENT_SURFACE
     plain = kit_for(surface).plain
     rows: list[dict[str, Any]] = []
+    from dodaios.agent_chat.catalog import OLLAMA_SEATS
+    from dodaios.agent_chat.speed_access import PLATFORMS
+
     seats = OLLAMA_SEATS if surface == "agent" else ()
     for row in (*rows_for(surface), *seats):
         d = row.to_dict()
         runner = _r.resolve_runner(row.id, surface=surface)
-        from dodaios.agent_chat.speed_access import PLATFORMS
-
         d["runner"] = runner
         d["speed_picker"] = runner in PLATFORMS
         d["cli_installed"] = _r._cli_installed(runner) if runner not in ("api", "brain") else None
+        d.update(_devin_identity(row.id, d["cli_installed"]))
         if runner in ("api", "brain") and not row.keyless and row.id not in JARVIS_TO_WORKER_SLUG:
             d["api_key_set"] = bool(get_provider_secret(row.id))
         d.update(_login_fact(row, runner))
@@ -318,6 +244,15 @@ def _catalog_rows(
             d.get("curated_models"),
             d.get("effort_levels"),
         )
+        d["curated_models"] = [
+            enrich_model_dict(
+                entry,
+                provider_id=row.id,
+                runner=runner,
+                keyless=row.keyless,
+            )
+            for entry in d["curated_models"]
+        ]
         # The permission ladder is the RUNNER's (Claude Code's modes when the
         # CLI answers, the API runner's when only a key is there), so the
         # composer shows the words the thing that runs actually understands —
@@ -331,21 +266,49 @@ def _catalog_rows(
         d["typeahead"] = [] if plain else list(typeahead.triggers_for(runner, surface))
         d["subagent_discovery"] = supports_subagent_discovery(runner)
         from dodaios.agent_chat.context_handover import capability_for_runner
-        from dodaios.agent_chat.context_window import (
-            capability_for_runner as context_window_capability,
-        )
+        from dodaios.agent_chat.context_window import capability_for_runner as window_capability
         from dodaios.agent_chat.runner_cli.cloud import cloud_capability_dict
-        from dodaios.agent_chat.thread_sessions import fork_capability_for_runner
 
         d["cloud"] = cloud_capability_dict(runner) if surface == "agent" else None
         d["context_handover"] = capability_for_runner(runner)
-        d["context_window"] = context_window_capability(runner)
-        d["thread_fork"] = fork_capability_for_runner(runner) if surface == "agent" else None
-        d["enabled"] = prefs.enabled(row.id)
+        d["context_window"] = window_capability(runner)
+        if agents:
+            d["enabled"] = prefs.enabled(row.id)
         d["hidden_models"] = list(prefs.hidden(row.id))
         _apply_coding_harness(d, surface, row, runner, ladder, prefs)
         rows.append(d)
     return rows
+
+
+# ----------------------------------------------------------- smart model
+
+
+@router.get("/smart-model", openapi_extra={"x-jarvis-readonly": True})
+def get_smart_model(
+    provider: str = Query(..., min_length=1, max_length=100),
+    mode: str = Query("balanced", min_length=1, max_length=32),
+    surface: SurfaceName = "agent",
+) -> dict[str, Any]:
+    """Select the optimal available model for ``provider`` under ``mode``.
+
+    Read-only and synchronous (runs on FastAPI's threadpool, never blocking
+    the event loop). Honors runner capabilities and cached live catalogs
+    across every configured provider/runner.
+    """
+    from dodaios.agent_chat.catalog import offers
+    from dodaios.agent_chat.smart_model import is_valid_mode, select_smart_model
+
+    pid = provider.strip().lower()
+    if not offers(surface, pid):
+        raise HTTPException(status_code=400, detail=f"Unknown provider for surface: {pid}")
+    if not is_valid_mode(mode):
+        raise HTTPException(
+            status_code=400,
+            detail="Unknown smart model mode; expected one of: intelligent, balanced, fastest",
+        )
+    runner = _r.resolve_runner(pid, surface=surface)
+    pick = select_smart_model(pid, mode, runner=runner, surface=surface)
+    return pick.to_dict()
 
 
 # ----------------------------------------------------------- typeahead
@@ -396,7 +359,7 @@ async def get_composer_tools(
             model=model,
             query=q,
             category=category,
-            cwd=await asyncio.to_thread(_r.chat_working_folder, svc, "jarvis", cwd),
+            cwd=_r._validate_cwd(cwd) or svc.default_cwd("jarvis"),
             stance=stance,
         )
     )
@@ -437,7 +400,7 @@ async def get_typeahead(
     """
     svc = await _r._async_service(request)
     runner = _r.resolve_runner(provider, surface=surface) if provider else "api"
-    folder = await asyncio.to_thread(_r.chat_working_folder, svc, surface, cwd)
+    folder = _r._validate_cwd(cwd) or svc.default_cwd(surface)
     # A society chat completes its own teammates, capabilities and learned
     # skills, so the list needs to know WHICH agent is typing.
     agent_id = ""
@@ -455,7 +418,6 @@ async def get_typeahead(
         surface=surface,
         agent_id=agent_id,
         include_ignored=include_ignored,
-        nonblocking=True,
     )
 
 

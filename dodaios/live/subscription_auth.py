@@ -266,14 +266,12 @@ class SubscriptionAuth:
             log.debug("Subscription voice outcome had no account to describe.")
 
     async def credentials(self, *, force_refresh: bool = False) -> SubscriptionCredentials:
-        from dodaios.core.voice_startup import run_startup_io
-
         if self._closing:
             raise SubscriptionAuthError("This ChatGPT voice connection is closing.")
         # Cancelling to_thread's awaiter cannot stop its thread. Keep the worker
         # task alive until rotated credentials are persisted, including on hangup.
         task = asyncio.create_task(
-            run_startup_io(self._load_credentials, force_refresh),
+            asyncio.to_thread(self._load_credentials, force_refresh),
             name="live-subscription-credentials",
         )
         self._credential_tasks.add(task)

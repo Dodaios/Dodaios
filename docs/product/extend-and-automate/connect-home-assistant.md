@@ -59,7 +59,46 @@ does not ask before it, so a request can switch a device at once. Set the limits
 Home Assistant: expose only devices whose change you can undo, and leave locks,
 garage doors, and alarms out unless you accept that.
 
-Name the room or device clearly. Start with a question before you ask for a change.
+The Plugins card has no Enable or Disable action. The skill switch is only a
+routing preference. Use **Remove** to stop local access, then delete the token
+in Home Assistant for complete revocation. Remove and reconnect to replace the
+address, account, or token.
+
+## Read and Control Your Home
+
+Name the room or device clearly. Without asking first, the connector can read:
+
+- entities by room, type, or name, plus areas, floors, labels, and devices;
+- one entity's state, all its attributes (credentials removed), and when it
+  last changed;
+- the services each integration offers and their fields;
+- state history and the logbook for up to seven days back;
+- automation, script, and scene definitions and their run traces;
+- repair issues, the system log, a configuration check, dashboards,
+  calendars, backups, a rendered template, and an overview of the installation
+  (version, integrations, counts, without coordinates or addresses).
+
+After you approve each one, it can:
+
+- call a service, such as changing a light, switch, thermostat, cover, lock,
+  or scene;
+- create, change, or delete an automation, script, or scene that was made in
+  the Home Assistant UI (YAML-defined ones stay read-only); and
+- start a backup.
+
+Available changes depend on that entity's Home Assistant services. The skill
+finds the entity first, checks the service's fields, prefers one device over an
+area, and reports what Home Assistant says actually changed. It does not edit
+dashboards, restore backups, add or remove integrations, manage users, or show
+camera images.
+
+Reads are **Safe**; every change is **Ask** because it can physically affect a
+home or its future behavior. Approve only the expected device, room, and
+change, and read a proposed automation before saving it. Safety rules can block
+an action; a deliberate allowlist can reduce prompts. Home Assistant account
+permissions remain the outer boundary: traces, logs, templates, the
+configuration check, backups, and definition edits need an administrator's
+token, and a non-admin token gets a clear refusal for them.
 
 ## Protect the Network and Your Privacy
 
@@ -100,12 +139,14 @@ your server, and back with the state Home Assistant reports.
 
 | What you see | Likely cause | What to do |
 |---|---|---|
-| Dodaios cannot reach the server | Wrong address, stopped server, blocked port, VPN, container, or a name that does not resolve | Open the same server from the Dodaios computer, fix its route or name, then try again |
-| Dodaios refuses an `http://` address | Plain HTTP is accepted only on this computer or your local network | Use the local address, or set up HTTPS |
-| Certificate or TLS error | The certificate is expired, untrusted, or does not match the address | Repair the certificate; do not switch to public HTTP |
-| The token is rejected | It is mistyped, deleted, or from another server | Create a new long-lived token and connect again |
-| **Connected** but no **Live** badge | The server offered no tools or stopped answering | Check the integration in Home Assistant, then reconnect |
-| A device cannot be found | It is not exposed to the MCP server, or its name is ambiguous | Expose it in Home Assistant, then ask with the room and the device name |
+| **Could not reach Home Assistant** during Connect | Wrong address, stopped server, blocked port, VPN, container, or local-name resolution | Open the same address from the app host, fix its route or name, then connect again. |
+| Certificate or TLS error | The certificate is expired, untrusted, or does not match the address | Repair the certificate or trust chain; do not switch to public HTTP as a shortcut. |
+| Token rejected or HTTP 401 | The token is mistyped, deleted, or belongs to the wrong server | Create a new long-lived token for the dedicated account and reconnect. |
+| **Connected** but no **Live** badge | The running app has not exposed the shipped native tool | Confirm the app is current, restart it, and reconnect if the badge remains absent. |
+| Device cannot be found | Its entity was renamed, removed, or the request was ambiguous | Ask for a narrow list by device type, then retry with the friendly room and device name. |
+| Read works but a change fails | The user lacks permission or that entity does not offer the requested service | Check the account and entity in Home Assistant; choose an action it exposes. |
+| "Needs an administrator token" | Traces, logs, backups, and definition edits require an admin account | Keep the non-admin token and use the Home Assistant UI for those, or connect an admin token knowingly. |
+| It works on desktop but not headless | The headless host cannot reach the home LAN or resolve its local name | Give that host a secure network route and a resolvable server address. |
 
 ## Next Steps
 

@@ -32,6 +32,7 @@ export const SECTION_LABEL_KEYS: Record<SectionId, string> = {
   "agent-instructions": "shell_sections.agent_instructions",
   appshots: "nav.appshots",
   shortcuts: "nav.shortcuts",
+  pets: "nav.pets",
   designs: "nav.designs",
   phone: "nav.phone",
   notifications: "nav.notifications",
@@ -51,4 +52,6 @@ export const SECTION_LABEL_KEYS: Record<SectionId, string> = {
   folio: "nav.folio",
   factory: "nav.factory",
   trust: "trust.nav",
+  "work-resume": "nav.work_resume",
+  "command-center": "nav.command_center",
 };
