@@ -3,7 +3,7 @@
 **Status:** FINDINGS — measured 2026-08-14 ·
 **Authority:** `scripts/validate.py` in `Dodaios/marketplace` ·
 **Compared against:** `functions/_lib/validate.ts` in the storefront ·
-**Related:** [github-signin-implementation.md](github-signin-implementation.md) §4
+**Related historical reference:** `github-signin-implementation.md` §4 (not included in this repository)
 
 ## Why this file exists
 
