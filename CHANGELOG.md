@@ -9,6 +9,8 @@ versioning per [SemVer](https://semver.org/).
 
 ## [Unreleased]
 
+Linux AppImage users, choose Later. Keep Dodaios open. Chats in the old app folder may be lost on exit. Save a consistent backup before updating. See the v8.0.0 release page for instructions.
+
 ### Added
 
 - Open a coding chat beside a file, Grid or another chat. Use the panel button just left of the terminal button and choose a conversation from the current project. Your regular chat history stays visible on the left (#2824).
@@ -27,11 +29,13 @@ versioning per [SemVer](https://semver.org/).
 
 ### Compatibility
 
+- **Before replacing the Linux AppImage**, check where v7.4.1 stored your chats. A fresh extraction cannot find chats saved inside the old one. Preserve that data first and [open a separate copy](https://github.com/Dodaios/Dodaios/blob/main/docs/desktop-installers.md#recover-chats-from-a-v741-appimage). Without a surviving copy the chats cannot be restored.
 - API v1 omits protected configuration sections. `system.config_patch` now accepts only allowed settings and no longer returns a file path. Check `patched` and `needs_confirmation` before assuming a write succeeded. Use the returned `pending_id` with `POST /api/control/config/confirm` when confirmation is required (#2736).
 - The old `GET /api/missions/auth/token` route is gone. Use the Control key for API clients. Requests for private vault or login settings can return HTTP 403. Change those settings in the app and use `memory.search` or `memory.remember` in `/api/v1` for memory access (#2736).
 
 ### Fixed
 
+- New desktop installations use your profile for chat storage by default. Existing custom paths and in-place databases stay in use while they remain accessible. No earlier databases are moved.
 - After editing a file, click the selected terminal tab to type in the same shell again. Clicking the empty tab strip or padding also returns focus to that shell (#2825).
 - The integrated terminal stays visible below the full-size editor. It follows the active workspace, keeps shell tabs open across layout changes and takes keyboard input without triggering grid shortcuts (#2822).
 - Interrupted coding tasks now use the provider’s reset time when scheduling a retry. Output from a tool no longer triggers an unintended subscription switch (#2821).

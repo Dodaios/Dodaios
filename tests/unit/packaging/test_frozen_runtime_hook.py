@@ -13,6 +13,7 @@ from __future__ import annotations
 import importlib.util
 import os
 import sys
+from contextlib import closing
 from pathlib import Path
 from types import ModuleType
 
@@ -94,6 +95,105 @@ def test_apply_points_config_and_data_at_the_user_directory(
     # starts on the shipped defaults instead of an empty file.
     assert (home / "dodaios.toml").read_text(encoding="utf-8") == ("[app]\nname = 'bundled'\n")
     assert not (home / "jarvis.toml").exists()
+
+
+@pytest.mark.parametrize("config", ["", '[memory]\ndata_dir = "./data"\n'])
+def test_default_instance_reopens_chats_after_replacing_the_bundle(
+    hook: ModuleType, frozen_bundle: tuple[Path, Path], monkeypatch: pytest.MonkeyPatch, config: str
+) -> None:
+    from dodaios.agent_chat.store import AgentChatStore
+    from dodaios.core import config as cfg
+
+    first, home = frozen_bundle
+    (first / "jarvis.toml").write_text(config, encoding="utf-8")
+
+    def open_store(bundle: Path) -> AgentChatStore:
+        monkeypatch.setattr(sys, "_MEIPASS", str(bundle))
+        monkeypatch.chdir(bundle)
+        hook._apply()
+        # Each real launch imports config after the runtime hook.
+        monkeypatch.setattr(cfg, "PROJECT_ROOT", bundle)
+        monkeypatch.setattr(cfg, "DATA_DIR", cfg._resolve_data_dir())
+        settings = cfg.load_config(Path(os.environ["JARVIS_CONFIG"]))
+        return AgentChatStore(cfg.memory_data_dir(settings) / "agent_chat.db")
+
+    with closing(open_store(first)) as store:
+        chat = store.create_session(
+            provider="test", model="local", effort="", cwd=str(home), title="Saved chat"
+        )
+    second = first.parent / "replacement"
+    second.mkdir()
+    with closing(open_store(second)) as store:
+        sessions = store.list_sessions(surface="agent")
+    assert [s.session_id for s in sessions] == [chat.session_id]
+    assert (home / "data" / "agent_chat.db").is_file()
+    assert not (first / "data").exists()
+    assert not (second / "data").exists()
+
+
+@pytest.mark.parametrize("database", ["agent_chat.db", "chats.db", "sessions.db", "jarvis.db"])
+def test_default_frozen_instance_keeps_in_place_storage(
+    hook: ModuleType,
+    frozen_bundle: tuple[Path, Path],
+    monkeypatch: pytest.MonkeyPatch,
+    database: str,
+) -> None:
+    from dodaios.core import config as cfg
+
+    bundle, _ = frozen_bundle
+    (bundle / "jarvis.toml").write_text('[memory]\ndata_dir = "./data"\n', encoding="utf-8")
+    legacy = bundle / "data" / database
+    legacy.parent.mkdir()
+    legacy.write_bytes(b"existing database")
+    sidecar = legacy.with_suffix(".db-wal")
+    sidecar.write_bytes(b"pending writes")
+    hook._apply()
+    monkeypatch.chdir(bundle)
+    monkeypatch.setattr(cfg, "PROJECT_ROOT", bundle)
+    monkeypatch.setattr(cfg, "DATA_DIR", cfg._resolve_data_dir())
+    settings = cfg.load_config(Path(os.environ["JARVIS_CONFIG"]))
+    assert cfg.memory_data_dir(settings).resolve() == legacy.parent
+    assert legacy.read_bytes() == b"existing database"
+    assert sidecar.read_bytes() == b"pending writes"
+    assert not (cfg.DATA_DIR / database).exists()
+
+
+@pytest.mark.parametrize("variable", ["DODAIOS_DATA_DIR", "JARVIS_DATA_DIR"])
+def test_frozen_default_follows_the_runtime_override(
+    hook: ModuleType,
+    frozen_bundle: tuple[Path, Path],
+    monkeypatch: pytest.MonkeyPatch,
+    variable: str,
+) -> None:
+    from dodaios.core import config as cfg
+
+    bundle, home = frozen_bundle
+    chosen = home.parent / "separate profile"
+    (bundle / "data").mkdir()
+    (bundle / "jarvis.toml").write_text('[memory]\ndata_dir = "data"\n', encoding="utf-8")
+    monkeypatch.setenv(variable, str(chosen))
+    hook._apply()
+    monkeypatch.setattr(cfg, "PROJECT_ROOT", bundle)
+    monkeypatch.setattr(cfg, "DATA_DIR", cfg._resolve_data_dir())
+    settings = cfg.load_config(Path(os.environ["JARVIS_CONFIG"]))
+    assert cfg.memory_data_dir(settings) == chosen
+
+
+def test_default_frozen_instance_honors_custom_storage(
+    hook: ModuleType, frozen_bundle: tuple[Path, Path], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from dodaios.core import config as cfg
+
+    bundle, home = frozen_bundle
+    custom = home.parent / "custom storage"
+    (bundle / "jarvis.toml").write_text(
+        f'[memory]\ndata_dir = "{custom.as_posix()}"\n', encoding="utf-8"
+    )
+    hook._apply()
+    monkeypatch.setattr(cfg, "PROJECT_ROOT", bundle)
+    monkeypatch.setattr(cfg, "DATA_DIR", cfg._resolve_data_dir())
+    settings = cfg.load_config(Path(os.environ["JARVIS_CONFIG"]))
+    assert cfg.memory_data_dir(settings) == custom
 
 
 def test_apply_never_overwrites_an_existing_user_config(

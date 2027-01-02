@@ -38,6 +38,7 @@ from . import credential_file
 from .ack_brain_config import AckBrainConfig
 from .branding import KEYRING_SERVICE_NAME, LEGACY_KEYRING_SERVICE_NAMES
 from .env_prefix import accepted_names
+from .frozen import is_frozen
 from .google_auth_config import GoogleAuthConfig
 from .identity_boot import resolve_config_file
 from .instance import current_instance, data_dir_source, resolve_data_dir
@@ -3339,9 +3340,20 @@ _INSTANCE_PORT_FIELDS: tuple[tuple[str, str, int], ...] = (
 
 
 def _apply_instance_overrides(data: dict[str, Any]) -> dict[str, Any]:
-    """Pin a non-default instance's ports and data directory after every user layer."""
+    """Resolve instance ports and storage after every user layer."""
     identity = current_instance()
     if identity.is_default:
+        # The frozen launcher's cwd is the replaceable program bundle. Use
+        # the runtime hook's per-user directory for the shipped default.
+        # Keep an in-place install's databases together, even before its first agent chat.
+        if is_frozen():
+            memory = data.setdefault("memory", {})
+            if (
+                isinstance(memory, dict)
+                and memory.get("data_dir", "./data") in ("./data", "data")
+                and not any((PROJECT_ROOT / "data").glob("*.db"))
+            ):
+                memory["data_dir"] = str(DATA_DIR)
         return data
     for section, field, default in _INSTANCE_PORT_FIELDS:
         table = data.get(section)

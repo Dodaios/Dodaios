@@ -8,7 +8,7 @@ order: 3
 diataxis: reference
 status: active
 owner: maintainers
-last_reviewed: 2026-12-28
+last_reviewed: 2027-01-01
 phase: "-"
 audience: end-user
 tags: [configuration, settings, defaults, environment, restart, reference]
@@ -65,16 +65,16 @@ that Dodaios starts sees the `JARVIS_` name.
 |---|---|
 | Active configuration | Non-blank `DODAIOS_CONFIG`; otherwise `<project-folder>/jarvis.toml` when that file exists, as on older installations; otherwise `<project-folder>/dodaios.toml` |
 | Named profiles | `<project-folder>/profiles/<profile>.yaml` |
-| Data directory | Non-blank `DODAIOS_DATA_DIR`; otherwise `<project-folder>/data` (`data-dev` for the dev instance) |
+| Data directory | Non-blank `DODAIOS_DATA_DIR` or the per-user directory. Source installs default to `<project-folder>/data` (`data-dev` for development). |
 | Local credential fallback | `DODAIOS_DATA_DIR/credentials.json` when set; otherwise the writable project data directory, with a per-user fallback such as `%LOCALAPPDATA%\Dodaios` on Windows or `~/.dodaios-data` elsewhere. Older installations keep `%LOCALAPPDATA%\Jarvis` or `~/.jarvis` while that folder exists |
 
-The data directory holds the saved agents, chats, memory and other runtime
-state. Pointing `DODAIOS_DATA_DIR` at a different folder starts the app on that
-folder's state: a new or empty folder starts without your chats and memory,
-while everything in the previous folder stays where it was. Point the variable
-back to see it again. Each start logs
-`Data directory: <path> (source: JARVIS_DATA_DIR)` or `(source: default)`, and
-`GET /api/diagnostics/data-dir` returns the same `path` and `source`.
+Changing `DODAIOS_DATA_DIR` switches agents, chats and memory without moving
+files. Switch back to restore access. Startup logs and
+`GET /api/diagnostics/data-dir` report the path and source.
+
+Native installs resolve the default `memory.data_dir` (`./data`) in your
+profile. Custom paths and existing in-place chat databases stay in use.
+Back up program-local data before replacing an older installation.
 
 Nested environment names use two underscores between path segments. For
 example, `DODAIOS__UI__LANGUAGE=en` targets the interface language. Common
