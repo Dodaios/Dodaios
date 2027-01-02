@@ -90,7 +90,9 @@ def serve(stdin: IO[bytes], stdout: IO[bytes], model_name: str, compute: str | N
     )
     engine._load_model()  # noqa: SLF001 — the worker IS the engine's host
     if not engine.ready:
-        write_message(stdout, {"ready": False, "error": "no usable local engine"})
+        why = str(getattr(engine, "load_error", "") or "")
+        error = f"no usable local engine: {why}" if why else "no usable local engine"
+        write_message(stdout, {"ready": False, "error": error})
         return 1
     write_message(
         stdout,

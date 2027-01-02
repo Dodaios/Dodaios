@@ -191,7 +191,8 @@ export interface DictationStatus {
    * provider, recognition runs on this computer), `no_key_slow` (the same,
    * and the on-device model in use is slow here while a faster one can be
    * downloaded), `other_provider` (another keyed provider recognizes
-   * instead), `no_recognizer`. `detail` is the same fact as an English
+   * instead), `provider_gone` (the configured provider has a key, but this
+   * version cannot use it), `no_recognizer`. `detail` is the same fact as an English
    * sentence, for surfaces without texts of their own.
    */
   engine?: {

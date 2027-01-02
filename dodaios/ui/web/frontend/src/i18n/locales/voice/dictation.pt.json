@@ -14,6 +14,7 @@
       "engine_no_key": "Não há nenhuma chave guardada para {configured}, por isso a fala é reconhecida neste computador.",
       "engine_no_key_slow": "Não há nenhuma chave guardada para {configured}, por isso a fala é reconhecida neste computador com o Whisper, que é lento sem placa gráfica. O modelo Parakeet em Chaves de API (cerca de 490 MB) é muitas vezes mais rápido.",
       "engine_other_provider": "Não há nenhuma chave guardada para {configured}. Em vez disso, {provider} reconhece a tua fala.",
+      "engine_provider_gone": "{configured} não está disponível nesta versão. Em vez disso, {provider} reconhece a tua fala. Podes escolher outro fornecedor em Chaves de API.",
       "load_failed": "Não foi possível carregar o ditado.",
       "start_failed": "Não foi possível iniciar o ditado.",
       "stop_failed": "Não foi possível parar o ditado.",

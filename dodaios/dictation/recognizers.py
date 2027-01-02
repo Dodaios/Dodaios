@@ -52,7 +52,8 @@ class Resolution:
     recognizers: tuple[Recognizer, ...] = ()
     detail: str = ""
     #: The same fact as ``detail`` as a code a surface can translate:
-    #: ``no_recognizer``, ``no_key``, ``no_key_slow``, ``other_provider``.
+    #: ``no_recognizer``, ``no_key``, ``no_key_slow``, ``other_provider``,
+    #: ``provider_gone``.
     reason: str = ""
     #: The provider the settings name, whatever reads in its place.
     configured: str = ""
@@ -192,17 +193,23 @@ def resolve_recognizers(
 
     cloud_recognizer: Recognizer | None = None
     cloud_name = ""
+    #: The chosen provider has a key, and this version cannot build it.
+    chosen_gone = False
     if not chosen_local:
         keyed = [name for name in keyed_cloud_names() if not runs_on_device(name)]
-        cloud_name = configured if configured in keyed else (keyed[0] if keyed else "")
-        provider = cloud(cloud_name) if cloud_name else None
-        if provider is not None:
-            cloud_recognizer = Recognizer(
-                id=cloud_name,
-                provider=wrap(provider),
-                model=str(getattr(provider, "last_used_model", "") or ""),
-                on_device=False,
-            )
+        # The chosen one first. A provider that cannot be built here (its plugin
+        # is gone or broken) must not leave the dictation without a stand-in.
+        for cloud_name in sorted(keyed, key=lambda name: name != configured):
+            provider = cloud(cloud_name)
+            if provider is not None:
+                cloud_recognizer = Recognizer(
+                    id=cloud_name,
+                    provider=wrap(provider),
+                    model=str(getattr(provider, "last_used_model", "") or ""),
+                    on_device=False,
+                )
+                break
+            chosen_gone = chosen_gone or cloud_name == configured
 
     recognizers: list[Recognizer] = []
     if cloud_recognizer is None:
@@ -220,6 +227,13 @@ def resolve_recognizers(
         detail = (
             "No speech recognition is set up on this computer. Save a provider "
             "key or download an on-device model under Voice > API Keys."
+        )
+    elif chosen_gone:
+        reason = "provider_gone"
+        detail = (
+            f"{configured} cannot be used in this version of Dodaios, whatever key "
+            f"is saved; {first.id} recognizes instead. Choose another provider "
+            "under Voice > API Keys."
         )
     elif not chosen_local and cloud_recognizer is None:
         reason = "no_key"
