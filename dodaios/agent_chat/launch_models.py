@@ -8,8 +8,46 @@ from pathlib import Path
 from typing import Any
 
 from dodaios.agent_chat.catalog import ProviderRow, rows_for
+from dodaios.agent_chat.speed import normalize_speed, speed_args
 
 ModelCatalogs = dict[str, list[dict[str, Any]]]
+
+_MODEL_FAMILY_FILLER = frozenset({"agent", "agents", "agenten", "cli", "model", "models", "code"})
+
+
+def cli_names_model_family(spoken: str, model: str) -> bool:
+    """True when an unknown ``cli`` names ``model``'s family (e.g. 'gemini' + 'gemini-4-neon')."""
+    if not spoken or not model:
+        return False
+    spoken_tokens = [t for t in _tokens(spoken) if t not in _MODEL_FAMILY_FILLER]
+    if not spoken_tokens or any(len(t) < 2 for t in spoken_tokens):
+        return False
+    model_tokens = set(_tokens(model))
+    return bool(model_tokens) and all(t in model_tokens for t in spoken_tokens)
+
+
+def catalog_scope_for_launch(
+    args: Mapping[str, Any],
+    installed: Mapping[str, bool],
+    resolve_cli: Any,
+) -> dict[str, bool]:
+    """Limit live model discovery to the explicitly requested CLI(s)."""
+    raw = args.get("agents")
+    entries = raw if isinstance(raw, list) and raw else [args]
+    requested: set[str] = set()
+    for entry in entries:
+        if not isinstance(entry, Mapping):
+            continue
+        spoken = str(entry.get("cli") or args.get("cli") or "").strip()
+        if not spoken:
+            return dict(installed)
+        cli = resolve_cli(spoken)
+        if cli is None:
+            return dict(installed)
+        requested.add(cli)
+    if not requested:
+        return dict(installed)
+    return {cli: bool(installed.get(cli, False)) for cli in requested}
 
 
 async def live_catalog(
@@ -32,6 +70,8 @@ async def live_catalog(
 
 
 class LaunchModelError(ValueError):
+    kind = "model"
+
     def __init__(self, message: str, *, choices: tuple[str, ...] = ()) -> None:
         super().__init__(message)
         self.choices = choices
@@ -40,7 +80,7 @@ class LaunchModelError(ValueError):
         return {
             "status": "needs_clarification" if self.choices else "not_accepted",
             "success": False,
-            "kind": "model",
+            "kind": self.kind,
             "reason": str(self),
             "candidates": list(self.choices),
         }
@@ -110,6 +150,16 @@ def catalog_models(row: ProviderRow, live: ModelCatalogs | None = None) -> list[
     if live is not None and row.runner in live:
         return live[row.runner]
     return model_lists.recall(row.runner) or offered_models(row.agent)
+
+
+def project_catalog_models(
+    row: ProviderRow, live: ModelCatalogs | None, folder: str
+) -> list[dict[str, Any]]:
+    """Read model choices using the launch account and project scope."""
+    from dodaios.agent_chat.runner_cli import cli_catalog_scope
+
+    with cli_catalog_scope(cwd=Path(folder) if folder else None):
+        return catalog_models(row, live)
 
 
 def check_stored_model(session: Any) -> None:
@@ -209,4 +259,53 @@ def resolve_model(
         )
     raise LaunchModelError(
         f"No coding-agent catalog offers {words!r}. Choose a listed coding model."
+    )
+
+
+class LaunchSpeedError(LaunchModelError):
+    kind = "speed"
+
+
+_SPOKEN_SPEED = re.compile(r"[ -]+(ultrafast|fast)(?: mode)?$", re.IGNORECASE)
+
+
+def resolve_chat_model(
+    model: str,
+    speed: str,
+    *,
+    row: ProviderRow | None,
+    installed: Mapping[str, bool] | None,
+    cwd: str,
+    live: ModelCatalogs | None,
+) -> tuple[ProviderRow, str, str]:
+    """Resolve the model and speed separately, also accepting a spoken suffix."""
+    from dodaios.agent_chat.runner_cli import cli_catalog_scope
+
+    if model:
+        try:
+            row, model = resolve_model(model, row=row, installed=installed, cwd=cwd, live=live)
+        except LaunchModelError as exc:
+            suffix = _SPOKEN_SPEED.search(model)
+            if exc.choices or suffix is None:
+                raise
+            row, model = resolve_model(
+                model[:suffix.start()], row=row, installed=installed, cwd=cwd, live=live,
+            )
+            speed = speed or suffix[1]
+    assert row is not None  # The caller selects the default provider for a model-less launch.
+    if speed.casefold() in {"", "standard", "default"}:
+        return row, model, ""
+
+    model_id = model or row.default_model
+    with cli_catalog_scope(cwd=Path(cwd) if cwd else None):
+        models = catalog_models(row, live)
+    offered = next((entry.get("speeds", []) for entry in models if entry["id"] == model_id), [])
+    for tier in offered:
+        tier_id = normalize_speed(tier["id"])
+        matches = speed.casefold() in {tier_id, tier["label"].casefold()}
+        if matches and speed_args(row.runner, tier_id):
+            return row, model, tier_id
+    raise LaunchSpeedError(
+        f"{row.label} does not offer {speed!r} speed for {model_id or 'its default model'}. "
+        "Choose a listed speed for this model or request standard speed."
     )

@@ -31,6 +31,7 @@ from typing import Annotated, Any
 from fastapi import APIRouter, Query, Request
 from pydantic import BaseModel, Field
 
+from dodaios.core.swr_cache import SwrCache
 from dodaios.costs import CostEntry, CostSources, build_report, collect_entries, default_sources
 from dodaios.costs.aggregate import bucket_ms_for, day_bounds_ms, filter_entries, group_by_day
 from dodaios.costs.model import ROLES, SURFACES
@@ -257,59 +258,64 @@ class PricingResponse(BaseModel):
 
 
 class _EntryCache:
-    """Caches the collected entries until a source file changes.
+    """SWR cache for collected entries keyed on (data dir, source mtime, range bucket).
 
-    The key is (data dir, newest source mtime, range). A live voice turn
-    updates sessions.db, the mtime moves, the next request re-reads — so the
-    section is never stale, and switching a filter costs nothing.
+    A live voice turn or DB write moves ``newest_mtime()``, so new data is
+    read synchronously; once warm, switching panels or crossing TTL never
+    stalls the UI (stale entries are served immediately and refreshed off-path).
     """
 
-    _TTL_S = 15.0
+    _STALE_S = 35.0
+    _EXPIRE_S = 600.0
 
     def __init__(self) -> None:
-        self._lock = threading.Lock()
-        # Held for the read itself, so the four panels of one page load share
-        # a single pass over the stores instead of racing each other through
-        # it. The handlers run in the threadpool, so without this a page open
-        # is four concurrent reads of the same rows off the same disk.
-        self._compute_lock = threading.Lock()
-        self._key: tuple[Any, ...] | None = None
-        self._entries: list[CostEntry] = []
-        self._at = 0.0
+        self._swr: SwrCache[tuple[Any, ...], list[CostEntry]] = SwrCache(
+            maxsize=16, name="costs-entries"
+        )
+        self._last_key: tuple[Any, ...] | None = None
 
-    def _fresh(self, key: tuple[Any, ...]) -> list[CostEntry] | None:
-        with self._lock:
-            if self._key == key and (time.monotonic() - self._at) < self._TTL_S:
-                return self._entries
-        return None
+    @property
+    def _key(self) -> tuple[Any, ...] | None:
+        return self._last_key
 
-    def get(self, sources: CostSources, since_ms: int, until_ms: int) -> list[CostEntry]:
+    @_key.setter
+    def _key(self, value: tuple[Any, ...] | None) -> None:
+        self._last_key = value
+        if value is None:
+            self._swr.invalidate()
+
+    def get(
+        self,
+        sources: CostSources,
+        since_ms: int,
+        until_ms: int,
+        *,
+        range_key: tuple[Any, ...] | None = None,
+    ) -> list[CostEntry]:
         key = (
             str(sources.sessions_db),
             round(sources.newest_mtime(), 3),
-            since_ms,
-            until_ms,
+            range_key if range_key is not None else ("bounds", since_ms, until_ms),
+            id(collect_entries),
         )
-        hit = self._fresh(key)
-        if hit is not None:
-            return hit
-        with self._compute_lock:
-            # Someone may have filled it while we queued for the read.
-            hit = self._fresh(key)
-            if hit is not None:
-                return hit
+
+        def _compute() -> list[CostEntry]:
             # The coding-CLI source pre-aggregates, so it has to know the grain
             # the report will draw at before it reads a row.
-            entries = collect_entries(
+            return collect_entries(
                 sources,
                 since_ms=since_ms,
                 until_ms=until_ms,
                 bucket_ms=bucket_ms_for(since_ms, until_ms),
             )
-            with self._lock:
-                self._key = key
-                self._entries = entries
-                self._at = time.monotonic()
+
+        entries = self._swr.get_or_compute(
+            key,
+            _compute,
+            stale_after_s=self._STALE_S,
+            hard_expire_s=self._EXPIRE_S,
+        )
+        self._last_key = key
         # Armed only after the read: the scanner walks the same gigabytes this
         # request just read, and starting it first makes the page wait behind
         # its own background job.
@@ -401,32 +407,68 @@ _refresher = _IndexRefresher()
 class _IndexStatusCache:
     """``index_state`` walks the transcript folders (a few thousand ``stat``
     calls); the summary is polled every 30 s and re-requested on every filter
-    click, so the walk is shared for a short while rather than repeated.
-
-    The TTL outlives that poll on purpose. At ten seconds against a thirty-second
-    poll it expired before every request, so each one paid for the full walk —
-    the badge costing more than the numbers it sits beside."""
+    click, so the walk is shared via stale-while-revalidate rather than
+    blocking cold or expired requests."""
 
     _TTL_S = 45.0
+    _COLD_WAIT_S = 0.05
 
     def __init__(self) -> None:
         self._lock = threading.Lock()
         self._key: str | None = None
         self._value: IndexStatus | None = None
         self._at = 0.0
+        self._refreshing: set[str] = set()
+        self._events: dict[str, threading.Event] = {}
+
+    def _start_refresh(self, key: str, data_dir: Path | None) -> tuple[threading.Event, bool]:
+        with self._lock:
+            ev = self._events.get(key)
+            if key in self._refreshing and ev is not None:
+                return ev, False
+            self._refreshing.add(key)
+            ev = threading.Event()
+            self._events[key] = ev
+
+        def _worker() -> None:
+            try:
+                value = _index_status(data_dir)
+                with self._lock:
+                    self._key = key
+                    self._value = value
+                    self._at = time.monotonic()
+            finally:
+                with self._lock:
+                    self._refreshing.discard(key)
+                ev.set()
+
+        threading.Thread(target=_worker, name="cli-index-status", daemon=True).start()
+        return ev, True
 
     def get(self, data_dir: Path | None) -> IndexStatus:
         key = str(data_dir)
         now = time.monotonic()
         with self._lock:
-            if self._value is not None and self._key == key and (now - self._at) < self._TTL_S:
-                return self._value
-        value = _index_status(data_dir)
-        with self._lock:
-            self._key = key
-            self._value = value
-            self._at = now
-        return value
+            if self._value is not None and self._key == key:
+                stale = (now - self._at) >= self._TTL_S
+                cached = self._value
+            else:
+                stale = True
+                cached = None
+        if cached is not None:
+            if stale:
+                self._start_refresh(key, data_dir)
+            return cached
+        ev, started_now = self._start_refresh(key, data_dir)
+        if started_now:
+            ev.wait(timeout=self._COLD_WAIT_S)
+            with self._lock:
+                if self._value is not None and self._key == key:
+                    return self._value
+        return IndexStatus(
+            files_known=0, files_indexed=0, files_pending=0, bytes_pending=0, turns=0,
+            complete=True,
+        )
 
 
 def _index_status(data_dir: Path | None) -> IndexStatus:
@@ -467,24 +509,40 @@ def _sources(request: Request) -> CostSources:
     return default_sources(Path(data_dir) if data_dir else None)
 
 
-def _currency() -> Currency:
-    """Read ``[cost].eur_per_usd`` from the active config file.
+_CURRENCY_LOCK = threading.Lock()
+_CURRENCY_CACHE: tuple[Path, tuple[int, int] | None, Currency] | None = None
 
-    Read straight from the TOML rather than through the config model: the
-    ``[cost]`` section predates the typed schema and carries no other reader,
-    and a display-only exchange rate is not worth a schema migration.
-    """
+
+def _currency() -> Currency:
+    """Read ``[cost].eur_per_usd`` from the active config file (stat-cached)."""
+    global _CURRENCY_CACHE
     try:
         import tomllib
 
         from dodaios.core.config import resolve_config_path
 
         path = resolve_config_path()
-        if path.exists():
+        try:
+            st = path.stat()
+            fid: tuple[int, int] | None = (st.st_mtime_ns, st.st_size)
+        except OSError:  # absent config file uses default exchange rate
+            fid = None
+        with _CURRENCY_LOCK:
+            if (
+                _CURRENCY_CACHE is not None
+                and _CURRENCY_CACHE[0] == path
+                and _CURRENCY_CACHE[1] == fid
+            ):
+                return _CURRENCY_CACHE[2]
+        result = Currency(eur_per_usd=_FALLBACK_EUR_PER_USD, source="default")
+        if fid is not None:
             data = tomllib.loads(path.read_text(encoding="utf-8-sig"))
             raw = data.get("cost", {}).get("eur_per_usd")
             if isinstance(raw, int | float) and raw > 0:
-                return Currency(eur_per_usd=float(raw), source="config")
+                result = Currency(eur_per_usd=float(raw), source="config")
+        with _CURRENCY_LOCK:
+            _CURRENCY_CACHE = (path, fid, result)
+        return result
     except (OSError, ValueError) as exc:
         # A malformed config must not take the section down; the fallback
         # rate is clearly labelled as such in the response.
@@ -513,27 +571,60 @@ def _range(days: int, since_ms: int | None, until_ms: int | None) -> tuple[int, 
     return end - days * _DAY_MS, end
 
 
+_FACETS_LOCK = threading.Lock()
+_FACETS_CACHE: tuple[int, Facets] | None = None
+
+
+def _range_key(
+    days: int, since_ms: int | None, until_ms: int | None, start: int, end: int
+) -> tuple[Any, ...]:
+    if since_ms is None and until_ms is None:
+        return ("days", days)
+    return ("bounds", start, end)
+
+
 def _facets(entries: list[CostEntry]) -> Facets:
+    global _FACETS_CACHE
+    eid = id(entries)
+    with _FACETS_LOCK:
+        if _FACETS_CACHE is not None and _FACETS_CACHE[0] == eid:
+            return _FACETS_CACHE[1]
     providers = sorted({e.provider for e in entries if e.provider})
     models = sorted({e.model for e in entries if e.model})
     roles = [r for r in ROLES if any(e.role == r for e in entries)]
     surfaces = [s for s in SURFACES if any(e.surface == s for e in entries)]
-    return Facets(providers=providers, models=models, roles=roles, surfaces=surfaces)
+    res = Facets(providers=providers, models=models, roles=roles, surfaces=surfaces)
+    with _FACETS_LOCK:
+        _FACETS_CACHE = (eid, res)
+    return res
+
+
+_ROSTER_LOCK = threading.Lock()
+_ROSTER_CACHE: dict[Path, tuple[tuple[int, int, int, int], dict[str, tuple[str, str]]]] = {}
+
+
+def _stat_pair(path: Path) -> tuple[int, int]:
+    try:
+        st = path.stat()
+        return (st.st_mtime_ns, st.st_size)
+    except OSError:  # missing db or wal file has zero signature
+        return (0, 0)
 
 
 def _agent_roster(data_dir: Path | None) -> dict[str, tuple[str, str]]:
-    """``agent_id -> (name, state)`` from the society roster, read-only.
-
-    Read straight from ``society.db`` rather than through the society runtime:
-    this is a report, and building the runtime would start the whole agent
-    substrate just to name a few rows. A missing or locked store only costs
-    the names; the numbers stand on their own.
-    """
+    """``agent_id -> (name, state)`` from the society roster, read-only (stat-cached)."""
     if data_dir is None:
         return {}
     path = Path(data_dir) / "society.db"
-    if not path.exists():
+    db_stat = _stat_pair(path)
+    if db_stat == (0, 0):
         return {}
+    wal_stat = _stat_pair(Path(f"{path}-wal"))
+    sig = (db_stat[0], db_stat[1], wal_stat[0], wal_stat[1])
+    with _ROSTER_LOCK:
+        cached = _ROSTER_CACHE.get(path)
+        if cached is not None and cached[0] == sig:
+            return cached[1]
     try:
         conn = sqlite3.connect(f"file:{path.as_posix()}?mode=ro", uri=True, timeout=1.0)
     except sqlite3.Error as exc:
@@ -546,7 +637,12 @@ def _agent_roster(data_dir: Path | None) -> dict[str, tuple[str, str]]:
         return {}
     finally:
         conn.close()
-    return {str(r[0]): (str(r[1] or ""), str(r[2] or "")) for r in rows}
+    roster = {str(r[0]): (str(r[1] or ""), str(r[2] or "")) for r in rows}
+    with _ROSTER_LOCK:
+        if len(_ROSTER_CACHE) >= 8:
+            _ROSTER_CACHE.clear()
+        _ROSTER_CACHE[path] = (sig, roster)
+    return roster
 
 
 def _with_agent_names(rows: list[dict[str, Any]], data_dir: Path | None) -> list[dict[str, Any]]:
@@ -580,6 +676,39 @@ def _split(values: list[str] | None) -> set[str]:
 # ---------------------------------------------------------------------------
 
 
+def _load_filtered_entries(
+    request: Request,
+    days: int,
+    since_ms: int | None,
+    until_ms: int | None,
+    provider: list[str] | None,
+    model: list[str] | None,
+    role: list[str] | None,
+    surface: list[str] | None,
+    ref: list[str] | None,
+    agent: list[str] | None,
+    billing: str,
+    search: str,
+) -> tuple[CostSources, int, int, list[CostEntry], list[CostEntry]]:
+    sources = _sources(request)
+    start, end = _range(days, since_ms, until_ms)
+    entries = _cache.get(
+        sources, start, end, range_key=_range_key(days, since_ms, until_ms, start, end)
+    )
+    selected = filter_entries(
+        entries,
+        providers=_split(provider),
+        models=_split(model),
+        roles=_split(role),
+        surfaces=_split(surface),
+        refs=_split(ref),
+        agents=_split(agent),
+        search=search,
+        billing=billing,
+    )
+    return sources, start, end, entries, selected
+
+
 @router.get("/summary", response_model=CostSummary, summary="Spend and token totals")
 def get_summary(
     request: Request,
@@ -601,19 +730,8 @@ def get_summary(
     ``days=0`` reports everything ever recorded. Filters narrow the numbers
     but never the filter options themselves.
     """
-    sources = _sources(request)
-    start, end = _range(days, since_ms, until_ms)
-    entries = _cache.get(sources, start, end)
-    selected = filter_entries(
-        entries,
-        providers=_split(provider),
-        models=_split(model),
-        roles=_split(role),
-        surfaces=_split(surface),
-        refs=_split(ref),
-        agents=_split(agent),
-        search=search,
-        billing=billing,
+    sources, start, end, entries, selected = _load_filtered_entries(
+        request, days, since_ms, until_ms, provider, model, role, surface, ref, agent, billing, search
     )
     report = build_report(selected, since_ms=start, until_ms=end, top_n=top)
     payload = report.to_dict()
@@ -657,18 +775,8 @@ def get_daily(
     rows, so a day's numbers are computed exactly the way the section's
     headline numbers are and cannot drift from them.
     """
-    sources = _sources(request)
-    start, end = _range(days, since_ms, until_ms)
-    entries = filter_entries(
-        _cache.get(sources, start, end),
-        providers=_split(provider),
-        models=_split(model),
-        roles=_split(role),
-        surfaces=_split(surface),
-        refs=_split(ref),
-        agents=_split(agent),
-        search=search,
-        billing=billing,
+    _, _, _, _, entries = _load_filtered_entries(
+        request, days, since_ms, until_ms, provider, model, role, surface, ref, agent, billing, search
     )
     rows: list[DayRow] = []
     for key, day_entries in group_by_day(entries):
@@ -720,18 +828,8 @@ def get_entries(
     offset: Annotated[int, Query(ge=0)] = 0,
 ) -> EntriesPage:
     """The rows behind the totals — one per model call, newest first."""
-    sources = _sources(request)
-    start, end = _range(days, since_ms, until_ms)
-    entries = filter_entries(
-        _cache.get(sources, start, end),
-        providers=_split(provider),
-        models=_split(model),
-        roles=_split(role),
-        surfaces=_split(surface),
-        refs=_split(ref),
-        agents=_split(agent),
-        search=search,
-        billing=billing,
+    _, _, _, _, entries = _load_filtered_entries(
+        request, days, since_ms, until_ms, provider, model, role, surface, ref, agent, billing, search
     )
     if sort == "cost":
         entries = sorted(entries, key=lambda e: -e.cost_usd)
@@ -767,7 +865,7 @@ def get_pricing(
     # so it is listed by its provider rather than silently dropped.
     seen = {
         e.model or f"({e.provider} — no model recorded)"
-        for e in _cache.get(sources, start, end)
+        for e in _cache.get(sources, start, end, range_key=("days", days))
     }
     rows: list[RateRow] = []
     for name in sorted(seen):

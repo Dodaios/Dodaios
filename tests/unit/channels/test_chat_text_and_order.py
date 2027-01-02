@@ -168,7 +168,9 @@ async def test_a_slack_reply_keeps_its_link() -> None:
 
 
 async def test_a_telegram_and_a_discord_reply_keep_their_link() -> None:
-    telegram = TelegramChannel(bus=EventBus(), config=TelegramConfig(enabled=True))
+    telegram = TelegramChannel(
+        bus=EventBus(), config=TelegramConfig(enabled=True, owner_user_id="42")
+    )
     telegram._app = SimpleNamespace(bot=SimpleNamespace(send_message=AsyncMock()))  # noqa: SLF001
     await telegram._send_text(42, REPLY, language="en")  # noqa: SLF001
     sent = telegram._app.bot.send_message.await_args.kwargs["text"]  # noqa: SLF001
@@ -223,7 +225,7 @@ async def test_a_slack_approval_keeps_the_marks_of_a_diff() -> None:
 async def test_a_telegram_approval_shows_the_whole_command() -> None:
     pytest.importorskip("telegram")
     telegram = TelegramChannel(
-        bus=EventBus(), config=TelegramConfig(enabled=True, allowed_user_ids=[100])
+        bus=EventBus(), config=TelegramConfig(enabled=True, owner_user_id="100")
     )
     bot = SimpleNamespace(send_message=AsyncMock(return_value=SimpleNamespace(message_id=5)))
     telegram._app = SimpleNamespace(bot=bot)  # noqa: SLF001

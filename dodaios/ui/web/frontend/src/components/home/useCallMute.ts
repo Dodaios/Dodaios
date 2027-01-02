@@ -11,6 +11,7 @@ import { useEventStore } from "@/store/events";
  * that started earlier and lands later.
  */
 const useMuteStore = create<{ muted: boolean; flipped: boolean }>(() => ({ muted: false, flipped: false }));
+let lastFlip: Promise<void> = Promise.resolve();
 
 /**
  * The running call's microphone switch (GET/POST /api/voice/mic-mute).
@@ -44,13 +45,15 @@ export function useCallMute(live: boolean): { muted: boolean; toggleMute: () => 
 
   const toggleMute = useCallback(() => {
     useMuteStore.setState({ flipped: true });
-    void fetch("/api/voice/mic-mute", { method: "POST" })
+    // One at a time: each POST flips the host, so answers must arrive in click order.
+    lastFlip = lastFlip
+      .then(() => fetch("/api/voice/mic-mute", { method: "POST" }))
       .then(async (r) => {
         if (!r.ok) throw new Error(String(r.status));
         const body = (await r.json()) as { muted?: boolean };
         useMuteStore.setState({ muted: Boolean(body.muted) });
       })
-      .catch(() => pushToast("error", t("home.call.mute_failed")));
+      .catch(() => { pushToast("error", t("home.call.mute_failed")); });
   }, [pushToast, t]);
 
   return { muted, toggleMute };

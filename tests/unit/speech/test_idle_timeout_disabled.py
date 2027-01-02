@@ -36,7 +36,6 @@ def _pipeline(idle_timeout_s: float) -> SpeechPipeline:
     return SpeechPipeline(
         tts=FakeTTS(),
         bus=EventBus(),
-        enable_whisper_wake=False,
         idle_timeout_s=idle_timeout_s,
     )
 

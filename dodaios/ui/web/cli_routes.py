@@ -22,7 +22,7 @@ import logging
 from typing import Any, Literal
 
 from fastapi import APIRouter, HTTPException, Query, Request
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
 
 from dodaios.clis.registry import CliToolRegistry
 from dodaios.clis.spec import CliSpec, CliStatus
@@ -222,6 +222,19 @@ class CustomCliPayload(BaseModel):
     deny_patterns: list[str] = Field(default_factory=list)
     category: str = "other"
     icon: str = ""
+
+    @field_validator("homepage", "install_manual_url")
+    @classmethod
+    def _validate_http_url(cls, value: str) -> str:
+        from urllib.parse import urlsplit
+
+        text = (value or "").strip()
+        if not text:
+            return ""
+        parts = urlsplit(text)
+        if parts.scheme not in {"http", "https"} or not parts.hostname:
+            raise ValueError("URL must use http:// or https://")
+        return text
 
 
 class TestRunRequest(BaseModel):

@@ -12,8 +12,9 @@ import { ScrollArea } from "@/components/ui/scroll-area";
 import { ScrollToEndButton } from "@/components/ui/scroll-to-end-button";
 import { Greeting } from "@/components/home/Greeting";
 import { PetMark } from "@/components/pets/PetMark";
+import { rowForVoice } from "@/lib/presence";
 import { VoiceGlow } from "@/components/home/VoiceGlow";
-import { LookSlot } from "@/components/looks/LookSlot";
+import { MovableLookStage } from "@/components/looks/MovableLookStage";
 import { useSpokenCursor } from "@/components/home/useSpokenCursor";
 import { TurnSteps, traceWorthShowing } from "@/components/home/TurnSteps";
 import { traceModel } from "@/lib/thinkingSteps";
@@ -57,6 +58,8 @@ export function VoiceStage({ onExit }: { onExit?: () => void } = {}) {
   const voiceState = useEventStore((s) => s.voiceState);
   const transcript = useHomeStore((s) => s.transcript);
   const liveReply = useHomeStore((s) => s.liveReply);
+  const liveReplySpokenChars = useHomeStore((s) => s.liveReplySpokenChars);
+  const liveReplyLineId = useHomeStore((s) => s.liveReplyLineId);
   const transcription = useEventStore((s) => s.transcription);
   const transcriptionFinal = useEventStore((s) => s.transcriptionFinal);
   const { connected, warming } = useVoiceReadiness();
@@ -103,9 +106,9 @@ export function VoiceStage({ onExit }: { onExit?: () => void } = {}) {
         data-testid="voice-stage"
         data-empty="true"
       >
-        <LookSlot state={voiceState ?? "idle"} className="absolute inset-x-0 bottom-0 h-[38vh] w-full">
+        <MovableLookStage state={voiceState ?? "idle"}>
           <VoiceGlow active={active} thinking={voiceState === "thinking"} />
-        </LookSlot>
+        </MovableLookStage>
         <div className="relative flex w-full max-w-[680px] flex-1 flex-col justify-center gap-7 px-6 pb-[14vh]">
           <Greeting subtitle={t("home.voice_subtitle")} />
           <VoiceBar hint={hint} onExit={onExit} />
@@ -120,9 +123,9 @@ export function VoiceStage({ onExit }: { onExit?: () => void } = {}) {
       data-testid="voice-stage"
       data-empty="false"
     >
-      <LookSlot state={voiceState ?? "idle"} className="absolute inset-x-0 bottom-0 h-[38vh] w-full">
+      <MovableLookStage state={voiceState ?? "idle"}>
         <VoiceGlow active={active} thinking={voiceState === "thinking"} />
-      </LookSlot>
+      </MovableLookStage>
       <ScrollArea ref={rootRef} className="relative min-h-0 w-full flex-1" data-testid="voice-transcript">
         <div
           ref={contentRef}
@@ -148,20 +151,31 @@ export function VoiceStage({ onExit }: { onExit?: () => void } = {}) {
                 key={m.id}
                 who={m.who === "user" ? t("home.transcript_you") : assistantName}
                 text={m.text}
+                displayText={m.displayText}
+                displayLanguage={m.displayLanguage}
                 attachments={m.attachments}
                 lineId={m.id}
                 user={m.who === "user"}
+                estimatedSpokenChars={m.who === "assistant" ? m.estimatedSpokenChars : undefined}
                 playbackEligible={active && lastIsAnswer && i === lines.length - 1}
               />
             ),
           )}
           {liveLine && <TranscriptLine who={t("home.transcript_you")} text={liveLine} user live />}
           {liveAnswer && (
-            <TranscriptLine who={assistantName} text={liveAnswer} user={false} live playbackEligible={active} />
+            <TranscriptLine
+              who={assistantName}
+              text={liveAnswer}
+              lineId={liveReplyLineId || "__live-assistant__"}
+              estimatedSpokenChars={liveReplySpokenChars ?? undefined}
+              user={false}
+              live
+              playbackEligible={active}
+            />
           )}
           {active && (voiceState === "thinking" || voiceState === "speaking") && !traceShowsPet && (
             <div className="pl-0.5" data-testid="voice-turn-indicator" aria-hidden>
-              <PetMark size={48} state={voiceState === "speaking" ? "talking" : "working"} />
+              <PetMark size={48} state={rowForVoice(voiceState)} />
             </div>
           )}
         </div>
@@ -189,22 +203,32 @@ export function VoiceStage({ onExit }: { onExit?: () => void } = {}) {
 export function TranscriptLine({
   who,
   text,
+  displayText,
+  displayLanguage,
   user,
   live = false,
   playbackEligible = false,
   lineId = "",
+  estimatedSpokenChars,
   attachments = [],
 }: {
   who: string;
   text: string;
+  displayText?: string;
+  displayLanguage?: string;
   user: boolean;
   live?: boolean;
   playbackEligible?: boolean;
   lineId?: string;
+  estimatedSpokenChars?: number;
   attachments?: UserAttachment[];
 }) {
-  const spoken = useSpokenCursor(text, !user && playbackEligible, lineId);
+  const spoken = useSpokenCursor(text, !user && playbackEligible, lineId) ?? estimatedSpokenChars ?? null;
   const reading = !user && spoken !== null;
+  const secondarySubtitle =
+    displayText && displayText.trim() && displayText.trim() !== text.trim()
+      ? displayText.trim()
+      : null;
   return (
     <div
       className={cn("flex", user ? "justify-end" : "justify-start")}
@@ -222,12 +246,24 @@ export function TranscriptLine({
         {reading ? (
           <>
             <span data-testid="spoken-part">{text.slice(0, spoken)}</span>
+            {spoken < text.length && (
+              <span data-spoken-caret="true" className="inline-block h-[1em] w-0 align-baseline" aria-hidden />
+            )}
             <span className="text-muted-foreground" data-testid="unspoken-part">
               {text.slice(spoken)}
             </span>
           </>
         ) : (
           text
+        )}
+        {secondarySubtitle && (
+          <p
+            data-testid="transcript-subtitle"
+            lang={displayLanguage || undefined}
+            className="mt-1 border-t border-border/50 pt-1 text-sm text-muted-foreground not-italic"
+          >
+            {secondarySubtitle}
+          </p>
         )}
         {user && attachments.length > 0 && (
           <Suspense fallback={null}>

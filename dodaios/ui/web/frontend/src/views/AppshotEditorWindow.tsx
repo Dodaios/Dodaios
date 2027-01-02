@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 
 import { ToastLayer } from "@/components/ToastLayer";
-import { loadLocaleChunk } from "@/i18n";
+import { hydrateUiLanguage, loadLocaleChunk, normalizeUiLanguage, useI18nStore } from "@/i18n";
 import { AppshotEditor, type EditorExit } from "@/views/AppshotEditor";
 import { AppshotVideoEditor } from "@/views/AppshotVideoEditor";
 
@@ -99,7 +99,14 @@ export function AppshotEditorWindow({ deps = browserDeps }: { deps?: EditorWindo
 
   useEffect(() => {
     // Waiting while hidden: have the editor's words ready before the click.
+    void hydrateUiLanguage();
     void loadLocaleChunk("appshot_editor").catch(() => undefined);
+    const onStorage = (event: StorageEvent) => {
+      if (event.key !== "jarvis.ui.language") return;
+      const next = normalizeUiLanguage(event.newValue);
+      if (next) useI18nStore.getState().setUi(next, { push: false });
+    };
+    window.addEventListener("storage", onStorage);
     window.__jarvisOpenAppshot = (id: string) => {
       const valid = appshotIdFromUrl(`?appshot=${encodeURIComponent(id)}`);
       if (!valid) return false;
@@ -121,6 +128,7 @@ export function AppshotEditorWindow({ deps = browserDeps }: { deps?: EditorWindo
       return true;
     };
     return () => {
+      window.removeEventListener("storage", onStorage);
       delete window.__jarvisOpenAppshot;
       delete window.__jarvisOpenRecording;
     };

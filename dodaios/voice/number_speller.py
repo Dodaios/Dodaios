@@ -155,16 +155,13 @@ def _last_word_before(text: str, end: int) -> str:
 def _norm_lang(language: str | None) -> str:
     if not language:
         return "en"
-    low = language.lower()
-    if low.startswith("en"):
+    raw = language.strip().lower()
+    if not raw:
         return "en"
-    if low.startswith("es"):
-        return "es"
-    if low.startswith("pt"):
-        return "pt"
-    if low.startswith("de"):
-        return "de"
-    return low  # unknown → not in _SUPPORTED → passthrough
+    primary = raw.replace("_", "-").split("-", 1)[0]
+    if primary in ("en", "de", "es", "pt"):
+        return primary
+    return primary  # unknown → not in _SUPPORTED → passthrough
 
 
 def _spell_value(value: int | float, lang: str, to: str = "cardinal") -> str | None:

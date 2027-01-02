@@ -29,6 +29,7 @@ from dodaios.harness import cu_run_registry
 log = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/api/computer-use", tags=["computer-use"])
+cu_runs_router = APIRouter(prefix="/api/cu", tags=["computer-use"])
 
 #: Mission ceiling for a goal started over HTTP, taken from the SAME schema
 #: default as voice/tool launches (``[computer_use].mission_timeout_s``) so the
@@ -202,4 +203,62 @@ async def cancel_cu_goal(mission_id: str) -> dict[str, Any]:
     return {"mission_id": mission_id, "cancel_requested": True}
 
 
-__all__ = ["router"]
+def _enrich_cu_run(run: dict[str, Any]) -> dict[str, Any]:
+    """Attach Home Activity run fields (`run_id`, `stoppable`) without mutating."""
+    status = str(run.get("status", ""))
+    return {
+        **run,
+        "run_id": run["mission_id"],
+        "stoppable": status in cu_run_registry.ACTIVE_STATUSES,
+    }
+
+
+@cu_runs_router.get("/runs", summary="List active and recent Computer-Use runs")
+def list_cu_runs(
+    limit: int = Query(default=10, ge=1, le=50),
+) -> dict[str, Any]:
+    """Read-only active-first list of recent Computer-Use runs for Home Activity."""
+    raw_runs = cu_run_registry.list_runs(limit=limit)
+    # Show active runs first (newest-first within each group) so running jobs
+    # with Stop controls are always immediately visible.
+    ordered = sorted(
+        raw_runs,
+        key=lambda r: (
+            0 if r.get("status") in cu_run_registry.ACTIVE_STATUSES else 1,
+            -float(r.get("started_at") or 0.0),
+        ),
+    )
+    runs = [_enrich_cu_run(r) for r in ordered]
+    return {
+        "runs": runs,
+        "active": cu_run_registry.active_run_count(),
+        "total": len(runs),
+    }
+
+
+@cu_runs_router.post(
+    "/runs/{run_id}/stop",
+    summary="Stop one Computer-Use run (idempotent)",
+    openapi_extra={"x-jarvis-dangerous": True},
+)
+def stop_cu_run(run_id: str) -> dict[str, Any]:
+    """Idempotent per-run stop for Home Activity.
+
+    Returns 200 both when a live run's cancel token is fired and when the run
+    is already stopped/terminal, and 404 only when ``run_id`` is unknown.
+    """
+    state, newly_stopped = cu_run_registry.request_stop(run_id, reason="home_stop")
+    if state == "not_found":
+        raise HTTPException(status_code=404, detail="unknown run id")
+    is_terminal = state in cu_run_registry.TERMINAL_STATUSES
+    return {
+        "run_id": run_id,
+        "mission_id": run_id,
+        "status": state,
+        "stopped": not is_terminal,
+        "newly_stopped": newly_stopped,
+        "already_stopped": is_terminal or not newly_stopped,
+    }
+
+
+__all__ = ["cu_runs_router", "router"]

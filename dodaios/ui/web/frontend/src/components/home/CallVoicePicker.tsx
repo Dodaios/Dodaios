@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { Check, Loader2, Settings2 } from "lucide-react";
 
 import { fetchCallVoices, setCallVoice, type CallVoices } from "@/lib/voiceApi";
+import { requestApiKeysTab } from "@/lib/apiKeysTab";
 import { useT } from "@/i18n";
 import { cn } from "@/lib/utils";
 import { useEventStore } from "@/store/events";
@@ -99,7 +100,13 @@ export default function CallVoicePicker({ onClose }: { onClose: () => void }) {
         )}
       </div>
       <footer className="flex items-center justify-between gap-3 pt-2">
-        <button type="button" onClick={() => setActiveSection("voice-api-keys")} data-testid="call-voice-all-settings"
+        <button
+          type="button"
+          onClick={() => {
+            requestApiKeysTab("voice");
+            setActiveSection("apikeys");
+          }}
+          data-testid="call-voice-all-settings"
           className="inline-flex h-8 items-center gap-2 rounded-full px-3 text-xs font-medium text-muted-foreground transition-colors hover:bg-secondary hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
           <Settings2 className="h-3.5 w-3.5" aria-hidden />{t("voice_call.all_settings")}
         </button>

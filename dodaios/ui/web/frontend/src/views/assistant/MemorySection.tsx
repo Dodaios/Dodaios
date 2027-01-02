@@ -141,6 +141,7 @@ export function NoteList({
 
 export function MemorySection({ profile }: { profile: SoulProfile }) {
   const t = useT();
+  const setActiveSection = useEventStore((s) => s.setActiveSection);
   const [tab, setTab] = useState<NoteTarget>("memory");
 
   const lists: Record<NoteTarget, SoulEntry[]> = {
@@ -150,7 +151,18 @@ export function MemorySection({ profile }: { profile: SoulProfile }) {
   };
 
   return (
-    <Section testId="assistant-memory" title={t("assistant_view.memory_title")}>
+    <Section
+      testId="assistant-memory"
+      title={t("assistant_view.memory_title")}
+      action={
+        <TextAction
+          data-testid="assistant-open-memory-vault"
+          onClick={() => setActiveSection("memory")}
+        >
+          {t("assistant_view.open_memory_vault")}
+        </TextAction>
+      }
+    >
       <TabBar
         active={tab}
         onChange={(id) => setTab(id as NoteTarget)}

@@ -72,11 +72,14 @@ export function LanguageSelect({
   // Matching lives in the language module, not in the generic combobox: the
   // English name and the code are searchable even though neither is on screen.
   const matches = useCallback(
-    (option: ComboboxOption, query: string) =>
-      option.value === "auto"
-        ? languageMatches("auto", uiLanguage, query) ||
-          option.label.toLocaleLowerCase().includes(query.toLocaleLowerCase())
-        : languageMatches(option.value, uiLanguage, query),
+    (option: ComboboxOption, query: string) => {
+      if (option.value !== "auto") return languageMatches(option.value, uiLanguage, query);
+      const fold = (s: string) => s.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLocaleLowerCase();
+      return (
+        languageMatches("auto", uiLanguage, query) ||
+        fold(option.label).includes(fold(query))
+      );
+    },
     [uiLanguage],
   );
 

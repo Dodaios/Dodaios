@@ -201,8 +201,15 @@ def test_the_key_travels_in_the_environment_never_in_argv(monkeypatch):
 def test_both_cli_shapes_point_at_the_same_endpoint(monkeypatch):
     monkeypatch.setattr(dodaios_harness, "control_key", lambda: "k")
     runtime_refs.set_api_base_url("http://127.0.0.1:47921/")
-    url = "http://127.0.0.1:47921/api/control/mcp"
-    assert url in (dodaios_harness.mcp_config_json() or "")
+    url = "http://127.0.0.1:47921/api/control/assistant-tools/"
+    local_claude = json.loads(dodaios_harness.mcp_config_json() or "{}")["mcpServers"]["dodaios"]
+    assert local_claude["type"] == "stdio"
+    assert "--url" in local_claude["args"] and url in local_claude["args"]
+    assert local_claude["env"] == {"JARVIS_CONTROL_API_KEY": "${JARVIS_CONTROL_API_KEY}"}
+    remote_claude = json.loads(dodaios_harness.mcp_config_json(remote=True) or "{}")["mcpServers"][
+        "dodaios"
+    ]
+    assert remote_claude["type"] == "http" and remote_claude["url"] == url
     assert any(url in arg for arg in dodaios_harness.codex_config_args())
     agy = dodaios_harness.agy_mcp_server_entry("sess-9")
     assert agy is not None

@@ -1,5 +1,15 @@
 {
   "computers": {
+    "pair_again": "Kopple diesen Server unter Computer erneut.",
+    "ssh_project": "Projekt von diesem Computer kopieren",
+    "last_offload": "Letztes Beenden am {when} · {moved} Arbeitsbereiche bestätigt · {unconfirmed} unbestätigt",
+    "remote_files": "Dateien und Änderungen auf dem Zielcomputer",
+    "files": "Dateien",
+    "remote_diff": "Änderungen seit dem Hochladen",
+    "close_review": "Vorschau schließen",
+    "parent_folder": "Übergeordneter Ordner",
+    "copy_unavailable": "Keine Vorschau verfügbar. Prüfe die Verbindung, den Dateityp und ob die Kopie vorhanden ist.",
+    "preview_limit": "Gekürzte Vorschau",
     "title": "Computer",
     "subtitle": "Server und virtuelle Maschinen, auf denen {name} neben diesem Rechner arbeiten kann.",
     "loading": "Deine Computer werden geladen…",
@@ -432,6 +442,20 @@
     "pair_link": "Pairing-URL",
     "pair_expires": "Gültig bis",
     "pair_revoke": "Zugang widerrufen",
-    "paired_no_ssh": "Noch keine SSH-Computer"
+    "paired_no_ssh": "Noch keine SSH-Computer",
+    "new_identity": "Neue Identität",
+    "confirm_new_identity": "Neue Identität bestätigen und verbinden",
+    "cx_verify_hostkey_title": "Server-Identität prüfen",
+    "cx_verify_hostkey_body": "Bestätige diesen SSH-Fingerabdruck, bevor deine Zugangsdaten gesendet werden.",
+    "cx_trust_and_connect": "Fingerabdruck vertrauen und verbinden",
+    "wol_title": "Wake-on-LAN",
+    "wol_body": "Wecke diesen Rechner über das lokale Netzwerk auf, wenn er im Ruhezustand oder ausgeschaltet ist.",
+    "wol_mac": "MAC-Adresse",
+    "wol_broadcast": "Broadcast-IPv4 (optional)",
+    "wol_broadcast_hint": "Leer lassen für 255.255.255.255 oder Subnetz-Broadcast angeben (z. B. 192.168.1.255).",
+    "wol_save": "Wake-on-LAN speichern",
+    "wol_saved": "Wake-on-LAN gespeichert.",
+    "wol_wake": "Aufwecken (WoL)",
+    "wol_sent": "Magic Packet an {mac} gesendet. Warte kurz, bis der Rechner hochfährt."
   }
 }

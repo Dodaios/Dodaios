@@ -1,10 +1,11 @@
 import { act, cleanup, renderHook } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import {
-  gitHubTargetId, peekGitHubReading, resetSessionGitHubForTests, threadGitHubTarget, useGitHubReadings,
+  gitHubTargetId, peekGitHubReading, refreshPullRequest, resetSessionGitHubForTests, threadGitHubTarget, threadShowing, useGitHubReadings,
   useSessionGitHub, useSessionGitHubPane, useThreadGitHub, type SessionGitHubStatus,
 } from "./useSessionGitHub";
 import { resetConnectBudgetForTests } from "@/lib/connectBudget";
+import { BATCH_ROUTE, resetThreadStatusBatchForTests } from "./threadStatusBatch";
 
 const value: SessionGitHubStatus = {
   repo: "owner/repo", branch: "feature/a", url: "https://github.com/owner/repo/tree/feature/a",
@@ -14,6 +15,8 @@ const value: SessionGitHubStatus = {
 
 beforeEach(() => {
   vi.useFakeTimers();
+  // On a point of the thread rows' shared polling grid, so their next poll is one interval away.
+  vi.setSystemTime(new Date("2026-01-01T00:00:00Z"));
   // GitHub's answer is as recent as the test's clock.
   value.fetched_at = Date.now() / 1000;
   resetConnectBudgetForTests();
@@ -23,6 +26,7 @@ beforeEach(() => {
 afterEach(() => {
   cleanup();
   resetSessionGitHubForTests();
+  resetThreadStatusBatchForTests();
   resetConnectBudgetForTests();
   vi.unstubAllGlobals();
   vi.restoreAllMocks();
@@ -84,6 +88,20 @@ it("aborts an in-flight poll when its last subscriber unmounts", async () => {
 });
 
 const answer = (body: object) => ({ ok: true, json: async () => body });
+
+/**
+ * A backend whose thread rows answer through the batch route: `forThread`
+ * gives each thread's answer for the n-th batch, `other` answers any other URL.
+ */
+function batchFetch(forThread: (id: string, batch: number) => object, other: (url: string) => object = () => ({ panes: {} })) {
+  let batch = 0;
+  return vi.fn(async (url: string, init?: RequestInit) => {
+    if (url !== BATCH_ROUTE) return answer(other(url));
+    batch += 1;
+    const ids = (JSON.parse(String(init?.body)) as { session_ids: string[] }).session_ids;
+    return answer({ threads: Object.fromEntries(ids.map((id) => [id, forThread(id, batch)])), done_gate: {}, errors: {} });
+  });
+}
 
 it("spins before the first answer and while the backend reads it, then shows it", async () => {
   const fetcher = vi.fn()
@@ -218,12 +236,10 @@ it("asks the backend to hold a follow-up until its read lands", async () => {
 });
 
 it("reads many threads and panes at once, and a target that joins does not restart the others", async () => {
-  const fetcher = vi.fn(async (url: string) => ({
-    ok: true,
-    json: async () => (url.includes("thread-status")
-      ? { panes: { thread: { ...value, number: url.includes("session_id=a") ? 1 : 2 } } }
-      : { panes: { t1: { ...value, number: 9 } } }),
-  }));
+  const fetcher = batchFetch(
+    (id) => ({ panes: { thread: { ...value, number: id === "a" ? 1 : 2 } } }),
+    () => ({ panes: { t1: { ...value, number: 9 } } }),
+  );
   vi.stubGlobal("fetch", fetcher);
   const a = threadGitHubTarget("a");
   const b = threadGitHubTarget("b");
@@ -243,7 +259,7 @@ it("reads many threads and panes at once, and a target that joins does not resta
 });
 
 it("shows a quiet target from what was read last and does not ask about it again", async () => {
-  const fetcher = vi.fn().mockResolvedValue({ ok: true, json: async () => ({ panes: { thread: { ...value, state: "merged" } } }) });
+  const fetcher = batchFetch(() => ({ panes: { thread: { ...value, state: "merged" } } }));
   vi.stubGlobal("fetch", fetcher);
   const hook = renderHook(({ quiet }) => useGitHubReadings([threadGitHubTarget("a", quiet)]), { initialProps: { quiet: false } });
   await act(() => vi.advanceTimersByTimeAsync(300));
@@ -258,11 +274,10 @@ it("shows a quiet target from what was read last and does not ask about it again
 
 it("keeps a thread's previously visible PR when the backend answers empty while refreshing", async () => {
   const merged: SessionGitHubStatus = { ...value, state: "merged", number: 2159 };
-  const fetcher = vi.fn()
-    .mockResolvedValueOnce(answer({ panes: { thread: merged }, refreshing: false, age: 0, waiting: [] }))
+  const fetcher = batchFetch((_id, batch) => (batch === 2
     // Simulate backend restart or cache eviction: empty panes while a new read starts.
-    .mockResolvedValueOnce(answer({ panes: {}, refreshing: true, age: null, waiting: ["thread"] }))
-    .mockResolvedValue(answer({ panes: { thread: merged }, refreshing: false, age: 0, waiting: [] }));
+    ? { panes: {}, refreshing: true, age: null, waiting: ["thread"] }
+    : { panes: { thread: merged }, refreshing: false, age: 0, waiting: [] }));
   vi.stubGlobal("fetch", fetcher);
   const hook = renderHook(() => useSessionGitHubPane("thread:s-old", "thread"));
   await act(() => vi.advanceTimersByTimeAsync(200));
@@ -276,9 +291,7 @@ it("keeps a thread's previously visible PR when the backend answers empty while 
 
 it("stops polling an idle thread once its merged PR is known, and resumes when it updates", async () => {
   const merged: SessionGitHubStatus = { ...value, state: "merged", number: 2152 };
-  const fetcher = vi.fn().mockResolvedValue(
-    answer({ panes: { thread: merged }, refreshing: false, age: 0, waiting: [] }),
-  );
+  const fetcher = batchFetch(() => ({ panes: { thread: merged }, refreshing: false, age: 0, waiting: [] }));
   vi.stubGlobal("fetch", fetcher);
   const initialUpdated = Date.now() - 60_000;
   const hook = renderHook(
@@ -298,4 +311,56 @@ it("stops polling an idle thread once its merged PR is known, and resumes when i
   hook.rerender({ running: false, updatedMs: Date.now() + 1_000 });
   await act(() => vi.advanceTimersByTimeAsync(300));
   expect(fetcher).toHaveBeenCalledTimes(2);
+});
+
+it("asks again at once about a pull request changed here, and only where it is shown", async () => {
+  let state = "draft";
+  const other: SessionGitHubStatus = { ...value, number: 8 };
+  const fetcher = batchFetch((id) => ({
+    panes: { thread: id === "s-7" ? { ...value, number: 7, state } : other }, refreshing: false, age: 0, waiting: [],
+  }));
+  vi.stubGlobal("fetch", fetcher);
+  const seven = renderHook(() => useSessionGitHubPane("thread:s-7", "thread"));
+  renderHook(() => useSessionGitHubPane("thread:s-8", "thread"));
+  await act(() => vi.advanceTimersByTimeAsync(200));
+  expect(fetcher).toHaveBeenCalledTimes(1);
+
+  state = "closed";
+  refreshPullRequest("Owner/Repo", 7);
+  await act(() => vi.advanceTimersByTimeAsync(200));
+
+  expect(fetcher).toHaveBeenCalledTimes(2);
+  expect(JSON.parse(String(fetcher.mock.calls[1][1]?.body)).session_ids).toEqual(["s-7"]);
+  expect(seven.result.current.status?.state).toBe("closed");
+});
+
+it("wakes a finished thread whose pull request is reopened here", async () => {
+  let state = "closed";
+  const fetcher = batchFetch(() => ({
+    panes: { thread: { ...value, number: 7, state } }, refreshing: false, age: 0, waiting: [],
+  }));
+  vi.stubGlobal("fetch", fetcher);
+  const hook = renderHook(() => useThreadGitHub("s-done", { running: false, waiting: false, updatedMs: Date.now() - 60_000 }));
+  await act(() => vi.advanceTimersByTimeAsync(300));
+  await act(() => vi.advanceTimersByTimeAsync(120_000));
+  expect(fetcher).toHaveBeenCalledTimes(1);
+
+  state = "open";
+  act(() => refreshPullRequest("owner/repo", 7));
+  await act(() => vi.advanceTimersByTimeAsync(300));
+
+  expect(fetcher).toHaveBeenCalledTimes(2);
+  expect(hook.result.current.status?.state).toBe("open");
+});
+
+it("knows which thread opened a pull request from the badges it has read", async () => {
+  vi.stubGlobal("fetch", batchFetch((id) => ({
+    panes: { thread: { ...value, number: id === "s-7" ? 7 : 8 } }, refreshing: false, age: 0, waiting: [],
+  })));
+  renderHook(() => useSessionGitHubPane("thread:s-7", "thread"));
+  renderHook(() => useSessionGitHubPane("thread:s-8", "thread"));
+  await act(() => vi.advanceTimersByTimeAsync(200));
+
+  expect(threadShowing("Owner/Repo", 7)).toBe("s-7");
+  expect(threadShowing("owner/repo", 9)).toBe("");
 });

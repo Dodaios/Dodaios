@@ -9,30 +9,45 @@ This document is the contract. It is pinned by
 `tests/contract/test_agent_mcp_surface.py`; a change here that is not a change
 there is a client somewhere breaking silently.
 
+Named agents are no longer part of the product (2026-11-11). Every start
+archives all agents except the assistant (`dodaios/society/retirement.py`), so
+the roster a client reads normally holds the assistant alone.
+
 ---
 
-## 1. Two surfaces, one mount
+## 1. Two surfaces
 
 | URL | What it offers | For whom |
 |---|---|---|
-| `/api/control/mcp` | Dodaios' **tools** — `open-app`, `google-calendar`, `wiki-recall`, every registered tool plugin | a session Dodaios itself spawned, reaching back in |
+| `/api/control/mcp` | Dodaios' **tools** — `open-app`, `google-calendar`, `memory-search` and other registered tools | a session Dodaios itself spawned, reaching back in |
+| `/api/control/assistant-tools/` | The same tools, on the URL used by spawned chat sessions | a session Dodaios itself spawned, reaching back in |
 | `/api/control/mcp/agents` | the **ecosystem** — roster, board, rooms, assignments, approvals | any client holding the control key |
 
 Both are Streamable HTTP, both authenticate with the Control API's bearer key,
 and **loopback does not bypass it**: anything on the machine could otherwise
 open a socket and start driving somebody's team.
 
-Note the trailing slash: the tools surface is addressed as
-`/api/control/mcp/` (what `dodaios_harness` has always sent). Without it
-Starlette answers a redirect that MCP clients do not follow. The agents URL
-needs no slash — `/api/control/mcp/agents` is a path *inside* the mount.
+Note the trailing slash on both tools URLs. Without it Starlette answers a
+redirect that MCP clients do not follow. The original URL remains available
+to existing clients. Spawned chats use `/api/control/assistant-tools/` because a local HTTP
+interceptor was observed rewriting the response framing only on
+`/api/control/mcp/` (2026-12-14). Local Claude Code sessions additionally run
+through the stdlib `stdio` bridge (`dodaios/mcp/stdio_bridge.py`), which omits
+the `MCP-Protocol-Version` header on loopback POSTs: on Windows hosts with
+local HTTP inspection (2026-12-21), that header caused `Content-Length` to be
+replaced with a bogus `Transfer-Encoding: chunked` header over an unchunked
+JSON body, breaking `tools/list` in both Bun `fetch()` and Python
+`http.client`. Remote planning and other CLIs keep direct HTTP. The agents URL
+needs no slash because it is a path inside the original mount.
 
-They share one Starlette mount and dispatch on the rest of the path. This is
+The original tools URL and the agents URL share one Starlette mount and dispatch
+on the rest of the path. This is
 not a stylistic choice. A `Mount` on `/api/control/mcp/agents` compiles to
 `^/api/control/mcp/agents(?P<path>/.*)$` — it requires a segment *after* the
 prefix, so a plain `POST /api/control/mcp/agents` never matches it and falls
 through to the shorter mount. The client would then get the tools catalog on
 the agents URL: same transport, same auth, wrong tools, no error anywhere.
+The chat URL is a separate tools-only mount and uses the same Control API key.
 
 ## 2. Connecting a client
 
@@ -45,7 +60,7 @@ python -m dodaios.mcp.agents.bridge
 
 It needs no URL in the config, survives Dodaios changing port, works from
 clients that cannot send an `Authorization` header, and finds the control key
-the way the app does (keyring → env → file). When Dodaios is not running the
+through the same [key lookup as the app](dodaios-control-api.md#the-per-user-api-key). When Dodaios is not running the
 client still connects and is told what to start, rather than showing a red
 "server failed" — which matters, because a desktop client launches the bridge
 at *its* startup, long before anyone opens Dodaios.
@@ -62,33 +77,21 @@ launch a process:
 Fewer moving parts, but the key lives in a config file — and a key in a config
 file is a key in a backup (AP-12).
 
-**One click — `POST /api/agent-mcp/pair`.** The intended path. It mints this
-client its OWN credential and returns the finished config in the same answer:
-
-```
-POST /api/agent-mcp/pair
-{ "name": "Claude Desktop - MacBook", "scope": "work", "client": "claude-desktop" }
-```
-
-The response carries `config_text` — paste it, restart the client, done — and
-the secret appears there once and never again, because only its hash is kept.
-Add `"install": true` to write it into the client's config directly, or
-`"base_url": "http://192.168.1.50:47821"` when pairing a client on another
-machine.
-
-**Other endpoints.** `GET /api/agent-mcp/clients` lists which clients this
-machine has; `GET /api/agent-mcp/snippet?client=…` returns a block to paste;
-`POST /api/agent-mcp/connect` writes it into the client's own config. Writing
-merges — every other server in that file survives — and goes through a sibling
-temp file, because a client reading a half-written config loses *all* its
-servers, not just ours. Codex is never written to: a hand-formatted
-`config.toml` is easy to corrupt and hard to restore, so it gets a snippet.
+**No pairing in the app.** The app has no route that pairs a client: the
+`/api/agent-mcp/*` routes are gone. Set a client up with one of the two forms
+above. The code behind pairing is still in the package: `snippet()` in
+`dodaios/mcp/agents/export.py` returns a block to paste for a known client, and
+`install()` writes it into the client's own config. Writing merges (every other
+server in that file survives) and goes through a sibling temp file, because a
+client reading a half-written config loses *all* its servers, not just ours.
+Codex is never written to: a hand-formatted `config.toml` is easy to corrupt
+and hard to restore, so it gets a snippet.
 
 The entry is written as `dodaios-agents`. A client connected before the rename
 holds it as `jarvis-agents`, and that entry keeps working untouched: it
-launches the same bridge and calls the same path. The next `connect` or
-`pair` with `"install": true` replaces it with `dodaios-agents` instead of
-adding a second one, so the client never lists every tool twice. Which entry
+launches the same bridge and calls the same path. `install()` replaces it
+with `dodaios-agents` instead of adding a second one, so the client never
+lists every tool twice. Which entry
 is ours is decided by its target (the bridge module, or the surface URL),
 never by its name: a server somebody else put under `jarvis-agents` stays
 where it is. When pasting a snippet by hand, remove an existing
@@ -97,6 +100,7 @@ where it is. When pasting a snippet by hand, remove an existing
 Environment overrides, for a Dodaios that is not on this box:
 
 * `DODAIOS_API_URL` — base URL of the Dodaios to drive
+* `DODAIOS_MCP_TOKEN` — a per-client token (section 3); it wins over the control key
 * `DODAIOS_CONTROL_KEY` — the control key
 
 ## 3. Credentials: one per client
@@ -107,7 +111,7 @@ Two things open the agent surface.
 It is the master credential for the whole Control API, so it should not travel
 into a config file — a key in a config file is a key in every backup (AP-12).
 
-**An MCP token** is what a paired client gets. It is named, scoped,
+**An MCP token** belongs to one client. It is named, scoped,
 individually revocable, and its last use is stamped, so "who has access?" and
 "cut that one off" are each one call. Only the hash is stored; a stolen token
 file yields nothing to replay, and a lost token is re-issued rather than
@@ -125,8 +129,9 @@ again. Not offering it is the only honest way to say no. A call that slips
 through anyway — a client that cached an old list — still gets a plain sentence
 naming the scope it would need.
 
-Manage them at `GET /api/agent-mcp/tokens` and
-`DELETE /api/agent-mcp/tokens/{id}`.
+Tokens live in `dodaios/mcp/agents/tokens.py` (`store()`: `issue`, `list`,
+`revoke`, `delete`). Nothing in the app issues one at present; a token issued
+earlier keeps working until it is revoked.
 
 ### Why a token passes the CSRF guard
 
@@ -141,7 +146,7 @@ so a token accepted app-wide would have opened them.
 
 ## 4. The tools
 
-Twenty-four, grouped by intent. Everything marked **$** starts spend, work, or
+Twenty-six, grouped by intent. Everything marked **$** starts spend, work, or
 stops the house; a client should gate those and the description says so.
 
 ### Discovery
@@ -194,6 +199,13 @@ so the choice is reviewable.
 
 `agent_create` writes the roster and `room_open` starts the members' turns, so
 both need the `work` scope; a `read` token is not offered them.
+
+### Routines
+
+| Tool | What it does |
+|---|---|
+| `routine_invoke` **$** | submit data to a routine with an MCP trigger; queued means accepted, not completed |
+| `routine_status` | the routine's state and its most recent result |
 
 ### Moving a team to another machine
 
@@ -323,14 +335,12 @@ mount the ASGI app directly and never meet the guard.
 | `dodaios/mcp/agents/server.py` | the MCP server: tools, resources, prompts |
 | `dodaios/mcp/agents/context.py` | lazy access to the live runtime (AP-26: nothing on the boot path) |
 | `dodaios/mcp/agents/bridge.py` | the stdio ↔ HTTP bridge for outside clients |
-| `dodaios/mcp/agents/export.py` | per-client config paths, snippets, and the merge-safe write |
+| `dodaios/mcp/agents/export.py` | per-client config paths, snippets, and the merge-safe write (no route calls it) |
 | `dodaios/mcp/agents/tokens.py` | per-client credentials: issue, scope, verify, revoke |
 | `dodaios/mcp/agents/portable.py` | the export/import bundle and its allowlist |
 | `dodaios/ui/web/mcp_server_routes.py` | the mount and the surface dispatch |
-| `dodaios/ui/web/agent_mcp_routes.py` | `/api/agent-mcp` — status, clients, snippet, connect |
 
 Tests: `tests/contract/` holds the contract (`_surface`), the coverage floor
 (`_every_tool`), the drift gate (`_harmony`) and portability (`_portable`);
-`tests/unit/mcp/` holds the chat path (`_chat`), the mount and pairing flow
-(`_routes`), credentials (`_tokens`), the CSRF-guard regression
+`tests/unit/mcp/` holds the chat path (`_chat`), credentials (`_tokens`), the CSRF-guard regression
 (`_origin_guard`) and client configs (`_export`).

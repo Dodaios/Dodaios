@@ -185,6 +185,8 @@ export interface CommitOptions {
   kind: CommitKind;
   /** `staged` commits the index only, `all` stages everything first; omitted = decide (smart commit). */
   scope?: "staged" | "all";
+  /** Optional explicit repository-relative paths to commit selectively. */
+  paths?: string[];
   signoff?: boolean;
   noVerify?: boolean;
 }
@@ -329,8 +331,11 @@ export function useScmCommands({
       const current = statusRef.current;
       if (!current) return false;
       const amend = options.kind === "amend";
+      const selectedPaths = options.paths?.length ? options.paths : undefined;
       let scope = options.scope;
-      if (!scope) {
+      if (selectedPaths) {
+        scope = "staged";
+      } else if (!scope) {
         if (current.staged.length > 0 || current.operation === "merge") scope = "staged";
         else if (current.changes.length > 0) {
           const smart = storage.get("jarvis.git.scm.smartCommit");
@@ -357,9 +362,10 @@ export function useScmCommands({
       const made = await run("commit", () =>
         scmApi.commitChanges(id, message, {
           amend,
-          all_changes: scope === "all",
+          all_changes: selectedPaths ? false : scope === "all",
           signoff: options.signoff,
           no_verify: options.noVerify,
+          ...(selectedPaths ? { paths: selectedPaths } : {}),
         }),
       );
       if (!made) return false;
@@ -375,10 +381,10 @@ export function useScmCommands({
       let title: string;
       let label: string;
       if (files.length === 1 && untracked.length === 1) {
-        title = fill(t("ide_side_panel.git.scm.delete_untracked_one"), { name });
+        title = fill(t("ide_side_panel.git.scm.delete_untracked_one"), { file: name });
         label = t("ide_side_panel.git.scm.delete_file");
       } else if (files.length === 1) {
-        title = fill(t("ide_side_panel.git.scm.discard_one"), { name });
+        title = fill(t("ide_side_panel.git.scm.discard_one"), { file: name });
         label = t("ide_side_panel.git.scm.discard_file");
       } else {
         title = fill(t("ide_side_panel.git.scm.discard_many"), { n: files.length });
@@ -464,7 +470,7 @@ export function useScmCommands({
     };
     const deleteBranchForce = async (name: string) => {
       const answer = await ask({
-        title: fill(t("ide_side_panel.git.scm.delete_unmerged"), { name }),
+        title: fill(t("ide_side_panel.git.scm.delete_unmerged"), { branch: name }),
         buttons: [{ id: "force", label: t("ide_side_panel.git.scm.delete_branch_button"), destructive: true }],
       });
       if (answer) await run("delete", () => scmApi.deleteBranch(id, name, true));

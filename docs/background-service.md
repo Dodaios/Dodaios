@@ -14,18 +14,22 @@ the desktop app is closed.
 - Opening the app again takes over from the service in a couple of seconds.
   Nothing has to be stopped by hand.
 - With nothing to keep, closing the app stops everything, as before.
-- The learning is periodic (one round at most every 20 hours, when the person
-  has been away for 15 minutes; [self-improvement.md](self-improvement.md)),
+- The learning is periodic (one round at most every 20 hours, or two hours
+  after a round whose replays kept failing, when the person has been away for
+  15 minutes; [self-improvement.md](self-improvement.md)),
   so while it is not stopped the service stays for as long as the computer
-  runs. Stopping the loop on the Self-improvement page, or turning **Keep
-  agents running after closing** off, ends that. The setting is the general
+  runs. Stopping the loop on the Self-improvement page, or turning
+  `keep_agents_running` off (below), ends that. The setting is the general
   rule for every background process, not a switch of the learning.
 - **Quit and stop background agents** in the app's tray menu quits without
   the hand-off.
-- **Settings → App settings → Keep agents running after closing** turns the
-  hand-off off. The same card shows what a quit would keep right now, and
-  offers **At login, start only the background agents** (needs "Launch app at
-  login"), which starts the service instead of the window after a reboot.
+- `[background] keep_agents_running = false` turns the hand-off off. The
+  Settings page has no switch for it; change it on the running app with
+  `dodaios api settings put-background --json-body '{"keep_agents_running": false}'`.
+  `dodaios api settings get-background` also shows what a quit would keep right
+  now. `background_only_at_login` in the same body (`[autostart]
+  background_only`, needs **Launch app at login**) starts the service instead of
+  the window after a reboot.
 
 ## How it works
 
@@ -57,7 +61,7 @@ single-instance lock (`data/jarvis.lock`):
    `take_over_from_service`). A desktop launch that finds the service drops
    `handover{suffix}.request`; the service polls that file every 0.5 s,
    lets routine runs already in flight finish and ends a running learning
-   round (`launcher._hand_back`, up to 30 s for both together), shuts down and
+   round (`background_service.hand_back`, up to 30 s for both together), shuts down and
    releases the lock; the desktop takes it and boots normally. The round is
    halted at once (`NightService.halt`): no model call starts, the call in
    flight is cut (a replay's CLI is stopped, a task-building call cancelled;

@@ -145,8 +145,6 @@ async def test_bare_agent_target_lets_the_lead_pick() -> None:
 
 
 async def test_coding_agent_target_creates_a_new_agent_with_the_model_asked_for(tmp_path) -> None:
-    # Live 2026-11-12: "a Fable 5.2 agent on max in the new folder" had no
-    # target here, so the lead opened a grid workspace through a raw app route.
     folder = str(tmp_path / "web Chip")
     workspace = Fake(
         "workspace-orchestrate",
@@ -155,30 +153,60 @@ async def test_coding_agent_target_creates_a_new_agent_with_the_model_asked_for(
             {
                 "status": "created",
                 "mode": "chat",
-                "agents": [{"terminal_id": "thread:abc", "name": "Claude Code"}],
+                "agents": [{"terminal_id": "thread:abc", "name": "Codex"}],
                 "deliveries": [{"status": "accepted", "job_id": "job_thread1"}],
             },
         ),
     )
     result = await _tool(workspace).execute(
         {
-            "target": "coding_agent:Claude Code",
+            "target": "coding_agent:Codex",
             "task": "design a chip",
             "completion_criteria": "the testbench passes",
-            "options": {"model": "Fable 5.2", "effort": "max", "folder": folder},
+            "options": {
+                "model": "GPT 6.2 Astra", "effort": "medium", "speed": "Fast", "folder": folder,
+            },
         },
         _ctx(),
     )
     assert result.success and result.output["job_id"] == "job_thread1"
     assert result.output["state"] == "queued"
-    assert result.output["target"] == "coding_agent:Claude Code"
+    assert result.output["target"] == "coding_agent:Codex"
     [call] = workspace.calls
-    assert call["action"] == "create" and call["cli"] == "Claude Code"
-    assert call["model"] == "Fable 5.2" and call["effort"] == "max"
+    assert call["action"] == "create" and call["cli"] == "Codex"
+    assert call["model"] == "GPT 6.2 Astra" and call["effort"] == "medium"
+    assert call["speed"] == "Fast"
     assert call["folder"] == folder
     assert "design a chip" in call["prompt"] and "the testbench passes" in call["prompt"]
     # Chat is the default: the grid is asked for, never assumed.
     assert "mode" not in call
+
+
+async def test_coding_agent_target_preserves_explicit_empty_image_refs() -> None:
+    """Explicit options.image_refs=[] reaches workspace-orchestrate without being dropped."""
+    workspace = Fake(
+        "workspace-orchestrate",
+        ToolResult(
+            True,
+            {
+                "status": "created",
+                "mode": "chat",
+                "agents": [{"terminal_id": "thread:img0", "name": "Codex"}],
+                "deliveries": [{"status": "accepted", "job_id": "job_img0"}],
+            },
+        ),
+    )
+    result = await _tool(workspace).execute(
+        {
+            "target": "coding_agent:Codex",
+            "task": "Fix unrelated backend bug",
+            "options": {"image_refs": []},
+        },
+        _ctx(),
+    )
+    assert result.success and result.output["job_id"] == "job_img0"
+    assert "image_refs" in workspace.calls[0]
+    assert workspace.calls[0]["image_refs"] == []
 
 
 async def test_pane_target_resolves_then_sends_under_the_request_id() -> None:
@@ -463,3 +491,122 @@ def test_only_the_mission_target_is_a_spawn_vehicle() -> None:
     assert not is_spawn_vehicle_call("delegate", {"target": "pane:T2"})
     assert not is_spawn_vehicle_call("delegate", {})
     assert is_spawn_vehicle_call("multi_spawn", {})
+
+
+# ---- image_refs forwarding -------------------------------------------------------------------
+
+
+async def test_coding_agent_forwards_selected_and_empty_image_refs() -> None:
+    workspace = Fake(
+        "workspace-orchestrate",
+        ToolResult(
+            True,
+            {
+                "status": "created",
+                "mode": "chat",
+                "agents": [{"terminal_id": "thread:abc", "name": "Codex"}],
+                "deliveries": [{"status": "accepted", "job_id": "job_img1"}],
+            },
+        ),
+    )
+    tool = _tool(workspace)
+    assert "image_refs" in tool.schema["properties"]
+
+    # Top-level image_refs forwards selected IDs.
+    first = await tool.execute(
+        {
+            "target": "coding_agent:Codex",
+            "task": "fix the pictured layout",
+            "image_refs": ["img_aaa"],
+        },
+        _ctx(),
+    )
+    assert first.success
+    assert workspace.calls[0]["image_refs"] == ["img_aaa"]
+
+    # Explicit empty list in options MUST NOT be dropped (otherwise workspace-orchestrate rejects).
+    second = await tool.execute(
+        {
+            "target": "coding_agent:Codex",
+            "task": "refactor helper without screenshots",
+            "options": {"image_refs": []},
+        },
+        _ctx(),
+    )
+    assert second.success
+    assert "image_refs" in workspace.calls[1] and workspace.calls[1]["image_refs"] == []
+
+    # Explicit top-level empty list is also preserved.
+    third = await tool.execute(
+        {
+            "target": "coding_agent:Codex",
+            "task": "rename test helper",
+            "image_refs": [],
+        },
+        _ctx(),
+    )
+    assert third.success
+    assert "image_refs" in workspace.calls[2] and workspace.calls[2]["image_refs"] == []
+
+    # Malformed image_refs is rejected before routing.
+    bad = await tool.execute(
+        {"target": "coding_agent:Codex", "task": "x", "image_refs": "img_aaa"},
+        _ctx(),
+    )
+    assert not bad.success and "image_refs" in (bad.error or "")
+    assert len(workspace.calls) == 3
+
+
+async def test_pane_target_forwards_top_level_and_empty_image_refs() -> None:
+    resolved = ToolResult(
+        True,
+        {
+            "status": "resolved",
+            "request_id": "11111111-1111-1111-1111-111111111111",
+            "target": {"project_id": "p", "workspace_id": "w", "terminal_id": "thread:t1"},
+        },
+    )
+    accepted = ToolResult(True, {"status": "accepted", "job_id": "job_p1"})
+    pane = Fake("workspace-orchestrate", [resolved, accepted, resolved, accepted])
+    tool = _tool(pane)
+
+    first = await tool.execute(
+        {"target": "pane:thread:t1", "task": "check screenshot", "image_refs": ["img_1"]},
+        _ctx(),
+    )
+    assert first.success
+    assert pane.calls[1]["image_refs"] == ["img_1"]
+
+    second = await tool.execute(
+        {
+            "target": "pane:thread:t1",
+            "task": "run unit tests",
+            "options": {"image_refs": []},
+        },
+        _ctx(),
+    )
+    assert second.success
+    assert "image_refs" in pane.calls[3] and pane.calls[3]["image_refs"] == []
+
+
+async def test_image_selection_required_surfaces_available_ids_and_retry_hint() -> None:
+    workspace = Fake(
+        "workspace-orchestrate",
+        ToolResult(
+            False,
+            {
+                "status": "image_selection_required",
+                "available_images": [{"id": "img_123", "source": "upload #1 (bug.png)"}],
+                "reason": "Select the image_refs used by this work order; use [] only if this "
+                          "task does not use any images. No task has been sent.",
+            },
+        ),
+    )
+    result = await _tool(workspace).execute(
+        {"target": "coding_agent", "task": "fix header"},
+        _ctx(),
+    )
+    assert not result.success
+    assert result.output["state"] == "image_selection_required"
+    assert "img_123" in (result.error or "")
+    assert "image_refs=[]" in result.output["next_step"]

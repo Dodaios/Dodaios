@@ -29,6 +29,9 @@ names, so the store, the tool and the library treat all types alike:
     The grammar of the spec as text for the model, with one compact example.
     Handed out by the ``node`` tool's ``guide`` operation.
 
+A type whose content the ``node`` tool writes also has a reader for the
+places of a spec that hold nothing yet (``nodes/gaps.py``, ``NodeKind.gaps``).
+
 A module may also export ``render_in_run(node, run_dir) -> str``: the page
 drawn with files the node keeps in its run directory (a whiteboard's
 pictures). The store uses it when it is there; ``render`` stays the page
@@ -47,10 +50,11 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Final
 
+from dodaios.nodes.gaps import reader_for
 from dodaios.nodes.types import NODE_TYPES, node_type
 
 #: Raise by one when any renderer's output changes.
-RENDER_REVISION: Final[int] = 9
+RENDER_REVISION: Final[int] = 10
 
 
 @dataclass(frozen=True)
@@ -64,6 +68,9 @@ class NodeKind:
     starter: Callable[[str, str], dict[str, Any]]
     guide: str
     render_in_run: Callable[[Any, Path], str] | None = None
+    #: The places of a clean spec that hold nothing yet (``nodes/gaps.py``);
+    #: ``None`` for a type whose content another tool builds.
+    gaps: Callable[[dict[str, Any]], list[str]] | None = None
 
 
 _KINDS: dict[str, NodeKind] = {}
@@ -84,6 +91,7 @@ def kind_of(type_name: str) -> NodeKind:
         starter=module.starter,
         guide=str(module.GUIDE),
         render_in_run=getattr(module, "render_in_run", None),
+        gaps=reader_for(name),
     )
     _KINDS[name] = kind
     return kind

@@ -40,7 +40,7 @@ from dodaios.skills.match_eval import (
     MatchCandidate,
     MatchDecision,
 )
-from dodaios.skills.relevance import normalize_text
+from dodaios.skills.relevance import skill_name_tokens
 
 log = logging.getLogger(__name__)
 
@@ -71,7 +71,7 @@ _EXPLICIT_VERB_RE = re.compile(
 #: request forms ("kannst du …", "can you …") stay commands. Mirrors the
 #: manager's ``_QUESTION_OPENER_RE`` shape.
 _INFO_QUESTION_OPENER_RE = re.compile(
-    r"^\s*(?:(?:hey|hallo|hi|hello|ok(?:ay)?|bitte|please|jarvis)[\s,]+){0,3}"
+    r"^[\s¿¡]*(?:(?:hey|hallo|hi|hello|ok(?:ay)?|bitte|please|por\s+favor|jarvis)[\s,¿¡]+){0,3}"
     r"(?:"
     r"was|wie|wieso|warum|weshalb|wann|wer|wen|wem|wessen|"  # i18n-allow: speech-input vocabulary
     r"welche[rsnm]?|wof[üu]r|wofuer|wozu|woher|wohin|wo|"  # i18n-allow: speech-input vocabulary
@@ -90,12 +90,10 @@ _SKILL_WORD_RE = re.compile(r"\bskills?\b", re.IGNORECASE)
 #: Namespace prefixes a speaker naturally drops ("the gmail skill").
 _DROPPABLE_NAME_PREFIXES = frozenset({"plugin", "cli"})
 
-_TOKEN_RE = re.compile(r"[a-z0-9]+")
-
 
 def _name_token_sequences(name: str) -> list[tuple[str, ...]]:
     """Spoken token sequences under which a skill name is recognized."""
-    tokens = tuple(t for t in _TOKEN_RE.findall(normalize_text(name)) if t)
+    tokens = skill_name_tokens(name)
     if not tokens:
         return []
     sequences = [tokens]
@@ -135,7 +133,7 @@ def resolve_explicit_skill_request(
         if _INFO_QUESTION_OPENER_RE.match(utterance):
             # A question about the skill must be ANSWERED, never executed.
             return None
-        spoken = tuple(_TOKEN_RE.findall(normalize_text(utterance)))
+        spoken = skill_name_tokens(utterance)
         if not spoken:
             return None
 

@@ -169,9 +169,9 @@ def test_the_error_messages_used_below_classify_as_intended() -> None:
 @pytest.mark.parametrize(
     ("flags", "prefix"),
     [
-        ({"cooldown": True}, "Cost-Cooldown"),
-        ({"task": True}, "Task-Budget"),
-        ({"day": True}, "Tagesbudget"),
+        ({"cooldown": True}, "Cost cooldown"),
+        ({"task": True}, "The task budget"),
+        ({"day": True}, "The daily budget"),
     ],
 )
 async def test_budget_gate_answers_before_any_brain_is_built(flags, prefix) -> None:

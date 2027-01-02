@@ -35,7 +35,9 @@ from typing import Any, Final
 
 from dodaios.agent_chat import attachments as chat_attachments
 from dodaios.agent_chat import (
+    draft_cards,
     lead_compaction,
+    limit_resume,
     plan_review,
     seat_outcomes,
     thread_clear,
@@ -239,7 +241,7 @@ def _questions_left_open(
     }
 
 
-DECISIONS: tuple[str, ...] = ("allow", "allow_always", "deny")
+DECISIONS: tuple[str, ...] = ("allow", "allow_always", "save_draft", "deny")
 #: Where a rule from the approval card lives: the agent's own rules or this chat.
 RULE_SCOPES: tuple[str, ...] = ("agent", "chat")
 #: How far an agent rule from the card reaches: this action, or the whole app.
@@ -334,12 +336,20 @@ def resolve_runner(
 
 def session_runner(session: Any) -> str:
     """:func:`resolve_runner` for a stored chat session (its runtime included)."""
-    return resolve_runner(
+    runner = resolve_runner(
         session.provider,
         surface=session.surface,
         runtime=str(getattr(session, "runtime", "") or ""),
         account_id=str(getattr(session, "account_id", "") or ""),
     )
+    target = getattr(session, "computer_id", "")
+    if session.surface == "agent" and target and not supports_cli_runner(runner):
+        from dodaios.agent_chat.runner_cli.cloud import is_cloud_target
+
+        if not is_cloud_target(target):
+            # A seat change must never dispatch a placed turn through a local API.
+            return "unknown"
+    return runner
 
 
 #: Seats whose CLI takes a message with files into its running turn: Claude
@@ -641,7 +651,7 @@ def _current_task() -> asyncio.Task[Any] | None:
 class _Running:
     __slots__ = (
         "asks", "task", "cancel", "turn_id", "setup_task", "ready", "detached", "finished",
-        "has_output",
+        "has_output", "wake", "activity_stop",
     )
 
     def __init__(self, turn_id: str, cancel: asyncio.Event) -> None:
@@ -650,14 +660,20 @@ class _Running:
         self.task: asyncio.Task[None] | None = None
         self.setup_task: asyncio.Task[Any] | None = _current_task()
         self.ready = asyncio.Event()
+        #: Wakes a polling/reconnecting remote turn immediately (e.g. when reopened).
+        self.wake = asyncio.Event()
         #: Question cards this turn has shown (MAX_ASKS_PER_TURN).
         self.asks = 0
         #: The app is shutting down and this turn's CLI keeps running in the
-        #: turn host: the task ends without closing the turn.
+        #: turn host or remotely: the task ends without closing the turn.
         self.detached = False
         #: The turn's ``turn_finished`` is published; only its cleanup runs.
         self.finished = False
         self.has_output = False
+        self.activity_stop: Callable[[str], Awaitable[bool]] | None = None
+
+    def bind_activity_stop(self, writer: Callable[[str], Awaitable[bool]] | None) -> None:
+        self.activity_stop = writer
 
     def is_output(self, event: dict[str, Any]) -> bool:
         """Runner activity on this turn, including output that only streams live."""
@@ -689,8 +705,13 @@ class AgentChatService(
         assistant_name: Callable[[], str] | None = None,
         default_cwd: Callable[[], str] | None = None,
         bus: Callable[[], Any | None] | None = None,
+        home_lights: Callable[[], Any] | None = None,
     ) -> None:
         self.store = store
+        from dodaios.agent_chat.home_lights import HomeLightShortcuts
+        from dodaios.core.home_lights_config import HomeLightsConfig
+
+        self._home_lights = HomeLightShortcuts(home_lights or HomeLightsConfig)
         self._assistant_name = assistant_name or (lambda: DEFAULT_ASSISTANT_NAME)
         self._default_cwd = default_cwd or (lambda: str(Path.home()))
         # The app bus, resolved late (the server builds this service before
@@ -749,6 +770,7 @@ class AgentChatService(
         # The call each open card asks about (tool, arguments), and the inline
         # edits the person sent with their answer (approval_preview.py).
         self._approval_call: dict[str, tuple[str, dict[str, Any]]] = {}
+        self._approval_options: dict[str, frozenset[str]] = {}
         self._approval_edits: dict[str, dict[str, Any]] = {}
         # Claude Code "Always allow" rules, per session: the rules the CLI
         # offered, kept across turns like its own session rules in a terminal.
@@ -762,6 +784,16 @@ class AgentChatService(
         self._narrow_rules: dict[str, list[dict[str, str]]] = PersistedBags(
             self.store, "narrow", "list"
         )
+        # Timed "allow always" grants from the phone (``{tool, expires_at}``):
+        # they answer the same tool until the clock runs out, then the card
+        # asks again. Unlike the standing rules they are never widened and
+        # they die with their own expiry, not with a revocation.
+        self._timed_always: dict[str, list[dict[str, Any]]] = PersistedBags(
+            self.store, "timed", "list"
+        )
+        # The seconds a just-answered card carried a timed grant for, by
+        # approval id: the resolved event tells the chat how long the grant lives.
+        self._approval_timed: dict[str, float] = {}
         self._load_approval_memory()
         # A reversible action the executor ran for one of these chats leaves
         # its inverse in the undo ledger; the chat posts the undo notice.
@@ -794,6 +826,9 @@ class AgentChatService(
         # open for the next process instead of stopping their CLI.
         self._held_for_reattach: set[str] = set()
         self._reattach_task: Any = None
+        self._remote_reattach_task: Any = None
+        self._remote_reattach_tasks: set[asyncio.Task[None]] = set()
+        self._legacy_cloud_checked: set[tuple[str, str]] = set()
         self._retire_cli_seats()
         self._seal_orphaned_turns()
         self._restart_recovery_task: Any = None
@@ -810,6 +845,7 @@ class AgentChatService(
             "tool": self._tool_always,
             "cli": self._cli_rules,
             "narrow": self._narrow_rules,
+            "timed": self._timed_always,
         }
         for name, bag in bags.items():
             bag.load([(sid, entry) for sid, b, entry in rows if b == name])  # type: ignore[attr-defined]

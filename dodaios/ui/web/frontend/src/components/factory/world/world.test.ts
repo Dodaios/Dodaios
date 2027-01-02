@@ -120,6 +120,24 @@ describe("where a person can stand", () => {
     expect(walk.footing(2.5, 0, 2.5)).not.toBeNull();
     expect(walk.footing(3.5, 0, 3.5)).toBeNull();
   });
+
+  it("bridges small platform seams instead of snagging on a centimetre gap", () => {
+    const walk = new Walk();
+    const first = walk.deck(ORIGIN, 0, 10, 0, 3, 6, "first");
+    walk.deck(ORIGIN, 10.2, 20, 0, 3, 6, "second");
+    const moved = walk.step(9.9, 6, 1.5, 10.05, 1.5, first);
+    expect(moved).not.toBeNull();
+    expect(moved?.x).toBeCloseTo(10.05);
+    expect(moved?.footing.y).toBeCloseTo(6);
+    expect(moved?.footing.patch.tag).toBe("second");
+  });
+
+  it("finds ground below when descending from a jump", () => {
+    const walk = new Walk();
+    walk.deck(ORIGIN, 0, 10, 0, 3, 6, "deck");
+    expect(walk.groundBelow(5, 7.2, 1.5, 3)?.y).toBe(6);
+    expect(walk.groundBelow(5, 5, 1.5, 3)).toBeNull();
+  });
 });
 
 describe("the belt line", () => {

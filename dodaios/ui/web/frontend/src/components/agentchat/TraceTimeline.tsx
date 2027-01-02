@@ -1,5 +1,6 @@
 import { useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { ChevronRight, FilePlus2, FileText, FolderOpen, Globe, Image, MessagesSquare, Pencil, Search, SquareTerminal, Wrench } from "lucide-react";
+import { SkillIcon } from "@/components/icons/sectionIcons";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 import { useT } from "@/i18n";
@@ -58,7 +59,7 @@ export function timelineItems(timeline: Timeline, renderers: TimelineRenderers):
 // ── Marks ────────────────────────────────────────────────────────────────
 
 const glyph = "h-4 w-4 shrink-0";
-const GLYPHS = { command: SquareTerminal, read: FileText, list: FolderOpen, search: Search, edit: Pencil, write: FilePlus2, image: Image, web: Globe } as const;
+const GLYPHS = { command: SquareTerminal, read: FileText, list: FolderOpen, search: Search, edit: Pencil, write: FilePlus2, image: Image, web: Globe, skill: SkillIcon } as const;
 
 function cliRow(binary: string): ToolChoice {
   return {

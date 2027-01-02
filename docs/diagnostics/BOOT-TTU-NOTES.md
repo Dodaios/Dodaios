@@ -356,3 +356,10 @@ WebServer import/ctor entirely (deep refactor, out of scope).
   tested with real waits — make thresholds injectable and use 0.0 in tests
   (see test_rolling_whisper_wake_boot_warm.py). Two hours of "phantom hangs"
   were exactly this.
+
+## 2026-12-15: the window, not the wake word
+
+The work above anchored on the voice path. A later round measured what the
+person at the window waits for (first screen, first click, a coding thread)
+and changed the start order: see `docs/desktop-performance.md` and
+`scripts/bench/desktop_start.cjs`.

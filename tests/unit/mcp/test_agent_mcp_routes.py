@@ -31,6 +31,7 @@ def _mounted_app() -> FastAPI:
     """The surfaces mounted exactly as ``server.py`` mounts them."""
     app = FastAPI()
     app.mount("/api/control/mcp", build_mcp_asgi_app())
+    app.mount("/api/control/assistant-tools", build_mcp_asgi_app(tools_only=True))
     return app
 
 
@@ -91,6 +92,20 @@ def test_the_tools_url_still_serves_the_tools_surface(keyed: str) -> None:
     assert "agent_chat" not in names
 
 
+def test_the_chat_tools_alias_serves_the_same_surface(keyed: str) -> None:
+    with TestClient(_mounted_app()) as client:
+        names = _tool_names(client, "/api/control/assistant-tools/", keyed)
+
+    assert "agent_chat" not in names
+    with TestClient(_mounted_app()) as client:
+        answer = client.post(
+            "/api/control/assistant-tools/agents",
+            headers={**_MCP_HEADERS, "Authorization": f"Bearer {keyed}"},
+            json={},
+        )
+    assert answer.status_code == 404
+
+
 def test_an_unknown_surface_is_a_404_not_a_wrong_catalog(keyed: str) -> None:
     with TestClient(_mounted_app()) as client:
         answer = client.post(
@@ -105,7 +120,11 @@ def test_an_unknown_surface_is_a_404_not_a_wrong_catalog(keyed: str) -> None:
 def test_both_surfaces_demand_the_control_key() -> None:
     """Loopback does NOT bypass auth — anything on the box could open a socket."""
     with TestClient(_mounted_app()) as client:
-        for url in ("/api/control/mcp", "/api/control/mcp/agents"):
+        for url in (
+            "/api/control/mcp",
+            "/api/control/mcp/agents",
+            "/api/control/assistant-tools/",
+        ):
             answer = client.post(url, headers=_MCP_HEADERS, json={})
             assert answer.status_code == 401, url
             assert "control api key" in answer.text.lower()

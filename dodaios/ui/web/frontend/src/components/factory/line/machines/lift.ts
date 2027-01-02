@@ -116,7 +116,7 @@ export function buildLift(context: MachineContext, walk: Walk, frame: Frame, tag
   let travel = 0;
   let moving = false;
   walk.add({
-    frame, x0: x0 - 0.3, x1: x1 - 0.3, z0: WALK_Z0 + 0.15, z1: Z1 - 0.3, y0: LEVEL_1, y1: LEVEL_1, lift: () => travel, tag: `${tag}:lift`,
+    frame, x0: x0 - 0.55, x1: x1 - 0.15, z0: WALK_Z0 - 0.35, z1: Z1 - 0.15, y0: LEVEL_1, y1: LEVEL_1, lift: () => travel, tag: `${tag}:lift`,
   });
 
   const place = (part: Group, y: number) => { part.position.y = y; };

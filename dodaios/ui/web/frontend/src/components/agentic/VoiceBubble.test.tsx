@@ -492,4 +492,24 @@ describe("voice bubble", () => {
     await screen.findByTestId("voice-bubble-notice");
     expect(screen.queryByTestId("voice-bubble-notice-jump")).toBeNull();
   });
+
+  it("resizes the orb/look via mouse wheel, persists the size, and offers reset", () => {
+    const { unmount } = renderBubble();
+    const stage = screen.getByTestId("voice-orb-stage");
+    expect(stage.style.width).toBe("160px");
+    expect(screen.queryByTestId("voice-bubble-reset-size")).toBeNull();
+
+    fireEvent.wheel(stage, { deltaY: -100 });
+    expect(stage.style.width).toBe("172px");
+    expect(window.localStorage.getItem("jarvis.agenticIde.voiceBubbleSize")).toBe("144");
+    expect(screen.getByTestId("voice-bubble-reset-size")).toBeTruthy();
+
+    unmount();
+    renderBubble();
+    expect(screen.getByTestId("voice-orb-stage").style.width).toBe("172px");
+
+    fireEvent.click(screen.getByTestId("voice-bubble-reset-size"));
+    expect(screen.getByTestId("voice-orb-stage").style.width).toBe("160px");
+    expect(window.localStorage.getItem("jarvis.agenticIde.voiceBubbleSize")).toBeNull();
+  });
 });

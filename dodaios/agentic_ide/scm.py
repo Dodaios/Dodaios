@@ -21,12 +21,13 @@ import os
 import re
 import subprocess
 from dataclasses import asdict, dataclass, field
-from pathlib import Path, PurePosixPath
+from pathlib import Path
 from typing import Any, Literal
 
 from loguru import logger
 
-from dodaios.agentic_ide.git_ops import GitError
+from dodaios.agentic_ide.git_ops import GitError, local_only, require_remote_access
+from dodaios.core.path_guards import PathGuardError, validate_repo_relative_path
 from dodaios.core.process_utils import NO_WINDOW_CREATIONFLAGS
 
 _READ_TIMEOUT_S = 15.0
@@ -135,20 +136,16 @@ def _prefix(folder: Path, root: Path) -> str:
     return result.stdout.strip() if result.returncode == 0 else ""
 
 
-def _clean_paths(paths: list[str]) -> list[str]:
-    """Repository-relative paths, refusing anything that would leave the repository."""
+def _clean_paths(paths: list[str], *, allow_sensitive: bool = False) -> list[str]:
+    """Repository-relative paths, refusing traversal, ``.git/``, and protected files."""
     cleaned: list[str] = []
     for raw in paths:
-        value = (raw or "").strip().replace("\\", "/")
-        posix = PurePosixPath(value)
-        if (
-            not value
-            or posix.is_absolute()
-            or ".." in posix.parts
-            or re.match(r"^[A-Za-z]:", value)
-        ):
-            raise GitError(f"{raw!r} is not a path inside the repository.", code="invalid")
-        cleaned.append(posix.as_posix())
+        try:
+            cleaned.append(
+                validate_repo_relative_path(raw, allow_sensitive=allow_sensitive)
+            )
+        except PathGuardError as exc:
+            raise GitError(str(exc), code="invalid") from exc
     if not cleaned:
         raise GitError("No files were named.", code="invalid")
     return cleaned
@@ -211,6 +208,8 @@ class ScmStatus:
     detached: bool = False
     unborn: bool = False
     upstream: str = ""
+    local_only: bool = False
+    push_remote: str = ""
     ahead: int = 0
     behind: int = 0
     #: ``merge`` | ``rebase`` | ``cherry-pick`` | ``revert`` | ``bisect`` | ""
@@ -220,12 +219,25 @@ class ScmStatus:
     merge: list[ScmFile] = field(default_factory=list)
     staged: list[ScmFile] = field(default_factory=list)
     changes: list[ScmFile] = field(default_factory=list)
+    untracked_count: int = 0
+    untracked_files: list[str] = field(default_factory=list)
     truncated: bool = False
     #: The last commit's message, for an amend.
     head_message: str = ""
 
+    @property
+    def has_untracked(self) -> bool:
+        return self.untracked_count > 0
+
+    @property
+    def working_tree_clean(self) -> bool:
+        return not (self.merge or self.staged or self.changes or self.untracked_count)
+
     def to_dict(self) -> dict[str, Any]:
-        return asdict(self)
+        data = asdict(self)
+        data["has_untracked"] = self.has_untracked
+        data["working_tree_clean"] = self.working_tree_clean
+        return data
 
 
 _INDEX_STATUS = {
@@ -307,7 +319,10 @@ def parse_status(text: str, status: ScmStatus) -> None:
             continue
         kind = record[:1]
         if kind == "?":
-            status.changes.append(ScmFile(path=record[2:], letter="U", status="untracked"))
+            untracked_path = record[2:]
+            status.changes.append(ScmFile(path=untracked_path, letter="U", status="untracked"))
+            status.untracked_count += 1
+            status.untracked_files.append(untracked_path)
             count += 1
         elif kind == "!":
             continue
@@ -373,6 +388,8 @@ def read_status(folder: str | Path) -> ScmStatus:
     status.operation = _operation(root)
     remotes = _read(["remote"], root)
     status.remotes = [line.strip() for line in (remotes or "").splitlines() if line.strip()]
+    status.local_only = local_only(root)
+    status.push_remote = _push_remote(root, status.branch, status.remotes)
     stashes = _read(["stash", "list", "--format=%gd"], root)
     status.stashes = len([line for line in (stashes or "").splitlines() if line.strip()])
     if not status.unborn:
@@ -403,7 +420,7 @@ def stage_all(folder: str | Path, *, tracked_only: bool = False) -> None:
 def unstage(folder: str | Path, paths: list[str]) -> None:
     """Take the named files out of the index; the working tree keeps them."""
     root = repository_root(folder)
-    cleaned = _clean_paths(paths)
+    cleaned = _clean_paths(paths, allow_sensitive=True)
     if _has_head(root):
         args = ["restore", "--staged", "--pathspec-from-file=-", "--pathspec-file-nul"]
     else:
@@ -486,7 +503,7 @@ def discard_all(folder: str | Path, *, untracked: bool) -> None:
 def ignore(folder: str | Path, paths: list[str]) -> str:
     """Append the named files to the repository's ``.gitignore``; returns its path."""
     root = repository_root(folder)
-    cleaned = _clean_paths(paths)
+    cleaned = _clean_paths(paths, allow_sensitive=True)
     target = root / ".gitignore"
     existing = target.read_text(encoding="utf-8") if target.exists() else ""
     known = {line.strip() for line in existing.splitlines()}
@@ -501,6 +518,17 @@ def ignore(folder: str | Path, paths: list[str]) -> str:
 # ------------------------------------------------------------------ commit
 
 
+def _untracked_paths(root: Path) -> list[str]:
+    listed = _read(["ls-files", "-z", "--others", "--exclude-standard"], root) or ""
+    return [entry for entry in listed.split("\0") if entry]
+
+
+def _has_staged_changes(root: Path) -> bool:
+    if _has_head(root):
+        return _run(["diff", "--cached", "--quiet"], root).returncode != 0
+    return bool((_read(["ls-files", "--cached", "-z"], root) or "").strip("\0"))
+
+
 def commit(
     folder: str | Path,
     message: str,
@@ -511,17 +539,39 @@ def commit(
     signoff: bool = False,
     no_verify: bool = False,
     allow_empty: bool = False,
+    paths: list[str] | None = None,
 ) -> str:
-    """Commit the index (or every change, with ``all_changes``). Returns the short id."""
+    """Commit the index (or selected ``paths``, or every change with ``all_changes``)."""
     root = repository_root(folder)
     text = (message or "").strip()
     if not text and not amend:
         raise GitError("The commit needs a message.", code="invalid")
-    if all_changes:
+    if paths is not None and all_changes:
+        raise GitError("Cannot combine explicit paths with all_changes.", code="invalid")
+
+    selected = _clean_paths(paths) if paths is not None else None
+    if selected is not None:
+        # Stage the named paths (including untracked files) before committing
+        # strictly those paths with ``--only`` so unrelated staged work stays intact.
+        _ok(
+            [*_LITERAL, "add", "--all", "--pathspec-from-file=-", "--pathspec-file-nul"],
+            root,
+            what="stage the selected changes",
+            stdin=_pathspec(selected),
+        )
+    elif all_changes:
         _ok(["add", "--all" if include_untracked else "--update"], root, what="stage the changes")
-    nothing = _run(["diff", "--cached", "--quiet"], root).returncode == 0 and _has_head(root)
-    if nothing and not amend and not allow_empty:
+
+    if selected is None and not _has_staged_changes(root) and not amend and not allow_empty:
+        untracked = _untracked_paths(root)
+        if untracked:
+            raise GitError(
+                f"There are no staged changes to commit "
+                f"({len(untracked)} untracked file(s) not staged).",
+                code="clean",
+            )
         raise GitError("There are no staged changes to commit.", code="clean")
+
     args = ["commit", "--cleanup=strip"]
     if amend:
         args.append("--amend")
@@ -537,6 +587,10 @@ def commit(
         stdin = text + "\n"
     else:
         args.append("--no-edit")
+    if selected is not None:
+        if _has_head(root):
+            args.append("--only")
+        args.extend(["--", *selected])
     _ok(args, root, what="commit", timeout=_COMMIT_TIMEOUT_S, stdin=stdin)
     return _ok(["rev-parse", "--short", "HEAD"], root, what="read the new commit").strip()
 
@@ -597,10 +651,24 @@ def _remotes(root: Path) -> list[str]:
     return [line.strip() for line in (_read(["remote"], root) or "").splitlines() if line.strip()]
 
 
+def _push_remote(root: Path, branch: str, remotes: list[str]) -> str:
+    """Use Git's own push-remote selection, including triangular workflows."""
+    if not remotes:
+        return ""
+    if branch:
+        result = _read(
+            ["for-each-ref", "--format=%(push:remotename)", f"refs/heads/{branch}"], root
+        )
+        if result and result.strip():
+            return result.strip() if result.strip() in remotes else ""
+    return "origin" if "origin" in remotes else remotes[0]
+
+
 def fetch(
     folder: str | Path, *, remote: str = "", prune: bool = False, all_remotes: bool = False
 ) -> None:
     root = repository_root(folder)
+    require_remote_access(root)
     args = ["fetch"]
     if prune:
         args.append("--prune")
@@ -618,6 +686,7 @@ def pull(folder: str | Path, *, rebase: bool = False, remote: str = "", branch: 
     then show under Merge Changes, the same as in a terminal.
     """
     root = repository_root(folder)
+    require_remote_access(root)
     if not _current_branch(root):
         raise GitError("Check out a branch before pulling.", code="detached")
     args = ["pull", "--rebase" if rebase else "--no-rebase"]
@@ -638,9 +707,11 @@ def push(
     remote: str = "",
     force: bool = False,
     tags: bool = False,
+    reviewed_branch: str = "",
 ) -> str:
     """Push the current branch; the first push (or ``remote``) sets the upstream."""
     root = repository_root(folder)
+    require_remote_access(root)
     branch = _current_branch(root)
     if not branch:
         raise GitError("Check out a branch before pushing.", code="detached")
@@ -648,17 +719,36 @@ def push(
     if not remotes:
         raise GitError("This repository has no remote to push to.", code="no_remote")
     upstream = _upstream(root)
+    if reviewed_branch:
+        # Send just the reviewed ref. A configured push refspec could otherwise send more.
+        if (
+            branch != reviewed_branch
+            or not remote
+            or remote not in remotes
+            or remote.startswith("-")
+        ):
+            raise GitError("Review the branch and destination again.", code="changed")
+        ref = f"refs/heads/{branch}"
+        options = [] if upstream else ["--set-upstream"]
+        _ok(
+            ["push", *options, remote, f"{ref}:{ref}"],
+            root,
+            what="push",
+            timeout=_NETWORK_TIMEOUT_S,
+            code="network",
+        )
+        return f"{remote}/{branch}"
     args = ["push"]
     if force:
         args.append("--force-with-lease")
     if tags:
         args.append("--follow-tags")
+    target = _remote_name(root, remote) if remote else _push_remote(root, branch, remotes)
+    if not target or target.startswith("-"):
+        raise GitError("The configured push remote is unavailable.", code="no_remote")
     if upstream and not remote:
         _ok(args, root, what="push", timeout=_NETWORK_TIMEOUT_S, code="network")
-        return upstream
-    target = (
-        _remote_name(root, remote) if remote else ("origin" if "origin" in remotes else remotes[0])
-    )
+        return upstream if upstream.startswith(target + "/") else f"{target}/{branch}"
     _ok(
         [*args, "--set-upstream", target, branch],
         root,
@@ -671,6 +761,7 @@ def push(
 
 def push_tags(folder: str | Path, *, remote: str = "") -> None:
     root = repository_root(folder)
+    require_remote_access(root)
     remotes = _remotes(root)
     if not remotes:
         raise GitError("This repository has no remote to push to.", code="no_remote")
@@ -992,6 +1083,40 @@ def _parse_log(text: str) -> list[GraphCommit]:
 
 
 _LOG_FORMAT = f"--format=%H{_UNIT}%P{_UNIT}%an{_UNIT}%ae{_UNIT}%at{_UNIT}%D{_UNIT}%s{_RECORD}"
+
+
+def thread_commits(folder: str | Path, ids: set[str]) -> list[GraphCommit]:
+    """Resolve abbreviated ids across worktrees without walking any branch."""
+    if not ids:
+        return []
+    root = repository_root(folder)
+    objects = _ok(
+        ["cat-file", "--batch-check=%(objectname) %(objecttype)"],
+        root,
+        stdin="\n".join(sorted(ids)) + "\n",
+        what="resolve thread commits",
+    )
+    # Missing, ambiguous and non-commit objects must never default to HEAD.
+    shas = {line.split()[0] for line in objects.splitlines() if line.endswith(" commit")}
+    if not shas:
+        return []
+    text = _ok(
+        ["log", "--no-walk", "--no-decorate", _LOG_FORMAT, "--stdin"],
+        root,
+        stdin="\n".join(sorted(shas)) + "\n",
+        what="read thread commits",
+    )
+    return _parse_log(text)
+
+
+def commit_count(folder: str | Path) -> int:
+    """Count the current checkout's history without reading a page of commit details."""
+    root = repository_root(folder)
+    # A new repository has no HEAD yet. Other read failures must not look like zero.
+    text = _read(["rev-list", "--count", "--ignore-missing", "HEAD", "--"], root)
+    if not text or not text.strip().isdecimal():
+        raise GitError("Git could not count the commits.", code="failed")
+    return int(text.strip())
 
 
 def graph(

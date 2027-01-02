@@ -2,7 +2,10 @@ import { act, cleanup, render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const motion = vi.hoisted(() => ({ reduced: false }));
-vi.mock("framer-motion", () => ({ useReducedMotion: () => motion.reduced }));
+vi.mock("@/lib/windowActivity", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/lib/windowActivity")>()),
+  usePrefersReducedMotion: () => motion.reduced,
+}));
 
 import { PetSprite, integerScaleFor, spriteFrameAt } from "@/components/pets/PetSprite";
 import { resolvePetAnimation, type PetAnimation } from "@/lib/petStates";

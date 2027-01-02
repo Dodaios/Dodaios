@@ -140,7 +140,10 @@ async def test_the_manager_redacts_any_channel_error(caplog: pytest.LogCaptureFi
     assert FAKE_TOKEN not in (await manager._start_safe("leaky") or "")
 
 
-async def test_send_failures_log_no_token_and_no_chat(caplog: pytest.LogCaptureFixture) -> None:
+async def test_send_failures_log_no_token_and_no_chat(
+    caplog: pytest.LogCaptureFixture, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("DODAIOS_TELEGRAM_OWNER_ID", "55501234")
     class _Bot:
         async def send_message(self, **_k: Any) -> None:
             raise httpx.ConnectError(f"https://api.telegram.org/bot{FAKE_TOKEN}/sendMessage")

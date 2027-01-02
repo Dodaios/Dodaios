@@ -31,7 +31,7 @@
  */
 import { Suspense, lazy, useCallback, useDeferredValue, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
-import { Loader2, Maximize2, PanelRight, PanelRightClose, X } from "lucide-react";
+import { Loader2, Maximize2, PanelLeft, PanelLeftClose } from "lucide-react";
 
 import { AgentChatStoreProvider } from "@/components/agentchat/AgentChatStoreContext";
 import { PaneResizer } from "@/components/layout/PaneResizer";
@@ -52,7 +52,7 @@ import { useEventStore } from "@/store/events";
 import { useNodePeek, type LentConversation, type NodePeekRequest } from "@/store/nodePeek";
 import { EmptyStage, Stage, isTypingTarget, visualOf, type StageChrome } from "@/views/VisualizationView";
 import { moveKeepingPlace } from "./moveKeepingPlace";
-import { LIVE_WINDOW_IN_CLASS, PEEK_FRAME_CLASS, PEEK_SCRIM_CLASS, framedFirst } from "./peekFrame";
+import { LIVE_WINDOW_IN_CLASS, PEEK_FRAME_CLASS, PEEK_HOST_CLASS, framedFirst } from "./peekFrame";
 import {
   CHAT_DEFAULT_WIDTH,
   CHAT_MIN_WIDTH,
@@ -189,7 +189,7 @@ export default function NodePeekWindow({ peek }: { peek: NodePeekRequest }) {
     defaultSize: CHAT_DEFAULT_WIDTH,
     min: CHAT_MIN_WIDTH,
     max: maxChat,
-    handle: "start",
+    handle: "end",
     collapseBelow: CHAT_COLLAPSE_BELOW,
     onCollapse: hideChat,
   });
@@ -233,8 +233,8 @@ export default function NodePeekWindow({ peek }: { peek: NodePeekRequest }) {
     return () => window.removeEventListener("keydown", onKey);
   }, [confirming, editorOpen, requestClose, step]);
 
-  // Focus comes into the window when it opens and goes back where it was. A
-  // window that opened by itself takes none: the person may be typing.
+  // Focus comes into the panel when opened by a click and goes back where it was.
+  // An auto-opened panel takes none: the person may be typing.
   useEffect(() => {
     if (peek.auto) return;
     const before = document.activeElement instanceof HTMLElement ? document.activeElement : null;
@@ -242,11 +242,10 @@ export default function NodePeekWindow({ peek }: { peek: NodePeekRequest }) {
     return () => {
       if (before?.isConnected) before.focus({ preventScroll: true });
     };
-    // Only when the window opens.
+    // Only when the panel opens.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
   const host = useRef<HTMLDivElement>(null);
-  useEffect(() => keepFocusInside(host, frame), []);
 
   /* --- the stage's bar --------------------------------------------------- */
 
@@ -258,13 +257,11 @@ export default function NodePeekWindow({ peek }: { peek: NodePeekRequest }) {
     },
     [narrow, setChatOpen, chat],
   );
-  /* One close button, in the window's top right corner: on the conversation's
-   * header while that column stands beside the node, on the node's bar else. */
-  const chatBeside = showChat && !narrow;
+  /* One close button, always in the top-right corner of the docked node panel. */
   const chrome: StageChrome = useMemo(
     () => ({
       layout: "window",
-      closeButton: !chatBeside,
+      closeButton: true,
       onAskChange: askChange,
       trailing: (
         <>
@@ -287,12 +284,12 @@ export default function NodePeekWindow({ peek }: { peek: NodePeekRequest }) {
             data-testid="node-peek-chat-toggle"
             className={cn(ROUND_BUTTON, showChat && "bg-secondary text-foreground")}
           >
-            {showChat ? <PanelRightClose aria-hidden /> : <PanelRight aria-hidden />}
+            {showChat ? <PanelLeftClose aria-hidden /> : <PanelLeft aria-hidden />}
           </button>
         </>
       ),
     }),
-    [askChange, openInNodes, toggleChat, showChat, chatBeside, t],
+    [askChange, openInNodes, toggleChat, showChat, t],
   );
   const openMade = useCallback((next: NodeCard) => {
     if (next.path === null) return;
@@ -311,25 +308,57 @@ export default function NodePeekWindow({ peek }: { peek: NodePeekRequest }) {
   const failed = outputs.isError && nodes.isError;
 
   return (
-    <div ref={host} className="fixed inset-0 z-[60]" data-testid="node-peek">
-      <div
-        aria-hidden
-        onClick={requestClose}
-        data-testid="node-peek-scrim"
-        className={PEEK_SCRIM_CLASS}
-      />
+    <div ref={host} className={PEEK_HOST_CLASS} data-testid="node-peek">
       <div
         ref={frame}
-        role="dialog"
-        aria-modal="true"
+        role="region"
         aria-label={title || t("nodes.peek.window")}
         tabIndex={-1}
         data-testid="node-peek-window"
+        data-docked="true"
         data-narrow={narrow ? "true" : "false"}
         data-auto={peek.auto ? "true" : undefined}
-        className={cn(PEEK_FRAME_CLASS, opensByItself && LIVE_WINDOW_IN_CLASS)}
+        className={PEEK_FRAME_CLASS}
       >
-        <section className="relative flex min-h-0 min-w-0 flex-1 flex-col" data-testid="node-peek-stage">
+        {showChat && (
+          <aside
+            id="node-peek-chat"
+            data-testid="node-peek-chat"
+            style={narrow ? undefined : { width: pane.size }}
+            className={cn(
+              "flex min-h-0 shrink-0 flex-col border-r border-border bg-background",
+              narrow && "absolute inset-y-0 left-0 z-40 w-[min(100%,420px)] shadow-float animate-in slide-in-from-left-6 fade-in-0 duration-200",
+            )}
+          >
+            <PeekChat
+              chat={chat}
+              borrowed={borrowed}
+              ready={borrowed !== null ? painted : drawHere}
+              onHide={narrow ? hideChat : null}
+            />
+          </aside>
+        )}
+        {showChat && !narrow && (
+          <PaneResizer
+            orientation="vertical"
+            onPointerDown={pane.startResize}
+            onDoubleClick={pane.reset}
+            // The conversation stands on the left: right makes it wider.
+            onNudge={(delta) => pane.nudge(delta)}
+            valueNow={pane.size}
+            valueMin={CHAT_MIN_WIDTH}
+            valueMax={maxChat}
+            controls="node-peek-chat"
+            active={pane.isResizing}
+            title={t("nodes.peek.resize")}
+            testId="node-peek-resizer"
+            className="-mx-[3px]"
+          />
+        )}
+        <section
+          className={cn("relative flex min-h-0 min-w-0 flex-1 flex-col", opensByItself && LIVE_WINDOW_IN_CLASS)}
+          data-testid="node-peek-stage"
+        >
           {visual === null && run === null ? (
             <>
               <StageBar
@@ -371,42 +400,6 @@ export default function NodePeekWindow({ peek }: { peek: NodePeekRequest }) {
             />
           )}
         </section>
-        {showChat && !narrow && (
-          <PaneResizer
-            orientation="vertical"
-            onPointerDown={pane.startResize}
-            onDoubleClick={pane.reset}
-            // The conversation is right of its seam: left makes it wider.
-            onNudge={(delta) => pane.nudge(-delta)}
-            valueNow={pane.size}
-            valueMin={CHAT_MIN_WIDTH}
-            valueMax={maxChat}
-            controls="node-peek-chat"
-            active={pane.isResizing}
-            title={t("nodes.peek.resize")}
-            testId="node-peek-resizer"
-            className="-mx-[3px]"
-          />
-        )}
-        {showChat && (
-          <aside
-            id="node-peek-chat"
-            data-testid="node-peek-chat"
-            style={narrow ? undefined : { width: pane.size }}
-            className={cn(
-              "flex min-h-0 shrink-0 flex-col bg-background",
-              narrow && "absolute inset-y-0 right-0 z-40 w-[min(100%,420px)] border-l border-border shadow-float animate-in slide-in-from-right-6 fade-in-0 duration-200",
-            )}
-          >
-            <PeekChat
-              chat={chat}
-              borrowed={borrowed}
-              ready={borrowed !== null ? painted : drawHere}
-              onHide={narrow ? hideChat : null}
-              onClose={requestClose}
-            />
-          </aside>
-        )}
       </div>
     </div>
   );
@@ -452,7 +445,6 @@ function PeekChat({
   borrowed,
   ready,
   onHide,
-  onClose,
 }: {
   chat: AgentChatStoreHook;
   /** The conversation is on the page behind the window and is moved here; null when it is not. */
@@ -461,8 +453,6 @@ function PeekChat({
   ready: boolean;
   /** Over the node (a narrow window): the header puts the column away. Null beside it. */
   onHide: (() => void) | null;
-  /** Beside the node, the header carries the window's close button. */
-  onClose: () => void;
 }) {
   const t = useT();
   const assistantName = useEventStore((s) => s.assistantName);
@@ -477,7 +467,7 @@ function PeekChat({
             {name || t("nodes.peek.conversation")}
           </span>
         </div>
-        {onHide !== null ? (
+        {onHide !== null && (
           <button
             type="button"
             onClick={onHide}
@@ -486,18 +476,7 @@ function PeekChat({
             data-testid="node-peek-chat-hide"
             className={ROUND_BUTTON}
           >
-            <PanelRightClose aria-hidden />
-          </button>
-        ) : (
-          <button
-            type="button"
-            onClick={onClose}
-            aria-label={t("visualization.close")}
-            title={t("visualization.close")}
-            data-testid="node-peek-close"
-            className={ROUND_BUTTON}
-          >
-            <X aria-hidden />
+            <PanelLeftClose aria-hidden />
           </button>
         )}
       </header>
@@ -630,26 +609,4 @@ function UnsentComments({
       </div>
     </div>
   );
-}
-
-/**
- * Focus that lands in the app behind the window (a Tab past the window's
- * last control) comes back into the window. Everything portaled to <body>
- * (menus, dialogs, toasts) is outside the app's root and so left alone, and
- * so is the window caption, whose buttons must keep working.
- */
-function keepFocusInside(
-  host: { current: HTMLElement | null },
-  frame: { current: HTMLElement | null },
-): () => void {
-  const onFocusIn = (event: FocusEvent) => {
-    const target = event.target;
-    const shell = host.current?.parentElement;
-    if (!(target instanceof Element) || !frame.current || !shell) return;
-    if (frame.current.contains(target) || !shell.contains(target)) return;
-    if (target.closest('[data-testid="window-caption"]')) return;
-    frame.current.focus({ preventScroll: true });
-  };
-  document.addEventListener("focusin", onFocusIn);
-  return () => document.removeEventListener("focusin", onFocusIn);
 }

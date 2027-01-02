@@ -126,7 +126,14 @@ def resolve_paste_chord(name: str = "auto") -> tuple[str, list[str]]:
 
 
 def foreground_is_this_app() -> bool | None:
-    """Is the window in front owned by THIS process (or its children)?
+    """Is the window in front one of this app's own windows?
+
+    The window can belong to another process than this one: the desktop shell
+    may draw the interface in a child process, which registers itself in
+    ``dodaios.platform.own_windows``. Comparing with ``os.getpid()`` alone
+    called the app's own window a foreign program there, so a dictation into
+    the app was pasted with a keystroke instead of being written into the
+    field by the app itself.
 
     Used to resolve ``[dictation].target = "auto"``: when Jarvis itself is in
     front, the transcript belongs in the app's own input box, because inserting
@@ -144,8 +151,9 @@ def foreground_is_this_app() -> bool | None:
         return None
     try:
         import ctypes  # noqa: PLC0415 — lazy (HN-7)
-        import os  # noqa: PLC0415
         from ctypes import wintypes  # noqa: PLC0415
+
+        from dodaios.platform.own_windows import owns_window_pid  # noqa: PLC0415
 
         user32 = ctypes.WinDLL("user32", use_last_error=True)
         user32.GetForegroundWindow.argtypes = []
@@ -163,7 +171,7 @@ def foreground_is_this_app() -> bool | None:
         user32.GetWindowThreadProcessId(hwnd, ctypes.byref(pid))
         if not pid.value:
             return None
-        return pid.value == os.getpid()
+        return owns_window_pid(int(pid.value))
     except Exception:  # noqa: BLE001 — an unreadable foreground is "unknown"
         log.debug("could not read the foreground window's owner", exc_info=True)
         return None
@@ -448,12 +456,7 @@ def _insert_text(
 
     # 2. Park the text. This happens before ANY keystroke, so it is the one
     #    guarantee that survives every silent-failure path below.
-    parked = False
-    try:
-        parked = bool(clipboard.write_text(text))
-    except Exception:  # noqa: BLE001
-        log.warning("clipboard write failed", exc_info=True)
-        parked = False
+    parked = _park(clipboard, text)
 
     if not parked and method != "type":
         return InsertResult(
@@ -563,6 +566,19 @@ def _insert_text(
     if verified is not None:
         return verified
 
+    # The offer route did not run, or gave the clipboard up before any key was
+    # sent (another program wrote to it meanwhile). The text goes back on the
+    # clipboard, so the plain route below pastes it instead of the newer copy.
+    if not _park_again_after_takeover(clipboard, text):
+        return InsertResult(
+            status="unavailable",
+            detail=(
+                "The text could not be placed on the clipboard, so it cannot be "
+                "inserted here. It is still in the dictation history."
+            ),
+            clipboard_holds_text=False,
+        )
+
     chord_name, chord = resolve_paste_chord(paste_chord)
     if delay_ms > 0:
         # Load-bearing: without it the target app can still be holding the
@@ -583,10 +599,7 @@ def _insert_text(
             ),
             clipboard_holds_text=parked,
         )
-    if delay_after_ms > 0:
-        # Equally load-bearing in the other direction: restoring too early
-        # snatches the text away before the target app has read it.
-        time.sleep(delay_after_ms / 1000.0)
+    _wait_after_chord(delay_after_ms, chord_name, restore_clipboard, previous)
 
     first = _first_paste_after_grant_result(
         parked=parked, method=f"clipboard+{chord_name}", chord_name=chord_name
@@ -626,9 +639,78 @@ def _insert_text(
     )
 
 
+def _park(clipboard_module: object, text: str) -> bool:
+    """Put ``text`` on the clipboard; ``False`` (and a log line) when that fails."""
+    try:
+        return bool(clipboard_module.write_text(text))  # type: ignore[attr-defined]
+    except Exception:  # noqa: BLE001
+        log.warning("clipboard write failed", exc_info=True)
+        return False
+
+
+def _park_again_after_takeover(clipboard_module: object, text: str) -> bool:
+    """Make sure the clipboard holds ``text`` before the plain paste route.
+
+    On Windows the offer route may have given the clipboard up to another
+    program. ``True`` when the text is (again) on the clipboard.
+    """
+    if os.name != "nt" or _clipboard_still_holds(clipboard_module, text):
+        return True
+    return _park(clipboard_module, text)
+
+
+def _wait_after_chord(
+    delay_after_ms: int, chord_name: str, restore_clipboard: bool, previous: str | None
+) -> None:
+    """Give the target time to read the clipboard after the paste shortcut.
+
+    Load-bearing: when the earlier content is about to be put back, restoring
+    too early snatches the text away before the target has read it. That case
+    waits at least ``PASTE_SETTLE_S``, however short the configured delay is.
+    """
+    will_restore = (
+        os.name != "nt"
+        and paste_chord_is_curated(chord_name)
+        and restore_clipboard
+        and previous is not None
+        and not _FIRST_PASTE_AFTER_GRANT.is_set()
+    )
+    after_s = delay_after_ms / 1000.0
+    if will_restore:
+        after_s = max(after_s, PASTE_SETTLE_S)
+    if after_s > 0:
+        time.sleep(after_s)
+
+
+def _let_the_target_read(
+    offer: object, *, sent: bool, restore_text: str | None, chord_at: float
+) -> None:
+    """Hold an offer open until its end can no longer disturb the paste.
+
+    Ending the offer changes the clipboard in two cases: the earlier content
+    is put back, or nobody has read the text yet and it is written out now.
+    Either one must wait until the target has had time to read. An offer whose
+    text a reader already has ends without a trace and needs no wait.
+    """
+    if not sent or getattr(offer, "lost_ownership", False):
+        return
+    if restore_text is None and getattr(offer, "rendered", False):
+        return
+    remaining = chord_at + PASTE_SETTLE_S - time.monotonic()
+    if remaining > 0:
+        time.sleep(remaining)
+
+
 # A missing render event never proves a failed paste. Slow applications and
 # clipboard watchers can both consume the same offer without another event.
 PASTE_READ_WAIT_S: float = 0.35
+
+#: How long the clipboard is left alone after the paste shortcut went out,
+#: before anything that changes it (putting the earlier content back, or
+#: writing out text nobody has read yet). The target reads the clipboard some
+#: milliseconds AFTER the keystroke, more than once, and a change in between
+#: makes it paste nothing or the earlier content.
+PASTE_SETTLE_S: float = 0.4
 
 #: How long a paste waits for a modifier key that is still down. Long enough
 #: for the fingers of somebody who just let go of the dictation key, short
@@ -760,23 +842,23 @@ def _insert_windows_verified(
     read = None
     restore_text = None
     lost_ownership = False
+    chord_at = 0.0
     try:
         if not offer.start():
             return None
         if delay_ms > 0:
             time.sleep(delay_ms / 1000.0)
         blocked = _input_block_reason(target)
-        if blocked or offer.lost_ownership:
-            return InsertResult(
-                "clipboard_only" if not offer.lost_ownership else "unavailable",
-                blocked or (
-                    "The clipboard changed before pasting. "
-                    "Recover the text from dictation history."
-                ),
-                not offer.lost_ownership,
-            )
+        if offer.lost_ownership:
+            # Another program wrote to the clipboard while the offer waited.
+            # No key has been sent, so the plain route can still deliver.
+            log.info("dictation paste: the clipboard was taken over; using the plain route")
+            return None
+        if blocked:
+            return InsertResult("clipboard_only", blocked, True)
         early_render = any(item.observed == "render" for item in offer.reads())
         sent_at = offer.elapsed()
+        chord_at = time.monotonic()
         # Mark before sending: an exception may follow partial input. Never
         # fall back to another chord after input could have reached the app.
         sent = True
@@ -802,6 +884,7 @@ def _insert_windows_verified(
         if not sent:
             return None
     finally:
+        _let_the_target_read(offer, sent=sent, restore_text=restore_text, chord_at=chord_at)
         offer.stop(restore_text=restore_text)
         lost_ownership = offer.lost_ownership
 

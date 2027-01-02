@@ -9,6 +9,7 @@ mono PCM at 16 kHz and emits the same format at 24 kHz.
 from __future__ import annotations
 
 import asyncio
+import json
 import logging
 import time
 from collections.abc import AsyncIterator
@@ -18,7 +19,7 @@ from uuid import uuid4
 
 log = logging.getLogger(__name__)
 
-_MODEL = "gemini-3.1-flash-live-preview"
+_MODEL = "gemini-4-live"
 _INPUT_RATE = 16_000
 _OUTPUT_RATE = 24_000
 
@@ -873,11 +874,20 @@ class _GeminiLiveSession:
         # session. ``instructions`` is the block whose changing parts arrive
         # below as the delta.
         del instructions, tools
+        raw_lang = str(language or "").strip()
+        lang_key = raw_lang.lower().replace("_", "-").split("-", 1)[0]
+        _display_names = {
+            "en": "English", "de": "German", "es": "Spanish", "pt": "European Portuguese",
+            "fr": "French", "it": "Italian", "nl": "Dutch", "pl": "Polish",
+            "ru": "Russian", "ja": "Japanese", "ko": "Korean", "zh": "Chinese",
+            "tr": "Turkish", "ar": "Arabic", "hi": "Hindi", "vi": "Vietnamese",
+        }
+        lang_label = _display_names.get(lang_key, raw_lang)
         self._note_steering(
             "language",
-            str(language or ""),
+            raw_lang,
             "Output language pin: speak every following reply in this "
-            f"language only: {language}.",
+            f"language only: {lang_label}.",
         )
         turn_text = str(turn_directive or "")
         self._note_steering("turn", turn_text, turn_text)
@@ -1103,15 +1113,40 @@ def _sanitize_schema_for_gemini(schema: Any, *, tool_name: str = "") -> Any:
                     concrete[0],
                     tool_name or "unknown",
                 )
-        elif key == "enum" and isinstance(value, (list, tuple)):
-            # Gemini declares enum members as strings; an integer member is
-            # the same class of validation failure as a union type.
-            sanitized[key] = [str(entry) for entry in value]
         else:
             sanitized[key] = value
     if nullable_from_type:
         sanitized["nullable"] = True
+    if "enum" in sanitized:
+        sanitized = _string_only_enum(sanitized)
     return sanitized
+
+
+def _string_only_enum(schema: dict[str, Any]) -> dict[str, Any]:
+    """Gemini takes ``enum`` only on a string type, with string members.
+
+    An integer enum (the clip tool's ``fps``: 24, 30, 60) failed the whole
+    config (#2103), and stringified members on an integer type are refused
+    by the API ("only allowed for STRING type"). A numeric node keeps its
+    type and names the values in its description; an untyped one becomes a
+    string enum; a ``null`` member becomes ``nullable``.
+    """
+    out = dict(schema)
+    raw = out.pop("enum")
+    if not isinstance(raw, (list, tuple)):
+        return out
+    values = [entry for entry in raw if entry is not None]
+    if len(values) != len(raw):
+        out["nullable"] = True
+    words = [entry if isinstance(entry, str) else json.dumps(entry) for entry in values]
+    if not words:
+        return out
+    if str(out.setdefault("type", "string")).lower() == "string":
+        out["enum"] = words
+    else:
+        listed = "One of: " + ", ".join(words) + "."
+        out["description"] = " ".join(filter(None, [str(out.get("description") or ""), listed]))
+    return out
 
 
 def _sanitize_declarations(

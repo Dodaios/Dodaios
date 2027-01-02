@@ -51,6 +51,9 @@ class CURun:
     result_text: str = ""
     #: CancelToken while the run is active; cleared when it ends.
     token: Any = None
+    #: Set when a stop was requested before the harness attached a live token.
+    cancel_requested: bool = False
+    cancel_reason: str = ""
 
     def snapshot(self) -> dict[str, Any]:
         """JSON-safe public view (never exposes the token)."""
@@ -84,12 +87,19 @@ def register_run(
 ) -> None:
     """Record a mission the moment its cancel token exists (status queued)."""
     try:
+        prev = _RUNS.get(mission_id)
+        pending_cancel = bool(prev is not None and prev.cancel_requested)
+        pending_reason = prev.cancel_reason if prev is not None else ""
         _RUNS[mission_id] = CURun(
             mission_id=mission_id,
             goal=str(goal or "")[:500],
             source=str(source or "app"),
             token=token,
+            cancel_requested=pending_cancel,
+            cancel_reason=pending_reason,
         )
+        if pending_cancel and token is not None:
+            token.cancel(pending_reason or "api_cancel")
         _evict_if_needed()
     except Exception:  # noqa: BLE001 — the registry must never break a mission
         log.debug("cu run register failed", exc_info=True)
@@ -129,12 +139,40 @@ def cancel_run(mission_id: str, reason: str = "api_cancel") -> bool:
     run = _RUNS.get(mission_id)
     if run is None or run.status in TERMINAL_STATUSES or run.token is None:
         return False
+    run.cancel_requested = True
+    run.cancel_reason = reason
     try:
         run.token.cancel(reason)
     except Exception:  # noqa: BLE001 — a broken token must not 500 the API
         log.debug("cu run cancel failed", exc_info=True)
         return False
     return True
+
+
+def request_stop(mission_id: str, reason: str = "home_stop") -> tuple[str, bool]:
+    """Idempotent stop for one run.
+
+    Returns ``(state, newly_stopped)`` where ``state`` is:
+    - ``"not_found"`` when ``mission_id`` is unknown,
+    - the terminal status (e.g. ``"finished"`` / ``"cancelled"``) with
+      ``newly_stopped=False`` when already terminal,
+    - ``"stopping"`` when the run is active (whether the live token fired now
+      or was armed before the harness attached one).
+    """
+    run = _RUNS.get(mission_id)
+    if run is None:
+        return "not_found", False
+    if run.status in TERMINAL_STATUSES:
+        return run.status, False
+    already = run.cancel_requested
+    run.cancel_requested = True
+    run.cancel_reason = reason
+    if run.token is not None:
+        try:
+            run.token.cancel(reason)
+        except Exception:  # noqa: BLE001  # broad-except: broken token must not 500 stop API
+            log.debug("cu run stop failed", exc_info=True)
+    return "stopping", not already
 
 
 def cancel_all_runs(reason: str = "api_cancel") -> int:

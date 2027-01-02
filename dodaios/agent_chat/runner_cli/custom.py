@@ -42,9 +42,31 @@ def plan_dsh(
     """
     prompt = _identity_message("dsh-cli", prompt, identity, resume)
     prefix = _rc.dsh_argv_prefix()
-    argv = [*prefix, "--profile", "headless", _argv_prompt(prefix, prompt)]
+    argv = [*prefix, "--profile", "headless", "--", _argv_prompt(prefix, prompt)]
     env = _rc._registry_env("deepseek-harness", _rc._account_env("deepseek-harness"))
     return CliPlan(argv, env, None, "text", None)
+
+
+def can_resume_custom(provider: str) -> bool:
+    """A session placeholder can assign an ID even without a command to reopen it."""
+    from dodaios.agent_chat.catalog import CUSTOM_ROW_PREFIX
+    from dodaios.workspace import custom_clis
+
+    entry = custom_clis.get_custom_cli(provider.removeprefix(CUSTOM_ROW_PREFIX))
+    return bool(entry and entry.headless_resume)
+
+
+def _validate_prompt_slot(template: str) -> None:
+    """Keep the request out of the executable name and send it at most once."""
+    from dodaios.workspace import custom_clis
+
+    words = custom_clis.split_command(template)
+    binary = next((w for w in words if not custom_clis._is_assignment(w)), "")
+    if "{prompt}" in binary or sum(word.count("{prompt}") for word in words) > 1:
+        raise CliUnavailable(
+            "Use {prompt} only once as a command argument, "
+            "or omit it to read the message on stdin."
+        )
 
 
 def plan_custom_cli(
@@ -54,6 +76,7 @@ def plan_custom_cli(
     prompt: str,
     cwd: Path,
     resume: str | None = None,
+    identity: dodaios_harness.Identity | None = None,
     **_unused: Any,
 ) -> CliPlan:
     """A CLI the user added (``dodaios.workspace.custom_clis``), run headless.
@@ -78,7 +101,9 @@ def plan_custom_cli(
             "This CLI no longer has a headless command. Re-add it in the CLI wizard."
         )
     resuming = bool(resume and entry.headless_resume)
+    prompt = _identity_message("custom-cli", prompt, identity, resume if resuming else None)
     template = entry.headless_resume if resuming else entry.headless_command
+    _validate_prompt_slot(template)
     chosen = (
         str(resume)
         if resuming
@@ -95,6 +120,15 @@ def plan_custom_cli(
     if binary is None:
         raise CliUnavailable(f"{entry.display_name} ({argv[0]}) is not installed or not on PATH.")
     argv[0] = binary
+    if not on_stdin:
+        safe_prompt = _argv_prompt([binary], prompt)
+        if safe_prompt != prompt:
+            argv, _ = custom_clis.expand_template(template, prompt=safe_prompt, session=chosen)
+            while argv and custom_clis._is_assignment(argv[0]):  # noqa: SLF001
+                argv.pop(0)
+            argv[0] = binary
     env = _rc._registry_env(entry.id, _rc._account_env(entry.id))
     env.update(overrides)
-    return CliPlan(argv, env, prompt if on_stdin else None, "text", chosen or None)
+    return CliPlan(
+        argv, env, prompt if on_stdin else None, "text", chosen if entry.headless_resume else None
+    )

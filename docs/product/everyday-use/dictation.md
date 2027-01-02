@@ -8,20 +8,21 @@ order: 8
 diataxis: howto
 status: active
 owner: maintainers
-last_reviewed: 2026-11-13
+last_reviewed: 2026-12-28
 phase: "-"
 audience: end-user
 tags: [dictation, speech-recognition, microphone, shortcuts, privacy, accessibility]
 related: [voice-conversations, speech-dictionary, providers-and-api-keys, privacy-and-local-data]
 ---
 
-Dictation turns speech into text at the cursor in desktop apps and Dodaios. It does not ask the assistant to answer. If insertion is blocked, your
-transcript stays on the clipboard and in the history on the **Dictation** tab.
+Dictation turns speech into text at the cursor in desktop apps and Dodaios. It
+does not ask the assistant to answer. If insertion is blocked, your transcript
+stays on the clipboard and in the history on the **Dictation** tab.
 
 ## Before You Start
 
 - Keep the Dodaios desktop app running and allow microphone access.
-- In your assistant-named **Voice** section, choose **API Keys** and select a
+- Open **Voice** in the sidebar, choose **API Keys**, and select a
   ready provider under **Speech to text**.
 - Place the cursor in an editable field. Password and protected fields may
   block automatic typing.
@@ -48,9 +49,11 @@ target field focused, or return to it before stopping.
 
 ### Dictate Into a Chat Box
 
-Select the microphone in a chat box to dictate a message. The button shows a
-waveform and a timer while it records, and **Transcribing…** after you stop.
-The text is added to what the box already holds.
+Select the microphone in a chat box to dictate a message. A bar with a moving
+waveform replaces the controls below the box while it records, and the words
+appear in the box as you speak. The cross at its left, or **Escape**, discards
+the recording and restores what the box held before. The stop button at its
+right ends the recording; the final text replaces the words shown so far.
 
 You can select **Send** while the recording or the transcription still runs.
 The message then waits for the dictated text and goes out with it. If the

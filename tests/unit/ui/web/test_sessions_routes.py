@@ -136,6 +136,8 @@ def test_save_session_to_downloads_uses_events_for_plain_export(tmp_path, monkey
         content = saved.read_text(encoding="utf-8")
         assert "Modus: Pipeline" in content.splitlines()[0]
         assert "Ended by: hotkey" in content
+        # This fork keeps the customizable assistant name (#80): with no config
+        # the export falls back to the neutral DEFAULT_ASSISTANT_NAME.
         assert "Assistant: Preamble first." in content
         assert content.index("Assistant: Preamble first.") < content.index(
             "Assistant: Final answer."
@@ -250,6 +252,8 @@ def test_an_export_labels_the_assistant_by_its_wake_word_name(tmp_path) -> None:
             plain = client.get("/api/sessions/s1/export?format=plain").text
             markdown = client.get("/api/sessions/s1/export?format=markdown").text
 
+        # This fork keeps the customizable assistant name (#80): the export's
+        # speaker label follows the wake word, here "Hey George" -> "George".
         assert "George: Final answer." in plain
         assert "George sagte" in markdown  # i18n-allow: the export's own German label
         assert "Jarvis" not in plain and "Jarvis" not in markdown

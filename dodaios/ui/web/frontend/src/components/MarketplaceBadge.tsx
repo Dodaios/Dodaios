@@ -1,5 +1,5 @@
 import { Store } from "lucide-react";
-import { translate } from "@/i18n";
+import { useT } from "@/i18n";
 import { cn } from "@/lib/utils";
 
 /**
@@ -24,10 +24,11 @@ export function MarketplaceBadge({
   compact?: boolean;
   className?: string;
 }) {
-  const label = translate("marketplace_origin.badge");
+  const t = useT();
+  const label = t("marketplace_origin.badge");
   const title = publisher
-    ? `${translate("marketplace_origin.tooltip")} · ${publisher}`
-    : translate("marketplace_origin.tooltip");
+    ? `${t("marketplace_origin.tooltip")} · ${publisher}`
+    : t("marketplace_origin.tooltip");
   return (
     <span
       title={title}

@@ -1,12 +1,8 @@
 """Per-provider model catalog — the live model list behind the API-Keys model
 picker.
 
-Where :mod:`dodaios.brain.frontier_resolver` queries a provider's ``/v1/models``
-endpoint and distils it down to the single frontier pick per tier, this module
-returns the *whole* catalog so the desktop UI can offer a searchable dropdown.
-The two share the same upstream endpoints but answer different questions
-(``frontier_resolver`` = "what is the newest model?"; ``model_catalog`` = "what
-are all of them, so the user can pick one?").
+The picker shows the full catalog. Only an automatic selection needs a
+current list; after a failed refresh, mark the cached models stale.
 
 Design goals (maintainer mandate 2026-06-20):
 - **Always current.** The list comes from the provider's own catalog, so a model
@@ -18,11 +14,7 @@ Design goals (maintainer mandate 2026-06-20):
 - **Honest source.** Every result carries ``source`` ∈ {``live``, ``cache``,
   ``static``} so the UI never pretends a stale fallback is the live catalog.
 
-Cache: ``data/model_catalog_cache.json``, default TTL 6 h (shorter than the
-frontier resolver's 24 h — fresher is better for a list the user browses), with
-``force_refresh`` to bypass it on an explicit "refresh" click. OpenRouter is a
-special case: its public catalog changes daily, so its cache lifetime is capped
-at five minutes even when the general TTL is longer.
+The disk cache defaults to six hours, capped per provider below.
 """
 
 from __future__ import annotations
@@ -45,6 +37,7 @@ from dodaios.brain.curated_models import (
     _curated,
 )
 from dodaios.core import config as cfg
+from dodaios.core.kokoro_speakers import KOKORO_SPEAKERS
 
 log = logging.getLogger(__name__)
 
@@ -63,6 +56,7 @@ _PROVIDER_TTL_CAP_SECONDS: dict[str, float] = {
     "local-openai": 60,
     # The proxy's model list is whatever its config currently serves.
     "litellm": 60,
+    "omniroute": 60,
 }
 
 # The brain providers whose catalogs we can enumerate. Codex is excluded
@@ -81,6 +75,8 @@ CATALOG_PROVIDERS: tuple[str, ...] = (
     # own /models list; there is no curated fallback (the names are aliases
     # the user defined).
     "litellm",
+    # Same shape as litellm: the gateway's own /models list.
+    "omniroute",
     # Keyless local providers (2026-07-25): their "catalog" is the live list of
     # models the user's own server holds — ollama via the native /api/tags,
     # local-openai via the standard /v1/models.
@@ -137,6 +133,7 @@ _ENDPOINTS: dict[str, _CatalogEndpoint] = {
     # The key is required (the proxy master or a virtual key). The vendor
     # base is the local default; a saved server URL replaces it.
     "litellm": _CatalogEndpoint("http://localhost:4000/v1", "/models", "bearer"),
+    "omniroute": _CatalogEndpoint("http://localhost:20128/v1", "/models", "bearer"),
     # xAI uses the OpenAI-compatible ``data[].id`` model roster and requires
     # the same bearer key used for Grok inference.
     "grok": _CatalogEndpoint("https://api.x.ai/v1", "/models", "bearer"),
@@ -170,6 +167,7 @@ class CatalogResult:
     source: str  # "live" | "cache" | "static" | "curated"
     fetched_at: float
     selects: str = "model"  # what the picker writes: "model" | "voice"
+    stale: bool = False
 
 
 def _ids(ids: list[str]) -> list[ModelInfo]:
@@ -184,10 +182,10 @@ def _ids(ids: list[str]) -> list[ModelInfo]:
 TTS_CATALOG: dict[str, tuple[str, list[ModelInfo]]] = {
     # Piper (on-device). A Piper voice speaks ONE language, so this picker is a
     # speaker choice, not a language choice: the provider still resolves the
-    # file from the turn's output language. Both sets are listed; the masculine
-    # set is what the install downloads, and the feminine one is fetched on
-    # demand (Piper has no feminine European Portuguese voice, so Tugão serves
-    # both profiles for pt). Kept in sync with SHERPA_BUNDLES in dodaios/speech/local_models.py.
+    # file from the turn's output language. Every catalogued voice is listed; the
+    # card shows the downloaded ones. The install fetches the masculine set plus
+    # Siwis for French. Tugão serves both profiles for pt. Kept in sync with
+    # SHERPA_BUNDLES in dodaios/speech/local_models.py.
     "piper-local": (
         "voice",
         _curated(
@@ -199,8 +197,15 @@ TTS_CATALOG: dict[str, tuple[str, list[ModelInfo]]] = {
                 ("vits-piper-de_DE-ramona-low", "Ramona — German, feminine"),
                 ("vits-piper-en_US-amy-medium", "Amy — English, feminine"),
                 ("vits-piper-es_ES-sharvard-medium", "Sharvard — Spanish, feminine"),
+                ("vits-piper-fr_FR-siwis-medium", "Siwis — French, feminine"),
             ]
         ),
+    ),
+    # Kokoro (on-device): one bundle holds every speaker, so this is a speaker
+    # pick, read from the one speaker table (dodaios/core/kokoro_speakers.py).
+    "kokoro-local": (
+        "voice",
+        _curated([(name, speaker.label) for name, speaker in KOKORO_SPEAKERS.items()]),
     ),
     # ElevenLabs picks a VOICE ID (opaque hashes), so the curated list carries
     # human names as labels while the value stays the id. The picker's
@@ -416,19 +421,13 @@ REALTIME_MODELS: dict[str, list[ModelInfo]] = {
         ]
     ),
     # gemini-live — verified 2026-12-02 against ai.google.dev/gemini-api/docs/models.
-    # Adapter default first (``_MODEL`` in ``gemini_live.py``), then Gemini 4/3.8/2.5.
-    # ``gemini-4-live-translate`` (translation-only) and retiring 2.0-live omitted.
+    # Curated to the two flagship Live models only: Gemini 4 Live (adapter default,
+    # matches ``_MODEL`` in ``gemini_live.py``) and Gemini 3.8 Live as fallback.
+    # Legacy 3.1/2.5/2.0 previews and translation-only variants are omitted.
     "gemini-live": _curated(
         [
-            ("gemini-3.1-flash-live-preview", "Gemini 3.1 Flash Live (default)"),
-            ("gemini-4-live", "Gemini 4 Live"),
+            ("gemini-4-live", "Gemini 4 Live (default)"),
             ("gemini-3.8-live", "Gemini 3.8 Live"),
-            ("gemini-3.8-live-extended-thinking", "Gemini 3.8 Live (Extended Thinking)"),
-            (
-                "gemini-2.5-flash-native-audio-latest",
-                "Gemini 2.5 Flash Native Audio (latest alias)",
-            ),
-            ("gemini-2.5-flash-native-audio-preview-12-2025", "Gemini 2.5 Flash Native Audio"),
         ]
     ),
     # Vertex publishes its OWN Live model ids — the AI Studio ids above 404
@@ -1728,6 +1727,10 @@ class ModelCatalog:
     @staticmethod
     def _present(provider: str, models: list[ModelInfo]) -> tuple[ModelInfo, ...]:
         """Filter to brain-usable models, then order newest/frontier first."""
+        # NIM retired this exact deployment. Old disk caches can still list
+        # it. Do not suppress similarly named models on other providers.
+        if provider == "nvidia":
+            models = [m for m in models if m.id != "nvidia/nemotron-3-super-120b-a12b"]
         return tuple(sort_models(provider, filter_brain_models(models)))
 
     # -- public API ----------------------------------------------------
@@ -1739,6 +1742,13 @@ class ModelCatalog:
             return None
         aliases = {model, f"{model}:latest"} if provider == "ollama" else {model}
         return next((item for item in entry[1] if item.id in aliases), None)
+
+    def cached_models(self, provider: str) -> tuple[ModelInfo, ...]:
+        """Return cached brain-usable models for ``provider`` without network I/O."""
+        entry = self._cache.get(provider)
+        if entry is None:
+            return ()
+        return self._present(provider, list(entry[1]))
 
     async def invalidate(self, provider: str) -> None:
         """Forget a previous endpoint's models and failed-fetch cooldown."""
@@ -1781,7 +1791,8 @@ class ModelCatalog:
 
         async with self._lock:
             cached = self._cache.get(provider)
-            if cached and not force_refresh and self._is_fresh(provider, cached[0]):
+            use_cache = not force_refresh and provider not in self._fetch_failed_at
+            if cached and use_cache and self._is_fresh(provider, cached[0]):
                 return CatalogResult(
                     provider,
                     self._present(provider, cached[1]),
@@ -1807,6 +1818,7 @@ class ModelCatalog:
                         "cache",
                         cached[0],
                         "model",
+                        stale=True,
                     )
                 static = self._static_fallback(provider)
                 if provider in DISCOVERY_PROVIDERS:
@@ -2049,16 +2061,6 @@ class ModelCatalog:
         live fetch always 401s). Falls back to the maintained tier defaults for
         any provider not in :data:`CURATED_MODELS`.
         """
-        curated = CURATED_MODELS.get(provider)
-        if curated:
-            return list(curated)
-        try:
-            from dodaios.brain.manager import TIER_DEFAULTS_BY_PROVIDER
-        except Exception:  # noqa: BLE001
-            return []
-        seen: dict[str, ModelInfo] = {}
-        for tier in ("router", "deep"):
-            mid = TIER_DEFAULTS_BY_PROVIDER.get(tier, {}).get(provider)
-            if mid:
-                seen.setdefault(mid, ModelInfo(id=mid, label=mid))
-        return list(seen.values())
+        from dodaios.brain.model_catalog_fallback import static_fallback
+
+        return static_fallback(provider, CURATED_MODELS, ModelInfo)

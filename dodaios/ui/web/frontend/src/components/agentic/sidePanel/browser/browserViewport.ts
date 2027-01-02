@@ -4,11 +4,18 @@ export const VIEWPORT_SETTLE_MS = 150;
 /** The page size the browser accepts (`VIEW_MIN` / `VIEW_MAX` in live_runner.py). */
 const MIN_PAGE = { width: 320, height: 240 };
 const MAX_PAGE = { width: 2560, height: 2560 };
-export function pageSizeFor(stage: { width: number; height: number }): { width: number; height: number } {
+export function pageSizeFor(
+  stage: { width: number; height: number },
+): { width: number; height: number; dpr: number } {
   const scale = Math.max(1, MIN_PAGE.width / stage.width, MIN_PAGE.height / stage.height);
+  const rawDpr = typeof window !== "undefined" && Number.isFinite(window.devicePixelRatio)
+    ? window.devicePixelRatio
+    : 1;
+  const dpr = Math.round(Math.min(4, Math.max(1, rawDpr)) * 100) / 100;
   return {
     width: Math.min(Math.max(Math.round(stage.width * scale), MIN_PAGE.width), MAX_PAGE.width),
     height: Math.min(Math.max(Math.round(stage.height * scale), MIN_PAGE.height), MAX_PAGE.height),
+    dpr,
   };
 }
 

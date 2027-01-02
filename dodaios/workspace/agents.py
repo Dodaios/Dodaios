@@ -20,6 +20,7 @@ from dodaios.clis.prober import CliStatusProber
 from dodaios.clis.spec import AuthConfig, CliSpec, CliStatus, InstallMethods, RiskConfig
 from dodaios.core.path_augment import set_agent_path_dirs
 from dodaios.terminal.shells import default_shell
+from dodaios.workspace.devin_cli import native_devin_data_dir
 from dodaios.workspace.launch_picks import VALUE as picks_value
 from dodaios.workspace.launch_picks import LaunchPicks, RuntimePicks, flag_modes
 
@@ -69,7 +70,7 @@ class AccountSpec:
     """
 
     env: tuple[tuple[str, str], ...]
-    native_dir: str
+    native_dir: str | Callable[[], str | Path]
     shared_env: tuple[str, ...] = ()
     #: Paths in the account dir that prove a login; EMPTY = sign-in state unreadable.
     login_markers: tuple[str, ...] = ()
@@ -79,7 +80,7 @@ class AccountSpec:
     @property
     def dedicated(self) -> bool:
         """True when every variable that moves this CLI is its own."""
-        return not self.shared_env
+        return bool(self.env) and not self.shared_env
 
 
 @dataclass(frozen=True, slots=True)
@@ -319,10 +320,10 @@ def _cursor_cli_install() -> InstallMethods:
     return InstallMethods(script_url=url, recommended="script")
 
 
-def _devin_install() -> InstallMethods:
-    """Official Devin installer for the OS that will run it."""
+def _devin_cli_install() -> InstallMethods:
+    """Official Devin CLI installer for the current operating system."""
     url = (
-        "https://static.devin.ai/cli/setup.ps1"
+        "https://cli.devin.ai/install.ps1"
         if sys.platform == "win32"
         else "https://cli.devin.ai/install.sh"
     )
@@ -424,6 +425,9 @@ _CLAUDE_PICKS = LaunchPicks(
     provider="claude-api",
     model_args=("--model", picks_value),
     effort_args=("--effort", picks_value),
+    effort_overrides=(
+        ("ultracode", ("--effort", "xhigh", "--settings", '{"ultracode": true}')),
+    ),
     permission_args=flag_modes(
         "--permission-mode",
         "default",
@@ -479,14 +483,16 @@ _GROK_PICKS = LaunchPicks(
     ),
 )
 
-#: OpenCode and Kimi bring their own models, so no list is offered; the shape
-#: check in ``launch_picks`` stands in.
+#: OpenCode publishes live models via ``opencode models`` (``opencode-cli``);
+#: linking its provider row exposes those live models and its own ladder.
 _OPENCODE_PICKS = LaunchPicks(
+    provider="opencode",
     model_args=("--model", picks_value),
     permission_args=(("auto", ("--auto",)),),
-    ladder="api",
 )
 
+#: Kimi brings its own models, so no list is offered; the shape check in
+#: ``launch_picks`` stands in.
 _KIMI_PICKS = LaunchPicks(
     model_args=("--model", picks_value),
     permission_args=(("auto", ("--auto",)),),
@@ -522,6 +528,10 @@ _AGENTS: dict[str, WorkspaceAgent] = {
         npm_package="@anthropic-ai/claude-code",
         homepage="https://claude.com/claude-code",
         trust=CLAUDE_TRUST,
+        win_shim=WinShim(
+            relative_path=("node_modules", "@anthropic-ai", "claude-code", "bin", "claude.exe"),
+            kind="exe",
+        ),
         account=AccountSpec(env=(("CLAUDE_CONFIG_DIR", "{dir}"),), native_dir="~/.claude"),
         file_reference="at",
         needs_input_line_wait=False,
@@ -581,6 +591,30 @@ _AGENTS: dict[str, WorkspaceAgent] = {
         input_markers=("→",),
         version_regex=_LOOSE_SEMVER_RE,
         spoken_aliases=("cursor", "cursor cli", "cursor-cli", "cursor agent"),
+    ),
+    "devin": make_cli_agent(
+        "devin",
+        "Devin",
+        launch_picks=_DEVIN_PICKS,
+        binary="devin",
+        homepage="https://devin.ai/cli",
+        description="Cognition's coding agent for local and Cloud sessions.",
+        install=_devin_cli_install(),
+        # The CLI keeps its own one shared credential store.  It has no
+        # documented account-directory override, so the account service must
+        # never create a second login that the CLI would silently ignore.
+        account=AccountSpec(
+            env=(),
+            native_dir=native_devin_data_dir,
+            login_argv=("auth", "login", "--process-model", "in-process"),
+        ),
+        needs_trust=False,
+        extra_path_dirs=("~/.local/bin",),
+        file_reference="at",
+        instruction_filename="AGENTS.md",
+        spoken_aliases=("devin", "devon", "deven"),
+        # "main terminal" or "even" come as close to it as a garble does.
+        asks_on_near_miss=False,
     ),
     "opencode": make_cli_agent(
         "opencode",
@@ -681,7 +715,17 @@ _AGENTS: dict[str, WorkspaceAgent] = {
         homepage="https://antigravity.google",
         description="Google's terminal coding agent — billed against the Google subscription.",
         install=_antigravity_install(),
+        # Force alternate-screen rendering so embedded panes fill the whole tile
+        # and reflow cleanly across grid resizes instead of pinning to the top rows.
+        launch_args=("--settings", '{"altScreenMode":"always"}'),
         trust=ANTIGRAVITY_TRUST,
+        # Official Windows installs place a ``.cmd`` shim in ``<root>/shim/``
+        # beside ``<root>/bin/agy.exe``; invoking the binary directly avoids
+        # wedging ``cmd.exe`` between ConPTY and the TUI.
+        win_shim=WinShim(
+            relative_path=("..", "bin", "agy.exe"),
+            kind="exe",
+        ),
         # No AccountSpec: ``GEMINI_HOME`` is shared; ``agy`` has no ``login`` subcommand.
         extra_path_dirs=("~/.local/bin",),
         file_reference="at",
@@ -721,25 +765,6 @@ _AGENTS: dict[str, WorkspaceAgent] = {
             "deep sick",
             "dsh",
         ),
-    ),
-    "devin": make_cli_agent(
-        "devin",
-        "Devin",
-        launch_picks=_DEVIN_PICKS,
-        binary="devin",
-        homepage="https://docs.devin.ai/cli",
-        description="Cognition's terminal coding agent.",
-        install=_devin_install(),
-        # Its own folder question stays with the person.
-        needs_trust=False,
-        # No AccountSpec: only XDG_DATA_HOME moves its login, which every
-        # other tool in the pane would follow too.
-        extra_path_dirs=("~/.local/bin",),
-        file_reference="at",
-        instruction_filename="AGENTS.md",
-        spoken_aliases=("devin", "devon", "deven"),
-        # "main terminal" or "even" come as close to it as a garble does.
-        asks_on_near_miss=False,
     ),
     PLAIN_TERMINAL: WorkspaceAgent(
         name=PLAIN_TERMINAL,
@@ -923,7 +948,7 @@ def behind_win_shim(spec: WorkspaceAgent, shim: str) -> tuple[str, ...] | None:
         return None
     prefix = Path(shim).resolve().parent
     for relative_path in (layout.relative_path, *layout.fallback_relative_paths):
-        target = prefix.joinpath(*relative_path)
+        target = prefix.joinpath(*relative_path).resolve()
         if not target.is_file():
             continue
         if layout.kind == "exe":
@@ -1133,10 +1158,16 @@ async def _sweep_agents(prober: CliStatusProber) -> list[AgentInfo]:
     event loop) for user-added CLIs, shell check for the plain terminal."""
     registry = _registry()
     _augment_path()
-    specs = [a.spec for a in registry.values() if a.spec is not None and a.name != "cursor"]
+    specs = [
+        a.spec
+        for a in registry.values()
+        if a.spec is not None and a.name not in {"cursor", "devin"}
+    ]
     statuses = await prober.probe_all(specs) if specs else {}
     if "cursor" in registry:
         statuses["cursor"] = await _cursor_status()
+    if "devin" in registry:
+        statuses["devin"] = await _devin_status()
     shell = default_shell()
     unspecced = [a for a in registry.values() if a.spec is None and a.is_coding_agent]
     found: dict[str, bool] = {}
@@ -1216,6 +1247,8 @@ async def recheck_agent(name: str) -> AgentInfo | None:
     await asyncio.to_thread(_augment_path)
     if name == "cursor":
         return _agent_info(agent, status=await _cursor_status(), shell=None, on_path=False)
+    if name == "devin":
+        return _agent_info(agent, status=await _devin_status(), shell=None, on_path=False)
     if agent.spec is not None:
         status = await CliStatusProber().probe(agent.spec)
         return _agent_info(agent, status=status, shell=None, on_path=False)
@@ -1229,6 +1262,13 @@ async def _cursor_status() -> CliStatus:
     from dodaios.workspace.cursor_cli import resolve_cursor_binary
 
     binary = await asyncio.to_thread(resolve_cursor_binary)
+    return CliStatus(installed=binary is not None, binary_path=binary)
+
+
+async def _devin_status() -> CliStatus:
+    from dodaios.workspace.devin_cli import resolve_devin_binary
+
+    binary = await asyncio.to_thread(resolve_devin_binary)
     return CliStatus(installed=binary is not None, binary_path=binary)
 
 

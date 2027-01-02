@@ -1,6 +1,9 @@
 import { translate } from "@/i18n";
 import { useCallback, useEffect, useReducer, useRef, useSyncExternalStore } from "react";
 import { requestConnect, spreadDelay } from "@/lib/connectBudget";
+import { isWindowPaused, subscribeWindowActivity } from "@/lib/windowActivity";
+import { alignedDelay, askThreadStatus, type ThreadStatusAnswer } from "./threadStatusBatch";
+import { seedPullRequestStates, type PullRequestStateEntry } from "./pullRequestStates";
 import type { CiStatus, PullRequestState } from "./sidePanel/git/gitOverviewApi";
 
 export interface SessionGitHubStatus {
@@ -72,14 +75,31 @@ const WAIT_S = 4;
 /** After this many follow-ups a read that does not land is asked about less often. */
 const MAX_FOLLOW_UPS = 30;
 const POLL_MS = 20_000;
+const MAX_BACKOFF_POLL_MS = 160_000;
+const MAX_REMEMBERED_BOARDS = 200;
 
 const UNKNOWN: Board = { panes: {}, readAt: null, waiting: null };
 const NONE: ReadonlySet<string> = new Set();
 const IDLE: PaneGitHub = { status: null, pending: false };
 const entries = new Map<string, Entry>();
+// Rows that stopped asking (their pull requests are finished) hear when one of
+// those pull requests changed here, see `refreshPullRequest`.
+const quietListeners = new Set<() => void>();
+// Passive observers receive updates published by active pollers without starting a fetch of their own.
+const passiveListeners = new Map<string, Set<() => void>>();
 // A workspace's last answer outlives its listeners: a pane coming back on
-// stage shows its branch at once, and the refresh follows.
+// stage shows its branch at once, and the refresh follows. Bounded LRU.
 const remembered = new Map<string, Board>();
+
+function rememberBoard(key: string, board: Board): void {
+  remembered.delete(key);
+  remembered.set(key, board);
+  while (remembered.size > MAX_REMEMBERED_BOARDS) {
+    const oldest = remembered.keys().next().value;
+    if (oldest === undefined) break;
+    remembered.delete(oldest);
+  }
+}
 
 const old = (readAt: number | null) => readAt === null || Date.now() - readAt > FRESH_MS;
 /** GitHub's own answer about the branch is older than {@link FRESH_MS}. */
@@ -100,14 +120,37 @@ function start(workspaceId: string): Entry {
   };
   let disposed = false;
   let followUps = 0;
+  let consecutiveFailures = 0;
   let controller: AbortController | undefined;
   let timer: ReturnType<typeof setTimeout> | undefined;
   let cancelConnect: (() => void) | undefined;
+  // A thread's question joins the others' in one batched request, so the rows
+  // ask together on a shared grid instead of each with its own jitter.
+  const thread = threadOf(workspaceId);
+  const later = (delay: number) => (thread ? delay : spreadDelay(delay));
 
   const publish = (board: Board) => {
     entry.board = board;
-    remembered.set(workspaceId, board);
+    rememberBoard(workspaceId, board);
+    const prEntries: PullRequestStateEntry[] = [];
+    for (const status of Object.values(board.panes)) {
+      if (!status) continue;
+      for (const row of [status, ...(status.others ?? [])]) {
+        if (!row.repo || row.number === null || row.state === "branch" || row.available === false) continue;
+        prEntries.push({
+          repo: row.repo,
+          number: row.number,
+          state: row.state,
+          title: row.title ?? "",
+          url: row.url || `https://github.com/${row.repo}/pull/${row.number}`,
+          additions: row.additions ?? 0,
+          deletions: row.deletions ?? 0,
+        });
+      }
+    }
+    if (prEntries.length > 0) seedPullRequestStates(prEntries);
     entry.listeners.forEach((listener) => listener());
+    passiveListeners.get(workspaceId)?.forEach((listener) => listener());
   };
   const unavailable = (reason: string) => {
     publish({
@@ -122,28 +165,27 @@ function start(workspaceId: string): Entry {
       ])),
     });
   };
+  const isPaused = () => document.hidden || isWindowPaused();
   const schedule = (delay: number) => {
     clearTimeout(timer);
     cancelConnect?.();
-    if (disposed || document.hidden) return;
-    cancelConnect = requestConnect(() => { void poll(); }, delay);
+    if (disposed || isPaused()) return;
+    // The batch passes the connection budget once for all its threads.
+    if (thread) timer = setTimeout(() => { void poll(); }, delay);
+    else cancelConnect = requestConnect(() => { void poll(); }, delay);
   };
   const poll = async () => {
-    if (disposed || controller || document.hidden) return;
+    if (disposed || controller || isPaused()) return;
     let refreshing = false;
+    let failed = false;
     controller = new AbortController();
     const timeout = setTimeout(() => controller?.abort(), 30_000);
     try {
       // `instant`: answer from the last read at once; this header asks again.
-      const thread = threadOf(workspaceId);
-      const query = new URLSearchParams(thread ? { session_id: thread, instant: "1" } : { workspace_id: workspaceId, instant: "1" });
-      if (followUps) query.set("wait", String(WAIT_S));
-      const route = thread ? "thread-status" : "session-status";
-      const response = await fetch(`/api/agentic-ide/git/${route}?${query}`, { signal: controller.signal });
-      if (!response.ok) throw new Error("GitHub status could not be refreshed.");
-      const data = await response.json() as {
-        panes: Panes; refreshing?: boolean; age?: number | null; waiting?: string[]; failed?: boolean;
-      };
+      const wait = followUps ? WAIT_S : 0;
+      const data = (thread
+        ? await askThreadStatus(thread, wait, controller.signal)
+        : await readSessionStatus(workspaceId, wait, controller.signal)) as ThreadStatusAnswer & { panes: Panes };
       if (disposed) return;
       // The backend answers with what it last read and reads on in the
       // background; an older backend answers only once it has read.
@@ -176,20 +218,29 @@ function start(workspaceId: string): Entry {
       publish({ panes, readAt, waiting: waitingSet });
       // The backend's last read failed and nothing newer is being read: what
       // it holds is old, and says so instead of spinning.
-      if (data.failed && !refreshing) unavailable(translate("ide_panes.github.refresh_failed"));
+      if (data.failed && !refreshing) {
+        failed = true;
+        unavailable(translate("ide_panes.github.refresh_failed"));
+      }
     } catch {
+      failed = true;
       if (!disposed) unavailable(translate("ide_panes.github.refresh_failed"));
     } finally {
       clearTimeout(timeout);
       controller = undefined;
       followUps = refreshing ? followUps + 1 : 0;
+      consecutiveFailures = failed ? consecutiveFailures + 1 : 0;
+      // Exponential backoff when offline/failing instead of hammering N threads every 20s.
+      const baseDelay = failed
+        ? Math.min(MAX_BACKOFF_POLL_MS, POLL_MS * 2 ** Math.min(3, consecutiveFailures - 1))
+        : POLL_MS;
       // A follow-up waits on the backend for the read, so it is sent at once.
-      const delay = !refreshing ? POLL_MS : followUps <= MAX_FOLLOW_UPS ? 100 : 5_000;
-      if (!disposed) timer = setTimeout(() => schedule(0), spreadDelay(delay));
+      const delay = !refreshing ? baseDelay : followUps <= MAX_FOLLOW_UPS ? 100 : 5_000;
+      if (!disposed) timer = setTimeout(() => schedule(0), thread ? alignedDelay(delay) : spreadDelay(delay));
     }
   };
   const resume = () => {
-    if (document.hidden) {
+    if (isPaused()) {
       clearTimeout(timer);
       cancelConnect?.();
       return;
@@ -197,12 +248,14 @@ function start(workspaceId: string): Entry {
     // A suspended window must not present its last badge as live data: drawn
     // again now, an old one spins until the backend has confirmed it.
     if (old(entry.board.readAt)) publish({ ...entry.board });
-    if (!controller) schedule(spreadDelay(500));
+    if (!controller) schedule(later(500));
   };
   document.addEventListener("visibilitychange", resume);
   window.addEventListener("online", resume);
+  const unsubscribeActivity = subscribeWindowActivity(resume);
   entry.refresh = () => {
-    if (!controller) schedule(spreadDelay(120));
+    consecutiveFailures = 0;
+    if (!controller) schedule(later(120));
   };
   entry.stop = () => {
     disposed = true;
@@ -211,10 +264,20 @@ function start(workspaceId: string): Entry {
     controller?.abort();
     document.removeEventListener("visibilitychange", resume);
     window.removeEventListener("online", resume);
+    unsubscribeActivity();
   };
   // The backend answers from what it last read, so asking at once is cheap.
-  schedule(spreadDelay(120));
+  schedule(later(120));
   return entry;
+}
+
+/** A workspace's panes, from `/session-status`. */
+async function readSessionStatus(workspaceId: string, wait: number, signal: AbortSignal): Promise<ThreadStatusAnswer> {
+  const query = new URLSearchParams({ workspace_id: workspaceId, instant: "1" });
+  if (wait) query.set("wait", String(wait));
+  const response = await fetch(`/api/agentic-ide/git/session-status?${query}`, { signal });
+  if (!response.ok) throw new Error("GitHub status could not be refreshed.");
+  return await response.json() as ThreadStatusAnswer;
 }
 
 function paneOf(board: Board, pane: string): PaneGitHub {
@@ -253,9 +316,14 @@ function listen(workspaceId: string, listener: () => void, askNow = true): () =>
   };
 }
 
+function listenQuietly(listener: () => void): () => void {
+  quietListeners.add(listener);
+  return () => { quietListeners.delete(listener); };
+}
+
 export function useSessionGitHubPane(workspaceId?: string, pane?: string, quiet = false): PaneGitHub {
   const subscribe = useCallback(
-    (listener: () => void) => (workspaceId && !quiet ? listen(workspaceId, listener) : () => {}),
+    (listener: () => void) => (!workspaceId ? () => {} : quiet ? listenQuietly(listener) : listen(workspaceId, listener)),
     [workspaceId, quiet],
   );
   // Before the first subscription, what this window saw last already paints.
@@ -271,6 +339,38 @@ export function useSessionGitHubPane(workspaceId?: string, pane?: string, quiet 
 
 export function useSessionGitHub(workspaceId?: string, pane?: string): SessionGitHubStatus | null {
   return useSessionGitHubPane(workspaceId, pane).status;
+}
+
+const shows = (board: Board, repo: string, number: number) =>
+  Object.values(board.panes).some((status) => status && [status, ...(status.others ?? [])]
+    .some((row) => row.number === number && row.repo.toLowerCase() === repo.toLowerCase()));
+
+/**
+ * A pull request was changed from this window (closed, merged, reopened…):
+ * every badge that shows it asks again now rather than on its next poll. The
+ * backend has dropped its cached answer about it, so the next one is GitHub's.
+ */
+export function refreshPullRequest(repo: string, number: number): void {
+  for (const [key, board] of remembered) {
+    if (!shows(board, repo, number)) continue;
+    const entry = entries.get(key);
+    if (entry) {
+      entry.refresh();
+    } else {
+      // A finished thread stopped asking; an unread answer makes it ask again.
+      remembered.set(key, { ...board, readAt: null });
+    }
+  }
+  quietListeners.forEach((listener) => listener());
+}
+
+/** The thread whose badge shows this pull request (one it opened), if this window has read one. */
+export function threadShowing(repo: string, number: number): string {
+  let found = "";
+  for (const [key, board] of remembered) {
+    if (key.startsWith(THREAD_PREFIX) && shows(board, repo, number)) found = threadOf(key);
+  }
+  return found;
 }
 
 /** Forget every remembered answer; tests only. */
@@ -297,9 +397,41 @@ function isSettledThread(activity: ThreadGitHubActivity | undefined, board: Boar
   const status = board.panes[THREAD_ENTRY];
   if (!status) return Date.now() - activity.updatedMs >= RECENT_BRANCH_MS;
   const rows = [status, ...(status.others ?? [])];
-  if (rows.some((row) => row.available === false || LIVE_PR_STATES.has(row.state))) return false;
+  if (rows.some((row) => LIVE_PR_STATES.has(row.state))) return false;
+  // When GitHub is offline/unavailable for an idle old thread, stop hammering
+  // per-thread HTTP requests until the thread updates again.
+  if (rows.some((row) => row.available === false)) {
+    return Date.now() - activity.updatedMs >= RECENT_BRANCH_MS;
+  }
   const hasPr = rows.some((row) => row.number !== null && row.state !== "branch");
   return hasPr || Date.now() - activity.updatedMs >= RECENT_BRANCH_MS;
+}
+
+/**
+ * Passively read the latest GitHub status for a coding thread without starting
+ * any network polling of its own (shares updates published by `ThreadHeader`
+ * and sidebar rows).
+ */
+export function usePassiveThreadGitHub(sessionId?: string): SessionGitHubStatus | null {
+  const key = sessionId ? `${THREAD_PREFIX}${sessionId}` : undefined;
+  const subscribe = useCallback((listener: () => void) => {
+    if (!key) return () => {};
+    let set = passiveListeners.get(key);
+    if (!set) {
+      set = new Set();
+      passiveListeners.set(key, set);
+    }
+    set.add(listener);
+    return () => {
+      set?.delete(listener);
+      if (set?.size === 0) passiveListeners.delete(key);
+    };
+  }, [key]);
+  const snapshot = useCallback(
+    () => (key ? (entries.get(key)?.board ?? remembered.get(key))?.panes[THREAD_ENTRY] ?? null : null),
+    [key],
+  );
+  return useSyncExternalStore(subscribe, snapshot, () => null);
 }
 
 /** The GitHub state of the branches an IDE thread's coding agent worked on. */

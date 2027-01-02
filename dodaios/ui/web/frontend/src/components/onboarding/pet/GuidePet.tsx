@@ -16,7 +16,7 @@
 import { useReducedMotion } from "framer-motion";
 import { useEffect, useState, type ReactNode } from "react";
 import { MascotGigi } from "@/components/MascotGigi";
-import { PetSprite } from "@/components/pets/PetSprite";
+import { PetFigure } from "@/components/pets/PetFigure";
 import { pickActivePet } from "@/hooks/usePets";
 import type { PetState } from "@/lib/petStates";
 import type { Pet, PetsState } from "@/lib/petsApi";
@@ -92,15 +92,7 @@ export function GuidePetFigure({ state, px = 96, className }: { state: PetState;
       </div>
     );
   }
-  return (
-    <PetSprite
-      pet={pet}
-      state={state}
-      scale={Math.max(1, Math.floor(px / pet.frame_size))}
-      label={pet.name}
-      className={className}
-    />
-  );
+  return <PetFigure pet={pet} state={state} size={px} crisp label={pet.name} className={className} />;
 }
 
 /**

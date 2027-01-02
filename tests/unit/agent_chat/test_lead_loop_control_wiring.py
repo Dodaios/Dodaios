@@ -31,6 +31,13 @@ async def test_a_lead_turn_verifies_and_takes_typed_messages_mid_turn(
     await _drain(q, "reasoning_started")
     assert svc.can_steer(session.session_id)
     assert await svc.steer(session.session_id, "use the blue one instead")
+    # The turn primes every fallback family's Agents-tab key off the loop before
+    # the generate task starts, so the call lands a few loop turns after the
+    # reasoning line — wait for it instead of reading microtask timing.
+    for _ in range(200):
+        if fake.calls:
+            break
+        await asyncio.sleep(0.01)
     control = fake.calls[0][1]["turn_override"].loop_control
     assert control is not None and control.verify is not None
     assert list(control.drain_steer()) == ["use the blue one instead"]

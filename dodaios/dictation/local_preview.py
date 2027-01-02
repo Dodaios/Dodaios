@@ -596,17 +596,20 @@ class LocalPreviewTranscriber:
         model = self._model if model is None else model
         if model is None:  # pragma: no cover — transcribe() gates on ready
             return "", "", 0.0, []
-        segments, info = model.transcribe(
-            samples,
-            language=language,
-            beam_size=max(1, int(beam_size)),
-            # A tuple/default enables Whisper's temperature fallback ladder and
-            # may decode the same stale preview repeatedly. One fixed pass
-            # keeps the measured preview path in the tens-of-milliseconds range.
-            temperature=0.0,
-            condition_on_previous_text=False,
-        )
-        decoded = list(segments)
+        from dodaios.plugins.stt.fwhisper import reuse_first_window
+
+        # Keep the detector's encoder output only through this lazy decode.
+        # The worker still returns full timings for paragraph and tail checks.
+        with reuse_first_window(model, not language):
+            segments, info = model.transcribe(
+                samples,
+                language=language,
+                beam_size=max(1, int(beam_size)),
+                # Never run the temperature fallback ladder for a stale preview.
+                temperature=0.0,
+                condition_on_previous_text=False,
+            )
+            decoded = list(segments)
         text = " ".join(seg.text for seg in decoded).strip()
         # A language the CALLER pinned is not a detection — reporting it back as
         # one would let a pin confirm itself forever.
@@ -712,7 +715,11 @@ class LocalPreviewTranscriber:
 
     def set_idle_release(self, seconds: float) -> None:
         """How long the engine may sit unused before it is released; 0 = never."""
-        self._idle.idle_s = max(0.0, float(seconds))
+        new_s = max(0.0, float(seconds))
+        changed = self._idle.idle_s != new_s
+        self._idle.idle_s = new_s
+        if changed and self._idle.watching:
+            self._idle.arm()
 
     def restart_if_released(self) -> None:
         """A dictation is starting: bring back an engine the idle release put down.

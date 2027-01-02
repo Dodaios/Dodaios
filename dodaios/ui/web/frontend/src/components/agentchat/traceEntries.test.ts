@@ -45,6 +45,10 @@ function replay(events: Array<[string, Record<string, unknown>]>): ThinkingStep[
 }
 
 describe("trace timeline", () => {
+  it("marks an unanswered call from a switched runner as interrupted", () => {
+    expect(only(tool("old", { output: null, abandonedMs: 3000 }), { status: "running", live: true }).status).toBe("interrupted");
+  });
+
   it("alternates the model's words with one line per stretch of calls", () => {
     const line = buildTimeline([
       text("n1", "I'll look at the blog first."),
@@ -222,6 +226,17 @@ describe("readable call labels", () => {
   it("names the file of a runtime's nested permission request, never the tool id", () => {
     const call = callOf(tool("e", { name: "edit", input: { tool: "write_file", arguments: { path: "qa_note.txt", content: "hi" } }, output: "done" }), "done", t, "en");
     expect(call.text).toBe("Edited qa_note.txt");
+  });
+
+  it("reuses an unchanged block's line and remakes it when the block or turn changes", () => {
+    // A running turn lays out every call again on each event (2026-12-09 hang).
+    const block = tool("r", { name: "Read", input: { file_path: "src/app.ts" }, output: "x" });
+    const first = callOf(block, "running", t, "en");
+    expect(callOf(block, "running", t, "en")).toBe(first);
+    expect(callOf(block, "done", t, "en")).not.toBe(first);
+    const edited = { ...block, input: { file_path: "src/other.ts" } };
+    expect(callOf(edited, "done", t, "en").text).toBe("Read src/other.ts");
+    expect(callOf(block, "done", translator(pt as Dict), "pt")).not.toBe(callOf(block, "done", t, "en"));
   });
 
   it("says what a file tool did when it names no file", () => {

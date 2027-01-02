@@ -151,9 +151,16 @@ def changed(
     """
     try:
         from dodaios.core.events import NodeChanged
+        from dodaios.nodes.gaps import outline_progress
 
         author = current_author()
         ops, rewrite = sent_ops(changes) if action == "update" else ([], action != "create")
+        if author.kind == ASSISTANT:
+            progress_done, progress_total, remaining_gaps, next_gap = outline_progress(
+                str(node.type), getattr(node, "spec", None)
+            )
+        else:
+            progress_done, progress_total, remaining_gaps, next_gap = (0, 0, 0, "")
         event = NodeChanged(
             source_layer="nodes.live",
             node_id=str(node.id),
@@ -171,6 +178,10 @@ def changed(
             author_name=author.name,
             author_id=author.id,
             session_id=author.session_id,
+            progress_done=progress_done,
+            progress_total=progress_total,
+            remaining_gaps=remaining_gaps,
+            next_gap=next_gap,
         )
         _publish(event)
     except Exception:  # broad-except: the node is written; a missed event is caught up by polling

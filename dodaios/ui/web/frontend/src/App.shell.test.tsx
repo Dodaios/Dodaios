@@ -1,7 +1,8 @@
-import { act, cleanup, render, screen } from "@testing-library/react";
+import { act, cleanup, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import App from "@/App";
+import { useI18nStore } from "@/i18n";
 import { useEventStore } from "@/store/events";
 
 vi.mock("@/hooks/useWebSocket", () => ({ useWebSocket: () => undefined }));
@@ -12,6 +13,9 @@ vi.mock("@/hooks/useAssistantNameSeed", () => ({
 }));
 vi.mock("@/hooks/useCodingMode", () => ({ useCodingMode: () => undefined }));
 vi.mock("@/hooks/useSocietyWarmup", () => ({ useSocietyWarmup: () => undefined }));
+vi.mock("@/components/presence/usePresenceDriver", () => ({
+  usePresenceDriver: () => undefined,
+}));
 vi.mock("@/hooks/useResizablePane", () => ({
   useResizablePane: () => ({
     size: 280,
@@ -32,7 +36,9 @@ vi.mock("@/components/layout/Sidebar", () => ({
   // App.tsx remembers the sidebar width under this key, so the mock has to
   // carry it too or the shell throws before it renders anything.
   SIDEBAR_WIDTH_STORAGE_KEY: "jarvis.sidebar.width.v3",
-  Sidebar: () => <aside data-testid="sidebar" />,
+  Sidebar: ({ railOnly = false }: { railOnly?: boolean }) => (
+    <aside data-testid="sidebar" data-rail-only={railOnly ? "true" : "false"} />
+  ),
 }));
 vi.mock("@/components/layout/PaneResizer", () => ({
   PaneResizer: () => <div data-testid="sidebar-resizer" />,
@@ -66,6 +72,7 @@ vi.mock("@/components/onboarding/OnboardingGate", () => ({
 
 beforeEach(() => {
   vi.stubGlobal("fetch", vi.fn().mockResolvedValue({ ok: false }));
+  useI18nStore.getState().setSubtitle("same", { push: false });
   useEventStore.setState({
     activeSection: "chats",
     solo: false,
@@ -78,6 +85,22 @@ afterEach(() => {
 });
 
 describe("App shell", () => {
+  it("hydrates the subtitle language from the shell bootstrap", async () => {
+    vi.stubGlobal("fetch", vi.fn(async (input: unknown) => {
+      if (String(input).includes("/api/ui/bootstrap")) {
+        return {
+          ok: true,
+          json: async () => ({ subtitle_language: { language: "pt" } }),
+        };
+      }
+      return { ok: false, json: async () => ({}) };
+    }));
+
+    render(<App />);
+
+    await waitFor(() => expect(useI18nStore.getState().subtitle).toBe("pt"));
+  });
+
   it("keeps the main sidebar while Settings floats over the app", () => {
     render(<App />);
     expect(screen.getByTestId("sidebar")).toBeTruthy();
@@ -85,6 +108,19 @@ describe("App shell", () => {
     act(() => useEventStore.setState({ activeSection: "profile" }));
     expect(screen.getByTestId("sidebar")).toBeTruthy();
   });
+
+  it.each(["plugins", "mcps", "skills"] as const)(
+    "keeps the unified sidebar visible while %s floats over the app",
+    (section) => {
+      render(<App />);
+      expect(screen.getByTestId("sidebar")).toBeTruthy();
+      expect(screen.getByTestId("sidebar-resizer")).toBeTruthy();
+
+      act(() => useEventStore.setState({ activeSection: section }));
+      expect(screen.getByTestId("sidebar")).toBeTruthy();
+      expect(screen.getByTestId("sidebar-resizer")).toBeTruthy();
+    },
+  );
 
   it("offers the same sidebar and the same drag seam on every page", () => {
     render(<App />);

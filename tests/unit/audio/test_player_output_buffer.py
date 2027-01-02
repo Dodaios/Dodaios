@@ -168,7 +168,10 @@ async def test_gap_past_the_window_still_gets_de_clicked(monkeypatch) -> None:
 
     async def long_stalling_feed() -> AsyncIterator[AudioChunk]:
         yield _chunk(tone)
-        await asyncio.sleep(player._feed_stall_window_s() + 0.1)
+        # The worker's stall timeout starts after the hand-over and can wake
+        # late on a busy macOS runner; 100 ms of margin let the second chunk
+        # win there (v7.2.0 tag CI). Half a second keeps the gap clearly past.
+        await asyncio.sleep(player._feed_stall_window_s() + 0.5)
         yield _chunk(tone)
 
     await player.play_chunks(long_stalling_feed())

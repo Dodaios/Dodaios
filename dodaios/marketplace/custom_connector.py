@@ -315,6 +315,26 @@ def _is_auth_server(meta: Mapping[str, Any] | None) -> bool:
     )
 
 
+def _is_safe_auth_server(raw_url: str, connector_host: str) -> bool:
+    """Reject untrusted OAuth auth-server redirects to plain HTTP or non-public IPs."""
+    as_origin = urlsplit(raw_url.strip())
+    as_host = (as_origin.hostname or "").lower()
+    if not as_host:
+        return False
+    same_host_http = as_origin.scheme == "http" and as_host == connector_host
+    if as_origin.scheme != "https" and not same_host_http:
+        return False
+    if as_host == connector_host:
+        return True
+    try:
+        ip = ipaddress.ip_address(as_host)
+    except ValueError:  # hostname rather than IP literal
+        return as_host != "localhost"
+    if isinstance(ip, ipaddress.IPv6Address) and ip.ipv4_mapped is not None:
+        ip = ip.ipv4_mapped
+    return ip.is_global and not ip.is_multicast
+
+
 async def _discover_oauth(
     client: httpx.AsyncClient, url: str, www_authenticate: str
 ) -> tuple[str, bool] | None:
@@ -343,6 +363,8 @@ async def _discover_oauth(
             return candidate, bool(meta.get("registration_endpoint"))
         servers = meta.get("authorization_servers")
         if not isinstance(servers, list) or not servers or not isinstance(servers[0], str):
+            continue
+        if not _is_safe_auth_server(servers[0], host):
             continue
         for as_url in _well_known_candidates(servers[0]):
             as_meta = await _get_json(client, as_url)

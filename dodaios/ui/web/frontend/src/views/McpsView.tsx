@@ -39,6 +39,7 @@ import { useEventStore } from "@/store/events";
 import { robustCopy } from "@/lib/clipboard";
 import { fill, useT } from "@/i18n";
 import { backendMessage } from "@/lib/backendMessage";
+import { useNavState } from "@/store/viewHistory";
 
 // ---------------------------------------------------------------------------
 // Wire types — mirror /api/mcps
@@ -129,7 +130,7 @@ export function McpsView() {
   const pushToast = useEventStore((s) => s.pushToast);
   const [showConfig, setShowConfig] = useState(false);
   const [checkingName, setCheckingName] = useState<string | null>(null);
-  const [selected, setSelected] = useState<string | null>(null);
+  const [selected, setSelected] = useNavState<string | null>("plugins", "mcps-open", null);
   const [searchOpen, setSearchOpen] = useState(false);
   const [query, setQuery] = useState("");
   const [confirmRemove, setConfirmRemove] = useState<McpServer | null>(null);

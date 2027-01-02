@@ -1,32 +1,10 @@
+import { isWindowPaused } from "@/lib/windowActivity";
 import { isSectionOnScreen } from "@/store/tiling";
 import { useCallback, useEffect, useMemo, useRef, useState, type DragEvent, type KeyboardEvent as ReactKeyboardEvent, type MouseEvent as ReactMouseEvent, type ReactNode } from "react";
 import {
-  ChevronRight,
-  ChevronsDownUp,
-  ClipboardPaste,
-  Columns2,
-  Copy,
-  CopyPlus,
-  ExternalLink,
-  FileDiff,
-  FilePlus,
-  Folder,
-  FolderOpen,
-  FolderPlus,
-  FolderSearch,
-  GitBranch,
-  GitCompareArrows,
-  Loader2,
-  Pencil,
-  Redo2,
-  RefreshCw,
-  Scissors,
-  Search,
-  SquareArrowOutUpRight,
-  SquarePen,
-  SquareTerminal,
-  Trash2,
-  Undo2,
+  ChevronRight, ChevronsDownUp, ClipboardPaste, Columns2, Copy, CopyPlus, ExternalLink, FileDiff, FilePlus,
+  Folder, FolderOpen, FolderPlus, FolderSearch, GitBranch, GitCompareArrows, Loader2, Pencil, Redo2, RefreshCw,
+  Scissors, Search, SquareArrowOutUpRight, SquarePen, SquareTerminal, Trash2, Undo2,
   X,
 } from "lucide-react";
 import { fill, useT } from "@/i18n";
@@ -41,6 +19,7 @@ import {
 import { setWorkspaceDragPaths } from "@/components/agentic/paneDrop";
 import { AgentMark } from "@/components/agentic/AgentMark";
 import { TrashUnavailableError } from "@/components/agentic/editor/editorApi";
+import { prefetchWorkspaceFile } from "@/components/agentic/editor/filePrefetch";
 import { forgetFileList } from "@/components/agentic/editor/QuickOpen";
 import { ThreadMenuItem, ThreadMenuSeparator, ThreadPopover } from "@/components/agentic/threads/ThreadPopover";
 import { useCodeEditorStore, isUnder } from "@/store/codeEditor";
@@ -48,19 +27,19 @@ import { useEventStore } from "@/store/events";
 import { useIdeChatStore, usePanelWorkspace } from "@/store/ideChat";
 import { useIdeExplorerStore, type ExplorerView } from "@/store/ideExplorer";
 import { MAX_TERMINAL_TABS, useIdeSidePanelStore } from "@/store/ideSidePanel";
-import { isMacClient } from "@/lib/embeddedDesktop";
-import { searchInFolder } from "@/components/agentic/sidePanel/search/SearchPanel";
+import { searchInFolder } from "@/components/agentic/sidePanel/search/searchFocusEvent";
 import { paneTitleFrom, recapsFor, usePaneRecapPoll, usePaneRecapsStore } from "@/store/paneRecaps";
 import { useWorkspacePanesStore } from "@/store/workspacePanes";
 import {
   absoluteWorkspacePath,
-  fetchWorkspaceChanges,
   type ChangeAuthor,
   type ChangeStatus,
   type ChangedFile,
   type WorkspaceChanges,
 } from "./explorerApi";
 import { FileTypeIcon } from "./FileTypeIcon";
+import { FilePreviewMenuItems, revealLabelKey } from "./FilePreviewMenuItems";
+import { changeReads, rootReads } from "./previewReads";
 import {
   entryDeletes,
   peekFileUndo,
@@ -103,13 +82,6 @@ const joinPath = (folder: string, name: string) => (folder ? `${folder}/${name}`
 /** How long after Ctrl+K the second key of a two-step shortcut still counts. */
 const CHORD_WINDOW_MS = 2000;
 
-/** The file manager goes by a different name on each system. */
-function revealLabelKey(): string {
-  const agent = typeof navigator === "undefined" ? "" : navigator.userAgent;
-  if (isMacClient(agent)) return "ide_side_panel.explorer.reveal_mac";
-  return /win/i.test(agent) ? "ide_side_panel.explorer.reveal_windows" : "ide_side_panel.explorer.reveal_linux";
-}
-
 /** The tree's own drag payload: the workspace paths being moved. */
 const EXPLORER_DRAG_TYPE = "application/x-jarvis-explorer-paths";
 
@@ -143,8 +115,10 @@ function topLevel(paths: string[]): string[] {
   return paths.filter((path) => !paths.some((other) => other !== path && isUnder(path, other)));
 }
 
-function useWorkspaceChanges(workspaceId: string | null) {
-  const [changes, setChanges] = useState<WorkspaceChanges | null>(null);
+export function useWorkspaceChanges(workspaceId: string | null, root: string) {
+  const [changes, setChanges] = useState<WorkspaceChanges | null>(() =>
+    workspaceId ? changeReads.peek(workspaceId, root) ?? null : null,
+  );
   const [error, setError] = useState("");
   const [nonce, setNonce] = useState(0);
   useEffect(() => {
@@ -154,10 +128,10 @@ function useWorkspaceChanges(workspaceId: string | null) {
     }
     let alive = true;
     let timer: number | undefined;
-    const tick = async () => {
-      if (isSectionOnScreen("agentic-ide")) {
+    const tick = async (force = false) => {
+      if (isSectionOnScreen("agentic-ide") && !document.hidden && !isWindowPaused()) {
         try {
-          const next = await fetchWorkspaceChanges(workspaceId);
+          const next = await changeReads.load(workspaceId, root, force);
           if (alive) {
             setChanges(next);
             setError("");
@@ -169,12 +143,12 @@ function useWorkspaceChanges(workspaceId: string | null) {
       }
       if (alive) timer = window.setTimeout(tick, CHANGES_POLL_MS + Math.random() * CHANGES_JITTER_MS);
     };
-    void tick();
+    void tick(nonce > 0);
     return () => {
       alive = false;
       window.clearTimeout(timer);
     };
-  }, [workspaceId, nonce]);
+  }, [workspaceId, root, nonce]);
   return { changes, error, refresh: () => setNonce((value) => value + 1) };
 }
 
@@ -262,13 +236,17 @@ function HeaderButton({ label, onClick, children, testId }: { label: string; onC
  * reference that file.
  */
 export function ExplorerPanel({ view }: { view: ExplorerView }) {
-  const t = useT();
   const workspace = usePanelWorkspace();
+  return <WorkspaceExplorer key={JSON.stringify([workspace?.id, workspace?.path])} workspace={workspace} view={view} />;
+}
+
+function WorkspaceExplorer({ workspace, view }: { workspace: ReturnType<typeof usePanelWorkspace>; view: ExplorerView }) {
+  const t = useT();
   // Pane titles for the "changed by" line.
   usePaneRecapPoll();
   const [filter, setFilter] = useState("");
   const workspaceId = workspace?.id ?? null;
-  const { changes, error: changesError, refresh } = useWorkspaceChanges(workspaceId);
+  const { changes, error: changesError, refresh } = useWorkspaceChanges(workspaceId, workspace?.path ?? "");
   const [treeNonce, setTreeNonce] = useState(0);
   const [collapseNonce, setCollapseNonce] = useState(0);
   // `folder: null` = where the selection is, as the header's New File / New Folder do.
@@ -423,6 +401,7 @@ export function ExplorerPanel({ view }: { view: ExplorerView }) {
                       type="button"
                       draggable
                       onDragStart={(event) => startFileDrag(event, absolute(file.path))}
+                      onPointerEnter={() => !file.is_directory && prefetchWorkspaceFile(workspaceId, file.path, { withHead: true })}
                       onClick={() => !file.is_directory && editor.openFile(workspaceId, file.path, { mode: "diff" })}
                       onDoubleClick={() => !file.is_directory && editor.openFile(workspaceId, file.path, { mode: "diff", preview: false })}
                       data-testid="explorer-change-row"
@@ -464,6 +443,7 @@ export function ExplorerPanel({ view }: { view: ExplorerView }) {
           )
         ) : (
           <FileTree
+            root={workspace.path}
             workspaceId={workspaceId}
             filter={needle}
             changeMap={changeMap}
@@ -490,6 +470,7 @@ interface CreateRequest {
 }
 
 interface TreeProps {
+  root: string;
   workspaceId: string;
   filter: string;
   changeMap: Map<string, ChangedFile>;
@@ -564,6 +545,7 @@ function NameField({
 
 /** The folder, one lazily loaded level at a time, with the usual file actions. */
 function FileTree({
+  root,
   workspaceId,
   filter,
   changeMap,
@@ -584,7 +566,10 @@ function FileTree({
     return state.tabs.find((tab) => tab.key === key)?.path ?? null;
   });
   const revealed = useIdeExplorerStore((state) => state.revealed);
-  const [children, setChildren] = useState<Record<string, WorkspaceFileItem[]>>({});
+  const [children, setChildren] = useState((): Record<string, WorkspaceFileItem[]> => {
+    const saved = rootReads.peek(workspaceId, root);
+    return saved ? { "": saved.entries } : {};
+  });
   const [expanded, setExpanded] = useState<Set<string>>(() => new Set([""]));
   const [loading, setLoading] = useState<Set<string>>(() => new Set());
   const [error, setError] = useState("");
@@ -610,34 +595,40 @@ function FileTree({
   const undoNext = useFileUndoStore((state) => state.undo[workspaceId]?.at(-1) ?? null);
   const redoNext = useFileUndoStore((state) => state.redo[workspaceId]?.at(-1) ?? null);
 
+  const latest = useRef(new Map<string, symbol>());
   const load = useCallback(
-    async (path: string) => {
+    async (path: string, initial = false) => {
+      const token = Symbol();
+      latest.current.set(path, token);
       setLoading((current) => new Set(current).add(path));
       try {
-        const answer = await fetchWorkspaceFiles(workspaceId, path);
+        const answer = await (path ? fetchWorkspaceFiles(workspaceId, path) : rootReads.load(workspaceId, root, !initial));
+        if (latest.current.get(path) !== token) return null;
         loaded.current.add(path);
         setChildren((current) => ({ ...current, [path]: answer.entries }));
         setError(answer.error ?? "");
         return answer.entries;
       } catch (err) {
-        setError((err as Error).message);
+        if (latest.current.get(path) === token) setError((err as Error).message);
         return null;
       } finally {
-        setLoading((current) => {
-          const next = new Set(current);
-          next.delete(path);
-          return next;
-        });
+        if (latest.current.get(path) === token) {
+          latest.current.delete(path);
+          setLoading((current) => {
+            const next = new Set(current);
+            next.delete(path);
+            return next;
+          });
+        }
       }
     },
-    [workspaceId],
+    [workspaceId, root],
   );
 
   useEffect(() => {
-    loaded.current = new Set();
-    setChildren({});
-    setExpanded(new Set([""]));
-    void load("");
+    void load("", true);
+    const requests = latest.current;
+    return () => requests.clear();
   }, [load]);
 
   useEffect(() => {
@@ -678,11 +669,11 @@ function FileTree({
     } else expand(path);
   };
 
-  // "Reveal in Explorer": open every folder above the path and scroll to it.
+  // "Reveal in Explorer": open every folder above the path (and the folder itself when asked) and scroll to it.
   useEffect(() => {
     if (!revealed || revealed.workspaceId !== workspaceId) return;
     const parts = revealed.path.split("/");
-    for (let index = 1; index < parts.length; index += 1) expand(parts.slice(0, index).join("/"));
+    for (let index = 1; index < parts.length + (revealed.expandSelf ? 1 : 0); index += 1) expand(parts.slice(0, index).join("/"));
     setFocused(revealed.path);
   }, [revealed, workspaceId, expand]);
 
@@ -1285,6 +1276,7 @@ function FileTree({
                   event.stopPropagation();
                   dropOn(event, folderFor(item.path));
                 }}
+                onPointerEnter={() => !item.is_directory && prefetchWorkspaceFile(workspaceId, item.path, { withHead: Boolean(change) })}
                 onClick={(event) => {
                   setFocused(item.path);
                   if (event.ctrlKey || event.metaKey) {
@@ -1360,6 +1352,7 @@ function FileTree({
               <>
                 <ThreadMenuItem icon={<SquarePen className="h-4 w-4" />} label={t("ide_side_panel.explorer.open_editor")} onSelect={pick(() => editor.openFile(workspaceId, menu.path, { preview: false }))} />
                 <ThreadMenuItem icon={<Columns2 className="h-4 w-4" />} label={t("ide_side_panel.explorer.open_side")} hint="Ctrl+Enter" onSelect={pick(() => editor.openToSide(workspaceId, menu.path))} />
+                <FilePreviewMenuItems workspaceId={workspaceId} path={menu.path} pick={pick} />
                 <ThreadMenuItem icon={<ExternalLink className="h-4 w-4" />} label={t("ide_side_panel.explorer.open_externally")} onSelect={pick(() => void openTerminalTarget(workspaceId, menu.path).catch(fail))} />
               </>
             )}

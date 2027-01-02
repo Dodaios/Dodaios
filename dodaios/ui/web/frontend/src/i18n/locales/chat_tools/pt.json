@@ -22,7 +22,7 @@
         "hint": "Criar, ver ou concluir lembretes"
       },
       "artifact": {
-        "label": "Artefato",
+        "label": "Artefacto",
         "hint": "Criar uma página interativa"
       },
       "screenshot": {
@@ -31,11 +31,11 @@
       },
       "phone_call": {
         "label": "Ligação",
-        "hint": "Ligar para um contato salvo"
+        "hint": "Ligar para um contacto salvo"
       },
       "contacts": {
-        "label": "Contatos",
-        "hint": "Procurar um contato salvo"
+        "label": "Contactos",
+        "hint": "Procurar um contacto salvo"
       }
     }
   }

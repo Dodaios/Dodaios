@@ -23,8 +23,8 @@ from types import SimpleNamespace
 import pytest
 
 import dodaios.__main__ as main_mod
-import dodaios.ui.relauncher as relauncher
-from dodaios.ui.relauncher import DESKTOP_SPAWN_ENV_VAR, mark_desktop_spawn
+import dodaios.desktop_shell.relauncher as relauncher
+from dodaios.desktop_shell.relauncher import DESKTOP_SPAWN_ENV_VAR, mark_desktop_spawn
 
 
 class _NulStream:
@@ -210,7 +210,7 @@ def test_a_real_detached_child_on_nul_is_no_terminal(tmp_path) -> None:
     ``isatty()`` True, and the console check says it is no terminal."""
     import json
 
-    from dodaios.ui.relauncher import spawn_detached
+    from dodaios.desktop_shell.relauncher import spawn_detached
 
     out = tmp_path / "seen.json"
     probe = (

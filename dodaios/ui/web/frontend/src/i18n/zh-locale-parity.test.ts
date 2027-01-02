@@ -30,6 +30,8 @@ import selfBuildEn from "./locales/self_build/en.json";
 import selfBuildZh from "./locales/self_build/zh.json";
 import factoryEn from "./locales/factory/en.json";
 import factoryZh from "./locales/factory/zh.json";
+import learningBookEn from "./locales/learning_book/en.json";
+import learningBookZh from "./locales/learning_book/zh.json";
 import selfImprovementEn from "./locales/self_improvement/en.json";
 import selfImprovementZh from "./locales/self_improvement/zh.json";
 import societyEn from "./locales/society/en.json";
@@ -51,6 +53,7 @@ const PAIRS: [string, Tree, Tree][] = [
   ["self_build", selfBuildEn, selfBuildZh],
   ["self_improvement", selfImprovementEn, selfImprovementZh],
   ["folio", folioEn, folioZh],
+  ["learning_book", learningBookEn, learningBookZh],
   ["factory", factoryEn, factoryZh],
 ];
 

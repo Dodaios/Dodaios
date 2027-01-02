@@ -76,6 +76,7 @@ Runner = Literal[
     "dsh-cli",
     "cursor-cli",
     "devin-cli",
+    "devin-cloud-cli",
     # A CLI the user added themselves (``dodaios.workspace.custom_clis``) that
     # declares a headless command; one generic runner serves all of them.
     "custom-cli",
@@ -96,24 +97,22 @@ class CuratedModel:
     efforts: tuple[str, ...] | None = None
     #: A short note the picker shows as the hint ("retires 2026-08-31").
     note: str = ""
-    #: Claude Code's fast mode works on this model (``dodaios.agent_chat.speed``).
-    fast: bool = False
     #: The model's family on a CLI that offers several vendors' models; the
     #: picker ranks each family on its own.
     vendor: str = ""
+    #: Optional per-model default effort when it differs from the provider's.
+    default_effort: str = ""
 
     def to_dict(self) -> dict[str, Any]:
         d: dict[str, Any] = {"id": self.id, "label": self.label}
         if self.efforts is not None:
             d["efforts"] = list(self.efforts)
+        if self.default_effort:
+            d["default_effort"] = self.default_effort
         if self.note:
             d["note"] = self.note
         if self.vendor:
             d["vendor"] = self.vendor
-        if self.fast:
-            from dodaios.agent_chat.speed import claude_speeds
-
-            d["speeds"] = claude_speeds()
         return d
 
 
@@ -146,6 +145,8 @@ class ProviderRow:
     #: The row this CLI's vendor merged it into. Pickers keep such a row only
     #: for someone who still has the CLI or a thread on it.
     successor: str = ""
+    harness_agent: str = ""
+    default_harness: bool = False
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -182,23 +183,21 @@ def _agy_fallback_models() -> tuple[CuratedModel, ...]:
 #: What Claude Code's ``--model`` takes (claude 2.1.241): the current
 #: families by full id, the two legacy families that still answer, and the
 #: aliases people type. Per-model effort caps follow the docs (no xhigh on
-#: 4.6; no effort at all on Haiku 4.5 and the 4.5 generation). ``fast`` marks
-#: the models whose ``initialize`` answer says ``supportsFastMode`` (claude
-#: 2.1.319).
+#: 4.6; no effort at all on Haiku 4.5 and the 4.5 generation).
 CLAUDE_CODE_MODELS: Final[tuple[CuratedModel, ...]] = (
     CuratedModel("claude-fable-5-2", "Claude Fable 5.2"),
-    CuratedModel("claude-opus-5-5", "Claude Opus 5.5", fast=True),
+    CuratedModel("claude-opus-5-5", "Claude Opus 5.5"),
     CuratedModel("claude-sonnet-5-5", "Claude Sonnet 5.5"),
     CuratedModel("claude-haiku-5-5", "Claude Haiku 5.5"),
     CuratedModel("claude-fable-5-1", "Claude Fable 5.1"),
     CuratedModel("claude-fable-5", "Claude Fable 5"),
-    CuratedModel("claude-opus-5", "Claude Opus 5", fast=True),
-    CuratedModel("claude-opus-5[1m]", "Claude Opus 5", note="1M context", fast=True),
+    CuratedModel("claude-opus-5", "Claude Opus 5"),
+    CuratedModel("claude-opus-5[1m]", "Claude Opus 5", note="1M context"),
     CuratedModel("claude-sonnet-5", "Claude Sonnet 5"),
     CuratedModel("claude-haiku-4-5-20251001", "Claude Haiku 4.5", efforts=()),
     CuratedModel("opusplan", "Opus plans, Sonnet builds", note="alias"),
     CuratedModel("best", "Best available", note="alias"),
-    CuratedModel("claude-opus-4-8", "Claude Opus 4.8", fast=True),
+    CuratedModel("claude-opus-4-8", "Claude Opus 4.8"),
     CuratedModel("claude-opus-4-7", "Claude Opus 4.7"),
     CuratedModel("claude-opus-4-6", "Claude Opus 4.6", efforts=("low", "medium", "high", "max")),
     CuratedModel(
@@ -324,6 +323,26 @@ PROVIDER_ROWS: Final[tuple[ProviderRow, ...]] = (
         successor="grok-build",
     ),
     ProviderRow(
+        id="devin",
+        label="Devin",
+        family="devin",
+        runner="devin-cli",
+        models_source="curated",
+        default_model="",
+        native_resume=True,
+        agent="devin",
+    ),
+    ProviderRow(
+        id="devin-cloud",
+        label="Devin Cloud",
+        family="devin",
+        runner="devin-cloud-cli",
+        models_source="curated",
+        default_model="",
+        native_resume=True,
+        agent="devin",
+    ),
+    ProviderRow(
         id="opencode",
         label="OpenCode",
         family="opencode",
@@ -396,17 +415,6 @@ PROVIDER_ROWS: Final[tuple[ProviderRow, ...]] = (
         default_model="",
         agent="deepseek-harness",
     ),
-    ProviderRow(
-        id="devin",
-        label="Devin",
-        family="devin",
-        runner="devin-cli",
-        models_source="curated",
-        curated_models=DEVIN_MODELS,
-        default_model="",
-        native_resume=True,
-        agent="devin",
-    ),
     ProviderRow(id="openai", label="OpenAI", family="openai", runner="api", models_source="live"),
     ProviderRow(
         id="gemini", label="Google Gemini", family="gemini", runner="api", models_source="live"
@@ -423,6 +431,13 @@ PROVIDER_ROWS: Final[tuple[ProviderRow, ...]] = (
         id="litellm",
         label="LiteLLM",
         family="litellm",
+        runner="api",
+        models_source="live",
+    ),
+    ProviderRow(
+        id="omniroute",
+        label="OmniRoute",
+        family="omniroute",
         runner="api",
         models_source="live",
     ),
@@ -463,7 +478,26 @@ PROVIDER_ROWS: Final[tuple[ProviderRow, ...]] = (
     ),
 )
 
-_BY_ID: Final[dict[str, ProviderRow]] = {row.id: row for row in PROVIDER_ROWS}
+# Thread-specific seats keep the model id intact across resume and handover.
+OLLAMA_SEATS: Final = tuple(
+    ProviderRow(
+        id=f"ollama-{row.agent}",
+        label=row.label,
+        family="ollama",
+        runner=row.runner,
+        models_source="curated",
+        keyless=True,
+        native_resume=row.native_resume,
+        harness_agent=row.agent,
+        default_harness=row.runner == "claude-cli",
+    )
+    for row in PROVIDER_ROWS
+    if row.runner in {"codex-cli", "claude-cli", "opencode-cli"}
+)
+OLLAMA_IDS: Final = frozenset({"ollama", *(row.id for row in OLLAMA_SEATS)})
+
+
+_BY_ID: Final[dict[str, ProviderRow]] = {row.id: row for row in (*PROVIDER_ROWS, *OLLAMA_SEATS)}
 
 
 #: The runner every user-added CLI row shares.
@@ -525,7 +559,7 @@ def records_commands(provider_id: str) -> bool:
 
 
 def known_provider_ids() -> tuple[str, ...]:
-    return tuple(row.id for row in (*PROVIDER_ROWS, *custom_rows()))
+    return tuple(row.id for row in (*PROVIDER_ROWS, *OLLAMA_SEATS, *custom_rows()))
 
 
 def rows_for(surface: str) -> tuple[ProviderRow, ...]:
@@ -587,6 +621,8 @@ def _ide_has(agent: str) -> bool:
 def offers(surface: str, provider_id: str) -> bool:
     """Whether ``provider_id`` is one of ``surface``'s rows."""
     pid = (provider_id or "").strip().lower()
+    if surface == "agent" and pid in OLLAMA_IDS:
+        return True
     return any(row.id == pid for row in rows_for(surface))
 
 

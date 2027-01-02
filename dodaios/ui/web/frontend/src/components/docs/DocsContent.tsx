@@ -28,6 +28,7 @@ import { docSourceUrl, readingMinutes } from "./docsShared";
 import { useT, useUiLanguage } from "@/i18n";
 import { localeForUiLanguage } from "@/components/runs/format";
 import { openExternalUrl } from "@/lib/openExternal";
+import { openLink } from "@/components/agentic/sidePanel/browser/ideBrowserLinks";
 import { robustCopy } from "@/lib/clipboard";
 
 interface Props {
@@ -523,7 +524,7 @@ function makeMarkdownComponents(ctx: MarkdownContext): Components {
             href={href}
             onClick={(event) => {
               event.preventDefault();
-              void openExternalUrl(href ?? "");
+              void openLink(href ?? "");
             }}
             rel="noopener noreferrer"
             {...rest}

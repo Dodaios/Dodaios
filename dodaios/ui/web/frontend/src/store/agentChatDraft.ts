@@ -1,4 +1,5 @@
 import type { AgentChatSession, AgentChatSurface } from "@/lib/agentChatApi";
+import { onLadder } from "@/lib/effortLadder";
 
 export interface ComposerDraft {
   provider: string;
@@ -13,6 +14,10 @@ export interface ComposerDraft {
   cwd: string;
   /** The connected computer a new thread runs on; empty or absent = this computer. */
   computerId?: string;
+  /** GitHub repository slug (owner/repo) selected for provider cloud execution. */
+  cloudRepo?: string;
+  /** Remote branch name selected for provider cloud execution. */
+  cloudBranch?: string;
 }
 
 /**
@@ -42,7 +47,7 @@ export function readDraft(key: string): ComposerDraft {
     const raw = window.localStorage.getItem(key);
     if (!raw) return empty;
     const parsed = JSON.parse(raw) as Partial<ComposerDraft>;
-    return { ...empty, ...parsed };
+    return { ...empty, ...parsed, speed: "" };
   } catch {
     return empty;
   }
@@ -50,7 +55,7 @@ export function readDraft(key: string): ComposerDraft {
 
 export function writeDraft(key: string, draft: ComposerDraft): void {
   try {
-    window.localStorage.setItem(key, JSON.stringify(draft));
+    window.localStorage.setItem(key, JSON.stringify({ ...draft, speed: undefined }));
   } catch {
     /* storage blocked — the draft just does not survive a reload */
   }
@@ -72,5 +77,64 @@ export function draftFromSession(session: AgentChatSession): ComposerDraft {
     buildMode: plan ? session.build_mode || "" : session.permission_mode,
     cwd: session.cwd,
     computerId: session.computer_id ?? "",
+    cloudRepo: session.cloud_repo ?? "",
+    cloudBranch: session.cloud_branch ?? "",
   };
+}
+
+/** The provider fields the permission fold reads — a catalog row or a joined option. */
+export interface PermissionLadderSource {
+  permission_modes?: readonly { id: string }[];
+  default_permission_mode?: string;
+}
+
+/**
+ * A permission pick the provider's ladder does not offer — a vendor word
+ * carried over from another runner (a handover, a restored session, an old
+ * draft) — snaps to the row's default, the same fold the catalog settle
+ * applies, so the picker never shows a stance the runner cannot take (a
+ * Devin thread must never wear another CLI's "full-access"). Plan is the
+ * composer's own switch and passes through untouched.
+ */
+export function foldPermissionMode(mode: string, provider: PermissionLadderSource | null | undefined): string {
+  if (mode === "plan") return mode;
+  const ids = (provider?.permission_modes ?? []).map((entry) => entry.id);
+  return onLadder(mode, ids, provider?.default_permission_mode ?? "");
+}
+
+/** The mode Build returns to: a foreign pick drops to none rather than riding onto the new runner. */
+export function foldBuildMode(mode: string, provider: PermissionLadderSource | null | undefined): string {
+  if (!mode || mode === "plan") return mode;
+  const ids = (provider?.permission_modes ?? []).map((entry) => entry.id).filter((id) => id !== "plan");
+  return onLadder(mode, ids, "");
+}
+
+/** A seat read back into the draft keeps only the permission picks its provider's ladder offers. */
+export function foldDraftPermissions<T extends Pick<ComposerDraft, "permissionMode" | "buildMode">>(
+  draft: T, provider: PermissionLadderSource | null | undefined,
+): T {
+  return {
+    ...draft,
+    permissionMode: foldPermissionMode(draft.permissionMode, provider),
+    buildMode: foldBuildMode(draft.buildMode, provider),
+  };
+}
+
+export function cloudFieldsForCreate(d: ComposerDraft): { computer_id?: string; cloud_repo?: string; cloud_branch?: string } {
+  return {
+    ...(d.computerId ? { computer_id: d.computerId } : {}),
+    ...(d.cloudRepo ? { cloud_repo: d.cloudRepo } : {}),
+    ...(d.cloudBranch ? { cloud_branch: d.cloudBranch } : {}),
+  };
+}
+
+export function clearUnsupportedCloud(draft: ComposerDraft, hasCloud: boolean): Partial<ComposerDraft> {
+  const wasCloud = Boolean(draft.computerId && (draft.computerId === "cloud" || draft.computerId.startsWith("cloud:")));
+  return wasCloud && !hasCloud ? { computerId: "" } : {};
+}
+
+export function resetSpeedOnChange(draft: ComposerDraft, patch: Partial<ComposerDraft>) {
+  const changed = (["model", "accountId", "computerId", "provider"] as const)
+    .some((key) => patch[key] !== undefined && patch[key] !== draft[key]);
+  return changed ? { ...patch, speed: "" } : patch;
 }

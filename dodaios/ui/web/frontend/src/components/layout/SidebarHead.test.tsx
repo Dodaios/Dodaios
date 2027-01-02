@@ -15,6 +15,10 @@ import { useThreadSearchStore } from "@/store/threadSearch";
 vi.mock("@/hooks/useVoiceMode", () => ({
   useVoiceMode: () => ({ activeProvider: null, activeProviderLabel: null, activeModel: null, sessionActive: false, activeSessionProvider: "", activeSessionModel: "" }),
 }));
+vi.mock("@/lib/teamThreadsApi", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/lib/teamThreadsApi")>()),
+  useTeamThreads: () => ({ data: [] }),
+}));
 
 const project = (id: string, more: Partial<IdeProject> = {}) => ({ id, path: `/work/${id}`, name: id, color: null, pinned: false, archived: false, scratch: false,
   created_at: 0, last_opened_at: 0, exists: true, chats: 0, workspaces: [], ...more }) as unknown as IdeProject;
@@ -102,4 +106,16 @@ it("leaves the quick switcher out of the menu while it is switched off", async (
   useQuickSwitchSettings.setState({ enabled: false });
   render(<SidebarHead />);
   expect(within(await openMenu()).queryByRole("menuitem", { name: "Quick switcher" })).toBeNull();
+});
+
+it("shows the thread filter button beside Search in thread layout and hides it in grid layout", () => {
+  render(<SidebarHead />);
+  // beforeEach starts in grid layout.
+  expect(screen.queryByTestId("sidebar-filter")).toBeNull();
+
+  act(() => useIdeThreadsStore.setState({ layout: "threads" }));
+  const filter = screen.getByTestId("sidebar-filter");
+  expect(filter.getAttribute("aria-label")).toBe("Filter threads");
+  fireEvent.click(filter);
+  expect(screen.getByTestId("sidebar-filter-menu")).toBeTruthy();
 });

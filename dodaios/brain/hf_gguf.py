@@ -56,13 +56,49 @@ _SORT_KEYS: tuple[str, ...] = ("downloads", "lastModified", "trendingScore")
 #: guard: a value that fails this never reaches the fetch layer.
 _SEGMENT_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,95}$")
 
-#: A quantization label inside a GGUF filename, e.g. ``Q4_K_M``, ``IQ2_XS``,
-#: ``Q8_0``, ``F16``, ``BF16``. Anchored on separators so ``iq2`` in an
-#: unrelated word does not match.
-_QUANT_RE = re.compile(
-    r"(?<![A-Za-z0-9])((?:I?Q\d(?:_[A-Z0-9]+)*)|F16|F32|BF16)(?![A-Za-z0-9])",
+#: Standalone floating-point GGUF quantization labels (case-insensitive).
+_FLOAT_QUANTS: frozenset[str] = frozenset({"F16", "F32", "BF16"})
+#: Upper bound on underscore-separated sub-parts after ``Q<d>`` / ``IQ<d>``.
+_MAX_QUANT_PARTS = 4
+#: Upper bound on the length of each underscore sub-part (e.g. ``XXS``, ``NL``).
+_MAX_QUANT_PART_LEN = 8
+#: Flat, non-backtracking candidate head finder (zero nested quantifiers).
+_QUANT_HEAD_RE = re.compile(
+    r"(?<![A-Za-z0-9])(F16|F32|BF16|I?Q\d)(?![A-Za-z0-9])",
     re.IGNORECASE,
 )
+#: Flat character-class run for any underscore-joined suffix after a quant head.
+_QUANT_TAIL_RE = re.compile(r"[A-Za-z0-9_]+")
+
+
+def _is_q_head(token: str) -> bool:
+    """True for ``Q<digit>`` or ``IQ<digit>`` (ASCII, case-insensitive)."""
+    upper = token.upper()
+    if len(upper) == 2:
+        return upper[0] == "Q" and upper[1].isascii() and upper[1].isdigit()
+    if len(upper) == 3:
+        return upper[:2] == "IQ" and upper[2].isascii() and upper[2].isdigit()
+    return False
+
+
+def _is_valid_quant_part(part: str) -> bool:
+    return bool(part) and len(part) <= _MAX_QUANT_PART_LEN and part.isascii() and part.isalnum()
+
+
+def is_valid_quant_label(value: str) -> bool:
+    """Linear, non-backtracking validation of a GGUF quantization label."""
+    if not value or len(value) > 48:
+        return False
+    upper = value.upper()
+    if upper in _FLOAT_QUANTS:
+        return True
+    parts = upper.split("_")
+    if not _is_q_head(parts[0]):
+        return False
+    tail = parts[1:]
+    if len(tail) > _MAX_QUANT_PARTS:
+        return False
+    return all(_is_valid_quant_part(part) for part in tail)
 
 _RATE_LIMIT_SENTENCE = (
     "Hugging Face is rate-limiting this machine (anonymous callers get 500 "
@@ -98,7 +134,7 @@ def pull_name(user: str, repo: str, quant: str | None = None) -> str:
     name = f"hf.co/{user}/{repo}"
     quant = (quant or "").strip()
     if quant:
-        if not _QUANT_RE.fullmatch(quant) and not _SEGMENT_RE.match(quant):
+        if not is_valid_quant_label(quant) and not _SEGMENT_RE.match(quant):
             raise ValueError("Not a valid quantization label.")
         name = f"{name}:{quant}"
     return name
@@ -108,13 +144,41 @@ def parse_quant(filename: str) -> str | None:
     """The quantization label a GGUF filename carries, or ``None``.
 
     Upper-cased so ``q4_k_m`` and ``Q4_K_M`` build the same pull name — Ollama
-    matches the suffix case-insensitively anyway.
+    matches the suffix case-insensitively anyway. Uses a strictly linear scan
+    with flat non-backtracking patterns.
     """
     stem = filename.rsplit("/", 1)[-1]
     if stem.lower().endswith(".gguf"):
         stem = stem[: -len(".gguf")]
-    match = _QUANT_RE.search(stem)
-    return match.group(1).upper() if match else None
+
+    n = len(stem)
+    pos = 0
+    while pos < n:
+        match = _QUANT_HEAD_RE.search(stem, pos)
+        if match is None:
+            return None
+        head = match.group(1).upper()
+        end = match.end()
+        if head in _FLOAT_QUANTS:
+            return head
+        if end >= n or stem[end] != "_":
+            return head
+        tail_match = _QUANT_TAIL_RE.match(stem, end)
+        if tail_match is None:
+            return head
+        tail = tail_match.group(0)
+        pos = tail_match.end()
+        if len(tail) > (_MAX_QUANT_PARTS * (_MAX_QUANT_PART_LEN + 1)):
+            continue
+        raw_parts = tail[1:].split("_")
+        # Ignore a trailing underscore (e.g. ``Q4_`` before another token).
+        if raw_parts and raw_parts[-1] == "":
+            raw_parts = raw_parts[:-1]
+        if len(raw_parts) <= _MAX_QUANT_PARTS and all(
+            _is_valid_quant_part(part) for part in raw_parts
+        ):
+            return "_".join([head, *(part.upper() for part in raw_parts)])
+    return None
 
 
 # ── fetch layer ───────────────────────────────────────────────────────────

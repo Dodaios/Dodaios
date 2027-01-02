@@ -1,14 +1,30 @@
-import { appendChatNotice } from "./chatNotice";
+import type { CredentialKind, CredentialState, QuestionItem, QuestionState } from "./personCardTypes";
+export type { CredentialKind, CredentialState, QuestionAnswerState, QuestionItem, QuestionKind, QuestionOption, QuestionState } from "./personCardTypes";
+import { teamEventOf, type TeamEvent } from "./teamEvent";
+import { appendChatNotice, endNetworkWait, type NoticeItem } from "./chatNotice";
+export type { NoticeItem } from "./chatNotice";
+import { isNodeInspectionReceipt } from "./nodeInspection";
 import type { AgentChatEvent, InternalMessage } from "@/lib/agentChatApi";
+import type { LimitResumeRetryProgress } from "@/lib/limitResumeApi";
+import { limitResumeInfo, questionAnswers, questionItem } from "./questions/questionSpec";
 import type { ChatControlState } from "@/lib/chatControlApi";
-import { hideAskBlocks } from "./askFence";
-import { hideMeetingPass } from "./meetingPass";
+import { receiptOf, type ToolReceipt } from "./toolReceipt";
+export type { ToolReceipt } from "./toolReceipt";
+import { callImage, clearFrame, previewFrame, type CallImage } from "./imageActivity";
 import { readToolChoices, type ToolChoice } from "./toolChoices";
 import { parseApprovalCard, parseSavedRule, type ApprovalCardInfo, type ApprovalEdits, type RuleScope, type SavedApprovalRule } from "./actionCard/approvalInfo";
-import { userAttachments, type UserAttachment } from "./userAttachment";
+import { draftBlockFrom, parseEdited, settleTimelineDraft, type DraftState } from "./reduceDraft";
+import { abandonInFlight, emptySubagent, finishSubagent, settleSubagents } from "./reduceSubagents";
+export type { DraftState };
+import { userAttachments, withAttachedMemories, type UserAttachment } from "./userAttachment";
+import { resultPreview, toolPreview, taskSnapshot, waitingAgentsFrom, type ActivityState, type ToolPreview, type WaitingAgent } from "./backgroundWork";
 import { COMPACTION_TOOL } from "./compaction";
+import { messageAuthor, parseReplyTo, type ReplyToMeta } from "./replyTo";
+import { parseTurnFiles, type TurnFiles } from "./turnFiles";
+import { foldSuggestion, type SuggestionState } from "./promptSuggestion";
+import { textBlock } from "./textBlock";
 
-export { userAttachments, type UserAttachment };
+export { parseReplyTo, userAttachments, type ReplyToMeta, type UserAttachment };
 
 /**
  * Fold the agent-chat event log into the timeline the column renders.
@@ -44,6 +60,10 @@ export interface TextBlock {
    * message (`chronology.ts`). Absent on a block from before the field existed.
    */
   tsMs?: number;
+  /** Optional runner-declared phase (`"commentary"` = interim narration, not final output). */
+  phase?: "commentary";
+  /** Quoted earlier message when a steered user message replied to one. */
+  replyTo?: ReplyToMeta;
 }
 
 export interface ReasoningBlock {
@@ -79,67 +99,6 @@ export interface ApprovalState {
   edited?: ApprovalEdits;
 }
 
-/** One prepared answer on an agent's question card. */
-export interface QuestionOption {
-  label: string;
-  description: string;
-}
-
-/** How a question is answered: one option, any number of them, or own words. */
-export type QuestionKind = "single" | "multi" | "text";
-
-/** One question of a card. Option 0 is the agent's recommendation when `recommendedCount` > 0. */
-export interface QuestionItem {
-  question: string;
-  options: QuestionOption[];
-  recommendationReason: string;
-  /** `single` on older events. */
-  kind: QuestionKind;
-  /** The person may type their own answer (always true for `text`). */
-  allowCustom: boolean;
-  /** How many leading options are recommended: up to all but one for `multi`, else 1; 0 when none is. */
-  recommendedCount: number;
-}
-
-/**
- * What one question resolved to. `source`: `person`, `timeout` (nobody
- * answered in time), `skipped` (the agent was left to decide), `declined`
- * (the person skipped this one question), `message` (answered from the chat
- * composer), `moved_on` (the person wrote about something else), `cancelled`,
- * `unattended`, or `closed` (the turn ended without an answer).
- */
-export interface QuestionAnswerState {
-  /** What the agent reads; a multi answer holds one label per line. */
-  text: string;
-  optionIndex: number | null;
-  source: string;
-  /** The picked options of a multi answer. */
-  optionIndices?: number[];
-}
-
-/**
- * An agent's question card (dodaios/agent_chat/questions.py): a short series
- * the person answers one by one. Open questions take their recommendation
- * when nobody answers before `expiresMs`, which every answer pushes back.
- */
-export interface QuestionState {
-  questionId: string;
-  /** The agent asking, for the card's title; empty on older events. */
-  asker: string;
-  questions: QuestionItem[];
-  /** One slot per question; `null` while unanswered. */
-  answers: (QuestionAnswerState | null)[];
-  expiresMs: number | null;
-  /** The card no longer takes answers (resolved, or the turn ended). */
-  closed: boolean;
-  /**
-   * An end-of-turn card (dodaios/agent_chat/turn_prompts.py): the agent already
-   * stopped, and the answers go to it as the next message. It stays open after
-   * its turn ended and closes when the person starts another turn instead.
-   */
-  deferred?: boolean;
-}
-
 /** The tool an agent asks its question with — bare or behind an MCP prefix. */
 export const QUESTION_TOOL = "society_ask_user";
 /** Claude Code's own question tool, answered on the same card. */
@@ -148,36 +107,6 @@ export const CLAUDE_QUESTION_TOOL = "AskUserQuestion";
 export function isQuestionTool(name: string): boolean {
   return name === QUESTION_TOOL || name.endsWith(`__${QUESTION_TOOL}`) || name === CLAUDE_QUESTION_TOOL;
 }
-
-/**
- * An agent's secure credential field (dodaios/agent_chat/credential_requests.py).
- * The person pastes a secret that goes straight to the agent's vault; no event
- * ever carries the value. `status` is `null` until the person saves or declines.
- * Older event logs can also contain `timeout` or `cancelled` resolutions.
- */
-export interface CredentialState {
-  requestId: string;
-  asker: string;
-  /**
-   * `token`: one secret value. `login`: a website username and password
-   * (society/login_tool.py). `plugin` / `cli`: connect a service
-   * (society/connect_tool.py); then `env` is the plugin id or CLI name.
-   */
-  kind: CredentialKind;
-  /** The sign-in page of a `login` card. */
-  url: string;
-  env: string;
-  label: string;
-  description: string;
-  placeholder: string;
-  replace: boolean;
-  /** What a `token` field holds (`api_key`, `private_key` …); "" when the agent did not say. */
-  secretKind: string;
-  expiresMs: number | null;
-  status: string | null;
-}
-
-export type CredentialKind = "token" | "login" | "plugin" | "cli";
 
 /** The tool an agent asks for a credential with — bare or behind an MCP prefix. */
 export const CREDENTIAL_TOOL = "society_request_credential";
@@ -192,10 +121,8 @@ function credentialKind(raw: unknown): CredentialKind {
   return raw === "login" || raw === "plugin" || raw === "cli" ? raw : "token";
 }
 
-/** The call shows a card the person answers: a question or a credential field. */
 export function hasPersonCard(block: ToolBlock): boolean {
-  // An open approval is a card of its own too, so it stands off the rail.
-  return Boolean(block.question || block.credential || (block.approval && block.approval.decision === null));
+  return Boolean(block.question || block.credential || block.draft || (block.approval && block.approval.decision === null));
 }
 
 /** The call's card still waits for the person. */
@@ -213,10 +140,13 @@ export interface PlanState {
   decision: string | null;
 }
 
-export interface ToolBlock {
+export interface ToolBlock extends ToolPreview {
+  image?: CallImage;
   kind: "tool";
   callId: string;
   name: string;
+  /** Public model caption, never derived from tool arguments or a trace. */
+  progressCaption?: string;
   input: unknown;
   output: string | null;
   isError: boolean;
@@ -226,20 +156,19 @@ export interface ToolBlock {
   question?: QuestionState;
   /** The secure credential field this call shows, when the agent asked for a secret. */
   credential?: CredentialState;
+  draft?: DraftState;
   /** When the call was made; a result without its own duration is timed from here. */
   startedMs: number;
   /** The sub-agent this call spawned, when the runner reported one (`subagent_*` events). */
   subagent?: SubagentState;
   /** The action receipt the gateway attached to a side-effect call (proof, or "no external evidence"). */
   receipt?: ToolReceipt;
-}
-
-/** Proof that a call's side effect happened; `none` = the tool could not show any. */
-export interface ToolReceipt {
-  id: string;
-  state: "backed" | "none";
-  summary: string;
-  link: string;
+  /**
+   * When the runner that owned this in-flight call died (`runner_switched`),
+   * so no result will ever arrive for it; the call stayed unanswered because
+   * its process is gone, not because it still works.
+   */
+  abandonedMs?: number;
 }
 
 /** How a sub-agent stands: still working, or how it ended. */
@@ -250,7 +179,8 @@ export type SubagentStatus = "running" | "done" | "failed" | "stopped";
  * own conversation — text, thoughts, calls, its own sub-agents — folds into
  * `blocks` from the events that name it (`agent_id`), never into the turn.
  */
-export interface SubagentState {
+export interface SubagentState extends ActivityState {
+  waitingOn?: string[];
   /** The short task title ("Explore the auth code"). */
   description: string;
   /** The vendor's agent kind ("general-purpose", "Explore"); "" when it names none. */
@@ -259,6 +189,8 @@ export interface SubagentState {
   model: string;
   /** The whole task the main agent gave it. */
   prompt: string;
+  /** True when the model runtime encrypted the delegated prompt so no plain text exists locally. */
+  promptEncrypted?: boolean;
   /** It runs beside the main agent; the spawn call's own result is only a receipt. */
   background: boolean;
   /** The vendor's thread id for the agent, when it has one (Codex). */
@@ -305,16 +237,16 @@ export interface UserItem {
   toolChoices?: ToolChoice[];
   /** A Jarvis agent wrote this message into a coding thread on the person's behalf. */
   author?: { agentId: string; name: string };
-  /**
-   * The team engine woke a team lead with this turn; nobody typed it. `update`
-   * brings members' results, `check` asks for the report, `resumed` continues
-   * a goal the person resumed.
-   */
+  /** A team engine turn nobody typed (`update`, `check`, or `resumed`). */
   teamEvent?: TeamEvent;
+  /** `memories_used` lines. Empty: none attached. Absent: this message has no record. */
+  memories?: readonly string[];
+  /** Earlier message the person explicitly replied to from the hover action bar. */
+  replyTo?: ReplyToMeta;
   tsMs: number;
 }
 
-export type TeamEvent = "update" | "check" | "resumed";
+export type { TeamEvent } from "./teamEvent";
 
 /** One step of setting a turn up on another computer (`setup_step`). */
 export interface SetupStep {
@@ -329,17 +261,17 @@ export interface SetupStep {
   atMs: number;
 }
 
-/** The frame the team engine puts on a lead's managing turn (dodaios/society/team_lead.py `_frame`). */
-const TEAM_FRAME = /^\[team (update|goal check|goal resumed) for team /;
-const TEAM_EVENTS: Record<string, TeamEvent> = { update: "update", "goal check": "check", "goal resumed": "resumed" };
+export type { WaitingAgent };
 
-function teamEventOf(prompt: string): TeamEvent | undefined {
-  const match = TEAM_FRAME.exec(prompt);
-  return match ? TEAM_EVENTS[match[1]] : undefined;
-}
-
-export interface TurnItem {
+export interface TurnItem extends ActivityState {
+  context?: ContextReading;
+  permissionMode?: string;
+  cwd?: string;
+  /** Connection changes travel with the work when the thread folds. */
+  networkNotices?: NoticeItem[];
   type: "turn";
+  /** Latest public caption for this turn, including pre-tool activity. */
+  progressCaption?: string;
   id: string;
   provider: string;
   model: string;
@@ -370,12 +302,16 @@ export interface TurnItem {
    * its seat to the next message and the result arrives in a turn of its own.
    */
   background?: string[];
+  /** Structured ids/names for `background` so parked waits can be deduplicated. */
+  backgroundAgents?: WaitingAgent[];
   /**
    * What a running turn waits on (`background_wait`): the agent ended its
    * message and the CLI wakes it again once its background tasks finish, or
    * the turn is held open until the agents it sent out report back.
    */
   waitingOn?: string[];
+  /** Structured ids/names for `waitingOn` so multi-turn waits can be deduplicated. */
+  waitingAgents?: WaitingAgent[];
   /**
    * The setup steps of a turn placed on another computer (`setup_step`), in
    * the order they began; shown until the agent's first output.
@@ -392,7 +328,12 @@ export interface TurnItem {
    * the assistant wrote that link into its words.
    */
   codingThreads?: CodingThreadRef[];
+  /** Per-turn git checkpoint saved when this turn finished (`checkpoint_created`). */
+  checkpoint?: { ref: string; commit: string; filesChanged: number; paired?: boolean };
+  /** What Git says the finished turn changed (`turn_files`), whichever way the agent wrote it. */
+  changedFiles?: TurnFiles;
 }
+
 
 /** A coding agent a turn started: its thread, and what the notice called it. */
 export interface CodingThreadRef {
@@ -406,29 +347,6 @@ export interface ErrorItem {
   id: string;
   text: string;
   tsMs: number;
-}
-
-/**
- * A system line that is not a turn: the agent society posts a delegated
- * task's result here ("Gmail agent is done: …"), a learned skill, a login
- * request. Stored server-side as a `notice` event, so a reopened chat still
- * shows it.
- */
-export interface NoticeItem {
-  type: "notice";
-  id: string;
-  /** The server's notice kind — "society_result", "learned_skill", … */
-  kind: string;
-  text: string;
-  agentName: string;
-  agentId: string;
-  /** "done" | "blocked" | "" for notices that carry no outcome. */
-  status: string;
-  tsMs: number;
-  /** The raw notice payload — a proposal card reads its kind, summary, reason, payload. */
-  data: Record<string, unknown>;
-  /** A proposal's outcome once the person decided: "applied" | "rejected" | "failed" | "". */
-  resolved: string;
 }
 
 export interface InternalMessageItem {
@@ -465,6 +383,8 @@ export const SIDE_THREAD_FINISHED = "side_thread_finished";
 export const ASIDE_ASKED = "aside_asked";
 /** `/clear` in a coding thread: the event its conversation starts over at, and the line that says so. */
 export const CONVERSATION_CLEARED = "conversation_cleared";
+/** In-place mid-thread runner/model switch divider event (`mid_thread_switch.py`). */
+export const RUNNER_SWITCHED = "runner_switched";
 export const ASIDE_ANSWERED = "aside_answered";
 export const ASIDE_DISMISSED = "aside_dismissed";
 
@@ -492,7 +412,7 @@ export interface ContextReading {
   model: string;
 }
 
-export interface Timeline {
+export interface Timeline extends SuggestionState {
   control?: ChatControlState;
   /** The newest context-window reading of the thread's agent; absent until one arrives. */
   context?: ContextReading;
@@ -510,14 +430,6 @@ export const EMPTY_TIMELINE: Timeline = {
   lastSeq: 0,
   sessionPatch: null,
 };
-
-/** Who wrote a message on the person's behalf (`author` on `user_message`), if anyone. */
-function messageAuthor(raw: unknown): { agentId: string; name: string } | undefined {
-  if (!raw || typeof raw !== "object") return undefined;
-  const row = raw as Record<string, unknown>;
-  const name = typeof row.name === "string" ? row.name : "";
-  return name ? { agentId: typeof row.agent_id === "string" ? row.agent_id : "", name } : undefined;
-}
 
 function str(v: unknown, fallback = ""): string {
   return typeof v === "string" ? v : fallback;
@@ -539,12 +451,13 @@ function contextReading(raw: unknown, previous: ContextReading | undefined): Con
   return { used, window: window && window > 0 ? window : kept, model: model || previous?.model || "" };
 }
 
-function withContext(tl: Timeline, raw: unknown): Timeline {
+function withContext(tl: Timeline, turnId: string, raw: unknown): Timeline {
   const next = contextReading(raw, tl.context);
   if (!next) return tl;
   const now = tl.context;
-  if (now && now.used === next.used && now.window === next.window && now.model === next.model) return tl;
-  return { ...tl, context: next };
+  const same = now && now.used === next.used && now.window === next.window && now.model === next.model;
+  const updated = same ? tl : { ...tl, context: next };
+  return updateTurn(updated, turnId, turn => turn.context === updated.context ? turn : { ...turn, context: updated.context });
 }
 
 function findTurn(items: TimelineItem[], turnId: string): number {
@@ -594,14 +507,7 @@ function updateTurn(tl: Timeline, turnId: string, fn: (turn: TurnItem) => TurnIt
   return { ...tl, items: replaceAt(tl.items, idx, next) };
 }
 
-/**
- * The turn is open but nobody is writing: it has said what it had to say and
- * only waits for work it started elsewhere (background tasks, agents it sent
- * out). Such a turn is not the assistant typing.
- */
-export function waitsInBackground(turn: Pick<TurnItem, "status" | "waitingOn">): boolean {
-  return turn.status === "running" && (turn.waitingOn?.length ?? 0) > 0;
-}
+export { waitsInBackground } from "./backgroundWork";
 
 /** A live reasoning block that text or a tool call is about to follow is over. */
 function closeLiveReasoning(turn: TurnItem, nowMs: number): TurnItem {
@@ -616,52 +522,6 @@ function closeLiveReasoning(turn: TurnItem, nowMs: number): TurnItem {
       durationMs: block.durationMs ?? Math.max(0, nowMs - block.startedMs),
     }),
   };
-}
-
-function questionOptions(raw: unknown): QuestionOption[] {
-  if (!Array.isArray(raw)) return [];
-  return raw.flatMap((entry) => {
-    if (!entry || typeof entry !== "object") return [];
-    const row = entry as Record<string, unknown>;
-    const label = str(row.label);
-    return label ? [{ label, description: str(row.description) }] : [];
-  });
-}
-
-function questionAnswer(raw: unknown): QuestionAnswerState | null {
-  if (!raw || typeof raw !== "object") return null;
-  const row = raw as Record<string, unknown>;
-  const answer: QuestionAnswerState = { text: str(row.answer), optionIndex: num(row.option_index), source: str(row.source, "person") };
-  const picks = Array.isArray(row.option_indices) ? row.option_indices.filter((i): i is number => typeof i === "number") : [];
-  return picks.length ? { ...answer, optionIndices: picks } : answer;
-}
-
-const QUESTION_KINDS: readonly QuestionKind[] = ["single", "multi", "text"];
-
-/** One question off a `question_required` payload, or null when it is unusable. */
-function questionItem(entry: unknown): QuestionItem | null {
-  if (!entry || typeof entry !== "object") return null;
-  const row = entry as Record<string, unknown>;
-  const text = str(row.question);
-  const options = questionOptions(row.options);
-  const kind = QUESTION_KINDS.includes(row.kind as QuestionKind) ? (row.kind as QuestionKind) : "single";
-  if (!text || (!options.length && kind !== "text")) return null;
-  return {
-    question: text,
-    options,
-    recommendationReason: str(row.recommendation_reason),
-    kind,
-    allowCustom: kind === "text" || row.allow_custom !== false,
-    // `recommended: null`: the agent recommends nothing, so no option is marked.
-    recommendedCount: row.recommended === null || !options.length ? 0
-      : kind === "multi" ? Math.max(1, Math.min(options.length, num(row.recommended_count) ?? 1)) : 1,
-  };
-}
-
-/** The answer slots off a progress/resolved payload; older events carried one flat answer. */
-function questionAnswers(p: Record<string, unknown>, count: number): (QuestionAnswerState | null)[] {
-  const raw = Array.isArray(p.answers) ? p.answers : "answer" in p ? [p] : [];
-  return Array.from({ length: count }, (_, i) => questionAnswer(raw[i]));
 }
 
 function updateQuestion(
@@ -679,13 +539,6 @@ function updateQuestion(
 }
 
 /** Attach a question to its tool row: the open ask call, else a row of its own. */
-/** A text block whose question block, if any, is hidden behind its card. */
-function textBlock(id: string, raw: string, tsMs?: number): TextBlock {
-  const text = hideMeetingPass(hideAskBlocks(raw));
-  const at = tsMs ? { tsMs } : {};
-  return text === raw ? { kind: "text", id, text, ...at } : { kind: "text", id, text, raw, ...at };
-}
-
 /**
  * A new turn settles the cards the last one left waiting: an end-of-turn
  * question nobody answered and a plan nobody approved. The person moved on —
@@ -820,27 +673,6 @@ function upsertBlock<B extends TurnBlock>(
   return { ...turn, blocks: replaceAt(turn.blocks, i, next) };
 }
 
-function emptySubagent(startedMs: number): SubagentState {
-  return {
-    description: "",
-    agentType: "",
-    model: "",
-    prompt: "",
-    background: false,
-    threadId: "",
-    status: "running",
-    summary: "",
-    activity: "",
-    lastTool: "",
-    tokens: null,
-    toolUses: null,
-    durationMs: null,
-    startedMs,
-    finishedMs: null,
-    blocks: [],
-  };
-}
-
 /**
  * `blocks` with the first tool block `match` picks — at the top or inside
  * any sub-agent's conversation — replaced by `fn(block)`. Null when none matches.
@@ -865,16 +697,6 @@ function mapToolDeep(
     }
   }
   return null;
-}
-
-function parseEdited(raw: unknown): ApprovalEdits | null {
-  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return null;
-  const out: ApprovalEdits = {};
-  for (const [key, value] of Object.entries(raw as Record<string, unknown>)) {
-    const row = value && typeof value === "object" ? (value as Record<string, unknown>) : null;
-    if (row) out[key] = { before: str(row.before), after: str(row.after) };
-  }
-  return Object.keys(out).length ? out : null;
 }
 
 /** A row whose approval was never answered, closed as `expired` — its sub-agent's rows too. */
@@ -1020,45 +842,16 @@ function updateHost(tl: Timeline, turnId: string, agentId: string, tsMs: number,
   );
 }
 
-function closeLiveBlocks(blocks: TurnBlock[], nowMs: number): TurnBlock[] {
-  return blocks.some((b) => b.kind === "reasoning" && b.live)
-    ? blocks.map((b) => b.kind === "reasoning" && b.live ? { ...b, live: false, durationMs: b.durationMs ?? Math.max(0, nowMs - b.startedMs) } : b)
-    : blocks;
-}
-
-function finishSubagent(sub: SubagentState, status: SubagentStatus, nowMs: number, summary = ""): SubagentState {
-  return {
-    ...sub, status, summary: summary || sub.summary, activity: "",
-    finishedMs: sub.finishedMs ?? nowMs,
-    durationMs: sub.durationMs ?? Math.max(0, nowMs - sub.startedMs),
-    blocks: closeLiveBlocks(sub.blocks, nowMs),
-  };
-}
 const BG_RECEIPT = /^(Async agent launched|agentId:)|Created the following subagent:\s*\{[\s\S]*?"conversationId"|(?:Subagent started in background|moved to the background)[\s\S]*?subagent_id:/i;
 
-/**
- * A turn's end settles every sub-agent still marked working, however deep: a
- * foreground one by its call's result, a background one that never reported
- * its end as stopped — its process is gone.
- */
-function settleSubagents(blocks: TurnBlock[], nowMs: number): TurnBlock[] {
-  let changed = false;
-  const next = blocks.map((b) => {
-    if (b.kind !== "tool" || !b.subagent) return b;
-    const inner = settleSubagents(b.subagent.blocks, nowMs);
-    let sub = inner === b.subagent.blocks ? b.subagent : { ...b.subagent, blocks: inner };
-    if (sub.status === "running") {
-      const answered = !sub.background && b.output !== null;
-      sub = finishSubagent(sub, answered ? (b.isError ? "failed" : "done") : "stopped", nowMs, answered ? b.output ?? "" : "");
-    }
-    if (sub === b.subagent) return b;
-    changed = true;
-    return { ...b, subagent: sub };
-  });
-  return changed ? next : blocks;
-}
-
 const SUBAGENT_STATUSES: readonly SubagentStatus[] = ["running", "done", "failed", "stopped"];
+
+function publicCaption(value: unknown): string | undefined {
+  if (typeof value !== "string" || !/^[\p{L}\p{M} -]{2,32}$/u.test(value)) return;
+  const words = value.trim().split(/ +/);
+  if (words.length > 4 || words.some(word => word.length > 20)) return;
+  return words.join(" ") || undefined;
+}
 
 /**
  * Persisted events that carry a turn's visible work. One of them whose turn
@@ -1068,7 +861,7 @@ const SUBAGENT_STATUSES: readonly SubagentStatus[] = ["running", "done", "failed
  */
 const TURN_CONTENT_KINDS: ReadonlySet<string> = new Set([
   "assistant_text", "reasoning", "tool_call", "tool_result", "subagent_started",
-  "approval_required", "question_required", "credential_required", "plan_ready",
+  "approval_required", "question_required", "credential_required", "draft_required", "plan_ready",
 ]);
 
 function withOrphanTurn(tl: Timeline, ev: AgentChatEvent, seq: number, turnId: string): Timeline {
@@ -1084,22 +877,19 @@ function withOrphanTurn(tl: Timeline, ev: AgentChatEvent, seq: number, turnId: s
   return { ...tl, items: [...tl.items, turn] };
 }
 
-function receiptOf(raw: unknown): { receipt?: ToolReceipt } {
-  if (!raw || typeof raw !== "object") return {};
-  const r = raw as Record<string, unknown>;
-  const id = str(r.id);
-  if (!id || (r.state !== "backed" && r.state !== "none")) return {};
-  return { receipt: { id, state: r.state, summary: str(r.summary), link: str(r.link) } };
-}
-
 /** Fold one event. Pure; returns `tl` itself when nothing changed. */
 export function reduceEvent(tl: Timeline, ev: AgentChatEvent): Timeline {
   const p = ev.payload ?? {};
   const seq = typeof ev.seq === "number" ? ev.seq : 0;
   const turnId = str(p.turn_id);
-  const stamped: Timeline =
+  const settled: Timeline =
     seq > tl.lastSeq ? { ...tl, lastSeq: seq, sessionPatch: null } : tl.sessionPatch ? { ...tl, sessionPatch: null } : tl;
+  const stamped = foldSuggestion(settled, ev.kind, p);
   if (p.voice_transcript) return stamped;
+  if (ev.kind === "assistant_text" && p.media_only === true) {
+    const turn = stamped.items[findTurn(stamped.items, turnId)];
+    if (turn?.type === "turn" && isNodeInspectionReceipt(turn.blocks, str(p.text))) return stamped;
+  }
   const base = withOrphanTurn(stamped, ev, seq, turnId);
   // A sub-agent's own step names the agent; it folds into that agent's conversation.
   const agentId = str(p.agent_id);
@@ -1128,7 +918,9 @@ export function reduceEvent(tl: Timeline, ev: AgentChatEvent): Timeline {
           : item,
       ) };
 
-    case "user_message":
+    case "memories_used": return withAttachedMemories(base, turnId, p.lines);
+    case "user_message": {
+      const replyTo = parseReplyTo(p.reply_to);
       // A message sent into the running turn (mid-turn steering) lands in that
       // turn, where the agent received it: a `steer-` text block the thread draws as the person's own line.
       if (p.steered === true && turnId && findTurn(base.items, turnId) >= 0) {
@@ -1139,6 +931,7 @@ export function reduceEvent(tl: Timeline, ev: AgentChatEvent): Timeline {
             kind: "text", id: `${STEER_PREFIX}${seq || ev.ts_ms}`,
             text: typeof p.typed === "string" ? p.typed : str(p.text),
             ...(userAttachments(p.attachments).length > 0 ? { attachments: userAttachments(p.attachments) } : {}),
+            ...(replyTo ? { replyTo } : {}),
             ...(ev.ts_ms ? { tsMs: ev.ts_ms } : {}),
           }],
         }));
@@ -1154,6 +947,7 @@ export function reduceEvent(tl: Timeline, ev: AgentChatEvent): Timeline {
             ...(p.origin === "background" ? { origin: "background" as const } : {}),
             ...(messageAuthor(p.author) ? { author: messageAuthor(p.author) } : {}),
             ...(teamEventOf(str(p.text)) ? { teamEvent: teamEventOf(str(p.text)) } : {}),
+            ...(replyTo ? { replyTo } : {}),
             // `typed` is the person's own sentence; `text` is the composed
             // prompt, which with files also holds the note and the file blocks
             // written for the model. Files sent without a sentence leave
@@ -1167,6 +961,7 @@ export function reduceEvent(tl: Timeline, ev: AgentChatEvent): Timeline {
           },
         ],
       };
+    }
 
     case "turn_started":
       return {
@@ -1180,6 +975,8 @@ export function reduceEvent(tl: Timeline, ev: AgentChatEvent): Timeline {
             model: str(p.model),
             effort: str(p.effort),
             runner: str(p.runner),
+            ...(p.permission_mode ? { permissionMode: str(p.permission_mode) } : {}),
+            ...(p.cwd ? { cwd: str(p.cwd) } : {}),
             status: "running",
             blocks: [],
             startedMs: ev.ts_ms,
@@ -1196,25 +993,25 @@ export function reduceEvent(tl: Timeline, ev: AgentChatEvent): Timeline {
       const id = str(p.message_id, "live");
       const delta = str(p.text);
       if (!delta) return base;
+      const phase = p.phase === "commentary" ? "commentary" : undefined;
       return updateHost(base, turnId, agentId, ev.ts_ms, (turn) =>
-        upsertBlock<TextBlock>(
-          closeLiveReasoning(turn, ev.ts_ms),
-          (b) => b.kind === "text" && b.id === id,
-          (ex) => textBlock(id, (ex?.raw ?? ex?.text ?? "") + delta, ex?.tsMs ?? ev.ts_ms),
-        ),
+        upsertBlock<TextBlock>(closeLiveReasoning(turn, ev.ts_ms), (b) => b.kind === "text" && b.id === id,
+          (ex) => textBlock(id, (ex?.raw ?? ex?.text ?? "") + delta, ex?.tsMs ?? ev.ts_ms, phase ?? ex?.phase)),
       );
     }
 
     case "assistant_text": {
       const id = str(p.message_id, "live");
       const text = str(p.text);
-      return updateHost(base, turnId, agentId, ev.ts_ms, (turn) =>
-        upsertBlock<TextBlock>(
-          closeLiveReasoning(turn, ev.ts_ms),
-          (b) => b.kind === "text" && b.id === id,
-          (ex) => (ex && (ex.raw ?? ex.text) === text ? ex : textBlock(id, text, ex?.tsMs ?? ev.ts_ms)),
-        ),
-      );
+      const phase = p.phase === "commentary" ? "commentary" : undefined;
+      const caption = !agentId && publicCaption(p.progress_caption);
+      return updateHost(base, turnId, agentId, ev.ts_ms, (turn) => {
+        const current = caption && turn.status === "running" && (!p.fast_ack || !turn.progressCaption)
+          ? { ...turn, progressCaption: caption } : turn;
+        if (!text && p.fast_ack) return current;
+        return upsertBlock<TextBlock>(closeLiveReasoning(current, ev.ts_ms), (b) => b.kind === "text" && b.id === id,
+          (ex) => (ex && (ex.raw ?? ex.text) === text && ex.phase === (phase ?? ex.phase) ? ex : textBlock(id, text, ex?.tsMs ?? ev.ts_ms, phase ?? ex?.phase)));
+      });
     }
 
     case "reasoning_started":
@@ -1339,18 +1136,33 @@ export function reduceEvent(tl: Timeline, ev: AgentChatEvent): Timeline {
       });
     }
 
+    case "image_preview": {
+      const frame = p.frame;
+      if (seq !== 0 || !previewFrame(frame)) return base;
+      return updateHost(base, turnId, agentId, ev.ts_ms, (turn) => {
+        if (turn.status !== "running") return turn;
+        const index = turn.blocks.findIndex(b => b.kind === "tool" && b.callId === p.call_id);
+        const block = turn.blocks[index];
+        if (block?.kind !== "tool" || !block.image || block.output !== null || block.image.frame === frame) return turn;
+        return { ...turn, blocks: replaceAt(turn.blocks, index, { ...block, image: { ...block.image, frame } }) };
+      });
+    }
+
     case "tool_call": {
       const callId = str(p.call_id);
+      const caption = !agentId && publicCaption(p.progress_caption);
       return updateHost(base, turnId, agentId, ev.ts_ms, (turn) =>
         upsertBlock<ToolBlock>(
-          closeLiveReasoning(turn, ev.ts_ms),
+          closeLiveReasoning(caption && turn.status === "running" ? { ...turn, progressCaption: caption } : turn, ev.ts_ms),
           (b) => b.kind === "tool" && b.callId === callId,
           (ex) =>
             ex ?? {
               kind: "tool",
               callId,
               name: str(p.name),
+              ...callImage(p),
               input: p.input,
+              ...(caption ? { progressCaption: caption } : {}),
               output: null,
               isError: false,
               durationMs: null,
@@ -1360,6 +1172,9 @@ export function reduceEvent(tl: Timeline, ev: AgentChatEvent): Timeline {
         ),
       );
     }
+
+    case "tool_output":
+      return updateHost(base, turnId, agentId, ev.ts_ms, turn => toolPreview(turn, p, ev.ts_ms));
 
     case "tool_result": {
       const callId = str(p.call_id);
@@ -1371,12 +1186,15 @@ export function reduceEvent(tl: Timeline, ev: AgentChatEvent): Timeline {
             ...(ex?.question ? { question: ex.question } : {}),
             ...(ex?.credential ? { credential: ex.credential } : {}),
             ...(ex?.subagent ? { subagent: ex.subagent } : {}),
+            ...(ex?.progressCaption ? { progressCaption: ex.progressCaption } : {}),
             ...receiptOf(p.receipt),
+            ...callImage(p, ex?.image),
             kind: "tool",
             callId,
             name: ex?.name ?? str(p.name),
             input: ex?.input,
             output: str(p.output, ""),
+            ...resultPreview(p, ex),
             isError: Boolean(p.is_error),
             // The runner rarely knows how long a call took; the log does —
             // the result's timestamp minus the call's.
@@ -1399,7 +1217,7 @@ export function reduceEvent(tl: Timeline, ev: AgentChatEvent): Timeline {
 
     case "subagent_started": {
       if (!agentId) return base;
-      return updateTurn(base, turnId, (turn) =>
+      return updateHost(base, turnId, str(p.parent_agent_id), ev.ts_ms, (turn) =>
         updateSubagent(turn, agentId, ev.ts_ms, (sub) => ({
           ...sub,
           description: str(p.description) || sub.description,
@@ -1414,7 +1232,7 @@ export function reduceEvent(tl: Timeline, ev: AgentChatEvent): Timeline {
 
     case "subagent_progress": {
       if (!agentId) return base;
-      return updateTurn(base, turnId, (turn) =>
+      return updateHost(base, turnId, str(p.parent_agent_id), ev.ts_ms, (turn) =>
         updateSubagent(turn, agentId, ev.ts_ms, (sub) => sub.status !== "running" ? { ...sub, model: str(p.model) || sub.model } : {
           ...sub,
           model: str(p.model) || sub.model,
@@ -1431,7 +1249,7 @@ export function reduceEvent(tl: Timeline, ev: AgentChatEvent): Timeline {
       if (!agentId) return base;
       const raw = str(p.status, "done") as SubagentStatus;
       const status = SUBAGENT_STATUSES.includes(raw) && raw !== "running" ? raw : "done";
-      return updateTurn(base, turnId, (turn) =>
+      return updateHost(base, turnId, str(p.parent_agent_id), ev.ts_ms, (turn) =>
         updateSubagent(turn, agentId, ev.ts_ms, (sub) => {
           const ended = finishSubagent({ ...sub, durationMs: num(p.duration_ms) ?? sub.durationMs }, status, ev.ts_ms, str(p.summary));
           return {
@@ -1468,8 +1286,23 @@ export function reduceEvent(tl: Timeline, ev: AgentChatEvent): Timeline {
 
     case "background_wait": {
       const tasks = Array.isArray(p.tasks) ? p.tasks.map((task) => str(task)).filter(Boolean) : [];
-      return updateTurn(base, turnId, (turn) => ({ ...turn, waitingOn: tasks }));
+      if (agentId) return updateTurn(base, turnId, turn =>
+        updateSubagent(turn, agentId, ev.ts_ms, sub => ({ ...sub, waitingOn: tasks })));
+      const agents = waitingAgentsFrom(p.agents);
+      return updateTurn(base, turnId, (turn) => ({
+        ...turn,
+        waitingOn: tasks,
+        waitingAgents: agents,
+        ...(turn.status !== "running" && turn.background !== undefined
+          ? { background: tasks, backgroundAgents: agents }
+          : {}),
+      }));
     }
+
+    case "background_tasks":
+      return updateTurn(base, turnId, turn => agentId
+        ? updateSubagent(turn, agentId, ev.ts_ms, sub => taskSnapshot(sub, p.tasks, p.ended, ev.ts_ms, seq))
+        : taskSnapshot(turn, p.tasks, p.ended, ev.ts_ms, seq));
 
     case "setup_step": {
       const step = str(p.step);
@@ -1484,11 +1317,11 @@ export function reduceEvent(tl: Timeline, ev: AgentChatEvent): Timeline {
     }
 
     case "context_usage":
-      return agentId ? base : withContext(base, p);
+      return agentId ? base : withContext(base, turnId, p);
 
     case "usage_delta": {
       // The main agent's newest message also says how full its window is.
-      const counted = !agentId && p.context ? withContext(base, p.context) : base;
+      const counted = !agentId && p.context ? withContext(base, turnId, p.context) : base;
       const usage = p.usage;
       if (!usage || typeof usage !== "object") return counted;
       const counts: Record<string, number> = {};
@@ -1579,6 +1412,7 @@ export function reduceEvent(tl: Timeline, ev: AgentChatEvent): Timeline {
         return item ? [item] : [];
       });
       if (!questions.length) return base;
+      const limitResume = limitResumeInfo(p.limit_resume);
       const question: QuestionState = {
         questionId,
         asker: str(p.asker),
@@ -1587,6 +1421,7 @@ export function reduceEvent(tl: Timeline, ev: AgentChatEvent): Timeline {
         expiresMs: num(p.expires_ms),
         closed: false,
         ...(p.deferred ? { deferred: true } : {}),
+        ...(limitResume ? { limitResume } : {}),
       };
       return updateTurn(base, turnId, (turn) => withQuestion(turn, question, ev.ts_ms));
     }
@@ -1605,6 +1440,44 @@ export function reduceEvent(tl: Timeline, ev: AgentChatEvent): Timeline {
         answers: questionAnswers(p, q.questions.length).map((a, i) => a ?? q.answers[i]),
         closed: true,
       }));
+    }
+
+    case "limit_resume_retry": {
+      // In-place progress of a Devin auto-retry (limit_resume.py): keyed by
+      // question, since the armed turn's id is not always on the event.
+      const questionId = str(p.question_id);
+      const pendingId = str(p.pending_id);
+      if (!questionId && !pendingId) return base;
+      const progress: LimitResumeRetryProgress = {
+        tries: num(p.tries) ?? 0,
+        next_try_at: str(p.next_try_at),
+        queued: p.queued === true,
+        in_flight: p.in_flight === true,
+        credit_warning: p.credit_warning === true,
+        stop_reason: str(p.stop_reason),
+        stop_detail: str(p.stop_detail),
+        settled: p.settled === true,
+      };
+      let changed = false;
+      const items = tl.items.map((item) => {
+        if (item.type !== "turn") return item;
+        let itemChanged = false;
+        const blocks = item.blocks.map((b) => {
+          if (b.kind !== "tool" || !b.question) return b;
+          const q = b.question;
+          const lr = q.limitResume;
+          if (!lr) return b;
+          const match = questionId ? q.questionId === questionId
+            : lr.pending_id === pendingId;
+          if (!match) return b;
+          itemChanged = true;
+          return { ...b, question: { ...q, limitResume: { ...lr, progress } } };
+        });
+        if (!itemChanged) return item;
+        changed = true;
+        return { ...item, blocks };
+      });
+      return changed ? { ...tl, items } : tl;
     }
 
     case "credential_required": {
@@ -1642,7 +1515,7 @@ export function reduceEvent(tl: Timeline, ev: AgentChatEvent): Timeline {
       if (existing?.type === "turn" && existing.durationMs !== null && !existing.provisional) return base;
       const status = str(p.status, "done") as TurnStatus;
       const provisional = p.provisional === true;
-      const finished = updateTurn(base, turnId, (prior) => {
+      const finished = updateTurn(endNetworkWait(base, turnId), turnId, (prior) => {
         const turn = { ...prior };
         delete turn.provisional;
         if (provisional) turn.provisional = true;
@@ -1670,7 +1543,7 @@ export function reduceEvent(tl: Timeline, ev: AgentChatEvent): Timeline {
               // Credential entry belongs to the person, not the turn's lifetime.
               : b,
         // An approval nobody answered stops offering buttons nothing listens to.
-        ).map(expireOpenApproval),
+        ).map(expireOpenApproval).map(clearFrame),
         durationMs: num(p.duration_ms) ?? Math.max(0, ev.ts_ms - turn.startedMs),
         usage:
           p.usage && typeof p.usage === "object" && Object.keys(p.usage as object).length > 0
@@ -1683,7 +1556,12 @@ export function reduceEvent(tl: Timeline, ev: AgentChatEvent): Timeline {
         error: str(p.error, "") || turn.error || null,
         errorDetails: str(p.error_details, "") || (str(p.error, "") ? null : turn.errorDetails ?? null),
         ...(Array.isArray(p.background) && p.background.length > 0
-          ? { background: (p.background as unknown[]).map((name) => str(name)) }
+          ? {
+              background: (p.background as unknown[]).map((name) => str(name)),
+              ...(waitingAgentsFrom(p.background_agents)
+                ? { backgroundAgents: waitingAgentsFrom(p.background_agents) }
+                : {}),
+            }
           : {}),
         };
       });
@@ -1693,11 +1571,10 @@ export function reduceEvent(tl: Timeline, ev: AgentChatEvent): Timeline {
       };
     }
 
+    case "turn_resumed":
+      return updateTurn(base, turnId, ({ provisional: _p, ...turn }) => ({ ...turn, status: "running", durationMs: null, error: null, errorDetails: null }));
     case "plan_ready":
-      return updateTurn(base, turnId, (turn) => ({
-        ...turn,
-        plan: { buildMode: str(p.build_mode), decision: null },
-      }));
+      return updateTurn(base, turnId, (turn) => ({ ...turn, plan: { buildMode: str(p.build_mode), decision: null } }));
 
     case "tool_summary": {
       const ids = Array.isArray(p.call_ids) ? p.call_ids.map(String).filter(Boolean) : [];
@@ -1712,8 +1589,17 @@ export function reduceEvent(tl: Timeline, ev: AgentChatEvent): Timeline {
         turn.plan ? { ...turn, plan: { ...turn.plan, decision: str(p.decision) || "keep" } } : turn,
       );
 
+    case "draft_required": {
+      const block = draftBlockFrom(p as Record<string, unknown>, ev.ts_ms);
+      return block ? updateTurn(base, turnId, (turn) => upsertBlock<ToolBlock>(turn, (b) => b.kind === "tool" && b.callId === block.callId, () => block)) : base;
+    }
+    case "draft_resolved": {
+      const items = settleTimelineDraft(base, p as Record<string, unknown>);
+      return items ? { ...base, items } : base;
+    }
+
     case "session_updated":
-      return { ...base, sessionPatch: { ...p } };
+      return { ...base, ...(typeof p.provider === "string" || p.vendor_session === "" ? { context: undefined } : {}), sessionPatch: { ...p } };
 
     case CONVERSATION_CLEARED: {
       // "/clear" in a coding thread: the conversation starts over here.
@@ -1729,6 +1615,37 @@ export function reduceEvent(tl: Timeline, ev: AgentChatEvent): Timeline {
         ...(base.control ? { control: base.control } : {}),
         lastSeq: base.lastSeq,
         items: [line, ...waiting],
+      };
+    }
+
+    case RUNNER_SWITCHED: {
+      const fromRunner = str(p.from_runner);
+      const toRunner = str(p.to_runner);
+      const line: NoticeItem = {
+        type: "notice",
+        id: `n-${seq || ev.ts_ms}`,
+        kind: RUNNER_SWITCHED,
+        text: str(p.text),
+        agentName: "",
+        agentId: "",
+        status: "",
+        tsMs: ev.ts_ms,
+        data: { ...p },
+        resolved: "",
+      };
+      // The old runner's process is gone. A turn it was still driving keeps
+      // running under the new runner, but nothing the old one had in flight
+      // — sub-agents, unanswered calls — will ever report back: settle them
+      // where they stand instead of showing dead work as live.
+      const items = base.items.map((item) => {
+        if (item.type !== "turn" || item.status !== "running") return item;
+        const blocks = abandonInFlight(settleSubagents(item.blocks, ev.ts_ms), ev.ts_ms);
+        return blocks === item.blocks ? item : { ...item, blocks };
+      });
+      return {
+        ...base,
+        ...(fromRunner && toRunner && fromRunner !== toRunner ? { context: undefined } : {}),
+        items: [...items, line],
       };
     }
 
@@ -1774,7 +1691,7 @@ export function reduceEvent(tl: Timeline, ev: AgentChatEvent): Timeline {
         );
         if (index < 0) return base;
         const line = base.items[index] as NoticeItem;
-        return { ...base, items: replaceAt(base.items, index, { ...line, text, data: { ...line.data, text } }) };
+        return { ...base, items: replaceAt(base.items, index, { ...line, text, data: { ...line.data, text, ...(typeof p.typed === "string" ? { typed: p.typed } : {}), ...(Array.isArray(p.attachments) ? { attachments: p.attachments } : {}) } }) };
       }
       if (kind === "message_dequeued") {
         // A waiting message started (or could not): its waiting line goes.
@@ -1871,6 +1788,39 @@ export function reduceEvent(tl: Timeline, ev: AgentChatEvent): Timeline {
         }
       }
       return appendChatNotice(base, ev);
+    }
+
+    case "checkpoint_created": {
+      const ref = str(p.ref);
+      if (!turnId || !ref) return base;
+      return updateTurn(base, turnId, (turn) => ({
+        ...turn,
+        checkpoint: { ref, commit: str(p.commit), filesChanged: num(p.files_changed) ?? 0, paired: !!str(p.before) && !!str(p.workspace) },
+      }));
+    }
+
+    case "turn_files": {
+      if (!turnId) return base;
+      const changedFiles = parseTurnFiles(p);
+      return updateTurn(base, turnId, (turn) => ({ ...turn, changedFiles }));
+    }
+
+    case "checkpoint_reverted": {
+      const idx = turnId ? findTurn(base.items, turnId) : -1;
+      const kept = idx >= 0 ? base.items.slice(0, idx + 1) : base.items;
+      const notice: NoticeItem = {
+        type: "notice",
+        id: `n-${seq || ev.ts_ms}`,
+        kind: "checkpoint_reverted",
+        text: "",
+        agentName: "",
+        agentId: "",
+        status: "done",
+        tsMs: ev.ts_ms,
+        data: p as Record<string, unknown>,
+        resolved: "done",
+      };
+      return { ...base, items: [...kept, notice] };
     }
 
     default:

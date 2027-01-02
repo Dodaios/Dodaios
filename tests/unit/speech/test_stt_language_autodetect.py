@@ -27,28 +27,11 @@ import pytest
 
 from dodaios.core.config import STTConfig
 from dodaios.plugins.stt import build_stt_from_config
-from dodaios.plugins.stt.groq_api import GroqWhisperAPI
 
 # ---------------------------------------------------------------------------
 # Provider-level contract: "auto"/"" -> auto-detect; ISO pin -> forced.
 # ---------------------------------------------------------------------------
 
-@pytest.mark.parametrize(
-    ("language", "expected"),
-    [
-        ("auto", None),
-        ("", None),
-        (None, None),
-        ("de", "de"),
-        ("en", "en"),
-        ("es", "es"),
-    ],
-)
-def test_groq_language_pin_maps_to_autodetect_or_force(
-    language: str | None, expected: str | None
-) -> None:
-    provider = GroqWhisperAPI(language=language)
-    assert provider._language == expected
 
 
 # ---------------------------------------------------------------------------

@@ -420,7 +420,15 @@ export function cellsWriting(row: Element, cellSelector = "td"): UnitMotion {
   const show = (cell: Element, fade: boolean) => {
     holds.get(cell)?.cancel();
     holds.delete(cell);
-    if (fade && canAnimate(cell)) cell.animate([{ opacity: 0.25 }, { opacity: 1 }], { duration: 160, easing: "ease-out" });
+    if (fade && canAnimate(cell)) {
+      cell.animate(
+        [
+          { opacity: 0.25, clipPath: "inset(0 100% 0 0)" },
+          { opacity: 1, clipPath: "inset(0 0 0 0)" },
+        ],
+        { duration: 180, easing: "ease-out" },
+      );
+    }
   };
 
   return {

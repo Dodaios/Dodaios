@@ -126,6 +126,9 @@ _OPEN_CALLS: weakref.WeakKeyDictionary[Future[str], int] = weakref.WeakKeyDictio
 _REPLIES: weakref.WeakKeyDictionary[Future[str], list[tuple[str, int]]] = (
     weakref.WeakKeyDictionary()
 )
+_TURN_USAGE: weakref.WeakKeyDictionary[
+    Future[str], tuple[dict[str, int], int, int | None, str]
+] = weakref.WeakKeyDictionary()
 #: Answers kept per turn; a turn with more model calls keeps the latest.
 _MAX_REPLIES: Final = 64
 #: Per (provider, account, model): until when calls are refused, why
@@ -498,6 +501,36 @@ def turn_replies(signal: Future[str] | None) -> list[tuple[str, int]]:
         return []
     with _LOCK:
         return list(_REPLIES.get(signal, ()))
+
+
+def _record_usage(
+    signal: Future[str] | None, usage: dict[str, int], *,
+    context_window: int | None = None, model: str = "",
+) -> None:
+    if signal is None or not usage:
+        return
+    from dodaios.agent_chat.usage_telemetry import normalize_usage, usage_context_tokens
+
+    norm = normalize_usage(usage)
+    if not norm:
+        return
+    with _LOCK:
+        prev_usage, prev_ctx, prev_win, prev_model = _TURN_USAGE.get(signal, ({}, 0, None, ""))
+        merged = dict(prev_usage)
+        for key, value in norm.items():
+            merged[key] = merged.get(key, 0) + value
+        _TURN_USAGE[signal] = (
+            merged, usage_context_tokens(norm) or prev_ctx,
+            context_window or prev_win, model or prev_model,
+        )
+
+
+def turn_usage(signal: Future[str] | None) -> tuple[dict[str, int], int, int | None, str]:
+    if signal is None:
+        return {}, 0, None, ""
+    with _LOCK:
+        saved = _TURN_USAGE.get(signal)
+        return (dict(saved[0]), saved[1], saved[2], saved[3]) if saved else ({}, 0, None, "")
 
 
 def unwatch_failure(token: str, signal: Future[str]) -> None:
@@ -1536,7 +1569,10 @@ async def open_chat_stream(
             type(exc).__name__,
         )
         raise _report_failure(grant, model, _failure(grant.provider, exc, model), signal) from exc
-    return _chat_chunks(grant, model, stream, first, started, signal)
+    return _chat_chunks(
+        grant, model, stream, first, started, signal,
+        context_window=limits.context_window,
+    )
 
 
 async def _chat_chunks(
@@ -1546,6 +1582,8 @@ async def _chat_chunks(
     first: Any,
     started: float,
     signal: Future[str] | None = None,
+    *,
+    context_window: int | None = None,
 ) -> AsyncIterator[bytes]:
     chat_id = f"chatcmpl-{uuid.uuid4().hex}"
     usage: dict[str, int] = {}
@@ -1579,6 +1617,7 @@ async def _chat_chunks(
     else:
         _answered(signal)
         _record_reply(signal, "".join(text), calls)
+        _record_usage(signal, usage, context_window=context_window, model=model)
     finally:
         # The runner stops on a provider failure; a closed HTTP client must
         # also release the plugin task if it was suspended between deltas.
@@ -1643,6 +1682,7 @@ async def complete_chat(
         raise _report_failure(grant, model, _failure(grant.provider, exc, model), signal) from exc
     _answered(signal)
     _record_reply(signal, "".join(text), len(calls))
+    _record_usage(signal, usage, context_window=limits.context_window, model=model)
     message: dict[str, Any] = {"role": "assistant", "content": "".join(text) or None}
     if calls:
         message["tool_calls"] = [{k: v for k, v in call.items() if k != "index"} for call in calls]
@@ -1734,6 +1774,7 @@ def reset() -> None:
         _MODEL_LIMITS.clear()
         _FAILURES.clear()
         _REPLIES.clear()
+        _TURN_USAGE.clear()
         _TURN_EFFORTS.clear()
         _COOLDOWNS.clear()
         _WARMING.clear()

@@ -23,7 +23,7 @@ import logging
 from typing import Any, Literal
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, HTTPException, Request, status
+from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
 from pydantic import BaseModel, Field
 
 from dodaios.core import config as cfg_mod
@@ -46,23 +46,17 @@ from dodaios.core.self_mod.errors import (
     TypeMismatchError,
 )
 from dodaios.core.self_mod.pending import PendingMutationStore
+from dodaios.setup.secret_allowlist import ALLOWED_SECRET_KEYS, secret_env_fallback
 from dodaios.ui.web.control_auth import (
     require_control_key,
     require_control_key_or_session,
+    require_local_admin,
 )
 from dodaios.ui.web.error_text import internal_error
 
 log = logging.getLogger("dodaios.control")
 
 router = APIRouter(prefix="/api/control", tags=["control"])
-
-# Secret keys the API may set/rotate — identical whitelist to the desktop UI.
-# Imported from the wizard's declared secret slots (single source of truth).
-from dodaios.setup.wizard import SECRETS as _WIZARD_SECRETS  # noqa: E402
-
-_SECRET_ENV_FALLBACKS = {spec.key: spec.env_fallback for spec in _WIZARD_SECRETS}
-ALLOWED_SECRET_KEYS: frozenset[str] = frozenset(_SECRET_ENV_FALLBACKS)
-
 
 # ----------------------------------------------------------------------
 # Shared per-app writer + pending store (so confirm() finds a created entry)
@@ -155,7 +149,7 @@ class PendingIdBody(BaseModel):
 class LanguageBody(BaseModel):
     # Constrained so a bad value (e.g. "zh") is rejected with 422 at the boundary
     # instead of being written to jarvis.toml and silently normalised to "auto".
-    reply_language: Literal["auto", "de", "en", "es", "pt"]
+    reply_language: Literal["auto", "de", "en", "es", "pt", "fr"]
 
 
 class SecretBody(BaseModel):
@@ -199,6 +193,19 @@ def get_allowlist() -> dict[str, Any]:
 # ----------------------------------------------------------------------
 
 
+def _redact_forbidden_value(prefix: str, value: Any) -> Any:
+    """Drop forbidden keys if a config read returns a nested mapping."""
+    if not isinstance(value, dict):
+        return value
+    cleaned: dict[str, Any] = {}
+    for key, item in value.items():
+        child_path = f"{prefix}.{key}" if prefix else str(key)
+        if SelfModRegistry.is_forbidden(child_path):
+            continue
+        cleaned[key] = _redact_forbidden_value(child_path, item)
+    return cleaned
+
+
 @router.get("/config", dependencies=[Depends(require_control_key)])
 def get_config(path: str, request: Request) -> dict[str, Any]:
     if SelfModRegistry.is_forbidden(path):
@@ -212,6 +219,7 @@ def get_config(path: str, request: Request) -> dict[str, Any]:
     except Exception as exc:  # noqa: BLE001 — a read failure must not 500
         log.warning("control: read of %r failed: %s", path, exc)
         value = None
+    value = _redact_forbidden_value(path.strip().strip("."), value)
     return {
         "path": path,
         "value": value,
@@ -313,12 +321,13 @@ def reject_config(body: PendingIdBody, request: Request) -> dict[str, Any]:
 
 
 @router.put("/language", dependencies=[Depends(require_control_key)])
-def put_language(body: LanguageBody, request: Request) -> dict[str, Any]:
+async def put_language(body: LanguageBody, request: Request) -> dict[str, Any]:
     """Switch the language. A concrete code (de/en/es/pt) sets BOTH the reply
     language (what the assistant speaks) AND the interface language (what the user
     sees) so the whole experience switches; "auto" only affects replies (it
     mirrors the input language). Both are SAFE -> applied immediately, and the
-    interface switches live in the open UI via the ConfigReloaded broadcast."""
+    interface switches live in the open UI via the ConfigReloaded/UiLanguageChanged
+    broadcast. "fr" has no translated interface, so it only affects replies too."""
     store = _pending_store(request)
     reason = "control-api language switch"
     switch_ui = body.reply_language in ("de", "en", "es", "pt")
@@ -356,6 +365,14 @@ def put_language(body: LanguageBody, request: Request) -> dict[str, Any]:
                     log.error("control: reply_language rollback failed after ui.language error")
             raise
         result["ui_language"] = {"applied": ui.get("applied"), "value": body.reply_language}
+        bus = getattr(request.app.state, "bus", None)
+        if bus is not None and ui.get("applied"):
+            try:
+                from dodaios.core.events import UiLanguageChanged
+
+                await bus.publish(UiLanguageChanged(language=body.reply_language))
+            except Exception as exc:  # broad-except: best-effort UI broadcast  # noqa: BLE001
+                log.warning("control: UiLanguageChanged publish failed: %s", exc)
     return result
 
 
@@ -429,8 +446,14 @@ async def set_secret_value(key: str, body: SecretBody, request: Request) -> dict
 async def delete_secret_value(key: str, request: Request) -> dict[str, Any]:
     if key not in ALLOWED_SECRET_KEYS:
         raise HTTPException(status_code=404, detail=f"Unknown secret key: {key}")
-    if not cfg_mod.delete_secret(key, env_fallback=_SECRET_ENV_FALLBACKS[key]):
-        raise HTTPException(status_code=500, detail="Credential deletion could not be verified.")
+    if not cfg_mod.delete_secret(key, env_fallback=secret_env_fallback(key)):
+        raise HTTPException(
+            status_code=500,
+            detail=(
+                "Credential deletion could not be verified. The platform "
+                "credential store may be locked or unavailable."
+            ),
+        )
     from dodaios.core.events import SecretConfigured
 
     await _emit(request, SecretConfigured(key=key, action="delete"))
@@ -442,21 +465,25 @@ async def delete_secret_value(key: str, request: Request) -> dict[str, Any]:
 # ----------------------------------------------------------------------
 
 
-@router.get("/api-key", dependencies=[Depends(require_control_key_or_session)])
-def get_api_key(request: Request) -> dict[str, Any]:
+@router.get(
+    "/api-key",
+    dependencies=[Depends(require_control_key_or_session), Depends(require_local_admin)],
+)
+def get_api_key(request: Request, response: Response) -> dict[str, Any]:
     key = control_key.get_control_key()
     # Audit every reveal without logging either credential.
     client = getattr(request, "client", None)
     log.info("control: API key revealed to %s", getattr(client, "host", "unknown"))
+    response.headers["Cache-Control"] = "no-store"
     return {"key": key, "masked": control_key.mask_control_key(key)}
 
 
 @router.post(
     "/api-key/rotate",
-    dependencies=[Depends(require_control_key_or_session)],
+    dependencies=[Depends(require_control_key_or_session), Depends(require_local_admin)],
     openapi_extra={"x-jarvis-dangerous": True},
 )
-def rotate_api_key(body: RotateBody) -> dict[str, Any]:
+def rotate_api_key(body: RotateBody, response: Response) -> dict[str, Any]:
     if not body.confirm:
         raise HTTPException(
             status_code=400,
@@ -467,12 +494,13 @@ def rotate_api_key(body: RotateBody) -> dict[str, Any]:
     except RuntimeError as exc:
         # Both stores rejected the new key — the old one is still active.
         raise HTTPException(status_code=500, detail=str(exc)) from exc
+    response.headers["Cache-Control"] = "no-store"
     return {"ok": True, "key": key, "masked": control_key.mask_control_key(key)}
 
 
 @router.put(
     "/api-key",
-    dependencies=[Depends(require_control_key_or_session)],
+    dependencies=[Depends(require_control_key_or_session), Depends(require_local_admin)],
     openapi_extra={"x-jarvis-dangerous": True},
 )
 def set_api_key(body: SetKeyBody, request: Request) -> dict[str, Any]:

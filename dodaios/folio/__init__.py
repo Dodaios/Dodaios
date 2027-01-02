@@ -15,6 +15,10 @@ agent declined is a result of its own, a source of proposals that keeps being
 turned down is rested, Folio sets itself measurable goals (:mod:`.goals`) and
 starts next the kind of work it knows least about (:mod:`.choice`).
 
+Each project has a charter (:mod:`.charter`): who it is for, what it stands for
+and its hard limits, drafted from the project's own files and in force only
+once the person confirmed it.
+
 Everything it knows lives in ``folio.db`` (:mod:`.store`).
 """
 

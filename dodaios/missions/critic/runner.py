@@ -439,21 +439,19 @@ def _resolve_capability_requires_evidence(user_request: str) -> tuple[bool, str 
     _ACTION_VERBS = re.compile(
         r'\b(send|schick|sende|create|erstell|add|anlegen|anlege|post|poste|'
         r'delete|l\xf6sch|loesc|buy|bestell|schedule|trag|eintrag|book|reservier|'  # i18n-allow
-        r'write|schreib|install|installier|run|starte|execute|f\xfchr|fuehr)\b',
-        re.I,
-    )
+        r'write|schreib|install|installier|run|starte|execute|f\xfchr|fuehr|'
+        r'envía|envia|enviar|manda|mandar|crea|crear|cria|criar|elimina|eliminar|'  # i18n-allow
+        r'apaga|apagar|compra|comprar|reserva|reservar|agenda|agendar|'  # i18n-allow
+        r'escribe|escreve|instala|instalar|ejecuta|executa)\b', re.I)  # i18n-allow
     # External-system nouns that imply a real-world effect.
     _EXTERNAL_NOUNS = re.compile(
-        r'\b(email|e-mail|mail|calendar|kalender|termin|appointment|whatsapp|'
-        r'telegram|sms|pizza|order|bestellung|post|tweet|x\.com|github|'
-        r'issue|ticket|slack|discord)\b',
-        re.I,
-    )
-    has_action = bool(_ACTION_VERBS.search(user_request))
-    has_external = bool(_EXTERNAL_NOUNS.search(user_request))
-    if has_action and has_external:
-        return (True, None)
-    return (False, None)
+        r'\b(email|e-mail|mail|correo|correio|calendar|kalender|'  # i18n-allow
+        r'calendario|calendário|termin|appointment|cita|compromisso|whatsapp|'  # i18n-allow
+        r'telegram|sms|pizza|order|bestellung|pedido|encomenda|post|tweet|'  # i18n-allow
+        r'x\.com|github|issue|ticket|slack|discord|mensaje|mensajes|'  # i18n-allow
+        r'mensagem|mensagens)\b', re.I)  # i18n-allow
+    hit = bool(_ACTION_VERBS.search(user_request) and _EXTERNAL_NOUNS.search(user_request))
+    return (hit, None)
 
 
 # --- Messaging-action discriminator (for the diff-as-evidence gate) ---
@@ -469,14 +467,12 @@ def _resolve_capability_requires_evidence(user_request: str) -> tuple[bool, str 
 # this", "reply to the message" are.
 _SEND_VERB_RE = re.compile(
     r"\b(send|sende|sendest|schick|schicke|verschick|verschicke|post|poste|"
-    r"tweet|reply|antworte|antworten|message|nachricht|dm)\b",  # i18n-allow
-    re.I,
-)
+    r"tweet|reply|antworte|antworten|message|nachricht|dm|"  # i18n-allow
+    r"envía|envia|enviar|manda|mandar|responde|responder|publica|publicar)\b", re.I)  # i18n-allow
 _MESSAGING_NOUN_RE = re.compile(
-    r"\b(e-?mails?|mails?|sms|whatsapp|telegram|discord|slack|tweets?|"
-    r"nachrichten?|message|messages|dm|dms)\b",
-    re.I,
-)
+    r"\b(e-?mails?|mails?|correos?|correios?|sms|whatsapp|telegram|"  # i18n-allow
+    r"discord|slack|tweets?|nachrichten?|message|messages|"  # i18n-allow
+    r"mensajes?|mensage(?:m|ns)|dm|dms)\b", re.I)  # i18n-allow
 
 
 def _request_is_messaging_action(user_request: str) -> bool:

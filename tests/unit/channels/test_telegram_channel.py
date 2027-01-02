@@ -7,6 +7,7 @@ we test with mock update/bot objects and manual instantiation.
 from __future__ import annotations
 
 import asyncio
+import json
 import time
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -25,6 +26,11 @@ from dodaios.core.config import TelegramConfig
 from dodaios.core.events import ResponseGenerated
 from dodaios.friends.models import Friend, FriendChannel
 from dodaios.friends.registry import FriendRegistry
+
+
+@pytest.fixture(autouse=True)
+def _configured_owner(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("DODAIOS_TELEGRAM_OWNER_ID", "100")
 
 
 def _make_update(
@@ -198,222 +204,131 @@ def test_inflightmap_expires_after_ttl(monkeypatch: pytest.MonkeyPatch) -> None:
     assert m.get(tid) is None
 
 
-# _is_allowed
+# Owner-only inbound gate
 
 
-def test_is_allowed_private_user_in_allowlist() -> None:
-    cfg = TelegramConfig(enabled=True, allowed_user_ids=[100])
-    ch = _make_channel(cfg)
-    upd = _make_update(user_id=100, chat_type="private")
-    assert ch._is_allowed(upd) is True  # noqa: SLF001
+def test_owner_private_message_is_allowed() -> None:
+    ch = _make_channel(TelegramConfig(enabled=True))
+    assert ch._is_allowed(_make_update()) is True  # noqa: SLF001
 
 
-def test_is_allowed_private_user_not_in_allowlist() -> None:
-    cfg = TelegramConfig(enabled=True, allowed_user_ids=[100])
-    ch = _make_channel(cfg)
-    upd = _make_update(user_id=200, chat_type="private")
-    assert ch._is_allowed(upd) is False  # noqa: SLF001
+@pytest.mark.parametrize("chat_type", ["group", "supergroup", "channel", ""])
+def test_owner_is_rejected_outside_private_chat(chat_type: str) -> None:
+    # Legacy group keys from an old config file are ignored on load.
+    ch = _make_channel(TelegramConfig.model_validate({
+        "enabled": True, "allowed_user_ids": [100],
+        "allowed_chat_ids": [-999], "group_policy": "open",
+    }))
+    assert ch._is_allowed(_make_update(chat_type=chat_type, chat_id=-999)) is False  # noqa: SLF001
 
 
-def test_is_allowed_group_policy_disabled() -> None:
-    cfg = TelegramConfig(enabled=True, allowed_user_ids=[100], group_policy="disabled")
-    ch = _make_channel(cfg)
-    upd = _make_update(user_id=100, chat_id=-999, chat_type="group", text="hi")
-    assert ch._is_allowed(upd) is False  # noqa: SLF001
+def test_other_user_is_rejected_even_when_legacy_allowlist_contains_them() -> None:
+    ch = _make_channel(TelegramConfig(enabled=True, allowed_user_ids=[100, 200]))
+    assert ch._is_allowed(_make_update(user_id=200, username="owner")) is False  # noqa: SLF001
 
 
-def test_is_allowed_group_policy_allowlist_blocks_unknown_chat() -> None:
-    cfg = TelegramConfig(
-        enabled=True,
-        allowed_user_ids=[100],
-        group_policy="allowlist",
-        allowed_chat_ids=[],
-        require_mention=False,
-    )
-    ch = _make_channel(cfg)
-    upd = _make_update(user_id=100, chat_id=-999, chat_type="group", text="hi")
-    assert ch._is_allowed(upd) is False  # noqa: SLF001
+@pytest.mark.parametrize("user_id", [None, "100", True, 0])
+def test_unverifiable_user_id_is_rejected(user_id: Any) -> None:
+    ch = _make_channel(TelegramConfig(enabled=True))
+    update = _make_update()
+    update.message.from_user.id = user_id
+    assert ch._is_allowed(update) is False  # noqa: SLF001
 
 
-def test_is_allowed_group_policy_allowlist_passes_known_chat() -> None:
-    cfg = TelegramConfig(
-        enabled=True,
-        allowed_user_ids=[100],
-        group_policy="allowlist",
-        allowed_chat_ids=[-999],
-        require_mention=False,
-    )
-    ch = _make_channel(cfg)
-    upd = _make_update(user_id=100, chat_id=-999, chat_type="group", text="hi")
-    assert ch._is_allowed(upd) is True  # noqa: SLF001
+def test_missing_user_or_chat_identity_is_rejected() -> None:
+    ch = _make_channel(TelegramConfig(enabled=True))
+    update = _make_update()
+    update.message.from_user = None
+    assert ch._is_allowed(update) is False  # noqa: SLF001
+    update = _make_update()
+    update.message.chat = SimpleNamespace(id=100)
+    assert ch._is_allowed(update) is False  # noqa: SLF001
+    update = _make_update(chat_id=200)
+    assert ch._is_allowed(update) is False  # noqa: SLF001
 
 
-def test_is_allowed_require_mention_drops_no_mention() -> None:
-    cfg = TelegramConfig(
-        enabled=True,
-        allowed_user_ids=[100],
-        group_policy="allowlist",
-        allowed_chat_ids=[-999],
-        require_mention=True,
-    )
-    ch = _make_channel(cfg, bot_username="jarvis_test_bot")
-    upd = _make_update(user_id=100, chat_id=-999, chat_type="group", text="hallo")
-    assert ch._is_allowed(upd) is False  # noqa: SLF001
-
-
-def test_is_allowed_require_mention_passes_with_mention() -> None:
-    cfg = TelegramConfig(
-        enabled=True,
-        allowed_user_ids=[100],
-        group_policy="allowlist",
-        allowed_chat_ids=[-999],
-        require_mention=True,
-    )
-    ch = _make_channel(cfg, bot_username="jarvis_test_bot")
-    upd = _make_update(
-        user_id=100,
-        chat_id=-999,
-        chat_type="group",
-        text="@jarvis_test_bot was geht?",
-    )
-    assert ch._is_allowed(upd) is True  # noqa: SLF001
-
-
-def test_is_allowed_anonymous_message_dropped() -> None:
-    cfg = TelegramConfig(enabled=True, allowed_user_ids=[100])
-    ch = _make_channel(cfg)
-    chat = SimpleNamespace(id=42, type="private")
-    upd = SimpleNamespace(message=SimpleNamespace(text="x", chat=chat, from_user=None))
-    assert ch._is_allowed(upd) is False  # noqa: SLF001
-
-
-# _on_telegram_msg
+@pytest.mark.parametrize("owner_value", [None, "", "abc", "0", "-100", "+100", " 100", "100.0"])
+def test_missing_or_invalid_owner_configuration_closes_access(
+    monkeypatch: pytest.MonkeyPatch, owner_value: str | None
+) -> None:
+    if owner_value is None:
+        monkeypatch.delenv("DODAIOS_TELEGRAM_OWNER_ID")
+    else:
+        monkeypatch.setenv("DODAIOS_TELEGRAM_OWNER_ID", owner_value)
+    ch = _make_channel(TelegramConfig(enabled=True, allowed_user_ids=[100]))
+    assert ch._is_allowed(_make_update()) is False  # noqa: SLF001
+    assert ch._unclaimed() is True  # noqa: SLF001
 
 
 @pytest.mark.asyncio
-async def test_on_msg_drops_when_not_allowed() -> None:
-    cfg = TelegramConfig(
-        enabled=True,
-        allowed_user_ids=[],
-        pair_on_first_private_message=False,
-    )
-    ch = _make_channel(cfg)
-    upd = _make_update(user_id=999)
-    await ch._on_telegram_msg(upd, _ctx=None)  # noqa: SLF001
-    assert ch._inbox.qsize() == 0  # noqa: SLF001
+@pytest.mark.parametrize("text", ["/start", "/help", "Abort mission build-foo", "Run a tool"])
+async def test_rejected_message_has_no_processing_or_side_effects(
+    monkeypatch: pytest.MonkeyPatch, text: str
+) -> None:
+    ch = _make_channel(TelegramConfig(enabled=True, allowed_user_ids=[100, 200]))
+    media = AsyncMock()
+    friend = AsyncMock()
+    deliver = AsyncMock()
+    session = AsyncMock()
+    monkeypatch.setattr(ch, "_media_of", media)
+    monkeypatch.setattr(ch, "_resolve_friend", friend)
+    monkeypatch.setattr(ch, "_deliver", deliver)
+    monkeypatch.setattr(ch, "_session_for_chat", session)
+    await ch._on_telegram_msg(_make_update(user_id=200, text=text), None)  # noqa: SLF001
+    media.assert_not_awaited()
+    friend.assert_not_awaited()
+    deliver.assert_not_awaited()
+    session.assert_not_called()
+    ch._app.bot.send_message.assert_not_awaited()  # noqa: SLF001
+    assert ch._inbox.empty() and not ch._sessions_by_chat  # noqa: SLF001
+
+
+@pytest.mark.parametrize("kind", ["edited_message", "channel_post", "inline_query"])
+async def test_alternative_update_kinds_are_ignored(kind: str) -> None:
+    """Edits, channel posts and inline queries never reach the inbox or a reply,
+    even when they carry the owner's identity."""
+    ch = _make_channel(TelegramConfig(enabled=True))
+    owner_message = _make_update(text="Run a tool").message
+    update = SimpleNamespace(message=None, callback_query=None, **{kind: owner_message})
+    await ch._on_telegram_msg(update, None)  # noqa: SLF001
+    await ch._on_callback_query(update, None)  # noqa: SLF001
+    assert ch._inbox.empty() and not ch._sessions_by_chat  # noqa: SLF001
+    ch._app.bot.send_message.assert_not_awaited()  # noqa: SLF001
 
 
 @pytest.mark.asyncio
-async def test_on_msg_pairs_first_private_user_and_inserts_inbox(
+async def test_first_contact_pairing_cannot_grant_access(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    paired: list[int] = []
-    monkeypatch.setattr(
-        "dodaios.core.config_writer.add_telegram_allowed_user_id",
-        lambda user_id: paired.append(user_id),
-    )
-    cfg = TelegramConfig(enabled=True, allowed_user_ids=[])
-    ch = _make_channel(cfg)
-    upd = _make_update(user_id=999, chat_id=999, text="Hello Jarvis")
-
-    await ch._on_telegram_msg(upd, _ctx=None)  # noqa: SLF001
-
-    assert paired == [999]
-    assert ch._cfg.allowed_user_ids == [999]  # noqa: SLF001
-    msg = await ch._inbox.get()  # noqa: SLF001
-    assert msg.content == "Hello Jarvis"
-    assert msg.metadata["telegram_chat_id"] == 999
-
-
-@pytest.mark.asyncio
-async def test_on_msg_refuses_first_contact_after_the_pairing_window(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """After the setup window an empty allowlist stays closed: a stranger who
-    finds the public bot later must not become its owner."""
-    paired: list[int] = []
-    monkeypatch.setattr(
-        "dodaios.core.config_writer.add_telegram_allowed_user_id",
-        lambda user_id: paired.append(user_id),
-    )
-    cfg = TelegramConfig(enabled=True, allowed_user_ids=[])
-    ch = _make_channel(cfg)
-    ch._pairing_closes_at = time.monotonic() - 1.0  # noqa: SLF001
-    await ch._on_telegram_msg(_make_update(user_id=666), _ctx=None)  # noqa: SLF001
-    assert paired == []
+    ch = _make_channel(TelegramConfig(enabled=True, pair_on_first_private_message=True))
+    monkeypatch.delenv("DODAIOS_TELEGRAM_OWNER_ID")
+    await ch._on_telegram_msg(_make_update(user_id=999, text="/start"), None)  # noqa: SLF001
     assert ch._cfg.allowed_user_ids == []  # noqa: SLF001
-    assert ch._inbox.qsize() == 0  # noqa: SLF001
+    assert ch._inbox.empty()  # noqa: SLF001
+    ch._app.bot.send_message.assert_not_awaited()  # noqa: SLF001
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("sent_ago_s", [3600.0, 86_000.0, None])
-async def test_on_msg_refuses_first_contact_sent_before_the_channel_started(
-    monkeypatch: pytest.MonkeyPatch, sent_ago_s: float | None
-) -> None:
-    """Telegram hands a bot the messages it was sent while offline. One of
-    those, or one without a send time, must not claim the empty allowlist."""
-    paired: list[int] = []
-    monkeypatch.setattr(
-        "dodaios.core.config_writer.add_telegram_allowed_user_id",
-        lambda user_id: paired.append(user_id),
-    )
-    cfg = TelegramConfig(enabled=True, allowed_user_ids=[])
-    ch = _make_channel(cfg)
-    await ch._on_telegram_msg(  # noqa: SLF001
-        _make_update(user_id=666, sent_ago_s=sent_ago_s), _ctx=None
-    )
-    assert paired == []
-    assert ch._cfg.allowed_user_ids == []  # noqa: SLF001
-    assert ch._inbox.qsize() == 0  # noqa: SLF001
-
-    # The owner's own message, written now, still pairs.
-    await ch._on_telegram_msg(_make_update(user_id=999, text="Hi"), _ctx=None)  # noqa: SLF001
-    assert paired == [999]
-    assert ch._inbox.qsize() == 1  # noqa: SLF001
-
-
-@pytest.mark.asyncio
-async def test_on_msg_pairs_when_the_clocks_differ_a_little(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """Telegram's clock and this computer's are not the same clock."""
-    monkeypatch.setattr(
-        "dodaios.core.config_writer.add_telegram_allowed_user_id", lambda user_id: None
-    )
-    ch = _make_channel(TelegramConfig(enabled=True, allowed_user_ids=[]))
-    await ch._on_telegram_msg(_make_update(user_id=999, sent_ago_s=30.0), _ctx=None)  # noqa: SLF001
-    assert ch._cfg.allowed_user_ids == [999]  # noqa: SLF001
-
-
-def test_an_unclaimed_channel_asks_telegram_to_drop_what_waited() -> None:
-    """Only while nobody is allowed: an owner's waiting messages are kept."""
-    assert _make_channel(TelegramConfig(enabled=True))._unclaimed() is True  # noqa: SLF001
-    owned = TelegramConfig(enabled=True, allowed_user_ids=[100])
-    assert _make_channel(owned)._unclaimed() is False  # noqa: SLF001
-    group = TelegramConfig(enabled=True, allowed_chat_ids=[-5])
-    assert _make_channel(group)._unclaimed() is False  # noqa: SLF001
-    off = TelegramConfig(enabled=True, pair_on_first_private_message=False)
-    assert _make_channel(off)._unclaimed() is False  # noqa: SLF001
-
-
-@pytest.mark.asyncio
-async def test_start_command_replies_without_entering_inbox(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    monkeypatch.setattr(
-        "dodaios.core.config_writer.add_telegram_allowed_user_id",
-        lambda user_id: None,
-    )
-    cfg = TelegramConfig(enabled=True, allowed_user_ids=[])
-    ch = _make_channel(cfg)
-    upd = _make_update(user_id=999, chat_id=999, text="/start")
-
-    await ch._on_telegram_msg(upd, _ctx=None)  # noqa: SLF001
-
-    assert ch._inbox.qsize() == 0  # noqa: SLF001
+async def test_owner_start_command_replies_without_entering_inbox() -> None:
+    ch = _make_channel(TelegramConfig(enabled=True))
+    await ch._on_telegram_msg(_make_update(text="/start"), None)  # noqa: SLF001
+    assert ch._inbox.empty()  # noqa: SLF001
     ch._app.bot.send_message.assert_awaited_once()  # noqa: SLF001
 
 
+def test_valid_owner_configuration_keeps_pending_updates() -> None:
+    ch = _make_channel(TelegramConfig(enabled=True))
+    assert ch._unclaimed() is False  # noqa: SLF001
+
+
+def test_local_owner_configuration_and_environment_priority(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.delenv("DODAIOS_TELEGRAM_OWNER_ID")
+    ch = _make_channel(TelegramConfig(enabled=True, owner_user_id="100"))
+    assert ch._is_allowed(_make_update()) is True  # noqa: SLF001
+    monkeypatch.setenv("DODAIOS_TELEGRAM_OWNER_ID", "invalid")
+    assert ch._is_allowed(_make_update()) is False  # noqa: SLF001
 @pytest.mark.asyncio
 async def test_on_msg_inserts_inbox_and_inflight() -> None:
     cfg = TelegramConfig(enabled=True, allowed_user_ids=[100])
@@ -425,6 +340,46 @@ async def test_on_msg_inserts_inbox_and_inflight() -> None:
     assert msg.content == "Hallo Jarvis"
     assert msg.metadata["telegram_chat_id"] == 100
     assert ch._inflight.get(msg.trace_id) == 100  # noqa: SLF001
+
+
+_PORTUGUESE_WITH_EMOJI = "Olá, ação 🙂"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("ensure_ascii", [True, False], ids=["escaped", "raw-utf8"])
+async def test_update_bytes_keep_accents_and_emoji_on_the_inbound_path(
+    ensure_ascii: bool,
+) -> None:
+    """The Bot API's UTF-8 bytes, parsed by the library, reach the inbox unchanged."""
+    pytest.importorskip("telegram")
+    from telegram import Update
+    from telegram.request import BaseRequest
+
+    update = {
+        "update_id": 1,
+        "message": {
+            "message_id": 7,
+            "date": int(time.time()),
+            "chat": {"id": 100, "type": "private"},
+            "from": {"id": 100, "is_bot": False, "first_name": "O", "language_code": "pt-br"},
+            "text": _PORTUGUESE_WITH_EMOJI,
+        },
+    }
+    wire = json.dumps(update, ensure_ascii=ensure_ascii).encode("utf-8")
+    ch = _make_channel(TelegramConfig(enabled=True, allowed_user_ids=[100]))
+
+    parsed = Update.de_json(BaseRequest.parse_json_payload(wire), None)
+    await ch._on_telegram_msg(parsed, _ctx=None)  # noqa: SLF001
+
+    msg = ch._inbox.get_nowait()  # noqa: SLF001
+    assert msg.content == _PORTUGUESE_WITH_EMOJI
+
+
+@pytest.mark.asyncio
+async def test_reply_keeps_accents_and_emoji_on_the_outbound_path() -> None:
+    ch = _make_channel(TelegramConfig(enabled=True, allowed_user_ids=[100]))
+    await ch._send_text(100, _PORTUGUESE_WITH_EMOJI, language="pt")  # noqa: SLF001
+    assert ch._app.bot.send_message.call_args.kwargs["text"] == _PORTUGUESE_WITH_EMOJI  # noqa: SLF001
 
 
 @pytest.mark.asyncio
@@ -484,10 +439,10 @@ async def test_resolve_friend_auto_register_on(registry: FriendRegistry) -> None
 async def test_send_text_calls_bot_send_message() -> None:
     cfg = TelegramConfig(enabled=True, allowed_user_ids=[100])
     ch = _make_channel(cfg)
-    await ch._send_text(42, "Hallo Welt", language="de")  # noqa: SLF001
+    await ch._send_text(100, "Hallo Welt", language="de")  # noqa: SLF001
     ch._app.bot.send_message.assert_awaited_once()  # noqa: SLF001
     kwargs = ch._app.bot.send_message.call_args.kwargs  # noqa: SLF001
-    assert kwargs["chat_id"] == 42
+    assert kwargs["chat_id"] == 100
     assert "Hallo Welt" in kwargs["text"]
 
 
@@ -495,7 +450,7 @@ async def test_send_text_calls_bot_send_message() -> None:
 async def test_send_text_drops_empty_after_scrub() -> None:
     cfg = TelegramConfig(enabled=True, allowed_user_ids=[100])
     ch = _make_channel(cfg)
-    await ch._send_text(42, "", language="de")  # noqa: SLF001
+    await ch._send_text(100, "", language="de")  # noqa: SLF001
     ch._app.bot.send_message.assert_not_awaited()  # noqa: SLF001
 
 
@@ -504,7 +459,14 @@ async def test_send_text_aborts_when_app_not_started() -> None:
     cfg = TelegramConfig(enabled=True, allowed_user_ids=[100])
     ch = _make_channel(cfg)
     ch._app = None  # noqa: SLF001
-    await ch._send_text(42, "x", language="de")  # noqa: SLF001
+    await ch._send_text(100, "x", language="de")  # noqa: SLF001
+
+
+@pytest.mark.asyncio
+async def test_outbound_text_cannot_reach_another_chat() -> None:
+    ch = _make_channel(TelegramConfig(enabled=True))
+    await ch._send_text(42, "private answer", language="en")  # noqa: SLF001
+    ch._app.bot.send_message.assert_not_awaited()  # noqa: SLF001
 
 
 @pytest.mark.asyncio
@@ -546,12 +508,12 @@ async def test_on_bus_event_ignores_unknown_trace() -> None:
 async def test_on_bus_event_routes_known_trace() -> None:
     cfg = TelegramConfig(enabled=True, allowed_user_ids=[100])
     ch = _make_channel(cfg)
-    evt = ResponseGenerated(text="Antwort fuer dich", language="de")  # i18n-allow: simulated German assistant output under a "de" language key
-    ch._inflight.set(evt.trace_id, 42)  # noqa: SLF001
+    evt = ResponseGenerated(text="Antwort fuer dich", language="de")  # i18n-allow
+    ch._inflight.set(evt.trace_id, 100)  # noqa: SLF001
     await ch._on_bus_event(evt)  # noqa: SLF001
     ch._app.bot.send_message.assert_awaited_once()  # noqa: SLF001
     kwargs = ch._app.bot.send_message.call_args.kwargs  # noqa: SLF001
-    assert kwargs["chat_id"] == 42
+    assert kwargs["chat_id"] == 100
     assert "Antwort" in kwargs["text"]
 
 

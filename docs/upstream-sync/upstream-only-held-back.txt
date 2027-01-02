@@ -1,0 +1,68 @@
+# Files only upstream changed (the fork never touched them) that are NOT at upstream's version
+# in this tree, and that no policy area above explains. Most were held back while the frontend
+# and the chat store were made to compile and pass together: upstream's copy depends on
+# features this fork has not imported. Column 1 is the upstream line delta. Take upstream's
+# version of a file once the feature it needs is in (`git checkout upstream/main -- <file>`),
+# then run `tsc -b`, the frontend tests and the Python tests that reach it.
+1008	dodaios/ui/web/frontend/src/views/FolioView.test.tsx
+731	dodaios/ui/web/frontend/src/components/layout/Sidebar.test.tsx
+697	scripts/realtime_reliability_gate.py
+656	dodaios/ui/web/server_parts/lifecycle.py
+408	dodaios/ui/web/frontend/src/views/SettingsHubView.tsx
+396	dodaios/ui/web/launcher.py
+354	dodaios/ui/web/server_parts/websocket.py
+315	dodaios/desktop_shell/desktop_log.py
+300	dodaios/ui/web/frontend/src/views/settings/WakeWordPanel.test.tsx
+272	dodaios/ui/web/frontend/src/hooks/useDictation.ts
+267	dodaios/ui/web/frontend/src/components/layout/Sidebar.tsx
+219	dodaios/ui/web/server.py
+197	dodaios/ui/web/frontend/src/main.tsx
+195	dodaios/ui/web/frontend/src/components/layout/SidebarHead.tsx
+164	dodaios/ui/web/frontend/src/components/layout/TopBar.test.tsx
+155	dodaios/ui/web/frontend/src/lib/realtimeAudio.test.ts
+152	dodaios/ui/web/frontend/src/views/FactoryView.tsx
+151	scripts/ci/check_runner_parity.py
+124	dodaios/setup/model_report.py
+119	dodaios/ui/web/voice_call_routes.py
+115	dodaios/setup/prefetch.py
+110	dodaios/ui/web/frontend/src/views/ApiKeysView.providers.test.tsx
+108	dodaios/ui/web/frontend/src/lib/realtimeAudio.ts
+106	dodaios/ui/section_windows.py
+101	dodaios/ui/web/frontend/src/views/voice/dictation/DictateRow.tsx
+99	dodaios/ui/web/frontend/src/components/pets/PetSprite.test.tsx
+91	dodaios/ui/web/frontend/src/views/SettingsHubView.test.tsx
+90	dodaios/ui/web/frontend/src/components/layout/SidebarHead.test.tsx
+86	dodaios/ui/web/frontend/src/components/agentic/threads/ContextHandover.test.tsx
+76	dodaios/ui/web/frontend/src/components/layout/SidebarMenu.tsx
+72	dodaios/ui/web/agent_chat_routes/queue.py
+67	dodaios/ui/web/frontend/src/components/onboarding/setup/SetupWizard.tsx
+63	dodaios/agent_runtimes/gateway.py
+62	dodaios/ui/web/frontend/src/views/voice/DictationTab.tsx
+53	dodaios/ui/web/frontend/src/views/voice/DictationTab.test.tsx
+52	dodaios/ui/web/frontend/src/lib/assistantNameCache.ts
+50	dodaios/ui/web/frontend/src/components/society/chat/AgentChatPanel.tsx
+47	dodaios/ui/web/frontend/src/lib/assistantNameCache.test.ts
+45	dodaios/ui/web/frontend/src/components/layout/NavRail.test.tsx
+43	dodaios/agentic_ide/folder_view.py
+41	dodaios/ui/web/frontend/src/components/voice/BrowserRealtimeControl.tsx
+40	dodaios/society/connect_offer.py
+33	dodaios/ui/web/frontend/src/views/settings/settingsSearch.test.ts
+32	dodaios/ui/web/frontend/src/constants/wakeEngines.ts
+30	dodaios/ui/web/frontend/src/components/home/AssistantChat.tsx
+27	dodaios/ui/web/frontend/src/views/settings/hubNav.ts
+16	dodaios/ui/web/team_thread_routes.py
+15	dodaios/ui/web/frontend/src/components/voice/BrowserRealtimeControl.test.tsx
+11	scripts/ci/layers-baseline.json
+11	dodaios/ui/web/frontend/src/views/settings/hubNav.test.ts
+8	dodaios/voice/__init__.py
+8	dodaios/ui/web/frontend/src/components/society/leadName.test.ts
+7	dodaios/ui/web/voice_runtime.py
+6	dodaios/ui/web/frontend/src/lib/societyDisplayName.test.ts
+4	scripts/perf_guard.py
+4	scripts/ci/source-text-tests-baseline.json
+4	dodaios/ui/web/frontend/src/views/ChatsSurface.test.tsx
+4	dodaios/rsi/bench/seed/first_move.json
+3	scripts/ci/dead-config-switches-baseline.json
+2	dodaios/ui/web/frontend/src/components/layout/AssistantRow.test.tsx
+2	dodaios/ui/web/frontend/src/components/home/AssistantPetBadge.tsx
+2	dodaios/ui/web/frontend/src/components/agentchat/useAppshotClaim.ts

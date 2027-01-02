@@ -755,3 +755,17 @@ async def test_turn_language_reaches_the_provider_before_the_response(tmp_path, 
             ]
     finally:
         session._ledger.close()
+
+
+@both_providers
+@pytest.mark.asyncio
+async def test_end_completes_when_the_surface_and_provider_close_fail(tmp_path, make_provider):
+    session, connection, _frames = _in_call(make_provider(), tmp_path)
+
+    async def broken(*_args):
+        raise RuntimeError("already closed")
+
+    session._send_json = broken
+    connection.close = broken
+    await session.end(reason="ws_closed")
+    assert session._closed.is_set()

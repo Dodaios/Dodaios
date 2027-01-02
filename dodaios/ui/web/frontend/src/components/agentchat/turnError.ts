@@ -1,4 +1,5 @@
-import { fill } from "@/i18n";
+import { fill, useI18nStore } from "@/i18n";
+import { localeForUiLanguage } from "@/components/runs/format";
 
 /** Backend turn-failure codes the chat shows as a sentence, not a raw identifier. */
 const TURN_ERROR_CODES = new Set([
@@ -45,6 +46,10 @@ const TRY_AGAIN_AT = /try again at ([A-Z][a-z]{2,8} \d{1,2})(?:st|nd|rd|th)?(, \
 const RUNTIME_UPDATING = [/schema version[\s\S]*doctor --fix/i, /^The agent runtime is updating its data\b/];
 const STILL_STARTING = [/has not completed startup inspection/i, /^The agent is still starting up\b/];
 const APP_RESTARTED = /^(?:The app|\w+) restarted while this turn was running\b/;
+const MISSING_WORKDIR = [
+  /^This thread's working folder no longer exists\b/,
+  /\[WinError 267\]/i,
+];
 const STALL_LEGACY = /^([\w.-]+-cli) stopped responding \(nothing for (\d+) minutes?\)/;
 const STALL = /^(.+?) got no reply from the (local )?model for (\d+) minutes?, so the turn was stopped/;
 const INTERNAL = /^(?:(.+?) hit an internal error and stopped this turn\b|Internal error(?::\s*([\s\S]*))?$)/;
@@ -95,7 +100,8 @@ export function resetTimeLabel(iso: string, now: Date = new Date()): string | nu
   const at = new Date(iso);
   if (Number.isNaN(at.getTime())) return null;
   const sameDay = at.toDateString() === now.toDateString();
-  return at.toLocaleString(undefined, sameDay
+  const locale = localeForUiLanguage(useI18nStore.getState().ui);
+  return at.toLocaleString(locale, sameDay
     ? { hour: "2-digit", minute: "2-digit" }
     : { weekday: "short", day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" });
 }
@@ -164,6 +170,9 @@ export function turnErrorView(
     return view(t("thread_turn.errors.still_starting"), details ?? (error.startsWith("The agent is") ? null : redactDetails(error)));
   }
   if (APP_RESTARTED.test(error)) return view(t("thread_turn.errors.app_restarted"));
+  if (MISSING_WORKDIR.some((pattern) => pattern.test(error))) {
+    return view(t("thread_turn.errors.missing_workdir"), details, false);
+  }
   const legacyStall = STALL_LEGACY.exec(error);
   if (legacyStall) {
     return view(fill(t("thread_turn.errors.stall"), { runtime: nameOf(legacyStall[1], t), minutes: legacyStall[2] }));

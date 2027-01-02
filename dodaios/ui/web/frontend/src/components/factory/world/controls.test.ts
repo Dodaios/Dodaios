@@ -50,6 +50,14 @@ it("leaves the keys of a text field alone", () => {
   expect(controls.read().forward).toBe(0);
 });
 
+it("reads Space as a jump input and releases it on keyup", () => {
+  const { host, controls } = world();
+  press(host, "Space");
+  expect(controls.read().jump).toBe(true);
+  press(host, "Space", "keyup");
+  expect(controls.read().jump).toBe(false);
+});
+
 it("reads no stray key while the world is not on screen", () => {
   const { host, controls } = world();
   host.getClientRects = () => [] as unknown as DOMRectList;

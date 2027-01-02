@@ -22,6 +22,7 @@ from __future__ import annotations
 
 import json
 import os
+import shutil
 import sys
 from pathlib import Path
 
@@ -38,11 +39,25 @@ def _state_dir() -> Path:
     return user_data_dir() / "agentic_ide" / f"pane_sessions{suffix}"
 
 
+def _is_python_interpreter(path: Path) -> bool:
+    """True when ``path`` looks like a Python interpreter executable."""
+    return path.stem.lower().startswith("python")
+
+
 def _interpreter() -> Path:
     """A console interpreter: the hook reads stdin, which pythonw does not have."""
     exe = Path(sys.executable)
     console = exe.with_name("python.exe")
-    return console if exe.name.lower() == "pythonw.exe" and console.exists() else exe
+    if exe.name.lower() == "pythonw.exe" and console.exists():
+        return console
+    if getattr(sys, "frozen", False) or not _is_python_interpreter(exe):
+        for candidate_name in ("python", "python3"):
+            found = shutil.which(candidate_name)
+            if found:
+                candidate = Path(found)
+                if _is_python_interpreter(candidate):
+                    return candidate
+    return exe
 
 
 def settings_file() -> Path:
@@ -76,6 +91,17 @@ def settings_file() -> Path:
 
 def launch_wiring(pane_id: str) -> tuple[tuple[str, ...], dict[str, str]]:
     """Extra argv and environment that make a Claude pane report its conversation."""
+    script = Path(__file__).with_name("claude_session_hook.py")
+    if not script.is_file():
+        logger.warning("Agentic IDE: session hook script missing at {}; skipping hook wiring", script)
+        return (), {}
+    interpreter = _interpreter()
+    if not _is_python_interpreter(interpreter):
+        logger.warning(
+            "Agentic IDE: no Python interpreter available for session hook (found {}); skipping hook wiring",
+            interpreter,
+        )
+        return (), {}
     return (
         ("--settings", str(settings_file())),
         {PANE_ENV: pane_id, DIR_ENV: str(_state_dir())},

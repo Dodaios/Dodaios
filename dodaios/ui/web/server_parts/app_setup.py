@@ -24,6 +24,7 @@ def _include_own_work_routes(app: FastAPI) -> None:
     """The pages on what the assistant does on its own. Each state slot is filled
     at startup (``lifecycle``); until then its routes answer 503."""
     from ..folio_routes import router as folio_router
+    from ..learning_book_routes import router as learning_book_router
     from ..self_build_routes import router as self_build_router
     from ..self_change_routes import router as self_change_router
     from ..self_improvement_routes import router as self_improvement_router
@@ -40,6 +41,47 @@ def _include_own_work_routes(app: FastAPI) -> None:
     # Folio (/api/folio/*): proposals, runs and reviews for the person's coding projects.
     app.state.folio = None
     app.include_router(folio_router)
+    # The learning book (/api/learning-book): the four loops above on one page, read-only.
+    app.include_router(learning_book_router)
+    _include_work_resume_route(app)
+
+
+def _include_work_resume_route(app: FastAPI) -> None:
+    """Mount additional routers without growing ``_finish_app_setup``."""
+    from ..computer_use_routes import cu_runs_router
+    from ..webauthn_routes import router as webauthn_router
+    from ..work_resume_routes import router
+
+    app.include_router(router)
+    app.include_router(cu_runs_router)
+    app.include_router(webauthn_router)
+    _include_synced_routes(app)
+
+
+def _include_synced_routes(app: FastAPI) -> None:
+    """Routers that arrived from the upstream merge (docs/upstream-sync.md)."""
+    from ..agentic_ide_debug_routes import router as agentic_ide_debug_router
+    from ..agentic_ide_view_routes import router as agentic_ide_view_router
+    from ..browser_import_routes import router as browser_import_router
+    from ..checkpoint_routes import router as checkpoint_router
+    from ..control_plane_mcp_routes import router as control_plane_mcp_router
+    from ..environments_routes import router as environments_router
+    from ..keep_awake_routes import router as keep_awake_router
+    from ..keybindings_routes import router as keybindings_router
+    from ..remote_tunnel_routes import router as remote_tunnel_router
+
+    for router in (
+        agentic_ide_debug_router,
+        agentic_ide_view_router,
+        browser_import_router,
+        checkpoint_router,
+        control_plane_mcp_router,
+        environments_router,
+        keep_awake_router,
+        keybindings_router,
+        remote_tunnel_router,
+    ):
+        app.include_router(router)
 
 
 class AppSetupMixin(_HostBase):
@@ -73,6 +115,7 @@ class AppSetupMixin(_HostBase):
         from ..agent_mcp_routes import router as agent_mcp_router
         from ..agent_runtime_routes import router as agent_runtime_router
         from ..agentic_ide_git_routes import router as agentic_ide_git_router
+        from ..agentic_ide_html_routes import router as agentic_ide_html_router
         from ..agentic_ide_resources_routes import router as agentic_ide_resources_router
         from ..agentic_ide_routes import router as agentic_ide_router
         from ..agentic_ide_scm_routes import router as agentic_ide_scm_router
@@ -86,6 +129,7 @@ class AppSetupMixin(_HostBase):
         from ..board_routes import (
             router as board_router,
         )
+        from ..brain_fanout_routes import router as brain_fanout_router
         from ..browser_profile_routes import router as browser_profile_router
         from ..chat_library_routes import router as chat_library_router
         from ..chats_routes import router as chats_router
@@ -93,6 +137,11 @@ class AppSetupMixin(_HostBase):
         from ..cli_routes import router as cli_router
         from ..clip_routes import router as clip_router
         from ..clipboard_routes import router as clipboard_router
+        from ..code_review_routes import router as code_review_router
+        from ..command_center_routes import (
+            companies_router as command_center_companies_router,
+        )
+        from ..command_center_routes import router as command_center_router
         from ..commands_routes import router as commands_router
         from ..computer_use_routes import router as computer_use_router
         from ..computers_routes import router as computers_router
@@ -161,9 +210,11 @@ class AppSetupMixin(_HostBase):
         from ..self_mod_routes import router as self_mod_router
         from ..server_pairing_routes import router as server_pairing_router
         from ..sessions_routes import router as sessions_router
+        from ..settings_html_link_routes import router as settings_html_link_router
         from ..settings_routes import router as settings_router
         from ..setup_report_routes import router as setup_report_router
-        from ..skills_cli_routes import mount_skills_routers
+        from ..skills_cli_routes import router as skills_cli_router
+        from ..skills_routes import router as skills_router
         from ..slack_channel_routes import router as slack_channel_router
         from ..socials_routes import router as socials_router
         from ..society_browser_routes import router as society_browser_router
@@ -211,10 +262,15 @@ class AppSetupMixin(_HostBase):
         # Starlette mount on the longer path would never match a request
         # without a trailing slash — see mcp_server_routes._surface_for.
         app.mount("/api/control/mcp", build_mcp_asgi_app())
+        # Keep the existing URL for external clients. The chat harness uses
+        # this equivalent mount because the old tools URL can have its HTTP
+        # response framing rewritten by a local interceptor.
+        app.mount("/api/control/assistant-tools", build_mcp_asgi_app(tools_only=True))
         # Event-loop diagnostics (read-only) — names the owner of an AP-20
         # cancellation busy-loop from inside the loop; see diagnostics_routes.
         app.include_router(diagnostics_router)
         app.include_router(provider_router)
+        app.include_router(brain_fanout_router)
         # Local voice card (setup, status, self-test) — ADR-0037.
         app.include_router(local_voice_router)
         app.include_router(live_router)
@@ -235,14 +291,14 @@ class AppSetupMixin(_HostBase):
         # Several subscriptions per coding CLI, switchable without a logout.
         app.include_router(agent_accounts_router)
         app.include_router(control_router)
-        # Native window chrome and the editor tool windows; headless hosts
-        # answer honestly with a fallback URL.
+        # Native chrome and editor windows; headless hosts return a fallback URL.
         app.include_router(desktop_router)
         # The picture behind the tiled section layout.
         app.include_router(wallpaper_router)
         app.include_router(ide_browser_router)
         app.include_router(profile_router)
         app.include_router(settings_router)
+        app.include_router(settings_html_link_router)
         app.include_router(soul_router)
         app.include_router(permissions_router)
         # In-app updater (GET status / POST apply). Managed-install only — see
@@ -261,7 +317,8 @@ class AppSetupMixin(_HostBase):
         app.include_router(self_mod_router)
         app.include_router(routine_hooks_router)
         app.include_router(tasks_router)
-        mount_skills_routers(app)
+        app.include_router(skills_cli_router)
+        app.include_router(skills_router)
         app.include_router(docs_router)
         app.include_router(cli_router)
         # Spend & Tokens — a read model over sessions/missions/agent-chat.
@@ -305,14 +362,17 @@ class AppSetupMixin(_HostBase):
         # for in-app Claude Code / Codex terminals (xterm panes, not OS windows).
         app.include_router(workspace_router)
         app.include_router(workspace_clis_router)
-        # Agentic IDE (/api/agentic-ide/*) — a chosen folder plus named terminals
-        # running Claude Code / Codex, addressable by voice ("what is Mika
-        # doing?") and promptable from Jarvis. Reuses the same PTY stack as the
-        # workspace above; adds the folder picker, call-signs, transcripts, and
-        # the focused coding mode.
+        # Command Center: work ledger briefing, idea intake, memory proposals,
+        # Obsidian sync and the multi-company file vault (work profile only).
+        app.include_router(command_center_router)
+        app.include_router(command_center_companies_router)
+        # Agentic IDE: chosen folders, named terminals and voice-addressable agents
+        # on the workspace PTY stack, with transcripts and focused coding mode.
         # Before the IDE router, so its /{…} paths never shadow /git/….
         app.include_router(agentic_ide_scm_router)
         app.include_router(agentic_ide_git_router)
+        app.include_router(code_review_router)
+        app.include_router(agentic_ide_html_router)
         app.include_router(agentic_ide_resources_router)
         app.state.team_threads = None
         app.include_router(team_thread_router)
@@ -384,15 +444,7 @@ class AppSetupMixin(_HostBase):
         # "Speak in this conversation". Reuses chat_store + session_store +
         # brain + speech_pipeline from app.state (graceful 503s when absent).
         app.include_router(chats_router)
-        # Agent chat — the typed front-page chat as an agent session on the
-        # agent-tier providers (dodaios/agent_chat). The service is built on
-        # first use by the routes (store = data/agent_chat.db) so nothing
-        # opens on the boot path (AP-26); stop() cancels running turns.
-        app.state.agent_chat = None
-        app.state.agent_chat_factory = self._build_agent_chat_service
-        app.include_router(attention_router)
-        app.include_router(status_light_router)
-        app.include_router(agent_chat_router)
+        self._configure_agent_chat(app, attention_router, status_light_router, agent_chat_router)
         # What a short phrase starts ("good morning"): the lead's rituals.
         app.include_router(ritual_router)
         from ..agent_server_routes import router as agent_server_router
@@ -750,3 +802,23 @@ class AppSetupMixin(_HostBase):
         if pending:
             logger.warning("{} registry bootstrap owner(s) still stopping", len(pending))
         return not pending
+
+    def _configure_agent_chat(
+        self, app: Any, attention_router: Any, status_light_router: Any, agent_chat_router: Any
+    ) -> None:
+        # Agent chat — the typed front-page chat as an agent session on the
+        # agent-tier providers (dodaios/agent_chat). The service is built on
+        # first use by the routes (store = data/agent_chat.db) so nothing
+        # opens on the boot path (AP-26); stop() cancels running turns.
+        app.state.agent_chat = None
+        app.state.agent_chat_factory = self._build_agent_chat_service
+        app.state.agent_chat_db = (
+            Path(getattr(getattr(self.cfg, "memory", None), "data_dir", None) or "data")
+            / "agent_chat.db"
+        )
+        app.include_router(attention_router)
+        app.include_router(status_light_router)
+        app.include_router(agent_chat_router)
+        from ..agent_chat_switch_routes import router as agent_chat_switch_router
+
+        app.include_router(agent_chat_switch_router)

@@ -39,6 +39,100 @@ __all__ = ["ClickElementTool", "_click_windows"]
 _VALID_BUTTONS = ("left", "right", "middle")
 _MAX_AVAILABLE_NAMES = 15
 
+#: Roles worth a deeper look when the standard (depth-6) snapshot has no match.
+#: Web content inside browsers often lives at depth 8–12.
+_DEEP_ROLES = (
+    "Hyperlink", "Button", "Edit", "TabItem", "MenuItem",
+    "CheckBox", "RadioButton", "ListItem", "Text",
+)
+_DEEP_MAX_NODES = 400
+_DEEP_TIMEOUT_S = 6.0
+
+
+def _match_candidates(
+    nodes: Any,
+    *,
+    name_needle: str,
+    role_needle: str,
+    automation_id: str,
+) -> list[Any]:
+    """Filter enabled, non-empty-bounds nodes using the shared matching rules."""
+    name_lower = name_needle.strip().lower()
+    role_lower = role_needle.strip().lower()
+    candidates: list[Any] = []
+    for node in nodes:
+        if not node.enabled:
+            continue
+        _, _, w, h = node.bounds
+        if w <= 0 or h <= 0:
+            continue
+        if automation_id:
+            if node.automation_id != automation_id:
+                continue
+        elif name_lower and name_lower not in (node.name or "").lower():
+            continue
+        if role_lower and (node.role or "").lower() != role_lower:
+            continue
+        candidates.append(node)
+    return candidates
+
+
+def _format_uia_evidence(
+    matched: Any,
+    observed_signature: tuple[Any, ...],
+    *,
+    match_count: int,
+    deep_used: bool,
+) -> str:
+    """Privacy-safe UIA match evidence (geometry & identity only, never values)."""
+    signature_handle = "n/a"
+    if observed_signature and observed_signature[0] == "handle" and len(observed_signature) > 1:
+        signature_handle = str(observed_signature[1])
+    elif observed_signature and observed_signature[0] == "app" and len(observed_signature) > 2:
+        signature_handle = str(observed_signature[2])
+    x, y, w, h = matched.bounds
+    matched_role = str(getattr(matched, "role", "") or "")
+    stability = "deep" if deep_used else "shallow"
+    return (
+        f"role={matched_role or '?'} rect=({x},{y},{w},{h}) "
+        f"window={signature_handle} matches={match_count} stability={stability}"
+    )
+
+
+async def _deep_web_lookup(
+    name_needle: str,
+    role_needle: str,
+    automation_id: str,
+) -> list[Any]:
+    """One bounded deep-tree pass for web content the shallow snapshot misses."""
+    try:
+        from dodaios.vision.tree_factory import make_ui_tree_source
+    except ImportError:
+        log.debug("click_element: deep lookup skipped (tree_factory unavailable)")
+        return []
+    source = make_ui_tree_source(
+        max_nodes=_DEEP_MAX_NODES,
+        interesting_roles=_DEEP_ROLES,
+        depth_ladder=(12,),
+    )
+    try:
+        try:
+            obs = await asyncio.wait_for(source.observe(), timeout=_DEEP_TIMEOUT_S)
+        finally:
+            try:
+                await source.close()
+            except Exception:  # broad-except: cleanup must not mask lookup result
+                log.debug("click_element: deep lookup source close failed", exc_info=True)
+    except Exception as exc:  # broad-except: timeout/overflow/COM hiccup degrades to []
+        log.debug("click_element: deep lookup skipped (%s)", type(exc).__name__)
+        return []
+    return _match_candidates(
+        obs.nodes,
+        name_needle=name_needle,
+        role_needle=role_needle,
+        automation_id=automation_id,
+    )
+
 
 def _foreground_window_signature() -> tuple[Any, ...]:
     """Re-exported seam for tests; implementation is shared with raw click."""
@@ -177,28 +271,32 @@ class ClickElementTool:
                 error=f"UIA observation failed: {exc}",
             )
 
-        name_lower = name_needle.lower()
-        role_lower = role_needle.lower()
+        # 2. Build the candidate list using shared matching rules.
+        candidates = _match_candidates(
+            obs.nodes,
+            name_needle=name_needle,
+            role_needle=role_needle,
+            automation_id=automation_id,
+        )
 
-        # 2. Build the candidate list.
-        candidates = []
-        for node in obs.nodes:
-            if not node.enabled:
-                continue
-            _, _, w, h = node.bounds
-            if w <= 0 or h <= 0:
-                continue
-            if automation_id:
-                if node.automation_id != automation_id:
-                    continue
-            elif name_lower:
-                if name_lower not in (node.name or "").lower():
-                    continue
-            if role_lower and (node.role or "").lower() != role_lower:
-                continue
-            candidates.append(node)
+        # 3. On a shallow miss, run one bounded deep-tree pass for web content.
+        deep_used = False
+        if not candidates and (name_needle or automation_id):
+            try:
+                deep = await _deep_web_lookup(name_needle, role_needle, automation_id)
+            except Exception:  # broad-except: deep lookup must never break clicks
+                log.debug("click_element: deep lookup raised unexpectedly", exc_info=True)
+                deep = []
+            if deep:
+                log.info(
+                    "click_element: deep-tree match for %r (%d candidate(s))",
+                    name_needle or automation_id,
+                    len(deep),
+                )
+                candidates.extend(deep)
+                deep_used = True
 
-        # 3. No candidates -> list visible enabled labels to help the planner.
+        # 4. No candidates -> list visible enabled labels to help the planner.
         if not candidates:
             available = [
                 (n.name or "").strip()
@@ -222,6 +320,12 @@ class ClickElementTool:
         x, y, w, h = matched.bounds
         cx = x + w // 2
         cy = y + h // 2
+        uia_evidence = _format_uia_evidence(
+            matched,
+            observed_signature,
+            match_count=len(candidates),
+            deep_used=deep_used,
+        )
 
         # Observation is asynchronous (AX/UIA can block). Bind the selected
         # node to the window current before observation and, for CU, to the
@@ -291,5 +395,8 @@ class ClickElementTool:
         # 6. Success.
         return ToolResult(
             success=True,
-            output=f"Clicked {role_needle or 'element'} '{matched.name}' at ({cx},{cy})",
+            output=(
+                f"Clicked {role_needle or 'element'} '{matched.name}' "
+                f"at ({cx},{cy}) [{uia_evidence}]"
+            ),
         )

@@ -1,0 +1,32 @@
+{
+  "slug": "sidebar-thread-filters",
+  "tasks": [
+    {
+      "id": "T1",
+      "title": "Add sidebar filter store, pure matching model, UI controls, translations, and tests",
+      "layer": "frontend",
+      "deps": [],
+      "acs": [
+        "AC-01",
+        "AC-02",
+        "AC-03",
+        "AC-04",
+        "AC-05",
+        "AC-06",
+        "AC-07",
+        "AC-08"
+      ],
+      "dod": "Sidebar filters work for all four states and all flag kinds (including custom flag names and state+flag combinations) across Pinned, Projects, and Teams; vitest, tsc -b, npm run build, static gates, and isolated browser proof pass.",
+      "files_hint": [
+        "dodaios/ui/web/frontend/src/store/sidebarFilters.ts",
+        "dodaios/ui/web/frontend/src/components/agentic/threads/sidebarFilterModel.ts",
+        "dodaios/ui/web/frontend/src/components/agentic/threads/SidebarFilterControl.tsx",
+        "dodaios/ui/web/frontend/src/components/layout/SidebarHead.tsx",
+        "dodaios/ui/web/frontend/src/components/agentic/threads/ThreadTree.tsx"
+      ],
+      "file": "docs/features/sidebar-thread-filters/tasks/sidebar-thread-filters.md",
+      "status": "in_progress",
+      "step": "gate"
+    }
+  ]
+}

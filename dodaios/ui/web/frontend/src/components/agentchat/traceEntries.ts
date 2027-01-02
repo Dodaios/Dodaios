@@ -29,6 +29,7 @@ import { resolveToolBrand } from "@/lib/toolBrand";
 import { describeToolStep } from "@/lib/toolStepLabel";
 import { isPlanRead } from "./agentPlan";
 import { isCredentialTool, isQuestionTool, type ReasoningBlock, type TextBlock, type ToolBlock, type TurnBlock, type TurnStatus } from "./reduce";
+import { detectSkillLoad } from "./skillTrace";
 import { toolDiff } from "./toolDiff";
 import { traceToolIdentity, traceToolName } from "./traceActivity";
 
@@ -38,7 +39,7 @@ export type Translate = (key: string) => string;
 export type CallStatus = "running" | "done" | "failed" | "blocked" | "declined" | "interrupted";
 
 /** What a call is, for its icon and its words. */
-export type CallKind = "command" | "read" | "list" | "search" | "edit" | "write" | "image" | "web" | "family" | "service" | "tool";
+export type CallKind = "command" | "read" | "list" | "search" | "edit" | "write" | "image" | "web" | "skill" | "family" | "service" | "tool";
 
 export interface OutputPreview { lines: string[]; more: number }
 
@@ -60,6 +61,8 @@ export interface Call {
   result: string;
   /** What the call acted on, as its words name it ("src/app.ts", a search pattern); "" when none. */
   target?: string;
+  /** Disk path associated with the call when it cannot be read directly from `block.input`. */
+  filePath?: string;
   /** The stretch summary's bucket ("command", "family:wiki", "used:Linear"). */
   bucket: string;
   /** A brand to draw instead of a plain glyph: a plugin, an MCP server, a CLI vendor. */
@@ -157,7 +160,7 @@ function oneLine(text: string, max: number): string {
   return clean.length > max ? `${clean.slice(0, max - 1).trimEnd()}…` : clean;
 }
 
-function inputRecord(block: ToolBlock): Record<string, unknown> {
+export function inputRecord(block: ToolBlock): Record<string, unknown> {
   const record = block.input && typeof block.input === "object" && !Array.isArray(block.input)
     ? block.input as Record<string, unknown> : {};
   // A runtime's permission request nests the tool's own arguments
@@ -168,7 +171,7 @@ function inputRecord(block: ToolBlock): Record<string, unknown> {
     : record;
 }
 
-function firstString(record: Record<string, unknown>, keys: string[]): string {
+export function firstString(record: Record<string, unknown>, keys: string[]): string {
   for (const key of keys) {
     const value = record[key];
     if (typeof value === "string" && value.trim()) return value.trim();
@@ -216,7 +219,7 @@ export function isPlumbing(block: ToolBlock): boolean {
 
 /** Asks the person for something: drawn by the caller as its card. */
 function needsPerson(block: ToolBlock): boolean {
-  return Boolean(block.question || block.credential) || Boolean(block.approval && block.approval.decision === null);
+  return Boolean(block.question || block.credential || block.draft) || Boolean(block.approval && block.approval.decision === null);
 }
 
 function stripCapMarker(text: string): string {
@@ -301,7 +304,7 @@ function statusOf(block: ToolBlock, turn: TurnStatus, t: Translate): { status: C
     const rule = refusalReason(block.approval.summary || block.output || "", t);
     return rule ? { status: "blocked", reason: rule } : { status: "declined", reason: "" };
   }
-  if (block.output === null) return turn === "running" ? { status: "running", reason: "" } : { status: "interrupted", reason: "" };
+  if (block.output === null) return turn === "running" && block.abandonedMs === undefined ? { status: "running", reason: "" } : { status: "interrupted", reason: "" };
   if (block.isError) {
     const raw = stripCapMarker(block.output);
     const rule = refusalReason(raw, t);
@@ -528,8 +531,24 @@ function askedDetail(record: Record<string, unknown>): string {
   return oneLine(firstString(first, ["question", "header"]) || firstString(record, ["question", "prompt", "message"]), 100);
 }
 
+/**
+ * The last line made for each block. A running turn lays out every one of its
+ * calls again on each event, and a long turn has hundreds; the reducer keeps
+ * an unchanged block's object, so its line is reused instead of re-derived
+ * (2026-12-09: a long thread's window hung at a full core in this path).
+ */
+const CALL_LINES = new WeakMap<ToolBlock, { turn: TurnStatus; t: Translate; lang: string; call: Call }>();
+
 /** One finished or running call as its line. */
 export function callOf(block: ToolBlock, turn: TurnStatus, t: Translate, lang: string): Call {
+  const held = CALL_LINES.get(block);
+  if (held && held.turn === turn && held.t === t && held.lang === lang) return held.call;
+  const call = makeCall(block, turn, t, lang);
+  CALL_LINES.set(block, { turn, t, lang, call });
+  return call;
+}
+
+function makeCall(block: ToolBlock, turn: TurnStatus, t: Translate, lang: string): Call {
   const view = traceToolIdentity(block);
   const record = inputRecord(block);
   const { status, reason } = statusOf(block, turn, t);
@@ -545,6 +564,21 @@ export function callOf(block: ToolBlock, turn: TurnStatus, t: Translate, lang: s
   if (internal !== null) {
     const detail = internal === "lookup" ? lookupDetail(record) : askedDetail(record);
     return { ...base, kind: "tool", text: tr(t, `call.${internal}`), detail, bucket: internal };
+  }
+
+  // Skill loads across every runner: dedicated skill tools, SKILL.md reads, or read-only shell views.
+  const effectiveAction = action ?? (description.family === "shell" ? "command" : null);
+  const skill = detectSkillLoad(block, bareToolName(block.name), effectiveAction, record, description.detail);
+  if (skill) {
+    const text = skill.name ? tr(t, "call.skill", { target: skill.name }) : capitalize(tr(t, "act.skill_one"));
+    return {
+      ...base,
+      kind: "skill",
+      text,
+      target: skill.name,
+      ...(skill.path ? { filePath: skill.path } : {}),
+      bucket: "skill",
+    };
   }
 
   // The app's CLI wrappers ("mcp__dodaios__cli_jarvisctl") run a command line.
@@ -626,7 +660,7 @@ export function callOf(block: ToolBlock, turn: TurnStatus, t: Translate, lang: s
 }
 
 /** The kinds of call a counted summary numbers ("ran 6 commands"). */
-const COUNTED_KINDS: ReadonlySet<string> = new Set(["command", "read", "list", "edit", "write", "image"]);
+const COUNTED_KINDS: ReadonlySet<string> = new Set(["command", "read", "list", "edit", "write", "image", "skill"]);
 
 /**
  * "Ran commands, searched the web, used Linear" — a stretch in one line. With
@@ -637,16 +671,23 @@ const COUNTED_KINDS: ReadonlySet<string> = new Set(["command", "read", "list", "
 export function summarize(calls: Call[], t: Translate, lang: string, counted = false): string {
   if (calls.length === 1) return calls[0].text;
   const targets = new Map<string, Set<string>>();
+  const skillNames = new Set<string>();
   for (const call of calls) {
     const seen = targets.get(call.bucket) ?? new Set<string>();
-    seen.add(counted && FILE_BUCKETS.has(call.bucket) ? call.text : call.id);
+    if (call.bucket === "skill") {
+      seen.add(call.target || call.id);
+      if (call.target) skillNames.add(call.target);
+    } else {
+      seen.add(counted && FILE_BUCKETS.has(call.bucket) ? call.text : call.id);
+    }
     targets.set(call.bucket, seen);
   }
   const used: string[] = [];
   const parts: string[] = [];
   for (const [bucket, seen] of targets) {
     const n = seen.size;
-    if (bucket.startsWith("used:")) used.push(bucket.slice(5));
+    if (bucket === "skill" && n === 1 && skillNames.size === 1) parts.push(tr(t, "act.skill_named", { target: [...skillNames][0] }));
+    else if (bucket.startsWith("used:")) used.push(bucket.slice(5));
     else if (bucket.startsWith("agent:")) parts.push(bucket.slice(6));
     else if (bucket.startsWith("family:")) parts.push(tr(t, `family.${bucket.slice(7)}`));
     else if (counted && n > 1 && COUNTED_KINDS.has(bucket)) parts.push(tr(t, `act_n.${bucket}`, { count: n }));

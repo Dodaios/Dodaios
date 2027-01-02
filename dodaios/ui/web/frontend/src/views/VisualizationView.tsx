@@ -53,8 +53,10 @@ import { useThemeValue } from "@/hooks/useTheme";
 import { artifactKind, isTextKind } from "@/lib/artifactKind";
 import { CapacityDecisionPanel } from "@/components/missions/CapacityDecisionPanel";
 import { isLivingSlug } from "@/components/visualization/livingPage";
+import { formatSize, formatWhen } from "@/components/visualization/stageFormat";
 import { cleanRequest } from "@/lib/runRequest";
 import { useEventStore } from "@/store/events";
+import { saveAppUrlOrDownload } from "@/lib/clipboard";
 import { openExternalUrl } from "@/lib/openExternal";
 import {
   artifactDownloadUrl,
@@ -75,6 +77,7 @@ import {
   visualUrl,
   type VisualArtifact,
 } from "@/hooks/useVisualArtifacts";
+import { useNavState } from "@/store/viewHistory";
 
 // Only a living page needs its refresh strip; load it when one is open.
 const LivingPageBar = lazy(() => import("@/components/visualization/LivingPageBar"));
@@ -124,23 +127,6 @@ interface StageTarget {
   visual: VisualArtifact | null;
   /** The run is a `create_artifact` build still writing its page. */
   building: boolean;
-}
-
-/** The stage's timestamp — what tells two same-named artifacts apart. */
-function formatWhen(seconds: number): string {
-  if (!seconds) return "";
-  return new Date(seconds * 1000).toLocaleString(undefined, {
-    month: "short",
-    day: "numeric",
-    hour: "2-digit",
-    minute: "2-digit",
-  });
-}
-
-function formatSize(bytes: number): string {
-  if (bytes < 1024) return `${bytes} B`;
-  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(0)} KB`;
-  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
 }
 
 /** The card's key for what the stage shows. */
@@ -222,7 +208,7 @@ export function VisualizationView() {
   /* A `?run=<slug>` in the URL opens that run's newest artifact (or the one
    * `&artifact=` names) — what makes a detached window or a pasted link open
    * on the page it talks about. Read once at mount; clicks own it after. */
-  const [selection, setSelection] = useState<Selection>(() => {
+  const [selection, setSelection] = useNavState<Selection>("visualization", "visualization-open", () => {
     const params = new URLSearchParams(window.location.search);
     const slug = params.get("run");
     // `&artifact=<path>` names one file of the run — what the stage's
@@ -988,7 +974,28 @@ function ArtifactToolbar({
           href={artifactDownloadUrl(file.slug, file.path)}
           download
           role="menuitem"
-          onClick={close}
+          onClick={(event) => {
+            close();
+            if (!capabilities.data?.native_file_actions) return;
+            event.preventDefault();
+            void saveAppUrlOrDownload({
+              url: artifactDownloadUrl(file.slug, file.path),
+              filename: file.path.split("/").pop() ?? "",
+              native: true,
+              strict: true,
+            })
+              .then((saved) => {
+                if (saved) {
+                  pushToast("success", `${t("session_detail.saved_to_downloads")} ${saved.savedPath}`, {
+                    filePath: saved.savedPath,
+                    filename: saved.filename,
+                  });
+                }
+              })
+              .catch(() => {
+                pushToast("error", t("common.error"));
+              });
+          }}
           data-testid="visualization-download"
           className="flex w-full items-center rounded-lg px-2.5 py-2 text-base text-foreground transition-colors hover:bg-secondary focus-visible:bg-secondary focus-visible:outline-none"
         >

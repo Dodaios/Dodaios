@@ -36,7 +36,7 @@ export class Controls {
   private dragging = false;
   private enabled = true;
   private lastRead = performance.now();
-  private readonly input: MoveInput = { forward: 0, strafe: 0, run: false, lookYaw: 0, lookPitch: 0 };
+  private readonly input: MoveInput = { forward: 0, strafe: 0, run: false, jump: false, lookYaw: 0, lookPitch: 0 };
 
   constructor(private readonly host: HTMLElement, private readonly canvas: HTMLCanvasElement, private readonly actions: ControlActions) {
     host.tabIndex = 0;
@@ -83,6 +83,7 @@ export class Controls {
     input.forward = (key("KeyW") ? 1 : 0) - (key("KeyS") ? 1 : 0);
     input.strafe = (key("KeyD") ? 1 : 0) - (key("KeyA") ? 1 : 0);
     input.run = key("ShiftLeft", "ShiftRight");
+    input.jump = key("Space");
     const turn = (key("ArrowRight") ? 1 : 0) - (key("ArrowLeft") ? 1 : 0);
     const tilt = (key("ArrowDown") ? 1 : 0) - (key("ArrowUp") ? 1 : 0);
     input.lookYaw = this.lookX * LOOK_RAD_PER_PX + turn * KEY_TURN_RAD_S * dt;
@@ -94,7 +95,7 @@ export class Controls {
 
   private readonly onKeyDown = (event: KeyboardEvent): void => {
     if (!this.enabled || isTextEntry(event.target) || event.ctrlKey || event.metaKey || event.altKey) return;
-    const moves = ["KeyW", "KeyA", "KeyS", "KeyD", "ShiftLeft", "ShiftRight", "ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown"];
+    const moves = ["KeyW", "KeyA", "KeyS", "KeyD", "Space", "ShiftLeft", "ShiftRight", "ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown"];
     if (moves.includes(event.code)) {
       this.held.add(event.code);
       event.preventDefault();

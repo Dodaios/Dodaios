@@ -58,7 +58,12 @@ _SYSTEM: Final[str] = (
     "numbers the user never said. Health, religion, politics and sexuality only when "
     'the user asked to remember them, then with sensitivity "sensitive".\n'
     "Prefer update over add when a stored memory is on the same subject; use "
-    "invalidate only when the user said a stored memory is no longer true.\n"
+    "invalidate only when the user said a stored memory is no longer true. "
+    "When the user changes, reverses, or revokes a stored preference or "
+    "standing instruction (even with different words, e.g. switching from "
+    "detailed to brief answers or allowing emojis again), ALWAYS update "
+    "(supersede) or invalidate the existing memory id instead of adding a "
+    "second contradictory preference.\n"
     'A correction of the assistant or a standing rule ("never ...", "always ...", '
     '"no, I meant ...") is kind procedural with "pin": true; it then rides '
     'along in every conversation. A plan, deadline or appointment gets "due": '
@@ -133,6 +138,12 @@ def nearest(
     how-to, and the review then adds it a second time (seen 2026-11-12: two
     notes about the same tool timeout, two hours apart). The hits of the two
     searches take turns, so neither crowds the other out of ``limit``.
+
+    Active preferences and standing procedural rules (never how-to notes) are
+    also included so a user reversing a preference with completely different
+    words (e.g. "keep answers short" vs. stored "prefers detailed answers")
+    still shows the old preference and lets the review supersede or invalidate
+    it instead of adding a conflicting duplicate.
     """
     found: dict[str, Memory] = {}
     for row in said:
@@ -142,7 +153,37 @@ def nearest(
             for hits in (by_words, by_trace):
                 if index < len(hits):
                     found.setdefault(hits[index].memory.id, hits[index].memory)
-    return list(found.values())[:limit]
+    standing = [
+        m
+        for kind in ("preference", "procedural")
+        for m in vault.list(kind=kind)
+        if m.id not in found and lessons.note_of(m) != lessons.HOW_TO
+    ]
+    if not standing:
+        return list(found.values())[:limit]
+    standing.sort(
+        key=lambda m: (m.pinned, m.origin == "user", m.recorded_at),
+        reverse=True,
+    )
+    # Reserve up to a third of larger limits for active preferences/standing rules
+    # so keyword hits cannot crowd them out of reconciliation.
+    reserve = min(len(standing), 5, limit // 3) if limit >= 6 else 0
+    chosen = list(found.values())[: max(0, limit - reserve)]
+    seen = {m.id for m in chosen}
+    for m in standing:
+        if len(chosen) >= limit:
+            break
+        if m.id not in seen:
+            chosen.append(m)
+            seen.add(m.id)
+    # If standing preferences did not fill the reserved slots, top up with remaining hits.
+    for m in found.values():
+        if len(chosen) >= limit:
+            break
+        if m.id not in seen:
+            chosen.append(m)
+            seen.add(m.id)
+    return chosen[:limit]
 
 
 def build_prompt(said: list[dict[str, str]], memories: list[Memory]) -> str:
@@ -170,7 +211,7 @@ def validate(
 ) -> tuple[list[Op], list[str]]:
     """Operations that pass every check, and why the others were dropped."""
     said = [_norm(t) for t in user_texts]
-    shown_ids = {m.id for m in shown}
+    shown_by_id = {m.id: m for m in shown}
     accepted: list[Op] = []
     rejected: list[str] = []
     for item in raw:
@@ -188,7 +229,7 @@ def validate(
         memory_id = str(item.get("id") or "").strip()
         text = " ".join(str(item.get("text") or "").split())
         kind = str(item.get("kind") or "").strip().lower()
-        if op in ("update", "invalidate") and memory_id not in shown_ids:
+        if op in ("update", "invalidate") and memory_id not in shown_by_id:
             rejected.append(f"{op}: unknown id {memory_id!r}")
             continue
         if op in ("add", "update"):
@@ -220,9 +261,7 @@ def validate(
             trigger = ""
         if note and op == "add":
             kind = "procedural"
-        # Only a standing rule may pin itself into every conversation; a how-to
-        # note is found by recall when the task comes up again.
-        pin = bool(item.get("pin")) and (kind or "") == "procedural" and note != lessons.HOW_TO
+        pin = _should_pin(item, op, kind, note, shown_by_id.get(memory_id))
         if kind == "ephemeral" and valid_to is None:
             rejected.append("ephemeral without valid_to")
             continue
@@ -244,6 +283,21 @@ def validate(
             )
         )
     return accepted, rejected
+
+
+def _should_pin(
+    item: dict[str, Any], op: str, kind: str, note: str, prior_shown: Memory | None
+) -> bool:
+    """Only standing procedural rules (never how-to notes) may auto-pin.
+
+    Updates may omit ``kind``/``note`` and inherit them from the shown memory.
+    """
+    if not item.get("pin"):
+        return False
+    inherited = prior_shown if op == "update" else None
+    effective_kind = kind or (inherited.kind if inherited is not None else "")
+    effective_note = note or (lessons.note_of(inherited) if inherited is not None else "")
+    return effective_kind == "procedural" and effective_note != lessons.HOW_TO
 
 
 def _iso_date(value: str) -> str | None:
@@ -270,6 +324,79 @@ def anchor_for(evidence: str, anchors: list[dict[str, Any]]) -> dict[str, Any]:
         if quote in _norm(str(anchor.get("user") or "")):
             return {k: anchor[k] for k in ANCHOR_KEYS if anchor.get(k)}
     return {}
+
+
+def _apply_add(
+    vault: MemoryVault,
+    op: Op,
+    src: dict[str, Any],
+    link: dict[str, Any],
+    receipts: list[dict[str, Any]] | None,
+) -> int:
+    result = vault.remember(
+        op.text,
+        op.kind,
+        entities=op.entities,
+        origin="inferred",
+        source=src,
+        confidence=0.8,
+        sensitivity=op.sensitivity,
+        valid_to=op.valid_to,
+        due_at=op.due_at,
+        pinned=op.pin,
+    )
+    changed_vault = result.action == "added" or result.pinned_changed
+    if op.pin and changed_vault and result.memory is not None:
+        lessons.note_auto_pin(vault, result.memory.id)
+    if result.action == "added" and result.memory is not None and receipts is not None:
+        receipts.append({"op": "added", "id": result.memory.id, "text": result.memory.text, **link})
+    return int(changed_vault)
+
+
+def _apply_update(
+    vault: MemoryVault,
+    op: Op,
+    src: dict[str, Any],
+    link: dict[str, Any],
+    receipts: list[dict[str, Any]] | None,
+) -> int:
+    before = vault.get(op.memory_id)
+    result = vault.supersede(
+        op.memory_id,
+        op.text,
+        kind=op.kind or None,
+        entities=op.entities or None,
+        origin="inferred",
+        source=src,
+        valid_to=op.valid_to,
+        due_at=op.due_at,
+    )
+    pinned_now = False
+    if op.pin and result.memory is not None and result.action in ("superseded", "existing"):
+        was_pinned = bool(before.pinned) if before is not None else False
+        if not result.memory.pinned:
+            vault.pin(result.memory.id, True)
+            pinned_now = not was_pinned
+        if pinned_now or (result.action == "superseded" and not was_pinned):
+            lessons.note_auto_pin(vault, result.memory.id)
+    if result.action == "superseded" and result.memory is not None and receipts is not None:
+        receipts.append(
+            {"op": "updated", "id": result.memory.id, "text": result.memory.text, **link}
+        )
+    return int(result.action == "superseded" or pinned_now)
+
+
+def _apply_invalidate(
+    vault: MemoryVault,
+    op: Op,
+    link: dict[str, Any],
+    receipts: list[dict[str, Any]] | None,
+) -> int:
+    before = vault.get(op.memory_id)
+    ended = vault.invalidate(op.memory_id, reason=op.evidence)
+    if ended and before is not None and receipts is not None:
+        receipts.append({"op": "ended", "id": before.id, "text": before.text, **link})
+    return int(ended)
 
 
 def apply(
@@ -308,64 +435,11 @@ def apply(
         }
         try:
             if op.op == "add":
-                result = vault.remember(
-                    op.text,
-                    op.kind,
-                    entities=op.entities,
-                    origin="inferred",
-                    source=src,
-                    confidence=0.8,
-                    sensitivity=op.sensitivity,
-                    valid_to=op.valid_to,
-                    due_at=op.due_at,
-                    pinned=op.pin,
-                )
-                written += result.action == "added"
-                if op.pin and result.action == "added" and result.memory is not None:
-                    lessons.note_auto_pin(vault, result.memory.id)
-                if result.action == "added" and result.memory is not None and receipts is not None:
-                    receipts.append(
-                        {
-                            "op": "added",
-                            "id": result.memory.id,
-                            "text": result.memory.text,
-                            **link,
-                        }
-                    )
+                written += _apply_add(vault, op, src, link, receipts)
             elif op.op == "update":
-                result = vault.supersede(
-                    op.memory_id,
-                    op.text,
-                    kind=op.kind or None,
-                    entities=op.entities or None,
-                    origin="inferred",
-                    source=src,
-                    valid_to=op.valid_to,
-                    due_at=op.due_at,
-                )
-                if op.pin and result.memory is not None:
-                    vault.pin(result.memory.id, True)
-                    lessons.note_auto_pin(vault, result.memory.id)
-                written += result.action == "superseded"
-                if (
-                    result.action == "superseded"
-                    and result.memory is not None
-                    and receipts is not None
-                ):
-                    receipts.append(
-                        {
-                            "op": "updated",
-                            "id": result.memory.id,
-                            "text": result.memory.text,
-                            **link,
-                        }
-                    )
+                written += _apply_update(vault, op, src, link, receipts)
             elif op.op == "invalidate":
-                before = vault.get(op.memory_id)
-                ended = vault.invalidate(op.memory_id, reason=op.evidence)
-                written += ended
-                if ended and before is not None and receipts is not None:
-                    receipts.append({"op": "ended", "id": before.id, "text": before.text, **link})
+                written += _apply_invalidate(vault, op, link, receipts)
         except (KeyError, ValueError) as exc:
             log.info("memory vault: skipped a %s op - %s", op.op, exc)
             continue

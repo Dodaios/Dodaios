@@ -483,7 +483,7 @@ def test_a_fork_builds_where_its_source_would(tmp_path: Path) -> None:
         build_mode="approve-for-me",
         surface="agent",
     )
-    fork = fork_session(svc, source, runner="codex-cli")
+    fork = fork_session(svc, source)
     assert (fork.permission_mode, fork.build_mode) == ("plan", "approve-for-me")
 
 

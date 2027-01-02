@@ -24,7 +24,7 @@ import { useNodePeek, type NodePeekRequest } from "@/store/nodePeek";
 import {
   LIVE_WINDOW_IN_CLASS,
   PEEK_FRAME_CLASS,
-  PEEK_SCRIM_CLASS,
+  PEEK_HOST_CLASS,
   framedFirst,
   loadNodePeekWindow,
   preloadNodePeek,
@@ -89,11 +89,9 @@ function NodePeekFrame({ peek }: { peek: NodePeekRequest }) {
   const title = peek.title || peek.path.split("/").pop() || t("nodes.peek.window");
   framedFirst.seq = peek.seq;
   return (
-    <div className="fixed inset-0 z-[60]" data-testid="node-peek-loading">
-      <div aria-hidden onClick={close} className={PEEK_SCRIM_CLASS} />
+    <div className={PEEK_HOST_CLASS} data-testid="node-peek-loading">
       <div
-        role="dialog"
-        aria-modal="true"
+        role="region"
         aria-busy="true"
         aria-label={title}
         className={cn(PEEK_FRAME_CLASS, peek.auto && LIVE_WINDOW_IN_CLASS)}

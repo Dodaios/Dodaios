@@ -25,6 +25,7 @@ import shutil
 import subprocess
 import threading
 import time
+import urllib.parse
 from dataclasses import asdict, dataclass
 from pathlib import Path
 from typing import Any
@@ -77,13 +78,40 @@ def _app_token() -> str | None:
     return tokens.access
 
 
+#: How long the GitHub CLI's answer is reused: every review request asks for a
+#: credential, and starting ``gh`` each time costs a process per request.
+_GH_TOKEN_TTL_S = 120.0
+_gh_lock = threading.Lock()
+_gh_cached: tuple[float, str | None] | None = None
+
+
 def _gh_token() -> str | None:
+    global _gh_cached
+    now = time.monotonic()
+    with _gh_lock:
+        if _gh_cached is not None and now - _gh_cached[0] < _GH_TOKEN_TTL_S:
+            return _gh_cached[1]
+    token = _read_gh_token()
+    with _gh_lock:
+        _gh_cached = (time.monotonic(), token)
+    return token
+
+
+def forget_gh_token() -> None:
+    """GitHub refused the token: ask the CLI again next time."""
+    global _gh_cached
+    with _gh_lock:
+        _gh_cached = None
+
+
+def _read_gh_token() -> str | None:
     if shutil.which("gh") is None:
         return None
     env = dict(os.environ, GH_PROMPT_DISABLED="1", GH_NO_UPDATE_NOTIFIER="1")
     try:
         result = subprocess.run(
             ["gh", "auth", "token"],
+            stdin=subprocess.DEVNULL,
             capture_output=True,
             text=True,
             encoding="utf-8",
@@ -130,6 +158,7 @@ def graphql(token: str, query: str, variables: dict[str, Any] | None = None) -> 
         logger.debug("GitHub link: request failed: {}", type(exc).__name__)
         raise GitHubError("GitHub could not be reached.", code="unreachable") from exc
     if response.status_code == 401:
+        forget_gh_token()
         raise GitHubError(
             "The GitHub connection has expired. Connect GitHub again.", code="not_connected"
         )
@@ -226,6 +255,50 @@ def list_repositories(cred: Credential, *, refresh: bool = False) -> tuple[str, 
     return login, list(repos)
 
 
+_BRANCHES_QUERY = """
+query($owner: String!, $name: String!) {
+  repository(owner: $owner, name: $name) {
+    defaultBranchRef { name }
+    refs(refPrefix: "refs/heads/", first: 100, orderBy: {field: TAG_COMMIT_DATE, direction: DESC}) {
+      nodes { name }
+    }
+  }
+}
+"""
+
+_branches_lock = threading.Lock()
+_branches_cache: dict[str, tuple[float, str, list[str]]] = {}
+_BRANCHES_TTL_S = 120.0
+
+
+def list_branches(cred: Credential, repo: str, *, refresh: bool = False) -> tuple[str, list[str]]:
+    """Return ``(default_branch, branches)`` for ``owner/name`` via GitHub GraphQL."""
+    clean = (repo or "").strip()
+    if "/" not in clean:
+        raise ValueError(f"Invalid GitHub repository: {clean!r}")
+    owner, name = clean.split("/", 1)
+    key = f"{cred.source}:{hash(cred.token)}:{clean.lower()}"
+    with _branches_lock:
+        cached = _branches_cache.get(key)
+        if cached and not refresh and time.time() - cached[0] < _BRANCHES_TTL_S:
+            return cached[1], list(cached[2])
+    data = graphql(cred.token, _BRANCHES_QUERY, {"owner": owner, "name": name}).get("data") or {}
+    repository = data.get("repository") or {}
+    default_branch = str((repository.get("defaultBranchRef") or {}).get("name") or "").strip()
+    nodes = (repository.get("refs") or {}).get("nodes") or []
+    branches: list[str] = []
+    if default_branch:
+        branches.append(default_branch)
+    for node in nodes:
+        if isinstance(node, dict):
+            bname = str(node.get("name") or "").strip()
+            if bname and bname not in branches:
+                branches.append(bname)
+    with _branches_lock:
+        _branches_cache[key] = (time.time(), default_branch, branches)
+    return default_branch, list(branches)
+
+
 # ------------------------------------------------------------------ pull requests
 
 #: Most pull requests listed per group (the person's own, waiting for their review).
@@ -249,10 +322,18 @@ fragment pr on PullRequest {
 _MINE_SEARCH = "is:pr is:open author:@me archived:false sort:updated-desc"
 _REVIEW_SEARCH = "is:pr is:open review-requested:@me archived:false sort:updated-desc"
 
-_CHECKS = {"SUCCESS": "passing", "FAILURE": "failing", "ERROR": "failing",
-           "PENDING": "running", "EXPECTED": "running"}
-_REVIEWS = {"APPROVED": "approved", "CHANGES_REQUESTED": "changes_requested",
-            "REVIEW_REQUIRED": "review_required"}
+_CHECKS = {
+    "SUCCESS": "passing",
+    "FAILURE": "failing",
+    "ERROR": "failing",
+    "PENDING": "running",
+    "EXPECTED": "running",
+}
+_REVIEWS = {
+    "APPROVED": "approved",
+    "CHANGES_REQUESTED": "changes_requested",
+    "REVIEW_REQUIRED": "review_required",
+}
 
 
 @dataclass(slots=True)
@@ -327,9 +408,16 @@ def open_pull_requests(
 def pull_request_dicts(rows: list[OpenPullRequest]) -> list[dict[str, Any]]:
     return [
         {
-            "repo": row.repo, "number": row.number, "title": row.title, "url": row.url,
-            "author": row.author, "draft": row.draft, "updated_at": row.updated_at,
-            "checks": row.checks, "review": row.review, "conflicts": row.conflicts,
+            "repo": row.repo,
+            "number": row.number,
+            "title": row.title,
+            "url": row.url,
+            "author": row.author,
+            "draft": row.draft,
+            "updated_at": row.updated_at,
+            "checks": row.checks,
+            "review": row.review,
+            "conflicts": row.conflicts,
             "queued": row.queued,
         }
         for row in rows
@@ -356,6 +444,7 @@ def folder_key(folder: str | Path) -> str:
         result = subprocess.run(
             ["git", "rev-parse", "--path-format=absolute", "--git-common-dir"],
             cwd=str(path),
+            stdin=subprocess.DEVNULL,
             capture_output=True,
             text=True,
             encoding="utf-8",
@@ -429,6 +518,7 @@ def remote_repository(folder: str | Path) -> str:
         result = subprocess.run(
             ["git", "remote", "-v"],
             cwd=str(path),
+            stdin=subprocess.DEVNULL,
             capture_output=True,
             text=True,
             encoding="utf-8",
@@ -449,6 +539,80 @@ def remote_repository(folder: str | Path) -> str:
             found.append((0 if parts[0] == "origin" else 1, f"{match['owner']}/{match['name']}"))
     found.sort(key=lambda item: item[0])
     return found[0][1] if found else ""
+
+
+#: How long a repository's current name is reused before GitHub is asked again.
+_CURRENT_NAME_TTL_S = 6 * 3600.0
+#: How long a lookup that got no answer (offline, rate limit) waits to retry.
+_CURRENT_NAME_RETRY_S = 600.0
+#: A display label waits at most this long for GitHub.
+_CURRENT_NAME_TIMEOUT_S = 5.0
+_current_lock = threading.Lock()
+#: ``owner/name`` (lower case) → (expires at, current ``owner/name``).
+_current_names: dict[str, tuple[float, str]] = {}
+
+
+def _lookup_current_name(repo: str) -> str | None:
+    """The ``owner/name`` GitHub serves ``repo`` under now, or None when unknown.
+
+    GitHub keeps answering under a repository's old name after a rename or a
+    transfer (the REST API redirects to the repository's id), so a checkout
+    whose remote still says the old name works — and only the label is stale.
+    """
+    import httpx
+
+    owner, name = repo.split("/", 1)
+    url = (
+        "https://api.github.com/repos/"
+        f"{urllib.parse.quote(owner, safe='')}/{urllib.parse.quote(name, safe='')}"
+    )
+    headers = {"Accept": "application/vnd.github+json", "User-Agent": HTTP_USER_AGENT}
+    cred = credential()
+    if cred is not None:
+        headers["Authorization"] = f"Bearer {cred.token}"
+    try:
+        response = _POOL.client().get(
+            url, headers=headers, follow_redirects=True, timeout=_CURRENT_NAME_TIMEOUT_S
+        )
+    except (httpx.HTTPError, OSError) as exc:  # offline, DNS, TLS: the name as given stays
+        logger.debug("GitHub link: current name of {} unknown: {}", repo, type(exc).__name__)
+        return None
+    if response.status_code != 200:
+        logger.debug("GitHub link: current name of {}: HTTP {}", repo, response.status_code)
+        return None
+    try:
+        payload = response.json()
+    except ValueError:
+        logger.debug("GitHub link: current name of {}: unreadable answer", repo)
+        return None
+    full = payload.get("full_name") if isinstance(payload, dict) else None
+    return full if isinstance(full, str) and REPO_RE.match(full) else None
+
+
+def current_repository(repo: str) -> str:
+    """``repo`` under the name GitHub gives it today (a rename or a transfer
+    followed); ``repo`` itself when GitHub cannot say. Cached for hours."""
+    clean = (repo or "").strip()
+    if not REPO_RE.match(clean):
+        return clean
+    key = clean.lower()
+    now = time.time()
+    with _current_lock:
+        hit = _current_names.get(key)
+        if hit and now < hit[0]:
+            return hit[1]
+    found = _lookup_current_name(clean)
+    ttl = _CURRENT_NAME_TTL_S if found else _CURRENT_NAME_RETRY_S
+    with _current_lock:
+        _current_names[key] = (now + ttl, found or clean)
+    return found or clean
+
+
+def folder_repository(folder: str | Path) -> str:
+    """The GitHub repository a folder works on, under its current name: the
+    one picked for the folder, else what its git remote points at."""
+    repo = bound_repository(folder) or remote_repository(folder)
+    return current_repository(repo) if repo else ""
 
 
 def repo_dicts(repos: list[RepoChoice]) -> list[dict[str, Any]]:

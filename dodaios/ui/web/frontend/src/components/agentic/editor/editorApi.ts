@@ -203,7 +203,7 @@ export function restoreEntry(workspaceId: string, token: string): Promise<{ path
 
 export interface EditorTabRecord {
   path: string;
-  mode: "edit" | "diff";
+  mode: "edit" | "diff" | "rendered";
   preview: boolean;
 }
 

@@ -22,10 +22,12 @@ import { useEffect, useRef, useState } from "react";
 import { ArrowDown, FileChartColumn } from "lucide-react";
 
 import { useNearViewport, useBoxSize } from "@/components/visualization/ArtifactCovers";
+import { useCapabilities } from "@/hooks/useCapabilities";
 import { artifactDownloadUrl } from "@/hooks/useOutputs";
 import { useThemeValue } from "@/hooks/useTheme";
 import { artifactPageUrl } from "@/hooks/useVisualArtifacts";
 import { useT } from "@/i18n";
+import { saveAppUrlOrDownload } from "@/lib/clipboard";
 import { cn } from "@/lib/utils";
 import { useNodePeek } from "@/store/nodePeek";
 import { preloadNodePeek } from "@/components/nodes/peek/peekFrame";
@@ -213,6 +215,8 @@ export function PageCard({ item, mode = "preview" }: { item: NoticeItem; mode?: 
   const cardRef = useRef<HTMLElement | null>(null);
   const live = useLiveCard(page !== null && mode !== "hidden" ? page.artifact : null, page?.title ?? "", chat, cardRef);
   const assistantName = useEventStore((s) => s.assistantName);
+  const pushToast = useEventStore((s) => s.pushToast);
+  const native = useCapabilities().data?.native_file_actions === true;
   if (!page || mode === "hidden") return null;
   if (mode === "link") {
     return (
@@ -242,6 +246,7 @@ export function PageCard({ item, mode = "preview" }: { item: NoticeItem; mode?: 
   const status = liveNode?.step || t("nodes.live.card_building").replace("{name}", () => builder);
   // The page as the agent last left it: a new version draws the preview again.
   const version = liveNode && !building ? `&lv=${liveNode.version}` : "";
+  const revision = item.pageRevision ? `&revision=${encodeURIComponent(item.pageRevision)}` : "";
   const openLabel = `${t("reports.open")}: ${page.title}`;
   const fileName = page.path.split("/").pop() || "page.html";
   return (
@@ -266,7 +271,7 @@ export function PageCard({ item, mode = "preview" }: { item: NoticeItem; mode?: 
             <LazyNodeSkeleton type={nodeType ?? "docs"} />
           </div>
         ) : (
-          <PagePreview src={`${artifactPageUrl(page.slug, page.path)}?theme=${theme}${touched ? `&v=${touched}` : ""}${version}`} title={page.title} />
+          <PagePreview src={`${artifactPageUrl(page.slug, page.path)}?theme=${theme}${touched ? `&v=${touched}` : ""}${version}${revision}`} title={page.title} />
         )}
       </button>
       <footer className="flex items-center gap-3 border-t border-border px-4 py-3">
@@ -296,6 +301,27 @@ export function PageCard({ item, mode = "preview" }: { item: NoticeItem; mode?: 
           data-testid="page-card-download"
           aria-label={`${t("reports.download")}: ${page.title}`}
           title={t("reports.download")}
+          onClick={(event) => {
+            if (!native) return;
+            event.preventDefault();
+            void saveAppUrlOrDownload({
+              url: artifactDownloadUrl(page.slug, page.path),
+              filename: fileName,
+              native: true,
+              strict: true,
+            })
+              .then((saved) => {
+                if (saved) {
+                  pushToast("success", `${t("session_detail.saved_to_downloads")} ${saved.savedPath}`, {
+                    filePath: saved.savedPath,
+                    filename: saved.filename,
+                  });
+                }
+              })
+              .catch(() => {
+                pushToast("error", t("common.error"));
+              });
+          }}
           className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full border border-border bg-background text-foreground transition-colors hover:bg-secondary"
         >
           <ArrowDown className="h-4 w-4" aria-hidden />

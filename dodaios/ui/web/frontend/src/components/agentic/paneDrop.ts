@@ -13,11 +13,22 @@
  * what was already pulled out.
  */
 
+export interface ChatDragRef {
+  /** Path as written in a chat answer (may be a bare name or shortened relative path). */
+  rawPath: string;
+  /** Thread or project folder to resolve relative paths against. */
+  folder: string;
+  /** Extra folders named in the same answer. */
+  answerFolders?: string[];
+}
+
 export interface PaneDropPayload {
-  /** Filesystem paths authorized by this page's own explorer. */
+  /** Filesystem paths authorized by this page's own explorer or chat output. */
   paths: string[];
   /** Raw files, for everything the browser gave no path for. */
   files: File[];
+  /** Optional chat-reference metadata when a single dragged path may need project lookup. */
+  chatRef?: ChatDragRef;
 }
 
 /**
@@ -37,6 +48,7 @@ interface WorkspaceDrag {
   receipt: string;
   paths: string[];
   expiresAt: number;
+  chatRef?: ChatDragRef;
 }
 
 const DRAG_STORAGE_KEY = "jarvis:workspace-drag-receipt";
@@ -49,6 +61,24 @@ function isExactWirePath(path: unknown): path is string {
   // selecting a different file after whitespace normalization.
   return typeof path === "string" && path.length > 0 &&
     !PATH_LINE_BREAK.test(path) && path === path.trim();
+}
+
+function sanitizeChatDragRef(ref: unknown): ChatDragRef | undefined {
+  if (!ref || typeof ref !== "object") return undefined;
+  const candidate = ref as Partial<ChatDragRef>;
+  if (!isExactWirePath(candidate.rawPath)) return undefined;
+  if (typeof candidate.folder !== "string") return undefined;
+  if (candidate.folder.length > 0 && !isExactWirePath(candidate.folder)) return undefined;
+  let answerFolders: string[] | undefined;
+  if (Array.isArray(candidate.answerFolders) && candidate.answerFolders.length > 0) {
+    if (!candidate.answerFolders.every(isExactWirePath)) return undefined;
+    answerFolders = [...candidate.answerFolders];
+  }
+  return {
+    rawPath: candidate.rawPath,
+    folder: candidate.folder,
+    ...(answerFolders ? { answerFolders } : {}),
+  };
 }
 let workspaceDrag: (WorkspaceDrag & { stored: boolean }) | null = null;
 let expiryTimer: ReturnType<typeof setTimeout> | undefined;
@@ -65,17 +95,27 @@ function clearWorkspaceDrag(): void {
   clearTimeout(expiryTimer);
 }
 
-/** Register paths from an explorer row in this page, not from drag metadata. */
-export function setWorkspaceDragPaths(dt: DataTransfer, paths: readonly string[]): boolean {
+/** Register paths from an explorer row or chat file link in this page, not from drag metadata. */
+export function setWorkspaceDragPaths(
+  dt: DataTransfer,
+  paths: readonly string[],
+  chatRef?: ChatDragRef,
+): boolean {
   clearWorkspaceDrag();
   // Attachment APIs frame paths as lines. A filename containing a newline must
   // never become a second file-read request; byte uploads still accept it.
   if (!paths.length || !paths.every(isExactWirePath)) return false;
+  const safeChatRef = chatRef ? sanitizeChatDragRef(chatRef) : undefined;
   // getRandomValues also works on HTTP LAN origins where randomUUID is absent.
   const receipt = Array.from(crypto.getRandomValues(new Uint8Array(32)), (byte) =>
     byte.toString(16).padStart(2, "0"),
   ).join("");
-  const record: WorkspaceDrag = { receipt, paths: [...paths], expiresAt: Date.now() + DRAG_LIFETIME_MS };
+  const record: WorkspaceDrag = {
+    receipt,
+    paths: [...paths],
+    expiresAt: Date.now() + DRAG_LIFETIME_MS,
+    ...(safeChatRef ? { chatRef: safeChatRef } : {}),
+  };
   let stored = false;
   try {
     // Same-origin storage lets a detached IDE window hand a file to the main
@@ -95,7 +135,7 @@ export function setWorkspaceDragPaths(dt: DataTransfer, paths: readonly string[]
   return true;
 }
 
-function consumeWorkspaceDrag(receipt: string): string[] | null {
+function consumeWorkspaceDrag(receipt: string): { paths: string[]; chatRef?: ChatDragRef } | null {
   if (!/^[0-9a-f]{64}$/.test(receipt)) return null;
   let record: WorkspaceDrag | null = null;
   try {
@@ -114,7 +154,8 @@ function consumeWorkspaceDrag(receipt: string): string[] | null {
     !Array.isArray(record.paths) || record.paths.length === 0 ||
     !record.paths.every(isExactWirePath)
   ) return null;
-  return record.paths;
+  const chatRef = sanitizeChatDragRef(record.chatRef);
+  return { paths: record.paths, ...(chatRef ? { chatRef } : {}) };
 }
 
 /** True when this payload has nothing worth sending. */
@@ -162,9 +203,10 @@ export function extractPaneDrop(dt: DataTransfer | null): PaneDropPayload {
   if (!dt) return out;
 
   const receipt = dt.getData(WORKSPACE_PATH_TYPE);
-  const paths = consumeWorkspaceDrag(receipt);
-  if (paths) {
-    out.paths = paths;
+  const consumed = consumeWorkspaceDrag(receipt);
+  if (consumed) {
+    out.paths = consumed.paths;
+    if (consumed.chatRef) out.chatRef = consumed.chatRef;
     return out;
   }
 

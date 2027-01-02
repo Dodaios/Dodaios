@@ -101,7 +101,16 @@ class SeatDeferred(SeatUnavailable):
 
 class SeatCallFailed(RuntimeError):
     """A call on the seat failed. Carries the exception type, never its text:
-    a provider error body must not reach a log line (AP-34)."""
+    a provider error body must not reach a log line (AP-34).
+
+    ``original`` keeps the underlying exception in memory for programmatic
+    failure classification without attaching it to ``__cause__`` or ``args``,
+    so tracebacks and log lines never emit provider bodies or credentials.
+    """
+
+    def __init__(self, message: str, *, original: BaseException | None = None) -> None:
+        super().__init__(message)
+        self.original = original
 
 
 @dataclass(frozen=True, slots=True)
@@ -426,9 +435,10 @@ class SeatBrain:
                     except StopAsyncIteration:  # the seat's stream ended normally
                         return
                 yield delta
-        except Exception as exc:  # noqa: BLE001 - re-raised without the provider's text
+        except Exception as exc:  # broad-except: re-raised without the provider's text
             raise SeatCallFailed(
-                f"the {self.seat.describe()} seat failed ({type(exc).__name__})"
+                f"the {self.seat.describe()} seat failed ({type(exc).__name__})",
+                original=exc,
             ) from None
         finally:
             close = getattr(iterator, "aclose", None)

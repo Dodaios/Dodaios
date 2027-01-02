@@ -107,6 +107,53 @@ def test_a_sub_agents_limit_is_not_the_threads() -> None:
     assert not st.limit.hit
 
 
+def test_claude_turn_recovery_after_limit_clears_stale_error_and_signal() -> None:
+    st = runner_cli._ClaudeState(turn_id="t-recover")
+    for line in CLAUDE_LIMIT_STREAM:
+        runner_cli.translate_claude_line(json.loads(json.dumps(line)), st)
+    assert st.status == "error" and st.limit.hit and st.error == FABLE_SENTENCE
+
+    # A background task wakes the CLI after the reset and a real message starts.
+    runner_cli.translate_claude_line(
+        {
+            "type": "stream_event",
+            "event": {"type": "message_start", "message": {"id": "msg-ok"}},
+        },
+        st,
+    )
+    assert st.status == "done" and st.error is None and not st.limit.hit
+
+    # Even without a preceding stream_event, a non-error result clears stale error state.
+    st.status = "error"
+    st.error = FABLE_SENTENCE
+    st.limit = mf.LimitSignal(rejected=True, resets_at=RESET)
+    runner_cli.translate_claude_line(
+        {"type": "result", "subtype": "success", "is_error": False, "result": "Done"},
+        st,
+    )
+    assert st.status == "done" and st.error is None and not st.limit.hit
+
+
+def test_agy_success_result_clears_stale_error_and_limit_signal() -> None:
+    from dodaios.agent_chat.runner_cli.agy import _AgyState, translate_agy_line
+
+    st = _AgyState(turn_id="t-agy")
+    translate_agy_line(
+        {
+            "event": "result",
+            "result": {"status": "ERROR", "error_code": "RESOURCE_EXHAUSTED", "error": "quota"},
+        },
+        st,
+    )
+    assert st.status == "error" and st.limit.hit and st.error == "quota"
+
+    translate_agy_line(
+        {"event": "result", "result": {"status": "SUCCESS", "response": "Recovered"}},
+        st,
+    )
+    assert st.status == "done" and st.error is None and not st.limit.hit
+
+
 def test_without_a_stream_signal_the_words_decide() -> None:
     now = RESET - 30 * 3600
     assert mf.parse_reset(FABLE_SENTENCE, now=now) == RESET
@@ -209,7 +256,7 @@ def test_the_switch_is_written_to_the_config_file(tmp_path: Any) -> None:
 
     path = tmp_path / "dodaios.toml"
     path.write_text("[agentic_ide]\nfollow_main = true\n", encoding="utf-8")
-    config_writer.set_agentic_ide_model_fallback(False, path=path)
+    config_writer.set_agentic_ide_flag("model_fallback", False, path=path)
     data = tomllib.loads(path.read_text(encoding="utf-8"))
     assert data["agentic_ide"] == {"follow_main": True, "model_fallback": False}
 
@@ -597,3 +644,151 @@ def test_the_notice_names_the_reset_time_with_two_digit_hours() -> None:
     )
     moment = datetime.fromtimestamp(RESET)
     assert f"until {moment:%b} {moment.day}, {moment:%H:%M} – " in notice["text"]
+
+
+# ------------------------------------------------------ agy-cli & devin-cli
+
+
+def test_agy_resource_exhausted_moves_neon_to_carbon_in_place() -> None:
+    st = runner_cli._AgyState(turn_id="t-agy", context_model="gemini-4-neon")
+    runner_cli.translate_agy_line(
+        {
+            "event": "result",
+            "result": {
+                "status": "ERROR",
+                "error_code": "RESOURCE_EXHAUSTED",
+                "quota_group": "gemini-4-neon",
+                "resets_at": RESET,
+                "error": "Quota exhausted for gemini-4-neon.",
+                "conversation_id": "agy-conv-1",
+            },
+        },
+        st,
+    )
+    assert st.limit.hit and st.limit.usage_limit and st.limit.resets_at == RESET
+
+    events: list[dict[str, Any]] = []
+    handle = _handle(events, model="gemini-4-neon")
+    first = runner_cli._Outcome("error", st.error, {}, None, "agy-conv-1", st.limit)
+    done = runner_cli._Outcome("done", None, {"output_tokens": 20}, None, "agy-conv-1")
+    runs: list[tuple[str, str, str | None]] = []
+
+    async def run_again(moved: Any, prompt: str, conversation: str | None) -> runner_cli._Outcome:
+        runs.append((moved.session.model, prompt, conversation))
+        return done
+
+    result, after = asyncio.run(
+        runner_cli._continue_on_fallback_model(
+            handle,
+            first,
+            "agy-cli",
+            {},
+            started_work=lambda: True,
+            run_again=run_again,
+            user_text="refactor",
+            resume="agy-conv-1",
+        )
+    )
+    assert result.status == "done"
+    assert after.session.model == "gemini-4-carbon"
+    assert runs == [
+        ("gemini-4-carbon", mf.CONTINUE_PROMPT.format(model="Gemini 4 Carbon"), "agy-conv-1")
+    ]
+    notices = _notices(events)
+    assert notices[0]["from_label"] == "Gemini 4 Neon"
+    assert notices[0]["to_label"] == "Gemini 4 Carbon"
+
+
+async def test_devin_acp_limit_moves_swe21_to_swe2_and_thread_settings_honor_override() -> None:
+    from dodaios.agent_chat.devin_acp import DevinThreadSettings
+    from dodaios.agent_runtimes.acp import AcpTurn
+
+    class _IO:
+        async def write(self, _frame: dict[str, Any]) -> None:
+            return None
+
+        async def emit(self, _event: dict[str, Any]) -> None:
+            return None
+
+        async def ask(self, *_a: Any) -> str:
+            return "deny"
+
+    turn = AcpTurn(turn_id="t-devin", cwd="", prompt_text="fix", model="swe-2.1")
+    await turn.on_message(
+        {
+            "jsonrpc": "2.0",
+            "id": 3,
+            "error": {
+                "code": -32000,
+                "message": "SWE-2.1 usage limit reached",
+                "data": {"code": "usage_limit_exceeded", "model": "swe-2.1", "resetsAt": RESET},
+            },
+        },
+        _IO(),
+    )
+    assert turn.limit.hit and turn.limit.usage_limit and turn.limit.resets_at == RESET
+
+    events: list[dict[str, Any]] = []
+    handle = _handle(events, model="swe-2.1")
+    first = runner_cli._Outcome("error", turn.error, {}, None, "devin-conv-1", turn.limit)
+    done = runner_cli._Outcome("done", None, {"output_tokens": 15}, None, "devin-conv-1")
+    runs: list[tuple[str, str | None]] = []
+
+    async def run_again(moved: Any, _prompt: str, conversation: str | None) -> runner_cli._Outcome:
+        # DevinThreadSettings must read the fallback override even though the store
+        # still holds the original model until the retry succeeds.
+        store_session = SimpleNamespace(session_id="s1", model="swe-2.1")
+        moved.control_service = SimpleNamespace(
+            store=SimpleNamespace(get_session=lambda _sid: store_session)
+        )
+        assert DevinThreadSettings(moved).model() == "swe-2"
+        runs.append((moved.session.model, conversation))
+        return done
+
+    result, after = await runner_cli._continue_on_fallback_model(
+        handle,
+        first,
+        "devin-cli",
+        {},
+        started_work=lambda: False,
+        run_again=run_again,
+        user_text="fix it",
+        resume="devin-conv-1",
+    )
+    assert result.status == "done"
+    assert after.session.model == "swe-2"
+    assert runs == [("swe-2", "devin-conv-1")]
+    assert _notices(events)[0]["to_label"] == "SWE-2"
+
+
+def test_account_wide_devin_and_agy_limits_do_not_switch_models() -> None:
+    hit = mf.detect(
+        "You have reached your account daily quota.",
+        mf.LimitSignal(usage_limit=True),
+        model="swe-2.1",
+    )
+    assert hit is not None and hit.family == ""
+    assert mf.switch_helps(hit) is False
+
+
+def test_tiers_match_peers_across_brands() -> None:
+    """Sol is Opus's peer; Fable stands above every brand's flagship."""
+    assert mf.tier_of("gpt-6-sol") == mf.tier_of("claude-opus-5-5")
+    assert mf.tier_of("gpt-6-sol-pro") == mf.tier_of("claude-opus-5-5")
+    assert mf.tier_of("claude-fable-5-2") < mf.tier_of("gpt-6-sol")  # type: ignore[operator]
+    assert mf.tier_of("gpt-5.6-terra") == mf.tier_of("claude-sonnet-5-5")
+    assert mf.tier_of("swe-2.1") == mf.tier_of("claude-opus-5-5")
+    assert mf.tier_of("swe-2-flash") == mf.tier_of("claude-haiku-5-5")
+    assert mf.tier_of("console-model") is None
+    assert mf.tier_of("adaptive") is None
+
+
+def test_by_peer_tier_puts_the_peer_first_then_weaker() -> None:
+    chain = ["claude-fable-5-2", "claude-opus-5-5", "claude-sonnet-5-5", "other"]
+    assert mf.by_peer_tier(chain, "gpt-6-sol") == [
+        "claude-opus-5-5",
+        "claude-sonnet-5-5",
+        "claude-fable-5-2",
+        "other",
+    ]
+    assert mf.by_peer_tier(chain, "adaptive") == chain

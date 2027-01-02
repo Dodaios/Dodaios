@@ -17,6 +17,7 @@ from cryptography.hazmat.primitives.kdf.hkdf import HKDF
 from dodaios.core.http_pool import HttpClientPool
 from dodaios.mobile.devices import PushSubscription
 from dodaios.mobile.webpush import (
+    VAPID_PRIVATE_KEY_SECRET,
     VapidKeys,
     WebPushSender,
     b64url,
@@ -137,3 +138,51 @@ async def test_sender_reports_sent_gone_and_failed(tmp_path) -> None:
 def test_b64url_helpers_round_trip() -> None:
     raw = base64.b64decode("AAEC/w==")
     assert b64url_decode(b64url(raw)) == raw
+
+
+def test_vapid_keys_store_private_key_in_keyring_and_never_on_disk(
+    tmp_path, monkeypatch
+) -> None:
+    from dodaios.core import config as config_mod
+
+    vault: dict[str, str] = {}
+    monkeypatch.setattr(config_mod, "get_secret", lambda name, **_kw: vault.get(name))
+    monkeypatch.setattr(
+        config_mod, "set_secret", lambda name, value: (vault.__setitem__(name, value) or True)
+    )
+
+    path = tmp_path / "mobile" / "vapid.json"
+    keys = VapidKeys(path, use_keyring=True)
+    public = keys.public_key_b64url()
+
+    assert VAPID_PRIVATE_KEY_SECRET in vault
+    assert "PRIVATE KEY" in vault[VAPID_PRIVATE_KEY_SECRET]
+    saved = json.loads(path.read_text(encoding="utf-8"))
+    assert "private_key_pem" not in saved
+    assert saved["public_key"] == public
+    assert saved["storage"] == "keyring"
+    # Reloading reads the same key from the keyring.
+    assert VapidKeys(path, use_keyring=True).public_key_b64url() == public
+
+
+def test_vapid_keys_migrate_legacy_plaintext_file_to_keyring(tmp_path, monkeypatch) -> None:
+    from dodaios.core import config as config_mod
+
+    path = tmp_path / "mobile" / "vapid.json"
+    legacy = VapidKeys(path, use_keyring=False)
+    legacy_public = legacy.public_key_b64url()
+    assert "private_key_pem" in json.loads(path.read_text(encoding="utf-8"))
+
+    vault: dict[str, str] = {}
+    monkeypatch.setattr(config_mod, "get_secret", lambda name, **_kw: vault.get(name))
+    monkeypatch.setattr(
+        config_mod, "set_secret", lambda name, value: (vault.__setitem__(name, value) or True)
+    )
+
+    migrated = VapidKeys(path, use_keyring=True)
+    assert migrated.public_key_b64url() == legacy_public
+    assert "PRIVATE KEY" in vault[VAPID_PRIVATE_KEY_SECRET]
+    scrubbed = json.loads(path.read_text(encoding="utf-8"))
+    assert "private_key_pem" not in scrubbed
+    assert scrubbed["public_key"] == legacy_public
+    assert scrubbed["storage"] == "keyring"

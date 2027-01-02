@@ -38,6 +38,8 @@ from .config import (
     OllamaModelOptions,
     clear_config_cache,
 )
+from .config_table import patch_table as patch_table
+from .kokoro_speakers import KOKORO_TTS_DEFAULTS, KOKORO_VOICE_IDS
 
 log = logging.getLogger(__name__)
 
@@ -123,9 +125,9 @@ def set_agentic_ide_follow_main(enabled: bool, *, path: Path = DEFAULT_CONFIG_FI
     _patch_table(path, "agentic_ide", "follow_main", bool(enabled))
 
 
-def set_agentic_ide_model_fallback(enabled: bool, *, path: Path = DEFAULT_CONFIG_FILE) -> None:
-    """Set ``[agentic_ide] model_fallback``: a limited thread moves on to the next model."""
-    _patch_table(path, "agentic_ide", "model_fallback", bool(enabled))
+def set_agentic_ide_flag(key: str, enabled: bool, *, path: Path = DEFAULT_CONFIG_FILE) -> None:
+    """Set one on/off key of ``[agentic_ide]``, such as ``model_fallback``."""
+    _patch_table(path, "agentic_ide", key, bool(enabled))
 
 
 def set_brain_primary(name: str, *, path: Path = DEFAULT_CONFIG_FILE) -> None:
@@ -495,21 +497,22 @@ def set_tts_model(model: str, *, path: Path = DEFAULT_CONFIG_FILE) -> None:
 
 
 def set_tts_volume(volume: float, *, path: Path = DEFAULT_CONFIG_FILE) -> None:
-    """Set the master TTS output volume (``[tts] volume``), a 0.0–1.0 gain.
-
-    Clamped to the same bounds the config field enforces (``ge=0.0, le=1.0``) so
-    a stray value can never over-drive (>1.0 clips) or invert (<0) playback. The
-    ``[tts]`` block is drift-guard pinned (its reference snapshot already tracks
-    other ``[tts]`` keys), so a TOML-only write would be reverted — we sync that
-    snapshot too, exactly like :func:`set_tts_voice`. The Settings route applies
-    the change live to the running player; this persists the boot default.
-    """
+    """Set master TTS output volume (``[tts] volume``, clamped 0.0–1.0)."""
     v = max(0.0, min(1.0, float(volume)))
     _patch_table(path, "tts", "volume", v)
     try:
         _update_config_soll_section("tts", {"volume": v})  # i18n-allow
     except Exception as exc:  # noqa: BLE001 — best-effort, must not propagate
         log.warning("Could not sync tts.volume to config-soll.json: %s", exc)  # i18n-allow
+
+
+def set_tts_speak_calls(enabled: bool, *, path: Path = DEFAULT_CONFIG_FILE) -> None:
+    """Set ``[tts] speak_calls``: live calls speak with the read-aloud voice."""
+    _patch_table(path, "tts", "speak_calls", bool(enabled))
+    try:
+        _update_config_soll_section("tts", {"speak_calls": bool(enabled)})  # i18n-allow
+    except (OSError, ValueError) as exc:
+        log.warning("Could not sync tts.speak_calls to config-soll.json: %s", exc)  # i18n-allow
 
 
 def set_audio_device(kind: str, value: str, *, path: Path = DEFAULT_CONFIG_FILE) -> None:
@@ -669,7 +672,7 @@ def set_codex_binary_path(binary_path: str, *, path: Path = DEFAULT_CONFIG_FILE)
 
 
 # Voice-keybind action vocabulary. Shared with the keybinds API
-# (dodaios/ui/web/settings_routes.py) and the TS type KeybindAction in the
+# (dodaios/ui/web/settings_routes/) and the TS type KeybindAction in the
 # frontend (dodaios/ui/web/frontend/src/hooks/useHotkey.ts). Keep these layers in
 # sync. The mapped value is BOTH the jarvis.toml key under [trigger] AND the
 # TriggerConfig field name (they are intentionally identical).
@@ -1107,21 +1110,17 @@ def set_missions_paid_api_fallback(enabled: bool, *, path: Path = DEFAULT_CONFIG
 
 
 def set_reply_language(name: str, *, path: Path = DEFAULT_CONFIG_FILE) -> None:
-    """Persist the user-facing reply-language pin in ``[brain] reply_language``.
-
-    ``name`` is one of ``auto`` | ``de`` | ``en`` | ``es`` (validated by the
-    caller). Takes effect as a boot default on the next ``load_config`` call — the
-    live switch happens via ``BrainManager.set_reply_language``.
-    """
+    """Persist reply-language boot default; BrainManager.set_reply_language switches live."""
     _patch_table(path, "brain", "reply_language", name)
 
 
-def set_proactivity(level: str, *, path: Path = DEFAULT_CONFIG_FILE) -> None:
-    """Persist the assistant's initiative level in ``[brain] proactivity``.
+def set_subtitle_language(name: str, *, path: Path = DEFAULT_CONFIG_FILE) -> None:
+    """Persist the caller-validated live-caption display language."""
+    _patch_table(path, "speech", "subtitle_language", name)
 
-    ``level`` is one of ``off`` | ``balanced`` | ``high`` (validated by the
-    caller). The live switch happens via ``dodaios.brain.proactivity.apply_level``.
-    """
+
+def set_proactivity(level: str, *, path: Path = DEFAULT_CONFIG_FILE) -> None:
+    """Persist proactivity; brain.proactivity.apply_level switches it live."""
     _patch_table(path, "brain", "proactivity", level)
 
 
@@ -1149,13 +1148,13 @@ def set_ui_theme(theme: str, *, path: Path = DEFAULT_CONFIG_FILE) -> None:
 
 
 def set_preferred_opener(opener: str, *, path: Path = DEFAULT_CONFIG_FILE) -> None:
-    """Persist the remembered "open with" choice in ``[ui] preferred_opener``.
-
-    ``opener`` is an opener id (``default`` | ``browser`` | an editor key like
-    ``code``) validated by the caller. Used by the Outputs view so a file opens
-    straight in the chosen app without re-prompting. Desktop-only setting.
-    """
+    """Persist a validated desktop opener in ``[ui] preferred_opener``."""
     _patch_table(path, "ui", "preferred_opener", opener)
+
+
+def set_ui_html_link_open(mode: str, *, path: Path = DEFAULT_CONFIG_FILE) -> None:
+    """Persist the validated ``[ui] html_link_open`` choice."""
+    _patch_table(path, "ui", "html_link_open", mode)
 
 
 def set_wake_word(
@@ -1590,36 +1589,6 @@ def set_bar_size_scale(scale: float, *, path: Path = DEFAULT_CONFIG_FILE) -> Non
     _patch_table(path, "ui", "bar_size_scale", max(0.5, min(2.0, f)))
 
 
-def set_pet_id(pet_id: str, *, path: Path = DEFAULT_CONFIG_FILE) -> None:
-    """Persist ``[ui] pet_id`` (the active pet, docs/pets.md).
-
-    TOML-only (not drift-guarded). Whether the
-    pet exists is the caller's check; a value that is not even id-shaped is
-    refused here, so a bad request can never put a path or garbage into the
-    shared file.
-    """
-    from dodaios.core.config import normalize_pet_id  # noqa: PLC0415
-
-    normalized = normalize_pet_id(pet_id)
-    if normalized is None:
-        raise ValueError(f"not a pet id: {pet_id!r}")
-    _patch_table(path, "ui", "pet_id", normalized)
-
-
-def set_look_id(look_id: str, *, path: Path = DEFAULT_CONFIG_FILE) -> None:
-    """Persist ``[ui] look_id`` (the in-app look, docs/looks.md).
-
-    Whether the look exists is the caller's check; a value that is not
-    id-shaped is refused, so no path or garbage reaches the shared file.
-    """
-    from dodaios.core.config import normalize_look_id  # noqa: PLC0415
-
-    normalized = normalize_look_id(look_id)
-    if normalized is None:
-        raise ValueError(f"not a look id: {look_id!r}")
-    _patch_table(path, "ui", "look_id", normalized)
-
-
 def set_bar_follow_cursor_monitor(enabled: bool, *, path: Path = DEFAULT_CONFIG_FILE) -> None:
     """Persist ``[ui] bar_follow_cursor_monitor`` (the 'follow the mouse to the
     active monitor' toggle).
@@ -1797,14 +1766,15 @@ def set_telegram_enabled(enabled: bool, *, path: Path = DEFAULT_CONFIG_FILE) -> 
         _atomic_write(path, out)
 
 
-def add_telegram_allowed_user_id(user_id: int, *, path: Path = DEFAULT_CONFIG_FILE) -> None:
-    """Persist a Telegram user id under ``[integrations.telegram]``.
+def set_telegram_owner_id(user_id: int, *, path: Path = DEFAULT_CONFIG_FILE) -> None:
+    """Persist one Telegram owner ID via the locked, atomic config writer."""
+    if type(user_id) is not int or user_id <= 0 or len(str(user_id)) > 16:
+        raise ValueError("Telegram owner ID must be a positive numeric user ID")
+    _set_integration_value("telegram", "owner_user_id", str(user_id), path=path)
 
-    Used by first-private-message pairing. The token remains a secret; the
-    numeric Telegram user id is not secret and belongs in the operational config
-    so the channel keeps working after restart. Idempotent and comment-preserving
-    like :func:`set_telegram_enabled`.
-    """
+
+def add_telegram_allowed_user_id(user_id: int, *, path: Path = DEFAULT_CONFIG_FILE) -> None:
+    """Legacy allowlist write; inbound Telegram access reads only ``owner_user_id``."""
     path = _ensure_writable_config_path(path)
 
     uid = int(user_id)
@@ -1919,11 +1889,7 @@ def set_discord_enabled(enabled: bool, *, path: Path = DEFAULT_CONFIG_FILE) -> N
 
 
 def set_telegram_pairing(on: bool, *, path: Path = DEFAULT_CONFIG_FILE) -> None:
-    """Toggle ``[integrations.telegram] pair_on_first_private_message``.
-
-    Turned off when the owner connects with an explicit user id, so the bot
-    never claims the allowlist for whoever messages first (owner-lock contract).
-    """
+    """Maintain the legacy pairing flag; inbound Telegram never pairs."""
     _set_integration_value("telegram", "pair_on_first_private_message", bool(on), path=path)
 
 
@@ -2186,6 +2152,7 @@ _TTS_DEFAULTS: dict[str, dict[str, str]] = {
         "voice_en": "vits-piper-en_US-ryan-medium",
         "language_code": "auto",
     },
+    "kokoro-local": dict(KOKORO_TTS_DEFAULTS),
 }
 
 # Per-provider voice allowlist — when the existing voice does not match the
@@ -2206,8 +2173,10 @@ _VOICES_FOR_PROVIDER: dict[str, frozenset[str]] = {
             "vits-piper-es_ES-davefx-medium",
             "vits-piper-es_ES-sharvard-medium",
             "vits-piper-pt_PT-tugao-medium",
+            "vits-piper-fr_FR-siwis-medium",
         }
     ),
+    "kokoro-local": KOKORO_VOICE_IDS,
     "gemini-flash-tts": frozenset(
         {
             "Charon",
@@ -2913,7 +2882,7 @@ def _patch_table(
     path: Path,
     table: str,
     key: str,
-    value: str | bool | int | float | list[str],
+    value: str | bool | int | float | list[str] | dict[str, float],
     *,
     extra: dict[str, str | bool | int | float | list[str]] | None = None,
 ) -> None:
@@ -3809,3 +3778,124 @@ def _set_user_env_var_winreg(name: str, value: str) -> None:
         )
     except Exception as exc:  # noqa: BLE001 — broadcast is a nicety, not required
         log.debug("WM_SETTINGCHANGE broadcast failed (non-fatal): %s", exc)
+
+
+# The pet/look appearance picks live in appearance_writer.py (the file-size
+# ratchet); re-exported so existing ``config_writer.set_*`` callers keep working.
+from dodaios.core.appearance_writer import (  # noqa: E402, F401
+    set_look_id,
+    set_pet_app_icon,
+    set_pet_expressiveness,
+    set_pet_id,
+)
+
+
+def set_agentic_ide_provider_failover(
+    *,
+    enabled: bool | None = None,
+    order: list[str] | None = None,
+    thresholds: dict[str, float] | None = None,
+    weekly_thresholds: dict[str, float] | None = None,
+    return_policy: str | None = None,
+    wait_if_reset_under_s: int | None = None,
+    path: Path = DEFAULT_CONFIG_FILE,
+) -> None:
+    """Persist ``[agentic_ide] provider_failover*`` settings atomically."""
+    if enabled is not None:
+        _patch_table(path, "agentic_ide", "provider_failover", bool(enabled))
+    if order is not None:
+        clean_order = [str(item).strip().lower() for item in order if str(item).strip()]
+        _patch_table(path, "agentic_ide", "provider_failover_order", clean_order)
+    if thresholds is not None:
+        clean_t = {
+            str(k).strip().lower(): max(50.0, min(100.0, float(v)))
+            for k, v in thresholds.items()
+            if str(k).strip()
+        }
+        _patch_table(path, "agentic_ide", "provider_failover_thresholds", clean_t)
+    if weekly_thresholds is not None:
+        clean_w = {
+            str(k).strip().lower(): max(50.0, min(100.0, float(v)))
+            for k, v in weekly_thresholds.items()
+            if str(k).strip()
+        }
+        _patch_table(path, "agentic_ide", "provider_failover_weekly_thresholds", clean_w)
+    if return_policy is not None:
+        policy = str(return_policy).strip().lower()
+        if policy in {"stay", "return_on_reset"}:
+            _patch_table(path, "agentic_ide", "provider_failover_return_policy", policy)
+    if wait_if_reset_under_s is not None:
+        clamped = max(0, min(1800, int(wait_if_reset_under_s)))
+        _patch_table(path, "agentic_ide", "provider_failover_wait_if_reset_under_s", clamped)
+
+
+def set_keep_awake(enabled: bool, *, path: Path = DEFAULT_CONFIG_FILE) -> None:
+    """Persist ``[agentic_ide] keep_awake`` in jarvis.toml.
+
+    Applied live via :func:`dodaios.core.power_awake.keep_awake_manager`.
+    """
+    _patch_table(path, "agentic_ide", "keep_awake", bool(enabled))
+
+
+def get_keybindings(*, path: Path = DEFAULT_CONFIG_FILE) -> dict[str, str]:
+    """Read user UI keybinding overrides from ``[ui.keybindings]`` in jarvis.toml."""
+    if path == DEFAULT_CONFIG_FILE:
+        from dodaios.core.config import resolve_config_path  # noqa: PLC0415
+
+        path = resolve_config_path()
+    if not path.exists():
+        return {}
+    raw = path.read_text(encoding="utf-8")
+    if raw.startswith(_BOM):
+        raw = raw[len(_BOM) :]
+    doc: TOMLDocument = tomlkit.parse(raw)
+    ui = doc.get("ui")
+    if not isinstance(ui, dict):
+        return {}
+    kb = ui.get("keybindings")
+    if not isinstance(kb, dict):
+        return {}
+    return {
+        str(k).strip(): str(v).strip()
+        for k, v in kb.items()
+        if str(k).strip() and str(v).strip()
+    }
+
+
+def set_keybindings(
+    overrides: dict[str, str], *, path: Path = DEFAULT_CONFIG_FILE
+) -> dict[str, str]:
+    """Persist ``[ui.keybindings]`` overrides atomically in jarvis.toml."""
+    cleaned = {
+        str(k).strip(): str(v).strip()
+        for k, v in overrides.items()
+        if str(k).strip() and str(v).strip()
+    }
+    path = _ensure_writable_config_path(path)
+    with _WRITE_LOCK:
+        raw = path.read_text(encoding="utf-8")
+        had_bom = raw.startswith(_BOM)
+        if had_bom:
+            raw = raw[len(_BOM) :]
+        doc: TOMLDocument = tomlkit.parse(raw)
+        ui = doc.get("ui")
+        if ui is None:
+            ui = tomlkit.table()
+            doc["ui"] = ui
+        kb = tomlkit.table()
+        for key, value in sorted(cleaned.items()):
+            kb[key] = value
+        ui["keybindings"] = kb
+        out = tomlkit.dumps(doc)
+        if had_bom:
+            out = _BOM + out
+        _atomic_write(path, out)
+    clear_config_cache()
+    return cleaned
+
+
+def set_read_only_plugins(plugins: list[str], *, path: Path = DEFAULT_CONFIG_FILE) -> list[str]:
+    """Persist ``[marketplace] read_only_plugins``."""
+    from .safety_config_writer import write_read_only_plugins
+
+    return write_read_only_plugins(_patch_table, plugins, path=path)

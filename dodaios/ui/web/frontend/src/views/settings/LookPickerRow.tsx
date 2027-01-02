@@ -5,6 +5,7 @@
  */
 import { useState } from "react";
 import { VoiceOrb } from "@/components/agentic/VoiceOrb";
+import { LookSettingsPanel } from "@/components/looks/LookSettingsPanel";
 import { fill, useT } from "@/i18n";
 import { ORB_LOOK_ID } from "@/lib/looksApi";
 import { cn } from "@/lib/utils";
@@ -14,8 +15,12 @@ import { SettingsRow } from "@/views/settings/SettingsLayout";
 
 export function LookPickerRow() {
   const t = useT();
-  useActiveLook(); // loads the list on first open
-  const { active, looks, loaded, failed, pick } = useLooksStore();
+  const activeLook = useActiveLook(); // loads the list on first open
+  const active = useLooksStore((s) => s.active);
+  const looks = useLooksStore((s) => s.looks);
+  const loaded = useLooksStore((s) => s.loaded);
+  const failed = useLooksStore((s) => s.failed);
+  const pick = useLooksStore((s) => s.pick);
   const pushToast = useEventStore((s) => s.pushToast);
   const [saving, setSaving] = useState(false);
 
@@ -91,6 +96,9 @@ export function LookPickerRow() {
           );
         })}
       </div>
+      {activeLook && (activeLook.settings?.length ?? 0) > 0 && (
+        <LookSettingsPanel look={activeLook} className="mt-3" />
+      )}
       {failed[active] && (
         <p className="text-sm text-destructive" role="alert">
           {t("settings_view.look.failed")}

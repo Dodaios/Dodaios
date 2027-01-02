@@ -19,6 +19,10 @@ def _no_real_keyring(monkeypatch):
     # machine with agy 1.4 signed in would otherwise read as connected.
     monkeypatch.setattr(auth_mod, "_agy_keyring_login_present", lambda: False)
     monkeypatch.setattr(auth_mod, "_delete_agy_keyring_login", lambda: None)
+    # And off the real binary: status() probes --version/--help for the
+    # version + compatibility fields; tests stub them, never spawn agy.
+    monkeypatch.setattr(auth_mod, "cli_version", lambda cli: cli.version)
+    monkeypatch.setattr(auth_mod, "cli_missing_flags", lambda cli, flags: None)
 
 
 def test_derive_oauth_personal():
@@ -235,6 +239,51 @@ def test_install_command_is_platform_specific():
     assert auth_mod.antigravity_install_command("win32").startswith("irm ")
     assert auth_mod.antigravity_install_command("darwin").startswith("curl ")
     assert auth_mod.antigravity_install_command("linux").startswith("curl ")
+
+
+def test_status_reports_version_and_compatibility(tmp_path, monkeypatch):
+    # connected=True proves login material exists, not that a turn can run:
+    # an agy too old for the adapter flags still connects while every turn
+    # dies at flag parsing. status() must surface both facts.
+    gem = _seed_agy_home(tmp_path)
+    monkeypatch.setenv("GEMINI_HOME", str(gem))
+    monkeypatch.setattr(auth_mod, "cli_version", lambda cli: "1.0.8")
+    monkeypatch.setattr(
+        auth_mod, "cli_missing_flags", lambda cli, flags: ["--output-format"]
+    )
+    svc = GoogleCliAuthService()
+    svc._resolve = lambda: GoogleCli(  # type: ignore[method-assign]
+        kind="agy", argv_prefix=["agy.exe"], version=None
+    )
+    st = svc.status()
+    assert st.connected and st.version == "1.0.8"
+    assert st.compatible is False
+    assert st.to_dict()["compatible"] is False
+
+
+def test_status_compatible_when_all_flags_present(tmp_path, monkeypatch):
+    gem = _seed_agy_home(tmp_path)
+    monkeypatch.setenv("GEMINI_HOME", str(gem))
+    monkeypatch.setattr(auth_mod, "cli_version", lambda cli: "1.5.20")
+    monkeypatch.setattr(auth_mod, "cli_missing_flags", lambda cli, flags: [])
+    svc = GoogleCliAuthService()
+    svc._resolve = lambda: GoogleCli(  # type: ignore[method-assign]
+        kind="agy", argv_prefix=["agy.exe"]
+    )
+    st = svc.status()
+    assert st.compatible is True
+
+
+def test_status_compatibility_unknown_for_gemini(tmp_path, monkeypatch):
+    gem = _seed_gemini_home(tmp_path)
+    monkeypatch.setenv("GEMINI_HOME", str(gem))
+    svc = GoogleCliAuthService()
+    svc._resolve = lambda: GoogleCli(  # type: ignore[method-assign]
+        kind="gemini", argv_prefix=["gemini"], version="0.47.0"
+    )
+    st = svc.status()
+    assert st.compatible is None
+    assert st.version == "0.47.0"
 
 
 def test_logout_removes_creds_without_calling_agy_logout(tmp_path, monkeypatch):

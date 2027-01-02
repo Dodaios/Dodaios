@@ -470,6 +470,17 @@ def test_a_hung_reload_ends_the_renderer_first_and_gets_a_fresh_probe() -> None:
     assert wd._caller is not old_caller
 
 
+def test_every_recovery_navigates_to_a_new_address() -> None:
+    """The web view drops a navigation to the address it already has."""
+    from dodaios.ui.window_watchdog import Verdict
+
+    window = _FakeWindow()
+    wd = _watchdog(window, end_hung_renderer=list)
+    for _ in range(3):
+        assert wd._apply(window, Verdict(Action.RELOAD, after_up=True, hung=True))
+    assert len(set(window.loaded_urls)) == 3
+
+
 def test_an_ordinary_reload_never_ends_a_renderer() -> None:
     from dodaios.ui.window_watchdog import Verdict
 
@@ -497,6 +508,44 @@ def test_ending_busy_renderers_without_any_renderer_is_a_no_op() -> None:
     from dodaios.ui.window_watchdog import end_busy_renderers
 
     assert end_busy_renderers(sample_s=0.0) == []
+
+
+def test_a_busy_renderer_has_exited_before_the_reload_is_sent(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Live 2026-12-09: a reload sent while the ended renderer was still
+    exiting left the web view's own "page is having a problem" screen."""
+    import sys
+    import types
+
+    from dodaios.ui import window_watchdog
+
+    events: list[str] = []
+
+    class _Renderer:
+        def __init__(self, pid: int, busy: float) -> None:
+            self.pid = pid
+            self._busy = busy
+
+        def cpu_percent(self, _interval: Any) -> float:
+            return self._busy
+
+        def kill(self) -> None:
+            events.append(f"kill {self.pid}")
+
+    busy, idle = _Renderer(11, 120.0), _Renderer(12, 2.0)
+
+    def _wait_procs(procs: list[Any], timeout: float) -> tuple[list[Any], list[Any]]:
+        events.append(f"wait {[p.pid for p in procs]} {timeout}")
+        return procs, []
+
+    fake = types.SimpleNamespace(Error=Exception, wait_procs=_wait_procs)
+    monkeypatch.setitem(sys.modules, "psutil", fake)
+    monkeypatch.setattr(window_watchdog, "_own_web_view_renderers", lambda _ps: [busy, idle])
+    monkeypatch.setattr(window_watchdog.time, "sleep", lambda _s: None)
+
+    assert window_watchdog.end_busy_renderers() == [11]
+    assert events == ["kill 11", f"wait [11] {window_watchdog.HUNG_RENDERER_EXIT_WAIT_S}"]
 
 
 def test_the_watchdog_writes_the_detail_it_was_given() -> None:

@@ -90,6 +90,16 @@ class EventsMixin(_HostBase):
 
         await proactive_voice.desk().tell(self, session_id, payload, store)
 
+    async def _event_vault_owner(self, session_id: str) -> str | None:
+        """Only a cold, non-society chat needs to look up its session on disk."""
+        if session_id.startswith("society:"):
+            return self._vault_owner(session_id)
+        owners = getattr(self, "_vault_owners", {})
+        if session_id in owners:
+            return owners[session_id]
+        async with self._publish_lock(session_id):
+            return await asyncio.to_thread(self._vault_owner, session_id)
+
     def _is_lead_chat(self, session_id: str) -> bool:
         try:
             from dodaios.agent_chat.lead import SURFACE
@@ -125,9 +135,7 @@ class EventsMixin(_HostBase):
             from dodaios.society.surface import agent_id_of
 
             return agent_id_of(session_id)
-        owners: dict[str, str | None] | None = getattr(self, "_vault_owners", None)
-        if owners is None:
-            owners = self._vault_owners = {}
+        owners: dict[str, str | None] = self.__dict__.setdefault("_vault_owners", {})
         if session_id in owners:
             return owners[session_id]
         try:
@@ -143,16 +151,42 @@ class EventsMixin(_HostBase):
 
             owner = LEAD_AGENT_ID
         if len(owners) > 4096:
-            owners.clear()
+            # A worker may still be reading the old dictionary.
+            owners = self._vault_owners = {}
         owners[session_id] = owner
         return owner
 
+    def _image_event(
+        self, session_id: str, event: dict[str, Any]
+    ) -> dict[str, Any] | None:
+        if event.get("kind") not in {
+            "tool_call", "tool_result", "image_preview", "turn_finished",
+            "conversation_cleared", "user_message",
+        }:
+            return event
+        from dodaios.agent_chat.image_activity import ImageActivity
+
+        if not hasattr(self, "_image_activity"):
+            self._image_activity = ImageActivity()
+        return self._image_activity.apply(session_id, event)
+
     async def _emit(self, session_id: str, event: dict[str, Any]) -> None:
+        # Every runner's reply passes here, so no reader sees the raw block.
+        event, suggestion = _s.turn_prompts.take_next_message(event)
+        await self._deliver(session_id, event)
+        if suggestion is not None:
+            await self._deliver(session_id, suggestion)
+
+    async def _deliver(self, session_id: str, event: dict[str, Any]) -> None:
         # One delivery path for every runner. Normalize only finished receipts;
         # token deltas and voice-critical streaming never perform file I/O.
-        owner = self._vault_owner(session_id)
+        owner = await self._event_vault_owner(session_id)
         if owner is not None:
             event = await _s._redact_credentials(session_id, event, owner)
+        selected = self._image_event(session_id, event)
+        if selected is None:
+            return
+        event = selected
         payload = event.get("payload") or {}
         call_key = (session_id, str(payload.get("call_id") or ""))
         if not hasattr(self, "_tool_call_names"):
@@ -173,7 +207,7 @@ class EventsMixin(_HostBase):
             )
             from dodaios.core.paths import repo_root, resolve_outputs_root
 
-            session = self.store.get_session(session_id)
+            session = await asyncio.to_thread(self.store.get_session, session_id)
             if session is not None:
                 try:
                     expanded = await asyncio.to_thread(
@@ -184,8 +218,11 @@ class EventsMixin(_HostBase):
                         scope=session_id,
                         tool_name=tool_name,
                         # A coding agent saves what it only wants to show
-                        # outside the person's repository.
+                        # outside the person's repository, and often works in
+                        # another worktree of the thread's repository.
                         extra_roots=temp_roots() if session.surface == "agent" else (),
+                        allow_worktrees=session.surface == "agent",
+                        preview_images=session.surface == "agent",
                     )
                 except (OSError, ValueError):
                     _s.log.warning("agent chat: media normalization failed", exc_info=True)
@@ -199,6 +236,10 @@ class EventsMixin(_HostBase):
                             },
                         ),
                     ]
+                if event.get("kind") == "user_message" and payload.get("attachments"):
+                    self._image_activity.remember(
+                        session_id, session.cwd, payload, expanded[0]["payload"]
+                    )
                 for item in expanded:
                     if payload.get("voice_transcript"):
                         item["payload"]["voice_transcript"] = payload["voice_transcript"]
@@ -215,16 +256,33 @@ class EventsMixin(_HostBase):
         time: the Dodaios Bar stopped mid-dictation, the key release waited and
         nothing was pasted. The write now runs beside the loop; a lock per
         session keeps the events of a chat in the order they were sent.
-        Transient events (no write) and the rare end-of-turn and error events
-        (they read the store to dedupe and word the error) keep the inline path.
+        Transient events (no write) keep the inline path. Finishing a turn reads
+        its history, which can wait on the same store lock; keep that read and
+        the final commit on a worker too.
         """
-        if _s.is_transient(event) or event.get("kind") in {"turn_finished", "error"}:
-            async with self._publish_lock(session_id):
-                self._publish_event(session_id, event)
-            return
         async with self._publish_lock(session_id):
-            stored = await asyncio.to_thread(self.store.append_event, session_id, event)
-            self._deliver_event(session_id, stored)
+            if event.get("kind") in {"turn_finished", "error"}:
+                loop = asyncio.get_running_loop()
+                # Once submitted, a SQLite write cannot be cancelled. Keep
+                # ordering and fan-out intact even if the caller goes away.
+                task = asyncio.create_task(
+                    asyncio.to_thread(self._persist_event, session_id, event, loop)
+                )
+                try:
+                    result = await asyncio.shield(task)
+                except asyncio.CancelledError:
+                    self._finish_publication(session_id, await task)
+                    raise
+                self._finish_publication(session_id, result)
+            elif event.get("kind") == "tool_output":
+                preview = await asyncio.to_thread(self.store.save_tool_preview, session_id, event)
+                if preview is not None:
+                    self._deliver_event(session_id, preview)
+            elif _s.is_transient(event):
+                self._publish_event(session_id, event)
+            else:
+                stored = await asyncio.to_thread(self.store.append_event, session_id, event)
+                self._deliver_event(session_id, stored)
 
     def _publish_lock(self, session_id: str) -> asyncio.Lock:
         """The lock that keeps one chat's events in order, for the running loop."""
@@ -239,18 +297,31 @@ class EventsMixin(_HostBase):
         return lock
 
     def _publish_event(self, session_id: str, event: dict[str, Any]) -> None:
+        self._finish_publication(session_id, self._persist_event(session_id, event))
+
+    def _persist_event(
+        self, session_id: str, event: dict[str, Any], loop: asyncio.AbstractEventLoop | None = None
+    ) -> tuple[dict[str, Any], dict[str, Any]] | None:
         if event.get("kind") == "turn_finished":
             turn_id = str((event.get("payload") or {}).get("turn_id") or "")
             if turn_id and self.store.turn_terminal(session_id, turn_id) is not None:
                 _s.log.warning("agent chat: ignored duplicate completion for turn %s", turn_id)
-                return
-        if event.get("kind") == "turn_finished":
+                return None
             # The raw error, before it is made readable: seat health reads its words.
-            _s.seat_outcomes.observe_turn_finished(self, session_id, event)
+            _s.seat_outcomes.observe_turn_finished(self, session_id, event, loop=loop)
+            _s.limit_resume.observe_turn_finished(self, session_id, event, loop=loop)
             event = _s.token_efficiency.annotate_turn_finished(self.store, session_id, event)
         if event.get("kind") in {"turn_finished", "error"}:
             event = self._readable_error(session_id, event)
         stored = self.store.append_event(session_id, event)
+        return event, stored
+
+    def _finish_publication(
+        self, session_id: str, result: tuple[dict[str, Any], dict[str, Any]] | None
+    ) -> None:
+        if result is None:
+            return
+        event, stored = result
         if event.get("kind") == "turn_finished":
             from dodaios.orchestrator import traces
 
@@ -261,9 +332,23 @@ class EventsMixin(_HostBase):
             # must already read the turn as over (``reports_running``).
             run = self._running.get(session_id)
             finished_id = str((event.get("payload") or {}).get("turn_id") or "")
+            if finished_id:
+                try:
+                    self.store.delete_remote_turn(session_id, finished_id)
+                except _s.sqlite3.Error as exc:
+                    _s.log.debug(
+                        "agent chat %s: remote turn cleanup failed for %s: %s",
+                        session_id,
+                        finished_id,
+                        exc,
+                    )
             if run is not None and run.turn_id == finished_id:
                 run.finished = True
         self._deliver_event(session_id, stored)
+        if event.get("kind") == "turn_finished":
+            from dodaios.agent_chat import turn_file_report
+
+            turn_file_report.schedule(self, session_id, finished_id)
 
     def _deliver_event(self, session_id: str, stored: dict[str, Any]) -> None:
         """Hand a stored event to the listeners and the open chat sockets (on the loop)."""

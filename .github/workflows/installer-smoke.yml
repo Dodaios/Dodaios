@@ -132,7 +132,7 @@ jobs:
           echo "----- changed files since $base -----"
           echo "$changed"
           echo "-------------------------------------"
-          if echo "$changed" | grep -qE '^(install/installer\.py|install/install\.sh|tests/unit/install/test_install_sh_stage1\.py|pyproject\.toml|requirements\.txt|dodaios/__main__\.py|dodaios/setup/prefetch\.py|dodaios/setup/model_report\.py|dodaios/speech/wake_model_fetch\.py|\.github/workflows/installer-smoke\.yml)$'; then
+          if echo "$changed" | grep -qE '^(install/installer\.py|install/install\.sh|tests/unit/install/test_install_sh_stage1\.py|pyproject\.toml|requirements\.txt|dodaios/__main__\.py|dodaios/setup/prefetch\.py|dodaios/setup/model_report\.py|dodaios/core/wake_model\.py|dodaios/plugins/wake/dodaios_provider\.py|dodaios/assets/wakeword/dodaios\.(npz|sha256)|\.github/workflows/installer-smoke\.yml)$'; then
             echo "run-fresh=true" >> "$GITHUB_OUTPUT"
             echo "fresh-install smoke RUNS."
           else
@@ -205,8 +205,7 @@ jobs:
           # we don't tear down here (a dedicated step below boots + probes it).
           python -m venv .venv
           . .venv/bin/activate
-          python -m pip install --upgrade pip
-          python -m pip install rich packaging
+          python -m pip install --require-hashes --only-binary=:all: -r scripts/ci/requirements-ci-tools.txt
           if [ "$MATRIX_OS" = "macos-latest" ]; then
             python install/installer.py --with-desktop --no-launch | tee install.log
           else

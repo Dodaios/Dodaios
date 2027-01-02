@@ -286,6 +286,8 @@ _ONLY_ASKS_FOR: dict[str, tuple[str, frozenset[str]]] = {
 class RegistryCommandTool:
     """One registry command as a flat, schema-validated brain tool."""
 
+    policy_reads_catalog = True
+
     def __init__(self, command: Any, runtime: _Runtime) -> None:
         self._cmd = command
         self._runtime = runtime
@@ -326,7 +328,9 @@ class RegistryCommandTool:
                 if tier == "block":
                     from dodaios.app_actions import history
 
-                    history.record(entry.id, "blocked", "Blocked by the action policy", via=self.name)
+                    history.record(
+                        entry.id, "blocked", "Blocked by the action policy", via=self.name
+                    )
                 return tier
         return base
 

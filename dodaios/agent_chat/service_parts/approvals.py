@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import time
 import uuid
 from typing import TYPE_CHECKING, Any
 
@@ -13,6 +14,35 @@ if TYPE_CHECKING:
     from dodaios.agent_chat.service_parts._host_state import AgentChatHostState as _HostBase
 else:
     _HostBase = object
+
+#: The longest a timed "allow always" may run (the phone offers 30m/1h/chat;
+#: a day is the ceiling so a typo cannot wave a tool through for a week).
+_TIMED_ALWAYS_MAX_S: float = 24 * 3600.0
+
+
+def _as_shown_only(card: dict[str, Any]) -> dict[str, Any]:
+    """The card with nothing to edit: what it shows is what runs, or nothing."""
+    preview = card.get("preview")
+    if not preview:
+        return card
+    fields = [{**field, "editable": False} for field in preview.get("fields", [])]
+    return {**card, "preview": {**preview, "fields": fields}}
+
+
+def _record_acp_options(service: Any, approval_id: str) -> frozenset[str] | None:
+    from dodaios.agent_runtimes.acp import current_permission_option_kinds
+
+    option_kinds = current_permission_option_kinds()
+    bag = getattr(service, "_approval_options", None)
+    if option_kinds is not None and isinstance(bag, dict):
+        bag[approval_id] = option_kinds
+    return option_kinds
+
+
+def _clear_acp_options(service: Any, approval_id: str) -> None:
+    bag = getattr(service, "_approval_options", None)
+    if isinstance(bag, dict):
+        bag.pop(approval_id, None)
 
 
 class ApprovalsMixin(_HostBase):
@@ -29,25 +59,16 @@ class ApprovalsMixin(_HostBase):
         args: dict[str, Any],
         summary: str,
     ) -> str:
-        # A hard limit (money, credentials, deleting for good, a new recipient)
-        # always asks: no rule of the person's, however it was saved, covers it.
-        from dodaios.trust.hooks import before_execute
-
         if self.deferred_approvals.take_grant(session_id, name, args):
             # The person approved exactly this call on a card they had set aside
             # (approval_defer.py): their click, given earlier, answers it.
             return "allow"
-        limited = before_execute(name, args).needs_person
-        if not limited:
-            # The same tool call asked again after a restart answers on the card
-            # the person already sees (_hold_unanswered_approvals).
-            if self._narrow_allows(session_id, name, args):
-                # The person's own narrow rule from an earlier card covers this call.
-                return "allow"
-            if name in self._tool_always.get(session_id, ()):
-                return "allow"
-            if self._standing_rule_allows(session_id, name, args):
-                return "allow"
+        if self._saved_rules_may_answer(session_id, name, args) and self._rule_allows(
+            session_id, name, args
+        ):
+            # A rule the person saved earlier answers instead of a new card:
+            # their own narrow rule, a standing "always", or a timed grant.
+            return "allow"
         held = self._unanswered.pop((session_id, turn_id, call_id), "") if call_id else ""
         approval_id = held if held and held not in self._approvals else uuid.uuid4().hex
         loop = asyncio.get_running_loop()
@@ -55,6 +76,7 @@ class ApprovalsMixin(_HostBase):
         self._approvals[approval_id] = fut
         self._approval_session[approval_id] = session_id
         self._approval_call[approval_id] = (name, args)
+        option_kinds = _record_acp_options(self, approval_id)
         await self._emit(
             session_id,
             _s.make_event(
@@ -91,8 +113,10 @@ class ApprovalsMixin(_HostBase):
             self._approvals.pop(approval_id, None)
             self._approval_session.pop(approval_id, None)
             self._approval_call.pop(approval_id, None)
+            _clear_acp_options(self, approval_id)
             edits = self._approval_edits.pop(approval_id, None)
             choice = self._approval_choice.pop(approval_id, None)
+            timed_s = self._approval_timed.pop(approval_id, 0.0)
             feedback = self._approval_feedback.pop(approval_id, "")
             if feedback and call_id:
                 self._deny_feedback[(session_id, call_id)] = feedback
@@ -100,33 +124,20 @@ class ApprovalsMixin(_HostBase):
             # The person moved on: the call is refused with the reason, the card
             # stays open, and its later answer continues the work.
             await self.deferred_approvals.set_aside(
-                _s.Deferred(session_id, turn_id, approval_id, call_id, name, dict(args), summary)
+                _s.Deferred(
+                    session_id,
+                    turn_id,
+                    approval_id,
+                    call_id,
+                    name,
+                    dict(args),
+                    summary,
+                    option_kinds=option_kinds,
+                )
             )
             self._deny_feedback[(session_id, call_id)] = _s.DEFER_NOTICE
             return "deny"
-        changed: dict[str, dict[str, str]] = {}
-        if edits and decision in ("allow", "allow_always"):
-            from dodaios.agent_chat.approval_preview import EditRejected, apply_edits
-            from dodaios.trust.hooks import before_execute as _gate
-
-            try:
-                new_args, changed = apply_edits(name, args, edits)
-                gate = _gate(name, new_args)
-            except EditRejected as exc:
-                _s.log.info("agent chat: inline edit of %s rejected: %s", name, exc)
-                decision, changed = "deny", {}
-                self._deny_feedback[(session_id, call_id)] = f"The edit was rejected: {exc}."
-            else:
-                if gate.blocked:
-                    decision, changed = "deny", {}
-                    self._deny_feedback[(session_id, call_id)] = (
-                        f"The edited version was blocked: {gate.block_reason()}."
-                    )
-                elif changed:
-                    # The runner that asked sends these very arguments on: the
-                    # edit is what runs (and the executor checks it again).
-                    args.clear()
-                    args.update(new_args)
+        decision, changed = self._apply_ask_edits(session_id, call_id, name, args, edits, decision)
         if decision == "allow_always":
             from dodaios.trust.hard_limits import NO_RULE_LIMITS, hard_limit_for
 
@@ -143,6 +154,7 @@ class ApprovalsMixin(_HostBase):
                     "approval_id": approval_id,
                     "decision": decision,
                     **({"scope": choice[0]} if decision == "allow_always" and choice else {}),
+                    **({"timed_s": int(timed_s)} if timed_s else {}),
                     **({"edited": changed} if changed else {}),
                     # The plan that is built, whole: the timeline shows it in
                     # place of the agent's own (``edited`` clips long texts).
@@ -242,6 +254,7 @@ class ApprovalsMixin(_HostBase):
         feedback: str = "",
         edits: dict[str, Any] | None = None,
         review: PlanReview | None = None,
+        ttl_s: float = 0.0,
     ) -> bool:
         """Answer an open card. ``scope``/``breadth`` say where an "Always allow"
         lives (the card's rule editor), ``narrow`` how far a chat rule reaches;
@@ -256,6 +269,7 @@ class ApprovalsMixin(_HostBase):
         the plan runs as they left it, their comments as its closing notes;
         declined, their comments and their version are the reason the agent
         reads. Only a plan card takes one."""
+        self._refuse_unsendable_edits(session_id, edits)
         if decision not in _s.DECISIONS:
             raise ValueError(f"decision must be one of {_s.DECISIONS}")
         if scope and scope not in _s.RULE_SCOPES:
@@ -267,6 +281,9 @@ class ApprovalsMixin(_HostBase):
         if narrow and scope != "chat":
             raise ValueError("a narrow rule lives in this chat")
         deferred = self.deferred_approvals.session_of(approval_id) == session_id
+        decision = self._apply_timed_grant(
+            approval_id, session_id, deferred, decision, ttl_s
+        )
         feedback_limit = 2000
         if review is not None:
             item = self.deferred_approvals.get(approval_id) if deferred else None
@@ -292,16 +309,8 @@ class ApprovalsMixin(_HostBase):
         fut = self._approvals.get(approval_id)
         if fut is None or fut.done():
             return False
-        if edits and decision in ("allow", "allow_always"):
-            from dodaios.agent_chat.approval_preview import EditRejected, apply_edits
-
-            call = self._approval_call.get(approval_id)
-            try:
-                if call is not None:
-                    apply_edits(call[0], call[1], edits)
-            except EditRejected as exc:
-                raise ValueError(str(exc)) from exc
-            self._approval_edits[approval_id] = dict(edits)
+        if not self._validate_resolve_action(approval_id, decision, edits):
+            return False
         if decision == "allow_always" and scope:
             self._approval_choice[approval_id] = (scope, breadth or "action", narrow)
         if decision == "deny" and feedback.strip():
@@ -309,13 +318,80 @@ class ApprovalsMixin(_HostBase):
         fut.set_result(decision)
         return True
 
+    def _apply_ask_edits(
+        self,
+        session_id: str,
+        call_id: str,
+        name: str,
+        args: dict[str, Any],
+        edits: dict[str, Any] | None,
+        decision: str,
+    ) -> tuple[str, dict[str, dict[str, str]]]:
+        """Apply inline card edits and rewrite the action for ``save_draft``."""
+        changed: dict[str, dict[str, str]] = {}
+        if edits and decision in ("allow", "allow_always", "save_draft"):
+            from dodaios.agent_chat.approval_preview import EditRejected, apply_edits
+            from dodaios.trust.hooks import before_execute as _gate
+
+            try:
+                new_args, changed = apply_edits(name, args, edits)
+                gate = _gate(name, new_args)
+            except EditRejected as exc:
+                _s.log.info("agent chat: inline edit of %s rejected: %s", name, exc)
+                self._deny_feedback[(session_id, call_id)] = f"The edit was rejected: {exc}."
+                return "deny", {}
+            if gate.blocked:
+                self._deny_feedback[(session_id, call_id)] = (
+                    f"The edited version was blocked: {gate.block_reason()}."
+                )
+                return "deny", {}
+            if changed:
+                # The runner that asked sends these very arguments on: the
+                # edit is what runs (and the executor checks it again).
+                args.clear()
+                args.update(new_args)
+        if decision == "save_draft":
+            args["action"] = "create_draft"
+        return decision, changed
+
+    def _validate_resolve_action(
+        self, approval_id: str, decision: str, edits: dict[str, Any] | None
+    ) -> bool:
+        """Validate ``save_draft`` and inline edits before settling the waiting future."""
+        call = self._approval_call.get(approval_id)
+        if decision == "save_draft":
+            if call is None:
+                return False
+            from dodaios.agent_chat.approval_preview import build_preview
+
+            preview = build_preview(call[0], call[1], recipients_known=lambda _r: True)
+            if not ((preview or {}).get("draft") or {}).get("can_save_draft"):
+                raise ValueError("save_draft is not supported for this action")
+        if edits and decision in ("allow", "allow_always", "save_draft") and call is not None:
+            from dodaios.agent_chat.approval_preview import EditRejected, apply_edits
+            from dodaios.trust.hooks import before_execute
+
+            try:
+                new_args, _ = apply_edits(call[0], call[1], edits)
+            except EditRejected as exc:
+                raise ValueError(str(exc)) from exc
+            gate = before_execute(call[0], new_args)
+            if gate.blocked:
+                raise ValueError(f"The edited version was blocked: {gate.block_reason()}.")
+            self._approval_edits[approval_id] = dict(edits)
+        return True
+
     def _answer_deferred(
         self, approval_id: str, decision: str, edits: dict[str, Any] | None
     ) -> bool:
         """The person answers a card that was set aside while they wrote on."""
-        from dodaios.agent_chat.approval_preview import EditRejected, apply_edits
+        from dodaios.agent_chat.approval_preview import EditRejected, apply_edits, build_preview
 
         item = self.deferred_approvals.get(approval_id)
+        if decision == "save_draft":
+            preview = build_preview(item.name, item.args, recipients_known=lambda _r: True)
+            if not ((preview or {}).get("draft") or {}).get("can_save_draft"):
+                raise ValueError("save_draft is not supported for this action")
         new_args: dict[str, Any] = dict(item.args)
         changed: dict[str, dict[str, str]] = {}
         if edits and decision != "deny":
@@ -328,6 +404,9 @@ class ApprovalsMixin(_HostBase):
             gate = before_execute(item.name, new_args)
             if gate.blocked:
                 raise ValueError(f"The edited version was blocked: {gate.block_reason()}.")
+        if decision == "save_draft":
+            new_args["action"] = "create_draft"
+            changed["_saved_as_draft"] = {"before": "send", "after": "draft"}
         return self.deferred_approvals.answer(approval_id, decision, changed, new_args)
 
     def defer_open_approvals(self, session_id: str) -> int:
@@ -354,9 +433,11 @@ class ApprovalsMixin(_HostBase):
                 from dodaios.society.approvals import card_rule
 
                 agent_rule = card_rule(name, args or {})
-            rule = rule_offer(surface, name, args or {}, agent_rule)
+            devin = self._answers_devin(session)
+            rule = None if devin else rule_offer(surface, name, args or {}, agent_rule)
             cwd = str(session.cwd or "") if session is not None else ""
-            return describe_call(name, args, summary, cwd=cwd, rule=rule)
+            card = describe_call(name, args, summary, cwd=cwd, rule=rule)
+            return _as_shown_only(card) if devin else card
         except Exception:  # noqa: BLE001 — the card still asks with its name and summary
             _s.log.warning(
                 "agent chat: approval card fields unavailable for %s", name, exc_info=True
@@ -592,6 +673,27 @@ class ApprovalsMixin(_HostBase):
             "target": match["label"],
         }
 
+    def _saved_rules_may_answer(self, session_id: str, name: str, args: dict[str, Any]) -> bool:
+        """Whether a rule the person saved earlier may answer instead of a card.
+
+        A hard limit (money, credentials, deleting for good, a new recipient)
+        always asks, and so does every request Devin makes.
+        """
+        from dodaios.trust.hooks import before_execute
+
+        if before_execute(name, args).needs_person:
+            return False
+        return not self._answers_devin(self.store.get_session(session_id))
+
+    @staticmethod
+    def _answers_devin(session: Any) -> bool:
+        return getattr(session, "provider", "") in ("devin", "devin-cloud")
+
+    def _refuse_unsendable_edits(self, session_id: str, edits: dict[str, Any] | None) -> None:
+        """Devin only hears allow or refuse: an edit would never reach it."""
+        if edits and self._answers_devin(self.store.get_session(session_id)):
+            raise ValueError("Devin cannot take an edited request: approve it as shown or refuse.")
+
     def _narrow_allows(self, session_id: str, name: str, args: dict[str, Any]) -> bool:
         """Whether a narrow chat rule saved from an earlier card covers this call."""
         rules = self._narrow_rules.get(session_id)
@@ -606,6 +708,81 @@ class ApprovalsMixin(_HostBase):
         except Exception:  # noqa: BLE001 — no match: the card asks as usual
             _s.log.warning("agent chat: narrow rule check failed for %s", name, exc_info=True)
             return False
+
+    # -------------------------------------------------------- timed grants
+
+    def _apply_timed_grant(
+        self,
+        approval_id: str,
+        session_id: str,
+        deferred: bool,
+        decision: str,
+        ttl_s: float,
+    ) -> str:
+        """Validate a timed "always" and record the grant; returns the decision.
+
+        The grant, not a standing rule, answers the same tool until it expires:
+        this card itself only runs once, so its decision becomes a plain allow.
+        """
+        if not ttl_s:
+            return decision
+        if decision != "allow_always":
+            raise ValueError("a timed grant only rides on allow_always")
+        if not 0 < ttl_s <= _TIMED_ALWAYS_MAX_S:
+            raise ValueError(f"ttl_s must be between 1 and {int(_TIMED_ALWAYS_MAX_S)}")
+        tool_name = self._timed_grant_tool(approval_id, session_id, deferred)
+        if tool_name:
+            self._grant_timed(session_id, tool_name, ttl_s)
+            if not deferred:
+                self._approval_timed[approval_id] = ttl_s
+            return "allow"
+        return decision
+
+    def _rule_allows(self, session_id: str, name: str, args: dict[str, Any]) -> bool:
+        """Any saved rule — narrow, standing or timed — that covers this call."""
+        return (
+            self._narrow_allows(session_id, name, args)
+            or name in self._tool_always.get(session_id, ())
+            or self._broad_rules_allow(session_id, name, args)
+        )
+
+    def _broad_rules_allow(self, session_id: str, name: str, args: dict[str, Any]) -> bool:
+        """Standing and timed "always" rules that answer without a new card."""
+        return self._timed_allows(session_id, name) or self._standing_rule_allows(
+            session_id, name, args
+        )
+
+    def _timed_grant_tool(self, approval_id: str, session_id: str, deferred: bool) -> str:
+        """The tool a timed grant covers, from the card's recorded call."""
+        if deferred:
+            item = self.deferred_approvals.get(approval_id)
+            return str(getattr(item, "name", "") or "")
+        call = self._approval_call.get(approval_id)
+        return str(call[0]) if call else ""
+
+    def _timed_allows(self, session_id: str, name: str) -> bool:
+        """Whether a timed "allow always" still covers this tool in this chat."""
+        rules = self._timed_always.get(session_id)
+        if not rules:
+            return False
+        from dodaios.agent_chat.approval_bridge import _bare
+
+        now = time.time()
+        live = [r for r in rules if float(r.get("expires_at") or 0) > now]
+        if len(live) != len(rules):
+            rules[:] = live
+        return any(str(r.get("tool") or "") == _bare(name) for r in live)
+
+    def _grant_timed(self, session_id: str, name: str, ttl_s: float) -> None:
+        """Remember "this tool, until the clock runs out" for one chat."""
+        from dodaios.agent_chat.approval_bridge import _bare
+
+        tool = _bare(name)
+        rules = self._timed_always.setdefault(session_id, [])
+        kept = [r for r in rules if str(r.get("tool") or "") != tool]
+        if len(kept) != len(rules):
+            rules[:] = kept
+        rules.append({"tool": tool, "expires_at": time.time() + ttl_s})
 
     async def save_approval_rule(
         self,
@@ -637,7 +814,7 @@ class ApprovalsMixin(_HostBase):
                 asked = payload
         if asked is None:
             raise KeyError(approval_id)
-        args = asked.get("input") if isinstance(asked.get("input"), dict) else {}
+        args: dict[str, Any] = asked["input"] if isinstance(asked.get("input"), dict) else {}
         rule = await self._rule_from_card(
             session,
             approval_id,

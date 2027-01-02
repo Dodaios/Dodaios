@@ -94,6 +94,7 @@ AUTH_PROVIDER_ALIASES: dict[str, str] = {
     "openai-api": "openai",
     "openrouter": "openrouter",
     "litellm": "litellm",
+    "omniroute": "omniroute",
     "groq": "groq",
     "groq-api": "groq",
     # Dedicated slot — Deepgram shares its key with nothing else.
@@ -390,7 +391,7 @@ def build_settings_snapshot(cfg: Any) -> dict[str, Any]:
     stt = getattr(cfg, "stt", None)
     ui = getattr(cfg, "ui", None)
     profile = getattr(cfg, "profile", None)
-    wake = getattr(cfg, "wake", None) or getattr(cfg, "wakeword", None)
+    wake = getattr(getattr(cfg, "trigger", None), "wake_word", None)
     autostart = getattr(cfg, "autostart", None)
     computer_use = getattr(cfg, "computer_use", None)
     sub_jarvis = getattr(brain, "worker", None) if brain is not None else None

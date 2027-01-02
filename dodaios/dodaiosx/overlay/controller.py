@@ -79,7 +79,8 @@ _TEXTS: dict[str, dict[str, str]] = {
 
 
 def texts_for(language: str) -> dict[str, str]:
-    return dict(_TEXTS.get(str(language or "en"), _TEXTS["en"]))
+    key = str(language or "en").strip().lower().replace("_", "-").split("-", 1)[0]
+    return dict(_TEXTS.get(key, _TEXTS["en"]))
 
 
 def _ui_texts() -> dict[str, str]:

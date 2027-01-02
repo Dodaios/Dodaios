@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 
 /**
  * Current wake-word configuration as returned by GET /api/settings/wake-word.
- * Mirrors the backend response in dodaios/ui/web/settings_routes.py.
+ * Mirrors the backend response in dodaios/ui/web/settings_routes/wake_keybinds.py.
  */
 export interface WakeWordConfig {
   phrase: string;
@@ -180,7 +180,7 @@ export function useWakeWord() {
 /**
  * Progress of the in-app "local speech pack" (faster-whisper) install that
  * unlocks ANY wake phrase. Mirrors the backend state machine in
- * dodaios/ui/web/settings_routes.py (enable-local-speech).
+ * dodaios/ui/web/settings_routes/wake_keybinds.py (enable-local-speech).
  */
 export interface LocalSpeechStatus {
   state: "idle" | "running" | "done" | "error";

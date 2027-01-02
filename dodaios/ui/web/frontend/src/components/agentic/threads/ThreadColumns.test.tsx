@@ -59,16 +59,16 @@ const shown = () => screen.getAllByTestId("view").map((view) => view.dataset.thr
 describe("ThreadColumns", () => {
   beforeEach(() => {
     localStorage.clear();
-    useIdeThreadsStore.setState({ selection: { projectId: "p1", sessionId: "s1" }, pane: null, split: [], mainAt: 0 });
+    useIdeThreadsStore.setState({ selection: { projectId: "p1", sessionId: "s1" }, pane: null, split: [], mainAt: 0, maxColumns: 4 });
   });
   afterEach(() => setDraggedThread(null));
 
-  it("shows a terminal agent over the main thread, which stays mounted underneath", () => {
+  it("shows a terminal agent over the main thread, which stays mounted underneath", async () => {
     useIdeThreadsStore.setState({ split: [{ sessionId: "s2", projectId: "p1" }], mainAt: 0 });
     renderColumns();
     const main = screen.getAllByTestId("view")[0];
     act(() => useIdeThreadsStore.getState().openPane({ historyId: "h1", workspaceId: "w1", name: "T1" }));
-    const pane = screen.getByTestId("pane");
+    const pane = await screen.findByTestId("pane");
     expect(screen.getByTestId("thread-column-main").contains(pane)).toBe(true);
     expect(pane.dataset).toMatchObject({ name: "T1", onScreen: "true" });
     // The same thread view, hidden and off screen; the side column is untouched.
@@ -113,6 +113,18 @@ describe("ThreadColumns", () => {
     layOut();
     act(() => dropAt("s3", 100));
     expect(shown()).toEqual(["s3", "main", "s2"]);
+  });
+
+  it("replaces the column dropped on once the person's limit is reached", () => {
+    useIdeThreadsStore.setState({ split: [{ sessionId: "s2", projectId: "p1" }], mainAt: 0, maxColumns: 2 });
+    renderColumns();
+    layOut();
+    act(() => dropAt("s3", 700));
+    expect(shown()).toEqual(["main", "s3"]);
+    act(() => useIdeThreadsStore.getState().setMaxColumns(5));
+    layOut();
+    act(() => dropAt("s4", 700));
+    expect(shown()).toEqual(["main", "s3", "s4"]);
   });
 
   it("ignores a drop of the main column's own thread and closes side columns from their header", () => {

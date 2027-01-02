@@ -22,7 +22,7 @@ from dodaios.ui.web import launcher
 def test_early_log_path_matches_the_data_dir_the_app_uses(monkeypatch):
     """The sink is installed once per process: both resolutions MUST agree."""
     from dodaios.core import config
-    from dodaios.ui.desktop_log import desktop_log_path
+    from dodaios.desktop_shell.desktop_log import desktop_log_path
 
     monkeypatch.delenv("JARVIS_DATA_DIR", raising=False)
     # config.DATA_DIR was resolved at import under the suite's JARVIS_DATA_DIR;
@@ -31,7 +31,7 @@ def test_early_log_path_matches_the_data_dir_the_app_uses(monkeypatch):
 
 
 def test_early_log_path_honours_the_env_override(monkeypatch, tmp_path: Path):
-    from dodaios.ui.desktop_log import desktop_log_path
+    from dodaios.desktop_shell.desktop_log import desktop_log_path
 
     monkeypatch.setenv("JARVIS_DATA_DIR", str(tmp_path))
     assert desktop_log_path() == tmp_path / "jarvis_desktop.log"

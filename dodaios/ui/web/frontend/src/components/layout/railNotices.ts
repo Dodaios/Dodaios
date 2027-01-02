@@ -35,7 +35,7 @@ export type NoticeAsk =
 
 /** Whose notice it is; the tile draws this subject's logo or face. */
 export type NoticeMark =
-  | { type: "plugin"; id: string }
+  | { type: "plugin"; id: string; artwork?: PluginAttentionItem["artwork"] }
   /** A command-line tool the assistant can use (GitHub's `gh`), not a coding agent. */
   | { type: "tool"; id: string }
   | { type: "provider"; id: string }
@@ -56,7 +56,7 @@ export type NoticeTarget =
   /** An agent's Connect card: the click connects the service and tells the card's chat. */
   | { type: "connect"; service: "plugin" | "cli"; id: string; row: StatusRow }
   | { type: "plugin"; pluginId: string }
-  | { type: "keys" }
+  | { type: "keys"; providerId?: string; tab?: "agents" | "voice" }
   | { type: "row"; row: StatusRow };
 
 export interface RailNotice {
@@ -242,17 +242,17 @@ function needsNotices(rows: StatusRow[], t: Translate): RailNotice[] {
 function pluginNotices(items: PluginAttentionItem[], t: Translate): RailNotice[] {
   const ended = (item: PluginAttentionItem) => (item.status === "needs_reauth" ? 0 : 1);
   return items.filter((item) => item.id).sort((a, b) => ended(a) - ended(b)).map((item): RailNotice => {
-    const name = item.name || item.id;
+    const name = item.name.trim() || item.id;
     const reconnect = item.status === "needs_reauth";
     return {
       key: `plugin:${item.id}`,
       ask: reconnect ? "reconnect" : "trouble",
       tone: "trouble",
-      mark: { type: "plugin", id: item.id },
+      mark: { type: "plugin", id: item.id, artwork: item.artwork },
       subject: name,
       title: fill(t(reconnect ? "rail_notice.reconnect_title" : "rail_notice.plugin_error_title"), { who: name }),
       detail: fill(t(reconnect ? "rail_notice.reconnect_detail" : "rail_notice.plugin_error_detail"), { who: name }),
-      action: t(reconnect ? "rail_notice.reconnect_action" : "rail_notice.plugin_error_action"),
+      action: reconnect ? fill(t("plugins_view.reconnect_named"), { plugin: name }) : t("rail_notice.plugin_error_action"),
       count: 1,
       target: reconnect ? { type: "reconnect", pluginId: item.id } : { type: "plugin", pluginId: item.id },
       stamp: item.reauthAt ? `${item.status}:${item.reauthAt}` : undefined,
@@ -266,11 +266,24 @@ function splitName(name: string): { name: string; access: string } {
   return match ? { name: match[1], access: match[2] } : { name, access: "" };
 }
 
+/** Live-call providers live on the Voice tab of API Keys; all others live on Agents. */
+function isVoiceProviderId(id: string): boolean {
+  return /(?:^|[-_])(live|realtime|voice)(?:$|[-_])/i.test(id);
+}
+
 /** Providers that stopped working: one notice per provider, whatever reported it. */
 function providerNotices(light: StatusLightData, t: Translate): RailNotice[] {
   const seen = new Map<string, RailNotice>();
-  const add = (id: string, label: string, cls: string, account: string) => {
-    if (PASSING_CLASSES.includes(cls) || seen.has(id)) return;
+  const add = (id: string, label: string, cls: string, account: string, modality = "") => {
+    if (PASSING_CLASSES.includes(cls)) return;
+    const tab: "agents" | "voice" = modality === "realtime" || isVoiceProviderId(id) ? "voice" : "agents";
+    const existing = seen.get(id);
+    if (existing) {
+      if (tab === "voice" && existing.target.type === "keys" && existing.target.tab !== "voice") {
+        seen.set(id, { ...existing, target: { ...existing.target, tab: "voice" } });
+      }
+      return;
+    }
     const { name, access } = splitName(label);
     const problem = t(`rail_notice.provider_${KNOWN_CLASSES.includes(cls) ? cls : "other"}`);
     seen.set(id, {
@@ -283,14 +296,20 @@ function providerNotices(light: StatusLightData, t: Translate): RailNotice[] {
       detail: [access || account, t("rail_notice.provider_detail")].filter(Boolean).join(" · "),
       action: t("rail_notice.provider_action"),
       count: 1,
-      target: { type: "keys" },
+      target: { type: "keys", providerId: id, tab },
     });
   };
   for (const seat of light.trouble) add(seat.provider, seat.label || prettyProviderName(seat.provider), seat.class, seat.account);
   for (const finding of light.findings) {
     // A finding without a provider is a health check nobody can act on from here.
     if (!finding.provider) continue;
-    add(finding.provider_id || finding.provider, finding.provider, STATUS_CLASS[finding.status ?? ""] ?? "other", "");
+    add(
+      finding.provider_id || finding.provider,
+      finding.provider,
+      STATUS_CLASS[finding.status ?? ""] ?? "other",
+      "",
+      finding.modality ?? "",
+    );
   }
   return [...seen.values()];
 }

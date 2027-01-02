@@ -105,17 +105,30 @@ export interface WavePeaks {
   peaks: number[];
 }
 
+const MAX_WAVE_CACHE = 64;
 const waves = new Map<string, Promise<WavePeaks | null>>();
 
-/** A file's waveform peaks (cached: a file never changes under its name). */
+/** A file's waveform peaks (bounded LRU cache: a file never changes under its name). */
 export function fetchWave(nodeId: string, file: string): Promise<WavePeaks | null> {
   const url = mediaUrl(nodeId, sideFile(file, "wave.json"));
   let found = waves.get(url);
-  if (!found) {
-    found = fetch(url)
-      .then((response) => (response.ok ? (response.json() as Promise<WavePeaks>) : null))
-      .catch(() => null);
+  if (found) {
+    waves.delete(url);
     waves.set(url, found);
+    return found;
+  }
+  found = fetch(url)
+    .then((response) => (response.ok ? (response.json() as Promise<WavePeaks>) : null))
+    .catch(() => null)
+    .then((result) => {
+      if (result === null && waves.get(url) === found) waves.delete(url);
+      return result;
+    });
+  waves.set(url, found);
+  while (waves.size > MAX_WAVE_CACHE) {
+    const oldest = waves.keys().next().value;
+    if (oldest === undefined) break;
+    waves.delete(oldest);
   }
   return found;
 }

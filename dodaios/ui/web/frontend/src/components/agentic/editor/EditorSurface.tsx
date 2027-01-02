@@ -1,16 +1,18 @@
-import { useEffect, useRef, useState, type MouseEvent } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type MouseEvent } from "react";
 import { Loader2 } from "lucide-react";
 
 import { fill, useT } from "@/i18n";
 import { cn } from "@/lib/utils";
 import { useCodeEditorStore, type EditorTab } from "@/store/codeEditor";
-import { languageFor, loadFile, loadHead, loadHeadText, modelOf, rememberViewState, viewStateOf } from "./editorModels";
+import { useDebugGutter } from "./debugGutter";
+import { hydrateFileSync, languageFor, loadFile, loadHead, loadHeadText, modelOf, rememberViewState, viewStateOf } from "./editorModels";
 import { gutterChanges } from "./lineDiff";
-import { EDITOR_OPTIONS, applyTheme, monaco } from "./monacoRuntime";
+import { EDITOR_OPTIONS, applyTheme, forceTokenizeVisible, monaco } from "./monacoRuntime";
 import { renderKindOf } from "./fileKinds";
 import { ExtractedPreview, MediaViewer, Notice, RenderedPreview } from "./FileViewers";
 import { followColumnCount } from "./followLayout";
 import { followColumns, type FollowColumns } from "./followMode";
+import { publishSourceLine } from "./markdownScrollSync";
 
 type CodeEditor = monaco.editor.ICodeEditor;
 
@@ -72,6 +74,7 @@ export default function EditorSurface({
   focused = true,
   secondary = false,
   onOpenExternally,
+  onJumpToSource,
 }: {
   tab: EditorTab;
   /**
@@ -86,6 +89,8 @@ export default function EditorSurface({
   /** Lay the file out over several columns that read on from each other. */
   follow?: boolean;
   onOpenExternally: (path: string) => void;
+  /** Switch an in-place preview back to source and reveal the 1-based line. */
+  onJumpToSource?: (tabKey: string, line: number) => void;
 }) {
   const t = useT();
   const codeHost = useRef<HTMLDivElement>(null);
@@ -109,13 +114,12 @@ export default function EditorSurface({
   const status = file?.status ?? "loading";
   const ready = status === "ready";
   const renderKind = renderKindOf(tab.path);
-  const following = follow && ready && tab.mode === "edit" && !(rendered && renderKind);
+  const showRendered = ready && Boolean(renderKind) && (tab.mode === "rendered" || (rendered && tab.mode === "edit"));
+  const following = follow && ready && tab.mode === "edit" && !showRendered;
 
-  // Follow the app's light/dark switch. Watching the class on <html> (not a
-  // prop) matters: the theme provider repaints the document in its own effect,
-  // which runs after this component's, so a prop-driven re-read would still see
-  // the previous theme's colours.
-  useEffect(() => {
+  // Follow the app's light/dark switch synchronously before paint so Monaco never
+  // flashes its default light theme in dark mode.
+  useLayoutEffect(() => {
     const root = document.documentElement;
     const sync = () => applyTheme(root.classList.contains("dark"));
     sync();
@@ -124,7 +128,8 @@ export default function EditorSurface({
     return () => observer.disconnect();
   }, []);
 
-  useEffect(() => {
+  useLayoutEffect(() => {
+    applyTheme(document.documentElement.classList.contains("dark"));
     const editor = monaco.editor.create(codeHost.current!, { ...EDITOR_OPTIONS, model: null, theme: "jarvis" });
     editorRef.current = editor;
     const watchers = watchCursor(editor);
@@ -142,19 +147,24 @@ export default function EditorSurface({
     };
   }, []);
 
-  useEffect(() => {
-    if (status === "loading") void loadFile(tab.fileKey);
+  useLayoutEffect(() => {
+    if (status === "loading" && !hydrateFileSync(tab.fileKey)) {
+      void loadFile(tab.fileKey);
+    }
   }, [tab.fileKey, status]);
 
-  // Edit tabs: put this tab's model into the shared editor.
-  useEffect(() => {
+  // Edit tabs: put this tab's model into the shared editor synchronously before paint
+  // and force-tokenize the visible viewport so frame 0 is always fully colored.
+  useLayoutEffect(() => {
     const editor = editorRef.current;
     const model = modelOf(tab.fileKey);
     if (tab.mode !== "edit" || !ready || !editor || !model) return;
     if (editor.getModel() !== model || shown.current !== tab.key) {
       if (shown.current && editor.getModel()) rememberViewState(shown.current, editor.saveViewState());
-      editor.setModel(model);
       const state = viewStateOf(tab.key);
+      const targetLine = state?.cursorState?.[0]?.position?.lineNumber ?? 1;
+      forceTokenizeVisible(model, targetLine);
+      editor.setModel(model);
       if (state) editor.restoreViewState(state);
       shown.current = tab.key;
     }
@@ -167,11 +177,27 @@ export default function EditorSurface({
   // A group that gets the keyboard while nothing holds the focus (the group
   // beside it just closed) puts the cursor back into its text.
   useEffect(() => {
-    if (!focused || !ready) return;
+    if (!focused || !ready || tab.mode === "rendered") return;
     const held = document.activeElement;
     if (held && held !== document.body) return;
     (tab.mode === "diff" ? diffRef.current?.getModifiedEditor() : editorRef.current)?.focus();
   }, [focused, ready, tab.mode]);
+
+  // Keep any side-by-side Markdown preview aligned with the source editor's top visible line.
+  useEffect(() => {
+    const editor = editorRef.current;
+    if (tab.mode !== "edit" || renderKind !== "markdown" || !ready || !editor) return;
+    const emit = () => {
+      const top = editor.getVisibleRanges()[0]?.startLineNumber;
+      if (top) publishSourceLine(tab.fileKey, top);
+    };
+    const listener = editor.onDidScrollChange((event) => {
+      if (event.scrollTopChanged) emit();
+    });
+    return () => listener.dispose();
+  }, [tab.fileKey, tab.mode, renderKind, ready]);
+
+  useDebugGutter(editorRef, tab, ready);
 
   // Follow mode: as many columns as the width fits, re-counted as it changes.
   useEffect(() => {
@@ -277,6 +303,8 @@ export default function EditorSurface({
         });
         diffRef.current = diff;
       }
+      forceTokenizeVisible(original, 1);
+      forceTokenizeVisible(modified, 1);
       diff.setModel({ original, modified });
       const right = diff.getModifiedEditor();
       watchers = watchCursor(right);
@@ -324,9 +352,30 @@ export default function EditorSurface({
       );
     }
     if (status === "ready") {
-      return rendered && renderKind && tab.mode === "edit" ? (
-        <RenderedPreview kind={renderKind} fileKey={tab.fileKey} workspaceId={tab.workspaceId} path={tab.path} />
-      ) : null;
+      if (!showRendered || !renderKind) return null;
+      const jumpToLine = (line: number) => {
+        if (tab.mode === "edit") {
+          onJumpToSource?.(tab.key, line);
+          return;
+        }
+        const state = useCodeEditorStore.getState();
+        const existingEdit = state.tabs.find((entry) => entry.fileKey === tab.fileKey && entry.mode === "edit");
+        state.openFile(tab.workspaceId, tab.path, {
+          mode: "edit",
+          group: existingEdit?.group,
+          preview: false,
+          line,
+        });
+      };
+      return (
+        <RenderedPreview
+          kind={renderKind}
+          fileKey={tab.fileKey}
+          workspaceId={tab.workspaceId}
+          path={tab.path}
+          onJumpToLine={jumpToLine}
+        />
+      );
     }
     if (status === "image" || status === "pdf" || status === "audio" || status === "video") {
       return <MediaViewer kind={status} workspaceId={tab.workspaceId} path={tab.path} onOpenExternally={external} />;
@@ -339,7 +388,7 @@ export default function EditorSurface({
     return <Notice message={fill(t("code_editor.load_failed"), { error: file?.error ?? "" })} />;
   })();
 
-  const showCode = ready && tab.mode === "edit";
+  const showCode = ready && tab.mode === "edit" && !showRendered;
   return (
     <div className="relative h-full min-h-0 w-full" data-testid="code-editor-surface" data-language={languageFor(tab.path)}>
       <div

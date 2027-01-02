@@ -1,6 +1,6 @@
 <#
 .SYNOPSIS
-    Provision a fully isolated, throwaway Personal Jarvis sandbox from a fresh
+    Provision a fully isolated, throwaway Dodaios sandbox from a fresh
     clone of the PUBLIC distribution repo -- so the maintainer experiences exactly
     what a stranger downloading from GitHub gets, WITHOUT touching the real
     install's config, data, or credentials.
@@ -76,7 +76,7 @@ if (-not $SandboxRoot -or $SandboxRoot.Trim() -eq "") {
     $SandboxRoot = (Join-Path (Split-Path $script:RepoRoot -Parent) "Jarvis-Sandbox")
 }
 
-Write-Step "Personal Jarvis -- isolated sandbox provisioner"
+Write-Step "Dodaios -- isolated sandbox provisioner"
 Write-Host ("  source : {0} (ref {1})" -f $RepoUrl, $Ref)
 Write-Host ("  target : {0}" -f $SandboxRoot)
 Write-Host ("  port   : {0}  (real app stays on 47821)" -f $Port)

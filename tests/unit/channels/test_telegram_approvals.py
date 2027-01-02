@@ -25,16 +25,25 @@ from dodaios.core.config import TelegramConfig
 from dodaios.notify.settings import NotifySettings
 
 
+@pytest.fixture(autouse=True)
+def _configured_owner(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("DODAIOS_TELEGRAM_OWNER_ID", "42")
+
+
 def _cfg(users: list[int] | None = None, chat_id: str = "") -> Any:
     telegram = TelegramConfig(allowed_user_ids=list(users or []), chat_id=chat_id)
     return SimpleNamespace(integrations=SimpleNamespace(telegram=telegram))
 
 
-def test_owner_chat_id_prefers_the_first_allowed_user() -> None:
+def test_owner_chat_id_uses_only_explicit_owner(monkeypatch: pytest.MonkeyPatch) -> None:
     assert owner_chat_id(_cfg([42, 7])) == 42
-    assert owner_chat_id(_cfg([], "99")) == 99
-    assert owner_chat_id(_cfg()) is None
-    assert owner_chat_id(SimpleNamespace()) is None
+    assert owner_chat_id(_cfg([], "99")) == 42
+    monkeypatch.delenv("DODAIOS_TELEGRAM_OWNER_ID")
+    assert owner_chat_id(_cfg([42], "42")) is None
+    local = SimpleNamespace(
+        integrations=SimpleNamespace(telegram=TelegramConfig(owner_user_id="42"))
+    )
+    assert owner_chat_id(local) == 42
 
 
 def test_callback_data_round_trips_within_telegram_limits() -> None:
@@ -144,7 +153,9 @@ async def test_a_decision_in_the_app_settles_the_telegram_message(tmp_path: Path
     _close(svc, sid)
 
 
-async def test_off_switch_and_missing_pieces_send_nothing(tmp_path: Path) -> None:
+async def test_off_switch_and_missing_pieces_send_nothing(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     svc, sid = _service(tmp_path)
     channel = _Channel()
     off = TelegramApprovalBridge(
@@ -155,6 +166,7 @@ async def test_off_switch_and_missing_pieces_send_nothing(tmp_path: Path) -> Non
     )
     off.listener(sid, make_event("approval_required", {"approval_id": "a1", "name": "x"}))
     await asyncio.sleep(0.02)
+    monkeypatch.delenv("DODAIOS_TELEGRAM_OWNER_ID")
     no_owner = TelegramApprovalBridge(
         svc, channel=lambda: channel, config=lambda: _cfg([]), settings=NotifySettings
     )
@@ -165,6 +177,25 @@ async def test_off_switch_and_missing_pieces_send_nothing(tmp_path: Path) -> Non
     no_channel.listener(sid, make_event("approval_required", {"approval_id": "a3", "name": "x"}))
     await asyncio.sleep(0.02)
     assert channel.sent == []
+
+
+async def test_missing_owner_cannot_resolve_approval(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    svc, sid = _service(tmp_path)
+    channel = _Channel()
+    bridge = TelegramApprovalBridge(
+        svc, channel=lambda: channel, config=lambda: _cfg([42]), settings=NotifySettings
+    )
+    bridge.install()
+    waiting, approval_id = await _open_card(svc, sid)
+    await asyncio.sleep(0.05)
+    monkeypatch.delenv("DODAIOS_TELEGRAM_OWNER_ID")
+    assert await bridge.on_callback(approval_id, "allow", 42) == "This request is no longer open."
+    assert await bridge.on_callback(approval_id, "allow", None) == "This request is no longer open."
+    assert not waiting.done()
+    waiting.cancel()
+    _close(svc, sid)
 
 
 # ---------------------------------------------------- the channel's own half
@@ -208,7 +239,9 @@ async def test_a_callback_query_reaches_the_bridge_and_edits_the_message() -> No
     query = SimpleNamespace(
         data="apr:a:abc",
         from_user=SimpleNamespace(id=42),
-        message=SimpleNamespace(text="Scout asks to run ls"),
+        message=SimpleNamespace(
+            text="Scout asks to run ls", chat=SimpleNamespace(id=42, type="private")
+        ),
         answer=AsyncMock(),
         edit_message_text=AsyncMock(),
     )
@@ -224,6 +257,29 @@ async def test_a_callback_query_reaches_the_bridge_and_edits_the_message() -> No
     )
     await ch._on_callback_query(SimpleNamespace(callback_query=other), None)  # noqa: SLF001
     other.edit_message_text.assert_not_awaited()
+
+
+@pytest.mark.parametrize(
+    ("user_id", "chat_id", "chat_type"),
+    [(7, 42, "private"), (None, 42, "private"), (42, -7, "group"), (42, 42, "channel")],
+)
+async def test_callback_rejects_other_users_and_nonprivate_chats(
+    user_id: int | None, chat_id: int, chat_type: str
+) -> None:
+    ch, _bot = _channel_with_bot()
+    callback = AsyncMock(return_value="Allowed from Telegram.")
+    ch.on_approval_callback = callback
+    query = SimpleNamespace(
+        data="apr:a:abc",
+        from_user=SimpleNamespace(id=user_id) if user_id is not None else None,
+        message=SimpleNamespace(chat=SimpleNamespace(id=chat_id, type=chat_type)),
+        answer=AsyncMock(),
+        edit_message_text=AsyncMock(),
+    )
+    await ch._on_callback_query(SimpleNamespace(callback_query=query), None)  # noqa: SLF001
+    callback.assert_not_awaited()
+    query.answer.assert_not_awaited()
+    query.edit_message_text.assert_not_awaited()
 
 
 # ---- the message itself: the owner's language, whole, who asks ----------------------------

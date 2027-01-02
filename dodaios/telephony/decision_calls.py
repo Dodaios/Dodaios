@@ -24,14 +24,20 @@ YES, NO, LATER = "yes", "no", "later"
 _LATER = (
     "later", "not now", "wait", "remind me", "snooze", "not yet",
     "später", "spaeter", "nicht jetzt", "nachher", "warte", "noch nicht", "gleich",  # i18n-allow: spoken German
+    "más tarde", "mas tarde", "luego", "ahora no", "espera", "todavía no",
+    "mais tarde", "depois", "agora não", "agora nao", "ainda não", "ainda nao",  # i18n-allow
 )
 _NO = (
     "no", "nope", "deny", "denied", "decline", "reject", "stop", "don't", "do not", "cancel",
     "nein", "ablehnen", "lehn", "nicht", "abbrechen", "auf keinen fall",  # i18n-allow: spoken German
+    "rechazar", "denegar", "cancelar", "de ninguna manera",
+    "não", "nao", "rejeitar", "recusar", "de forma alguma",  # i18n-allow
 )
 _YES = (
     "yes", "yeah", "yep", "sure", "ok", "okay", "allow", "approve", "go ahead", "do it",
     "confirm", "ja", "jawohl", "klar", "mach", "genehmigt", "erlaubt", "erlauben", "passt",
+    "sí", "si", "claro", "vale", "adelante", "aprobar", "aprobado", "permitir", "confirmar",
+    "sim", "força", "aprovar", "aprovado", "autorizar",  # i18n-allow
 )
 
 

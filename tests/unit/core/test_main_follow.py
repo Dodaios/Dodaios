@@ -26,7 +26,14 @@ def _identity(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
     monkeypatch.setenv("GIT_COMMITTER_EMAIL", "test@example.invalid")
     monkeypatch.setenv("GIT_CONFIG_NOSYSTEM", "1")
     # Long temp folders on Windows overflow MAX_PATH inside a bare repo's objects.
-    (tmp_path / "gitconfig").write_text("[core]\n\tlongpaths = true\n", encoding="utf-8")
+    # The real repository ignores compiled modules (.gitignore); these bare-bones
+    # checkouts get the same rule, so the modules an update compiles ahead are
+    # not read as leftovers of it.
+    (tmp_path / "gitignore").write_text("__pycache__/\n", encoding="utf-8")
+    (tmp_path / "gitconfig").write_text(
+        f"[core]\n\tlongpaths = true\n\texcludesFile = {(tmp_path / 'gitignore').as_posix()}\n",
+        encoding="utf-8",
+    )
     monkeypatch.setenv("GIT_CONFIG_GLOBAL", str(tmp_path / "gitconfig"))
 
 
@@ -511,6 +518,22 @@ def test_a_checkout_moved_by_somebody_else_is_rebuilt_and_restarted(
     assert status.reason == ""
 
 
+def test_bar_shell_change_waits_for_idle_without_rebuilding_the_frontend(
+    setup: tuple[Path, Path],
+) -> None:
+    app, other = setup
+    recorder = Recorder(idle=False)
+    follower = recorder.follower(app)
+    follower.tick()
+    _land(other, {"dodaios/ui/electron_shell/bar_chat.js": "void 0;\n"}, "change bar window")
+    _git(app, "pull", "-q", "--ff-only")
+    status = follower.tick()
+    assert status.restart_pending and recorder.restarts == 0 and recorder.builds == []
+    recorder.idle = True
+    follower.tick()
+    assert recorder.restarts == 1 and not status.restart_pending
+
+
 def test_an_outside_move_waits_for_idle_and_is_handled_once(setup: tuple[Path, Path]) -> None:
     app, other = setup
     recorder = Recorder(idle=False)
@@ -570,3 +593,145 @@ def test_a_changed_package_file_registers_the_plugins_again(
         ["install", "--quiet", "--no-deps", "-e", "."],
     ]
     assert status.restart_pending
+
+
+def _spaced(app: Path, recorder: Recorder, clock: list[float], gap_s: float) -> MainFollower:
+    """A follower of ``app`` that spaces its restarts by ``gap_s`` on a clock the test moves."""
+    return MainFollower(
+        app,
+        enabled=lambda: True,
+        idle=lambda: recorder.idle,
+        restart=recorder._restart,
+        processes=lambda: None,
+        restart_gap_s=lambda: gap_s,
+        clock=lambda: clock[0],
+    )
+
+
+def test_merges_inside_the_gap_are_fetched_and_loaded_by_one_restart(
+    setup: tuple[Path, Path],
+) -> None:
+    """Nine to sixteen restarts a day came from one restart per merge (2026-12-15)."""
+    app, other = setup
+    recorder = Recorder()
+    clock = [1_000.0]
+    follower = _spaced(app, recorder, clock, gap_s=1800.0)
+
+    for n, minute in enumerate((2, 9, 21), start=2):
+        clock[0] = 1_000.0 + minute * 60
+        _land(other, {"dodaios/core/a.py": f"A = {n}\n"}, f"feat: {n}")
+        status = follower.tick()
+        # The code is on disk at once; the restart is held.
+        assert status.last_subject == f"feat: {n}" and status.head == status.remote
+        assert status.restart_pending and recorder.restarts == 0
+        assert status.restart_not_before > 0
+
+    clock[0] = 1_000.0 + 29 * 60
+    follower.tick()
+    assert recorder.restarts == 0
+
+    clock[0] = 1_000.0 + 30 * 60
+    status = follower.tick()
+    assert recorder.restarts == 1 and not status.restart_pending
+    assert status.restart_not_before == 0.0
+
+
+def test_a_restart_past_the_gap_still_waits_until_nothing_would_be_lost(
+    setup: tuple[Path, Path],
+) -> None:
+    app, other = setup
+    recorder = Recorder(idle=False)
+    clock = [0.0]
+    follower = _spaced(app, recorder, clock, gap_s=600.0)
+    _land(other, {"dodaios/core/a.py": "A = 2\n"}, "feat: two")
+    clock[0] = 900.0
+    status = follower.tick()
+    assert status.restart_pending and recorder.restarts == 0
+    assert status.restart_not_before == 0.0  # held by the running work, not by the gap
+    recorder.idle = True
+    follower.tick()
+    assert recorder.restarts == 1
+
+
+def test_a_gap_of_zero_or_one_that_cannot_be_read_restarts_at_once(
+    setup: tuple[Path, Path],
+) -> None:
+    app, other = setup
+    recorder = Recorder()
+    clock = [0.0]
+    _land(other, {"dodaios/core/a.py": "A = 2\n"}, "feat: two")
+    _spaced(app, recorder, clock, gap_s=0.0).tick()
+    assert recorder.restarts == 1
+
+    def unreadable() -> float:
+        raise OSError("the configuration is being written")
+
+    _land(other, {"dodaios/core/a.py": "A = 3\n"}, "feat: three")
+    follower = MainFollower(
+        app,
+        enabled=lambda: True,
+        idle=lambda: True,
+        restart=recorder._restart,
+        processes=lambda: None,
+        restart_gap_s=unreadable,
+    )
+    follower.tick()
+    assert recorder.restarts == 2
+
+
+def test_the_restart_gap_setting_defaults_to_half_an_hour_and_is_read_in_seconds(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from types import SimpleNamespace
+
+    from dodaios.core.config import AgenticIdeConfig
+    from dodaios.ui.web.server_parts import background
+
+    assert AgenticIdeConfig().follow_main_restart_gap_minutes == 30.0
+    monkeypatch.setattr(
+        "dodaios.core.config.load_config",
+        lambda: SimpleNamespace(agentic_ide=SimpleNamespace(follow_main_restart_gap_minutes=45.0)),
+    )
+    assert background._follow_main_restart_gap_s() == 2700.0
+
+
+def test_changed_modules_are_compiled_before_the_restart_that_loads_them(
+    setup: tuple[Path, Path],
+) -> None:
+    import importlib.util
+
+    app, other = setup
+    _land(
+        other,
+        {
+            "dodaios/core/a.py": "A = 2\n",
+            "dodaios/core/new_module.py": "NEW = True\n",
+            "tests/test_a.py": "def test_a():\n    assert True\n",
+        },
+        "feat: new code",
+    )
+    recorder = Recorder(idle=False)
+
+    status = recorder.follower(app).tick()
+
+    # Not restarted yet (the app is in use), and the new modules are already compiled.
+    assert status.restart_pending and recorder.restarts == 0
+    for rel in ("dodaios/core/a.py", "dodaios/core/new_module.py"):
+        assert Path(importlib.util.cache_from_source(str(app / rel))).is_file(), rel
+    # Test code is not what a start imports.
+    assert not Path(importlib.util.cache_from_source(str(app / "tests/test_a.py"))).exists()
+
+
+def test_a_module_the_update_removed_does_not_stop_the_update(setup: tuple[Path, Path]) -> None:
+    app, other = setup
+    (other / "dodaios/core/a.py").unlink()
+    _write(other, "dodaios/core/b.py", "B = 1\n")
+    _git(other, "add", "-A")
+    _git(other, "commit", "-q", "-m", "refactor: a becomes b")
+    _git(other, "push", "-q")
+
+    status = Recorder(idle=False).follower(app).tick()
+
+    assert status.reason == "" and status.restart_pending
+    assert not (app / "dodaios/core/a.py").exists()
+    assert (app / "dodaios/core/b.py").is_file()

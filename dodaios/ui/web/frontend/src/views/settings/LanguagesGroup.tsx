@@ -3,16 +3,20 @@ import {
   useT,
   useUiLanguage,
   useReplyLanguage,
+  useSubtitleLanguage,
   useSttLanguage,
   useSttLanguageOptions,
   setUiLanguage,
   setReplyLanguage,
+  setSubtitleLanguage,
   setSttLanguage,
   hydrateReplyLanguage,
+  hydrateSubtitleLanguage,
   hydrateUiLanguage,
   hydrateSttLanguage,
   type UiLanguage,
   type ReplyLanguage,
+  type SubtitleLanguage,
 } from "@/i18n";
 import { LanguageSelect } from "@/components/ui/language-select";
 import {
@@ -24,7 +28,8 @@ import {
 } from "@/views/settings/SettingsLayout";
 
 const UI_OPTIONS: UiLanguage[] = ["en", "de", "es", "zh", "pt"];
-const REPLY_OPTIONS: ReplyLanguage[] = ["auto", "en", "de", "es", "pt"];
+const REPLY_OPTIONS: ReplyLanguage[] = ["auto", "en", "de", "es", "pt", "fr"];
+const SUBTITLE_OPTIONS: SubtitleLanguage[] = ["same", "en", "de", "es", "pt", "fr", "zh"];
 
 /**
  * "Languages" section of the General settings page: interface language,
@@ -35,6 +40,7 @@ export function LanguagesGroup() {
   const t = useT();
   const ui = useUiLanguage();
   const reply = useReplyLanguage();
+  const subtitle = useSubtitleLanguage();
   const stt = useSttLanguage();
   // The accepted set comes from the backend (hydrated below), never a copy kept
   // here — a second list would drift the first time a language is added (AP-4).
@@ -47,6 +53,7 @@ export function LanguagesGroup() {
   // now, so a voice/Control-API change is shown and the choice survives restart).
   useEffect(() => {
     void hydrateReplyLanguage();
+    void hydrateSubtitleLanguage();
     void hydrateUiLanguage();
     void hydrateSttLanguage();
   }, []);
@@ -102,6 +109,23 @@ export function LanguagesGroup() {
                 value: code,
                 label: t(`languages_view.options.${code}.label`),
                 description: t(`languages_view.reply_options.${code}`),
+              }))}
+            />
+          }
+        />
+        <SettingsRow
+          title={t("languages_view.subtitle_section")}
+          description={t("languages_view.subtitle_hint")}
+          control={
+            <SettingsSelect
+              value={subtitle}
+              onValueChange={(code) => setSubtitleLanguage(code as SubtitleLanguage)}
+              ariaLabel={t("languages_view.subtitle_section")}
+              testId="subtitle-language"
+              options={SUBTITLE_OPTIONS.map((code) => ({
+                value: code,
+                label: t(`languages_view.options.${code}.label`),
+                description: t(`languages_view.subtitle_options.${code}`),
               }))}
             />
           }

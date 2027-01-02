@@ -27,6 +27,7 @@ from typing import Any, Final
 
 from dodaios.core.protocols import ExecutionContext, ToolResult
 from dodaios.nodes import live, refresh
+from dodaios.nodes.gaps import gaps, named, unfinished
 from dodaios.nodes.kinds import kind_of
 from dodaios.nodes.look import MAX_SLIDES, LookError, look
 from dodaios.nodes.model import Node
@@ -112,6 +113,20 @@ _CHECK_IT: Final[str] = (
     "the pictures; fix what is weak with 'update' and look again. ('look' is valid "
     "even if a copy of this tool's schema from earlier in the conversation lacks it.)"
 )
+#: What a write tells the model while places of the node are still empty. A
+#: skeleton that is never filled looked like a finished node everywhere (a deck
+#: of a title slide and a blank one, 3 Dec 2026): each write now names what is
+#: left, and only a node with nothing empty is told to be looked at.
+_FILL_IT: Final[str] = (
+    "Still empty: {left}. Fill that with 'update' and 'changes' (a section, a slide or a "
+    "few rows per call) before you answer. Nobody else is building this node: until you "
+    "fill it, it is unfinished, and the person sees it marked as unfinished."
+)
+#: What the write that fills the last empty place adds.
+_NOW_LOOK: Final[str] = (
+    "Nothing is left empty. Now call 'look' and judge the pictures; fix what is weak "
+    "with 'update' and look again before you answer."
+)
 #: What a look asks the model to judge in its pictures.
 _JUDGE_IT: Final[str] = (
     "Judge each picture as the audience will see it. Weak means: not for the audience or "
@@ -159,7 +174,17 @@ def _summary(node: Node, refreshing: bool) -> dict[str, Any]:
         "kept_current": bool(node.track),
         "refreshing": refreshing,
         "every_minutes": node.every_minutes,
+        **({"still_empty": list(left)} if (left := unfinished(node)) else {}),
     }
+
+
+def _node_job(node: Node) -> str:
+    """The ledger id of a node's build: one job per node, found again by any write."""
+    return jobs.job_id_for("artifact", f"node:{node.id}")
+
+
+def _done_line(node: Node) -> str:
+    return f"Node of type {node.type}."
 
 
 def _overview() -> str:
@@ -449,15 +474,17 @@ class NodeTool:
                 # The node exists either way; the person hears that it will not refresh.
                 refresh_error = str(exc)
                 log.warning("node %s: refresh not scheduled: %s", node.id, exc)
-        # Written synchronously, so the job is already done; the ledger lists the node.
+        # Written synchronously: the job is done unless places are still empty (a
+        # skeleton to be filled), which the write that fills the last one ends.
+        left = gaps(node.type, node.spec)
         job_id = jobs.start(
-            "artifact", ctx=ctx, title=node.title, target=f"node:{node.id}",
-            meta={"node_id": node.id},
+            "artifact", job_id=_node_job(node), ctx=ctx, title=node.title,
+            target=f"node:{node.id}", meta={"node_id": node.id},
         )
         jobs.finish(
             job_id,
-            "done" if not refresh_error else "blocked",
-            summary=f"Node of type {node.type}."
+            "done" if not refresh_error and not left else "blocked",
+            summary=(f"Unfinished, still empty: {named(left)}." if left else _done_line(node))
             + (f" It cannot refresh yet: {refresh_error}" if refresh_error else ""),
             result_ref=f"artifact:{node.visual_id}",
         )
@@ -478,10 +505,11 @@ class NodeTool:
             if shown
             else "It is in the Nodes section (no card could be posted)"
         )
+        then = _FILL_IT.format(left=named(left)) if left else _CHECK_IT
         return ToolResult(
             True,
             jobs.with_job_id(
-                f"{made} {where}. {_CHECK_IT} Answer briefly; do not repeat its content.",
+                f"{made} {where}. {then} Answer briefly; do not repeat its content.",
                 job_id, ctx,
             ),
         )
@@ -507,9 +535,11 @@ class NodeTool:
         except OSError as exc:  # the page file went away: said to the model, logged
             log.warning("node look %s: page unreadable: %s", node.id, exc)
             return ToolResult(False, "", f"The page of node {node.id} could not be read: {exc}")
+        left = gaps(node.type, node.spec)
+        empty = f"{_FILL_IT.format(left=named(left))} " if left else ""
         return ToolResult(
             True,
-            f"{line} {_JUDGE_IT}",
+            f"{empty}{line} {_JUDGE_IT}",
             artifacts=tuple(
                 {"type": "image", "mime": "image/jpeg", "data": data} for data in pictures
             ),
@@ -556,9 +586,16 @@ class NodeTool:
             )
         if updated.title != node.title:
             done.append(f"renamed from '{node.title}'")
+        left = gaps(updated.type, updated.spec)
+        then = ""
+        if left:
+            then = " " + _FILL_IT.format(left=named(left))
+        elif gaps(node.type, node.spec):
+            then = " " + _NOW_LOOK
+            jobs.finish(_node_job(updated), "done", summary=_done_line(updated))
         return ToolResult(
             True,
-            f"Node '{updated.title}' is now version {updated.version}: {', '.join(done)}.",
+            f"Node '{updated.title}' is now version {updated.version}: {', '.join(done)}.{then}",
         )
 
     async def _get(self, node: Node) -> ToolResult:

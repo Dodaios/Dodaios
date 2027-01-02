@@ -46,7 +46,7 @@ export function LockButton({
       disabled={lock.busy}
       title={t("self_improvement.locks.effect")}
       aria-label={fill(t(lock.locked ? "self_improvement.locks.unlock_named" : "self_improvement.locks.lock_named"), {
-        name: lock.name,
+        lock: lock.name,
       })}
       onClick={(event) => {
         event.stopPropagation();

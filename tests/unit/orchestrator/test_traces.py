@@ -185,15 +185,22 @@ def test_the_mcp_header_names_the_span_but_a_turn_in_flight_wins() -> None:
 def test_the_harness_puts_the_turn_span_next_to_the_session_header(monkeypatch) -> None:
     from dodaios.agent_chat import dodaios_harness as h
 
-    monkeypatch.setattr(h, "endpoint", lambda: "http://127.0.0.1:1/mcp")
+    monkeypatch.setattr(h, "endpoint", lambda: "http://127.0.0.1:1/api/control/assistant-tools/")
     monkeypatch.setattr(h, "control_key", lambda: "k")
     token = current_chat_turn.set(_turn("turn-9", session="sess"))
     try:
-        config = json.loads(h.mcp_config_json("sess"))
+        local = next(iter(json.loads(h.mcp_config_json("sess"))["mcpServers"].values()))
+        assert local["type"] == "stdio"
+        assert "--session" in local["args"] and "sess" in local["args"]
+        assert "--span" in local["args"] and "turn-9" in local["args"]
+        other_local = next(iter(json.loads(h.mcp_config_json("another"))["mcpServers"].values()))
+        assert "--span" not in other_local["args"]
+
+        config = json.loads(h.mcp_config_json("sess", remote=True))
         headers = next(iter(config["mcpServers"].values()))["headers"]
         assert headers[h.HEADER_NAME] == "sess"
         assert headers[h.SPAN_HEADER_NAME] == "turn-9"
-        other = json.loads(h.mcp_config_json("another"))
+        other = json.loads(h.mcp_config_json("another", remote=True))
         assert h.SPAN_HEADER_NAME not in next(iter(other["mcpServers"].values()))["headers"]
     finally:
         current_chat_turn.reset(token)

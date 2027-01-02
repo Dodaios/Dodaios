@@ -117,10 +117,11 @@ def _engine_from_state(state: Any) -> TeamThreads | None:
         data_dir = Path(getattr(getattr(cfg, "memory", None), "data_dir", None) or "data")
 
         def language(task: str) -> str:
-            from dodaios.core.turn_language import resolve_output_language
+            from dodaios.core.turn_language import resolve_conversation_language
 
-            return resolve_output_language(
-                getattr(getattr(cfg, "brain", None), "reply_language", "auto"), "", task
+            live_cfg = getattr(state, "config", None) or cfg
+            return resolve_conversation_language(
+                getattr(getattr(live_cfg, "brain", None), "reply_language", "auto"), "", task
             )
 
         engine = TeamThreads(
@@ -229,17 +230,30 @@ def _model_options(row: dict[str, Any]) -> list[dict[str, Any]]:
 
     Models hidden on the API Keys page stay out, as in the composer.
     """
+    from dodaios.agent_chat.effort import default_effort_for_model
+
     hidden = set(row.get("hidden_models") or [])
+    row_efforts = _efforts(row.get("effort_levels"))
+    provider_id = str(row.get("id") or "")
     options = []
     for model in row.get("curated_models") or []:
         model_id = str(model.get("id") or "")
         if not model_id or model_id in hidden:
             continue
+        opt_efforts = _efforts(model.get("efforts"))
+        effective_ladder = opt_efforts if "efforts" in model else row_efforts
+        resolved_default = default_effort_for_model(
+            provider_id,
+            model_id,
+            effective_ladder,
+            explicit=str(model.get("default_effort") or ""),
+        )
         options.append(
             {
                 "id": model_id,
                 "label": str(model.get("label") or model_id),
-                "efforts": _efforts(model.get("efforts")),
+                "efforts": opt_efforts,
+                "default_effort": resolved_default,
             }
         )
     return options

@@ -9,7 +9,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 
-import { AgentAccountsPanel } from "@/components/AgentAccountsPanel";
+import { AgentAccountsPanel, LoginFlowBox } from "@/components/AgentAccountsPanel";
 import {
   type LoginFlowState,
   createAgentAccount,
@@ -371,5 +371,19 @@ describe("AgentAccountsPanel", () => {
     } as never);
     render(<AgentAccountsPanel />);
     await waitFor(() => expect(screen.getByText("acme")).toBeTruthy());
+  });
+
+  it("masks a Devin manual token and clears it before submission completes", async () => {
+    let finish!: (state: LoginFlowState) => void;
+    vi.mocked(submitLoginFlowCode).mockImplementation(() => new Promise((resolve) => { finish = resolve; }));
+    render(<LoginFlowBox flow={flowState({ platform: "devin", account_id: "devin:default" })}
+      onFlow={vi.fn()} onClose={vi.fn()} onRetry={vi.fn()} onFallback={vi.fn()} />);
+    const input = screen.getByPlaceholderText("Paste the code from the browser here") as HTMLInputElement;
+    expect(input.type).toBe("password");
+    fireEvent.change(input, { target: { value: "secret-token" } });
+    fireEvent.click(screen.getByText("Confirm code"));
+    expect(input.value).toBe("");
+    expect(submitLoginFlowCode).toHaveBeenCalledWith("flow-1", "secret-token");
+    finish(flowState({ platform: "devin", status: "verifying" }));
   });
 });

@@ -107,13 +107,11 @@ LINES: Final[tuple[StandingLine, ...]] = (
         "BRIEF_LINE",
         "lead.brief_line",
         "brief",
-        "Its wordings differ only in the look-up before the brief (asked for, asked for in "
-        "fewer words, not asked for). Its effect is the files the brief names and how long "
-        "the brief is, which the brief check scores. The rest of the line (the outcome first, "
-        "a done the agent can check, the git default, the real limits) is the same in every "
-        "wording because nothing measures it; for that reason the line is never dropped "
-        "whole.",
-        wordings=("BRIEF_LINE", "BRIEF_LINE_SHORT_LOOK", "BRIEF_LINE_NO_LOOK"),
+        "Its wordings compare the lean shipped direct line (0), an optional look-up hint "
+        "(1), an ultra-minimal safety/shipping reminder (2), and dropping the per-message "
+        "brief line completely (3), scored by the brief benchmark domain.",
+        before="DRAFT_CARD_LINE",
+        wordings=("BRIEF_LINE", "BRIEF_LINE_SHORT_LOOK", "BRIEF_LINE_NO_LOOK", "BRIEF_LINE_OFF"),
     ),
     StandingLine(
         "EFFORT_LINE",
@@ -126,6 +124,13 @@ LINES: Final[tuple[StandingLine, ...]] = (
         "",
         "",
         "It shapes the reply (length, headings, lists). The first move does not show it.",
+    ),
+    StandingLine(
+        "DRAFT_CARD_LINE",
+        "",
+        "",
+        "It tells the assistant to render outbound drafts as inline editable jarvis-draft "
+        "cards instead of creating silent remote drafts or plain prose.",
     ),
     StandingLine(
         "QUESTION_CARD_LINE",
@@ -204,8 +209,14 @@ def apply(message: str, on: Mapping[str, Any]) -> str | None:
         if line.wordings:
             texts = line.texts()
             want = texts[_wording(line, wanted)]
-            present = next((text for text in texts if text in out), None)
+            present = next((text for text in texts if text and text in out), None)
             if present is None:
+                if not want:
+                    continue  # already absent and wanted absent
+                anchor = _harness(line.before)() if line.before else ""
+                if anchor and anchor in out:
+                    out = out.replace(anchor, want + anchor, 1)
+                    continue
                 if want == texts[0]:
                     continue  # nothing to change: the message stays as recorded
                 return None

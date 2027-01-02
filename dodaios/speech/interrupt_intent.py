@@ -61,8 +61,9 @@ INTERRUPT_REDIRECT: Final[str] = "redirect"
 # Kept generous: a hesitation sound ("ähm") reaches us  # i18n-allow: STT output
 # spelled a dozen different ways, and a filler is never evidence either way.
 _FILLER: Final[str] = (
-    r"(?:okay|okey|ok|oke|hey|hallo|jarvis|bitte|please|por\s+favor|vale|oye|"
-    r"äh+m?|ah+|eh+|uh+|um+|hm+|mhm|also|na|pues|bueno|so)"  # i18n-allow: STT fillers
+    r"(?:okay|okey|ok|oke|hey|hallo|jarvis|bitte|please|por\s+favor|"  # i18n-allow: fillers
+    r"vale|oye|olha|pronto|"  # i18n-allow: fillers
+    r"äh+m?|ah+|eh+|uh+|um+|hm+|mhm|also|na|pues|bueno|pois|so)"  # i18n-allow: STT fillers
 )
 
 # Unambiguous "abandon what you are doing" tokens. Strong enough that the user
@@ -116,6 +117,15 @@ _HARD_STOP_PATTERNS: Final[tuple[str, ...]] = (
     r"deja\s+eso",  # i18n-allow
     r"no\s+importa",  # i18n-allow
     r"mejor\s+no",  # i18n-allow
+    # --- Portuguese ------------------------------------------------------ #
+    r"espera(?:\s+(?:a(?:í|i)|um\s+(?:segundo|momento|pouco)))?",  # i18n-allow
+    r"um\s+(?:segundo|momento)",  # i18n-allow
+    r"cancela(?:\s+(?:isso|isto))?",  # i18n-allow
+    r"cancelar",  # i18n-allow
+    r"esquece(?:\s+(?:isso|isto))?",  # i18n-allow
+    r"deixa\s+(?:l(?:á|a)|para\s+l(?:á|a)|estar)",  # i18n-allow
+    r"n(?:ã|a)o\s+interessa",  # i18n-allow
+    r"melhor\s+n(?:ã|a)o",  # i18n-allow
 )
 
 # Bare negations. A genuine stop when they are the WHOLE utterance, ordinary
@@ -127,6 +137,7 @@ _SOFT_STOP_PATTERNS: Final[tuple[str, ...]] = (
     r"no",
     r"nope",
     r"nah",
+    r"n(?:ã|a)o",  # i18n-allow
 )
 
 _HARD_STOP: Final[str] = "|".join(_HARD_STOP_PATTERNS)
@@ -154,7 +165,7 @@ _ANY_LEAD_RE: Final[re.Pattern[str]] = re.compile(
 )
 # Trailing politeness that must not turn a pure stop into a redirect.
 _TAIL_RE: Final[re.Pattern[str]] = re.compile(
-    rf"^(?:[\s,.!?…]|{_FILLER}|danke|thanks|thank\s+you|gracias)*$",  # i18n-allow
+    rf"^(?:[\s,.!?…]|{_FILLER}|danke|thanks|thank\s+you|gracias|obrigad[oa])*$",  # i18n-allow
     re.IGNORECASE,
 )
 
@@ -171,7 +182,8 @@ _CORRECTION_RE: Final[re.Pattern[str]] = re.compile(
     r"i\s+(?:meant|mean|said|wanted)|"
     r"actually|instead|rather|make\s+it|"
     r"quer(?:í|i)a\s+decir|quiero\s+decir|"  # i18n-allow
-    r"en\s+realidad|m(?:á|a)s\s+bien|mejor"  # i18n-allow
+    r"en\s+realidad|m(?:á|a)s\s+bien|mejor|"  # i18n-allow
+    r"queria\s+dizer|quero\s+dizer|em\s+vez\s+disso|na\s+verdade|antes"  # i18n-allow
     r")\b",
     re.IGNORECASE,
 )

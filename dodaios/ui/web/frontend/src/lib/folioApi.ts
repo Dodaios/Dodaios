@@ -12,6 +12,9 @@
  * older or younger than this page never takes the page down.
  */
 
+import { normalizeDiff, type FolioDiff, type FolioDiffCommit, type FolioDiffFile } from "./folioDiff";
+export { normalizeDiff, type FolioDiff, type FolioDiffCommit, type FolioDiffFile };
+
 /** 1: proposals wait for the person. 2: runs alone up to a pull request. 3: runs alone to main. */
 export type FolioMode = 1 | 2 | 3;
 export type FolioLevel = 1 | 2 | 3 | 4;
@@ -82,6 +85,7 @@ export type ProposalState =
   | "closed"
   /** The coding agent changed nothing and said why. */
   | "declined"
+  | "superseded"
   | "discarded";
 
 export interface FolioProposal {
@@ -123,8 +127,13 @@ export interface FolioPullRequest {
   number: number;
   url: string;
   draft: boolean;
-  /** The checks' state in the backend's own word; "" when there are none. */
+  /** What the checks on the head commit say: passing | failing | running | pending | none.
+   *  Only "passing" is a pass; older runs may still carry another word. */
   checks: string;
+  /** The commit the checks ran on (12 characters). */
+  checked?: string;
+  /** Where a click on the checks goes: the failing or running run first. */
+  checks_url?: string;
 }
 
 export interface FolioJournalLine {
@@ -151,6 +160,11 @@ export interface FolioRun {
   agent_id: string;
   /** How often the assistant had to push the agent on. */
   nudges: number;
+  /**
+   * The review facts and the journal: what the detail of work in hand or in
+   * review shows. A settled run is an entry of the history and comes without
+   * them; `normalizeRun` leaves them empty then.
+   */
   tests: string;
   changed: string[];
   summary: string;
@@ -159,6 +173,11 @@ export interface FolioRun {
   started_ms: number;
   updated_ms: number;
   note: string;
+}
+
+/** A settled run a kind of work names that the page's window of runs lacks, with the title of its work. */
+export interface FolioNamedRun extends FolioRun {
+  title: string;
 }
 
 export interface FolioCheck {
@@ -192,6 +211,25 @@ export interface FolioProgress {
   before: { clean: number; of: number } | null;
 }
 
+/** How a settled run is counted in the record. */
+export type CellOutcome = "clean" | "corrected" | "closed" | "failed" | "declined";
+
+/** One of a cell's last settled runs: enough to draw it as a mark that opens the run. */
+export interface FolioCellRun {
+  id: string;
+  outcome: CellOutcome;
+  /** When the run came to its end; 0 when the backend does not say. */
+  at_ms: number;
+}
+
+/**
+ * What the backend says about a cell beyond its counts: it is losing ground
+ * (its recent runs went worse than the ones before, under the backend's rule)
+ * or it rests (Folio starts none of this work by itself for a while). Empty
+ * until the backend reports one; the page never works either out itself.
+ */
+export type CellStanding = "" | "losing" | "resting";
+
 /** One kind of work in a project (a source, a kind, a level) and how its runs ended. */
 export interface FolioCell {
   source: ProposalSource;
@@ -212,6 +250,9 @@ export interface FolioCell {
   /** At least four of its last five runs merged unchanged. */
   mastered: boolean;
   progress: FolioProgress;
+  /** Its last settled runs, the newest first, five at most. */
+  last: FolioCellRun[];
+  standing: CellStanding;
 }
 
 /** A source the assistant starts nothing from by itself for a while. */
@@ -230,6 +271,8 @@ export interface FolioSourceRecord {
   declined: number;
   discarded: number;
   merged: number;
+  /** When one of its proposals last changed: the time of its row; 0 when the backend does not say. */
+  at_ms: number;
   rest: FolioRest | null;
 }
 
@@ -242,7 +285,12 @@ export interface FolioRecord {
 
 /** `level`: reach the next level. `source`: propose better work. `nudges`: need fewer follow-up orders. */
 export type GoalKind = "level" | "source" | "nudges";
-export type GoalState = "open" | "met" | "missed";
+/**
+ * `open`, then one end: `met`, `met_at_a_cost` (the target was reached while a guardrail fell),
+ * `missed`, `given_up` (its window can no longer be filled) or `superseded` (another goal
+ * replaced it).
+ */
+export type GoalState = "open" | "met" | "met_at_a_cost" | "missed" | "given_up" | "superseded";
 
 /** How much of a goal's window is in (`counted`) and what its metric stands at (`value`). */
 export interface FolioGoalNumbers {
@@ -250,7 +298,66 @@ export interface FolioGoalNumbers {
   value: number;
 }
 
-/** A measurable goal the assistant set itself. Its target never changes after it was opened. */
+/** Why a goal was opened: the kind of observation and the runs or proposals behind it. */
+export interface FolioGoalTrigger {
+  /** `below_top_level`, `unwanted_proposals`, `many_follow_ups`; "" for a goal from before. */
+  kind: string;
+  runs: string[];
+  proposals: string[];
+}
+
+/**
+ * What the assistant expected when it opened the goal, from counts only: "expects `value` of
+ * `span`; so far here `so_far.value` of `so_far.counted`". Written once, never changed.
+ */
+export interface FolioGoalPrediction {
+  /** The goal's metric expected over its window; null when `too_few`. */
+  value: number | null;
+  span: number;
+  /** The record it was counted from. */
+  so_far: FolioGoalNumbers;
+  /** The record held fewer than `needed`: too few to say. */
+  too_few: boolean;
+  needed: number;
+}
+
+/** A metric that must not get worse while the goal is open. */
+export interface FolioGoalGuardrail {
+  /** `clean_runs`, `started_proposals` (must not fall) or `median_nudges` (must not rise). */
+  metric: string;
+  /** What it stood at over the last `span` before the goal. */
+  baseline: FolioGoalNumbers;
+  /** What it stands at over the goal's window; for a goal that ended, what it ended at. */
+  reading: FolioGoalNumbers;
+  /** The window is full and the metric is worse than its baseline. */
+  fell: boolean;
+  /** The baseline held fewer than the window, so the guardrail is not judged. */
+  too_few: boolean;
+}
+
+/** A goal or a lesson a goal came from. */
+export interface FolioGoalParent {
+  kind: "goal" | "lesson";
+  id: string;
+}
+
+/** Why a goal ended. `code` is "" while it is open and for a goal from before. */
+export interface FolioGoalReason {
+  /**
+   * `target_met`, `target_missed`, `guardrail_fell`, `project_off`, `project_gone`,
+   * `source_off`, `level_fell`.
+   */
+  code: string;
+  /** With `guardrail_fell`: the metrics that fell. */
+  guardrails: string[];
+  /** With `level_fell`: the id of the goal that replaced this one. */
+  by: string;
+}
+
+/**
+ * A measurable goal the assistant set itself, held as a bet. Its target, prediction and
+ * guardrails never change after it was opened.
+ */
 export interface FolioGoal {
   id: string;
   project: string;
@@ -268,6 +375,57 @@ export interface FolioGoal {
   progress: FolioGoalNumbers;
   opened_ms: number;
   settled_ms: number;
+  trigger: FolioGoalTrigger;
+  /** Null for a goal from before goals held a prediction. */
+  prediction: FolioGoalPrediction | null;
+  guardrails: FolioGoalGuardrail[];
+  parents: FolioGoalParent[];
+  reason: FolioGoalReason;
+}
+
+export type CapabilityState = "current" | "stale";
+export type CapabilityEvidenceKind = "command" | "route" | "setting" | "page" | "doc" | "file";
+
+/** Where a capability shows in the repository: a declaration in a file, or the file itself. */
+export interface FolioCapabilityEvidence {
+  kind: CapabilityEvidenceKind;
+  /** The file, relative to the repository root. */
+  path: string;
+  /** The route, command, setting or heading as the file declares it; "" for a whole file. */
+  text: string;
+  /** It was not found at the revision the map was last checked at. */
+  gone: boolean;
+}
+
+/** One thing a user can get done with the project today. */
+export interface FolioCapability {
+  id: string;
+  project: string;
+  /** The job in one sentence, in the user's words. */
+  job: string;
+  /** The part of the product it belongs to. */
+  area: string;
+  /** `stale`: none of its evidence was found at the last checked revision. */
+  state: CapabilityState;
+  /** The person worded or confirmed it; a rebuild leaves it alone. */
+  edited: boolean;
+  /** The last revision its evidence was seen at. */
+  revision: string;
+  evidence: FolioCapabilityEvidence[];
+}
+
+/** The capability map of one project that is switched on. */
+export interface FolioCapabilityMap {
+  project: string;
+  /** The revision the map was last checked at; "" before the first look. */
+  revision: string;
+  /** False while reachable surfaces still wait to be sorted into jobs: the list is a part. */
+  complete: boolean;
+  /** How many of the collected surfaces were sorted so far. */
+  surfaces: { sorted: number; of: number };
+  /** How many of the listed entries are stale. */
+  stale: { count: number; of: number };
+  entries: FolioCapability[];
 }
 
 export interface FolioStatus {
@@ -280,7 +438,28 @@ export interface FolioStatus {
   seat: string;
 }
 
+export interface Investigation {
+  id: string;
+  project: string;
+  question: string;
+  state: string;
+  why: string;
+  finding: string;
+  next: string;
+  review: string;
+  revision: string;
+  proposal: string;
+  options: string[];
+  references: {ref: string; quote: string}[];
+  unread: string[];
+  result: {before: number; after: number; improved: boolean; path: string; head: string} | null;
+}
+
 export interface FolioOverview {
+  investigations?: Investigation[];
+  research_wait?: string;
+  /** Per project that is switched on: what it can do today. Read-only; `normalizeOverview` always sets it. */
+  capabilities?: FolioCapabilityMap[];
   paused: boolean;
   /** The person has not confirmed the choice of projects yet. */
   first_visit: boolean;
@@ -291,28 +470,22 @@ export interface FolioOverview {
   syncing: boolean;
   status: FolioStatus;
   projects: FolioProject[];
+  /** The newest proposals. */
   proposals: FolioProposal[];
+  /** The newest runs: the list, its history a whole slice of them. */
   runs: FolioRun[];
+  /**
+   * Apart from `runs`: every run a kind of work names among its last ones
+   * (`FolioCell.last`) that `runs` lacks, however old. The list does not show
+   * them; a kind of work's detail opens them. `normalizeOverview` always sets it.
+   */
+  named_runs?: FolioNamedRun[];
   checks: FolioCheck[];
   lessons: FolioLesson[];
   /** Per project that is switched on: what the assistant knows about its own work there. */
   record: FolioRecord[];
   /** The goals the assistant set itself, open and settled, of the projects that are switched on. */
   goals: FolioGoal[];
-}
-
-export interface FolioDiffFile {
-  path: string;
-  status: string;
-  additions: number;
-  deletions: number;
-}
-
-export interface FolioDiff {
-  files: FolioDiffFile[];
-  /** One unified diff over every file. */
-  patch: string;
-  truncated: boolean;
 }
 
 // ------------------------------------------------------------------ reading
@@ -458,7 +631,17 @@ function normalizeRun(raw: Partial<FolioRun>): FolioRun {
     stage: (text(raw.stage) || "worktree") as RunStage,
     branch: text(raw.branch),
     host: raw.host === "github" ? "github" : "local",
-    pr: pr ? { number: count(pr.number), url: text(pr.url), draft: Boolean(pr.draft), checks: text(pr.checks) } : null,
+    pr: pr
+      ? {
+          number: count(pr.number),
+          url: text(pr.url),
+          draft: Boolean(pr.draft),
+          checks: text(pr.checks),
+          // Older runs carry neither: left out, not filled in.
+          ...(pr.checked ? { checked: text(pr.checked) } : {}),
+          ...(pr.checks_url ? { checks_url: text(pr.checks_url) } : {}),
+        }
+      : null,
     thread: text(raw.thread),
     provider: text(raw.provider),
     agent_id: text(raw.agent_id),
@@ -500,6 +683,18 @@ function normalizeProgress(raw: Partial<FolioProgress>): FolioProgress {
   };
 }
 
+const CELL_OUTCOMES: readonly CellOutcome[] = ["clean", "corrected", "closed", "failed", "declined"];
+/** How many of a cell's last runs the map draws; the backend sends no more (`record.LAST_RUNS`). */
+export const CELL_LAST_RUNS = 5;
+
+/** A run without an id or with an outcome this build cannot draw is left out, never guessed. */
+function normalizeLast(raw: unknown): FolioCellRun[] {
+  return list<Partial<FolioCellRun>>(raw)
+    .filter((run) => text(run?.id) !== "" && CELL_OUTCOMES.includes(run.outcome as CellOutcome))
+    .slice(0, CELL_LAST_RUNS)
+    .map((run) => ({ id: text(run.id), outcome: run.outcome as CellOutcome, at_ms: count(run.at_ms) }));
+}
+
 function normalizeCell(raw: Partial<FolioCell>): FolioCell {
   return {
     source: (text(raw.source) || "scout") as ProposalSource,
@@ -514,6 +709,8 @@ function normalizeCell(raw: Partial<FolioCell>): FolioCell {
     nudges: count(raw.nudges),
     mastered: Boolean(raw.mastered),
     progress: normalizeProgress((raw.progress ?? {}) as Partial<FolioProgress>),
+    last: normalizeLast(raw.last),
+    standing: raw.standing === "losing" || raw.standing === "resting" ? raw.standing : "",
   };
 }
 
@@ -526,6 +723,7 @@ function normalizeSource(raw: Partial<FolioSourceRecord>): FolioSourceRecord {
     declined: count(raw.declined),
     discarded: count(raw.discarded),
     merged: count(raw.merged),
+    at_ms: count(raw.at_ms),
     rest: rest
       ? {
           since_ms: count(rest.since_ms),
@@ -543,6 +741,47 @@ function normalizeNumbers(raw: unknown): FolioGoalNumbers {
 }
 
 const GOAL_KINDS: readonly string[] = ["level", "source", "nudges"];
+const GOAL_STATES: readonly string[] = ["open", "met", "met_at_a_cost", "missed", "given_up", "superseded"];
+
+function fields(raw: unknown): Record<string, unknown> {
+  return raw && typeof raw === "object" && !Array.isArray(raw) ? (raw as Record<string, unknown>) : {};
+}
+
+function texts(raw: unknown): string[] {
+  return list<unknown>(raw)
+    .map((item) => text(item))
+    .filter(Boolean);
+}
+
+function normalizePrediction(raw: unknown): FolioGoalPrediction | null {
+  const said = fields(raw);
+  if (!("so_far" in said)) return null;
+  const value = typeof said.value === "number" && Number.isFinite(said.value) ? said.value : null;
+  return {
+    value,
+    span: count(said.span),
+    so_far: normalizeNumbers(said.so_far),
+    // A prediction without a value is never shown as an expected 0.
+    too_few: said.too_few === true || value === null,
+    needed: count(said.needed),
+  };
+}
+
+function normalizeGuardrail(raw: unknown): FolioGoalGuardrail {
+  const rail = fields(raw);
+  return {
+    metric: text(rail.metric),
+    baseline: normalizeNumbers(rail.baseline),
+    reading: normalizeNumbers(rail.reading),
+    fell: rail.fell === true,
+    too_few: rail.too_few === true,
+  };
+}
+
+function normalizeParent(raw: unknown): FolioGoalParent {
+  const parent = fields(raw);
+  return { kind: parent.kind === "lesson" ? "lesson" : "goal", id: text(parent.id) };
+}
 
 function normalizeGoal(raw: Partial<FolioGoal>): FolioGoal {
   return {
@@ -554,10 +793,60 @@ function normalizeGoal(raw: Partial<FolioGoal>): FolioGoal {
     span: count(raw.span),
     unit: raw.unit === "proposals" ? "proposals" : "runs",
     baseline: normalizeNumbers(raw.baseline),
-    state: raw.state === "met" || raw.state === "missed" ? raw.state : "open",
+    state: GOAL_STATES.includes(text(raw.state)) ? (raw.state as GoalState) : "open",
     progress: normalizeNumbers(raw.progress),
     opened_ms: count(raw.opened_ms),
     settled_ms: count(raw.settled_ms),
+    trigger: {
+      kind: text(fields(raw.trigger).kind),
+      runs: texts(fields(raw.trigger).runs),
+      proposals: texts(fields(raw.trigger).proposals),
+    },
+    prediction: normalizePrediction(raw.prediction),
+    guardrails: list<unknown>(raw.guardrails)
+      .map(normalizeGuardrail)
+      .filter((rail) => rail.metric),
+    parents: list<unknown>(raw.parents)
+      .map(normalizeParent)
+      .filter((parent) => parent.id),
+    reason: {
+      code: text(fields(raw.reason).code),
+      guardrails: texts(fields(raw.reason).guardrails),
+      by: text(fields(raw.reason).by),
+    },
+  };
+}
+
+const EVIDENCE_KINDS: readonly string[] = ["command", "route", "setting", "page", "doc", "file"];
+
+function normalizeCapability(raw: Partial<FolioCapability>): FolioCapability {
+  return {
+    id: text(raw.id),
+    project: text(raw.project),
+    job: text(raw.job),
+    area: text(raw.area),
+    state: raw.state === "stale" ? "stale" : "current",
+    edited: Boolean(raw.edited),
+    revision: text(raw.revision),
+    evidence: list<Partial<FolioCapabilityEvidence>>(raw.evidence).map((item) => ({
+      kind: (EVIDENCE_KINDS.includes(text(item.kind)) ? text(item.kind) : "file") as CapabilityEvidenceKind,
+      path: text(item.path),
+      text: text(item.text),
+      gone: Boolean(item.gone),
+    })),
+  };
+}
+
+function normalizeCapabilityMap(raw: Partial<FolioCapabilityMap>): FolioCapabilityMap {
+  const surfaces = (raw.surfaces ?? {}) as Partial<FolioCapabilityMap["surfaces"]>;
+  const stale = (raw.stale ?? {}) as Partial<FolioCapabilityMap["stale"]>;
+  return {
+    project: text(raw.project),
+    revision: text(raw.revision),
+    complete: Boolean(raw.complete),
+    surfaces: { sorted: count(surfaces.sorted), of: count(surfaces.of) },
+    stale: { count: count(stale.count), of: count(stale.of) },
+    entries: list<Partial<FolioCapability>>(raw.entries).map(normalizeCapability),
   };
 }
 
@@ -567,6 +856,16 @@ export function normalizeOverview(raw: unknown): FolioOverview {
   const status = (data.status ?? {}) as Partial<FolioStatus>;
   return {
     paused: Boolean(data.paused),
+    investigations: list<Partial<Investigation>>(data.investigations).map((row) => ({
+      id: text(row.id), project: text(row.project), question: text(row.question), state: text(row.state),
+      why: text(row.why), finding: text(row.finding), review: text(row.review), next: text(row.next),
+      proposal: text(row.proposal), revision: text(row.revision),
+      options: list<string>(row.options).map(text), unread: list<string>(row.unread).map(text),
+      references: list<Investigation["references"][number]>(row.references).map((r) => ({ ref: text(r.ref), quote: text(r.quote) })),
+      result: row.result ?? null,
+    })),
+    research_wait: text(data.research_wait),
+    capabilities: list<Partial<FolioCapabilityMap>>(data.capabilities).map(normalizeCapabilityMap),
     first_visit: Boolean(data.first_visit),
     syncing: Boolean(data.syncing),
     status: {
@@ -578,6 +877,7 @@ export function normalizeOverview(raw: unknown): FolioOverview {
     projects: list<Partial<FolioProject>>(data.projects).map(normalizeProject),
     proposals: list<Partial<FolioProposal>>(data.proposals).map(normalizeProposal),
     runs: list<Partial<FolioRun>>(data.runs).map(normalizeRun),
+    named_runs: list<Partial<FolioNamedRun>>(data.named_runs).map((run) => ({ ...normalizeRun(run), title: text(run.title) })),
     checks: list<Partial<FolioCheck>>(data.checks).map((check) => ({
       id: text(check.id),
       project: text(check.project),
@@ -604,20 +904,6 @@ export function normalizeOverview(raw: unknown): FolioOverview {
     goals: list<Partial<FolioGoal>>(data.goals)
       .map(normalizeGoal)
       .filter((goal) => GOAL_KINDS.includes(goal.kind)),
-  };
-}
-
-export function normalizeDiff(raw: unknown): FolioDiff {
-  const data = (raw && typeof raw === "object" ? raw : {}) as Partial<FolioDiff>;
-  return {
-    files: list<Partial<FolioDiffFile>>(data.files).map((file) => ({
-      path: text(file.path),
-      status: text(file.status),
-      additions: count(file.additions),
-      deletions: count(file.deletions),
-    })),
-    patch: text(data.patch),
-    truncated: Boolean(data.truncated),
   };
 }
 

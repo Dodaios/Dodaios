@@ -2,10 +2,10 @@ import { ArrowLeft, ArrowRight, House, PanelLeft } from "lucide-react";
 
 import { useT } from "@/i18n";
 import { useEventStore } from "@/store/events";
-import { useSectionHistory } from "@/hooks/useSectionHistory";
-import { goHome } from "@/components/layout/NavRail";
-import { useSectionCoversSidebar } from "@/lib/fullscreenSections";
+import { goHome } from "@/components/layout/homeNav";
+import { isPluginSection, useSectionCoversSidebar } from "@/lib/fullscreenSections";
 import { useNavSidebarStore } from "@/store/navSidebar";
+import { goBack, goForward, useViewHistory } from "@/store/viewHistory";
 
 /**
  * One shape for every caption control in this group.
@@ -25,9 +25,10 @@ const NAV_BUTTON =
  *
  * Rendered at the far left of the window caption (see TopBar), so it is on
  * screen for EVERY section — chat, agents, voice, settings — with no second
- * bar per view. Back/forward walk the visited-section history
- * (`useSectionHistory`): back returns to the previously visited section, and
- * forward only re-applies an undone step, staying disabled until one exists.
+ * bar per view. Back/forward walk the visited places (`store/viewHistory`):
+ * back returns to what was open before the last step (a file, a thread, a
+ * section), and forward only re-applies an undone step. With nowhere to go a
+ * button is disabled.
  * The first button folds the sidebar's list away and brings it back. A
  * section that fills the window has no sidebar, and so no house on its rail:
  * there the first button is Home instead.
@@ -36,7 +37,7 @@ const NAV_BUTTON =
 export function SectionNavButtons() {
   const t = useT();
   const solo = useEventStore((s) => s.solo);
-  const { canGoBack, canGoForward, goBack, goForward } = useSectionHistory();
+  const { canGoBack, canGoForward } = useViewHistory();
 
   if (solo) return null;
 
@@ -44,7 +45,10 @@ export function SectionNavButtons() {
   const forwardLabel = t("topbar.nav_forward");
   const homeLabel = t("topbar.nav_home");
   const coversSidebar = useSectionCoversSidebar();
-  const folded = useNavSidebarStore((state) => state.collapsed || state.narrow);
+  const inPlugins = useEventStore((state) => isPluginSection(state.activeSection));
+  const navFolded = useNavSidebarStore((state) => state.collapsed || state.narrow);
+  const extensionsFolded = useNavSidebarStore((state) => state.extensionsCollapsed);
+  const folded = inPlugins ? extensionsFolded : navFolded;
   const sidebarLabel = t(folded ? "topbar.sidebar_show" : "topbar.sidebar_hide");
 
   return (
@@ -69,7 +73,14 @@ export function SectionNavButtons() {
         <button
           type="button"
           data-testid="section-nav-sidebar"
-          onClick={() => useNavSidebarStore.getState().toggle()}
+          onClick={() => {
+            const store = useNavSidebarStore.getState();
+            if (inPlugins) {
+              store.toggleExtensions();
+            } else {
+              store.toggle();
+            }
+          }}
           aria-label={sidebarLabel}
           aria-expanded={!folded}
           title={sidebarLabel}
@@ -81,7 +92,7 @@ export function SectionNavButtons() {
       <button
         type="button"
         data-testid="section-nav-back"
-        onClick={() => goBack()}
+        onClick={() => void goBack()}
         disabled={!canGoBack}
         aria-label={backLabel}
         title={backLabel}
@@ -92,7 +103,7 @@ export function SectionNavButtons() {
       <button
         type="button"
         data-testid="section-nav-forward"
-        onClick={() => goForward()}
+        onClick={() => void goForward()}
         disabled={!canGoForward}
         aria-label={forwardLabel}
         title={forwardLabel}

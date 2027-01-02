@@ -83,10 +83,21 @@ vi.mock("@/views/ApiKeysView", () => ({ ApiKeysView: stub("TAB_APIKEYS") }));
 vi.mock("@/views/TelephonyView", () => ({
   TelephonySetupView: stub("TAB_TELEPHONY_SETUP"),
 }));
+vi.mock("@/views/ComputersView", () => ({ ComputersView: stub("TAB_COMPUTERS") }));
 vi.mock("@/views/PetsView", () => ({ PetsView: stub("TAB_PETS") }));
 vi.mock("@/views/CostsView", () => ({ CostsView: stub("TAB_COSTS") }));
+vi.mock("@/views/NotificationsView", () => ({ NotificationsView: stub("TAB_NOTIFICATIONS") }));
+vi.mock("@/views/ShortcutsView", () => ({ ShortcutsView: stub("TAB_SHORTCUTS") }));
+vi.mock("@/views/AppshotsView", () => ({
+  AppshotsView: ({ recordingsOnly, onOpenRecordings }: { recordingsOnly: boolean; onOpenRecordings: () => void }) =>
+    recordingsOnly ? <div data-testid="TAB_RECORDINGS" /> : <button data-testid="TAB_APPSHOTS" onClick={onOpenRecordings} />,
+}));
+vi.mock("@/views/TrustView", () => ({ TrustView: stub("TAB_TRUST") }));
 vi.mock("@/views/feedback/FeedbackView", () => ({
   FeedbackView: stub("TAB_FEEDBACK"),
+}));
+vi.mock("@/views/settings/SettingsPluginsTab", () => ({
+  SettingsPluginsTab: stub("TAB_PLUGINS"),
 }));
 
 import { SettingsHubDialog, SettingsHubView as HubView } from "@/views/SettingsHubView";
@@ -94,12 +105,18 @@ import { SettingsHubDialog, SettingsHubView as HubView } from "@/views/SettingsH
 const SettingsHubView = () => <HubView />;
 
 const NAV_IDS = [
-  "pets",
   "profile",
-  "agent-instructions",
-  "apikeys",
+  "notifications",
   "costs",
-  "feedback",
+  "shortcuts",
+  "appshots",
+  "recordings",
+  "apikeys",
+  "computers",
+  "agent-instructions",
+  "pets",
+  "trust",
+  "plugins",
 ] as const;
 
 beforeEach(() => {
@@ -117,18 +134,35 @@ describe("SettingsHubView header and navigation", () => {
   it("separates the navigation from the content and opens with the heading", async () => {
     render(<HubView />);
     await screen.findByTestId("TAB_SETTINGS");
-    expect(screen.getByTestId("settings-hub-sidebar").className).toContain("jarvis-nav-surface");
-    expect(screen.getByTestId("settings-hub-content").parentElement?.className).toContain("jarvis-sheet");
-    // The caption's back arrow leaves the page; the nav has no row for it.
+    expect(screen.getByTestId("settings-hub-sidebar")).toBeTruthy();
+    expect(screen.getByTestId("settings-hub-content")).toBeTruthy();
     expect(screen.queryByTestId("settings-hub-close")).toBeNull();
     expect(screen.queryByText("settings_hub.back_to_app")).toBeNull();
   });
 
-  it("starts below the window caption so its controls stay visible", async () => {
-    render(<SettingsHubDialog onClose={vi.fn()} />);
-    const dialog = await screen.findByTestId("settings-hub-dialog");
-    expect(dialog.className).toContain("top-8");
+  it("renders as a centered floating overlay modal below the window caption with backdrop and close button", async () => {
+    const onClose = vi.fn();
+    render(<SettingsHubDialog onClose={onClose} />);
+    const shell = await screen.findByTestId("settings-hub-dialog-shell");
+    const backdrop = screen.getByTestId("settings-hub-dialog-backdrop");
+    const dialog = screen.getByTestId("settings-hub-dialog");
+    expect(shell.className).toContain("top-8");
+    expect(backdrop.className).toContain("top-8");
     expect(dialog.className).not.toContain("inset-0");
+    expect(dialog.className).toContain("rounded-2xl");
+    fireEvent.click(screen.getByTestId("settings-hub-close"));
+    expect(onClose).toHaveBeenCalledOnce();
+  });
+
+  it("opens Plugins directly inside the Settings modal when clicked in the left rail", async () => {
+    render(<SettingsHubDialog onClose={vi.fn()} />);
+    await screen.findByTestId("TAB_SETTINGS");
+    fireEvent.click(screen.getByTestId("settings-hub-nav-plugins"));
+    expect(await screen.findByTestId("TAB_PLUGINS")).toBeTruthy();
+    expect(
+      screen.getByTestId("settings-hub-nav-plugins").getAttribute("aria-current"),
+    ).toBe("page");
+    expect(mockState.setActiveSection).not.toHaveBeenCalledWith("plugins");
   });
 
   it("opens as a named dialog that Escape closes", async () => {
@@ -153,7 +187,7 @@ describe("SettingsHubView header and navigation", () => {
     expect(onClose).not.toHaveBeenCalled();
   });
 
-  it("lists every mocked entry in the left navigation", async () => {
+  it("lists every essential entry in the left navigation", async () => {
     render(<SettingsHubView />);
 
     for (const id of NAV_IDS) {
@@ -162,21 +196,36 @@ describe("SettingsHubView header and navigation", () => {
     await screen.findByTestId("TAB_SETTINGS");
   });
 
-  it("lists neither the whole General page nor the socials links", async () => {
+  it("omits non-essential tabs, the whole General page, and external page links", async () => {
     render(<SettingsHubView />);
 
     await screen.findByTestId("TAB_SETTINGS");
-    expect(screen.queryByTestId("settings-hub-nav-settings")).toBeNull();
-    expect(screen.queryByTestId("settings-hub-nav-socials")).toBeNull();
+    for (const omitted of [
+      "settings",
+      "socials",
+      "designs",
+      "phone",
+      "feedback",
+      "page-behavior",
+      "link-dictation",
+      "link-plugins",
+      "link-visualization",
+      "link-marketplace",
+    ]) {
+      expect(screen.queryByTestId(`settings-hub-nav-${omitted}`)).toBeNull();
+    }
+    const memoryLink = screen.getByTestId("settings-hub-nav-link-memory");
+    fireEvent.click(memoryLink);
+    expect(mockState.setActiveSection).toHaveBeenCalledWith("memory");
   });
 
   it("marks the active entry current", async () => {
-    mockState.activeSection = "costs";
+    mockState.activeSection = "notifications";
     render(<SettingsHubView />);
 
-    await screen.findByTestId("TAB_COSTS");
+    await screen.findByTestId("TAB_NOTIFICATIONS");
     expect(
-      screen.getByTestId("settings-hub-nav-costs").getAttribute("aria-current"),
+      screen.getByTestId("settings-hub-nav-notifications").getAttribute("aria-current"),
     ).toBe("page");
     expect(
       screen.getByTestId("settings-hub-nav-page-language").getAttribute("aria-current"),
@@ -188,18 +237,49 @@ describe("SettingsHubView header and navigation", () => {
     render(<SettingsHubView />);
     await screen.findByTestId("TAB_SETTINGS");
 
-    fireEvent.click(screen.getByTestId("settings-hub-nav-costs"));
-    expect(mockState.setActiveSection).toHaveBeenCalledWith("costs");
+    fireEvent.click(screen.getByTestId("settings-hub-nav-notifications"));
+    expect(mockState.setActiveSection).toHaveBeenCalledWith("notifications");
   });
 });
 
 describe("SettingsHubView tab resolution", () => {
+  it("opens a recordings deep link in the existing capture window", async () => {
+    mockState.activeSection = "appshots";
+    const original = window.location.href;
+    try {
+      window.history.replaceState(null, "", "/?view=appshots&solo=1&window=settings&tab=recordings");
+      render(<SettingsHubView />);
+      expect(await screen.findByTestId("TAB_RECORDINGS")).toBeTruthy();
+      expect(screen.getByTestId("settings-hub-nav-recordings").getAttribute("aria-current")).toBe("page");
+    } finally {
+      window.history.replaceState(null, "", original);
+    }
+  });
+
+  it("switches between screenshots and recordings inside the same Settings window", async () => {
+    mockState.activeSection = "appshots";
+    render(<SettingsHubView />);
+    const shots = screen.getByTestId("settings-hub-nav-appshots");
+    const videos = screen.getByTestId("settings-hub-nav-recordings");
+    expect(shots.getAttribute("aria-current")).toBe("page");
+    fireEvent.click(await screen.findByTestId("TAB_APPSHOTS"));
+    expect(await screen.findByTestId("TAB_RECORDINGS")).toBeTruthy();
+    expect(videos.getAttribute("aria-current")).toBe("page");
+    fireEvent.click(shots);
+    expect(await screen.findByTestId("TAB_APPSHOTS")).toBeTruthy();
+    fireEvent.click(videos);
+    expect(mockState.setActiveSection).toHaveBeenLastCalledWith("appshots");
+    expect(await screen.findByTestId("TAB_RECORDINGS")).toBeTruthy();
+    expect(shots.getAttribute("aria-current")).toBeNull();
+  });
+
   it.each([
     ["settings", "TAB_SETTINGS"],
     ["profile", "TAB_PROFILE"],
     ["agent-instructions", "TAB_INSTRUCTIONS"],
     ["socials", "TAB_SOCIALS"],
     ["apikeys", "TAB_APIKEYS"],
+    ["computers", "TAB_COMPUTERS"],
     ["pets", "TAB_PETS"],
     ["costs", "TAB_COSTS"],
     ["feedback", "TAB_FEEDBACK"],
@@ -242,14 +322,23 @@ describe("SettingsHubView tab resolution", () => {
 });
 
 describe("SettingsHubView search", () => {
-  it("finds a field on another Settings page", async () => {
+  it("takes a recording quality search result directly to the video controls", async () => {
+    mockState.activeSection = "appshots";
+    render(<SettingsHubView />);
+    await screen.findByTestId("TAB_APPSHOTS");
+    fireEvent.change(screen.getByTestId("settings-hub-search"), { target: { value: "Video bitrate" } });
+    fireEvent.click(screen.getByTestId("settings-hub-page-recordings"));
+    expect(await screen.findByTestId("TAB_RECORDINGS")).toBeTruthy();
+  });
+
+  it("finds a field on another visible Settings page", async () => {
     render(<SettingsHubView />);
     await screen.findByTestId("TAB_SETTINGS");
     fireEvent.change(screen.getByPlaceholderText("settings_hub.search_placeholder"), {
-      target: { value: "What is it?" },
+      target: { value: "Quiet hours" },
     });
-    fireEvent.click(screen.getByTestId("settings-hub-page-feedback"));
-    expect(mockState.setActiveSection).toHaveBeenCalledWith("feedback");
+    fireEvent.click(screen.getByTestId("settings-hub-page-notifications"));
+    expect(mockState.setActiveSection).toHaveBeenCalledWith("notifications");
   });
 
   it("finds an option inside Settings and opens its group", async () => {
@@ -281,10 +370,10 @@ describe("SettingsHubView search", () => {
     await screen.findByTestId("TAB_SETTINGS");
 
     fireEvent.change(screen.getByPlaceholderText("settings_hub.search_placeholder"), {
-      target: { value: "spend" },
+      target: { value: "notifications" },
     });
 
-    expect(screen.getByTestId("settings-hub-nav-costs")).toBeTruthy();
+    expect(screen.getByTestId("settings-hub-nav-notifications")).toBeTruthy();
     expect(screen.queryByTestId("settings-hub-nav-profile")).toBeNull();
     expect(screen.queryByTestId("settings-hub-nav-apikeys")).toBeNull();
   });
@@ -325,14 +414,16 @@ describe("SettingsHubView health signals", () => {
   });
 });
 
-describe("SettingsHubView five groups", () => {
-  it("shows You, Voice, Connections, Agents and Advanced", async () => {
+describe("SettingsHubView groups", () => {
+  it("shows You, Voice, Assistant, and Extensions groups", async () => {
     render(<SettingsHubView />);
     await screen.findByTestId("TAB_SETTINGS");
-    for (const id of ["you", "voice", "connections", "agents", "advanced"]) {
+    for (const id of ["you", "voice", "agents", "extensions"]) {
       expect(screen.getByTestId(`settings-hub-group-${id}`)).toBeTruthy();
     }
-    expect(screen.getByText("design.settings.group_connections")).toBeTruthy();
+    for (const removed of ["connections", "tools", "advanced"]) {
+      expect(screen.queryByTestId(`settings-hub-group-${removed}`)).toBeNull();
+    }
   });
 
   it("opens a slice of the General page and highlights it", async () => {
@@ -351,7 +442,7 @@ describe("SettingsHubView five groups", () => {
   it("never shows the whole General page: a bare settings link opens the first slice", async () => {
     render(<SettingsHubView />);
     const tab = await screen.findByTestId("TAB_SETTINGS");
-    expect(tab.getAttribute("data-sections")).toBe("languages,app,overlay-taskbar,music");
+    expect(tab.getAttribute("data-sections")).toBe("languages,app");
     expect(tab.getAttribute("data-title")).toBe("design.settings.language_app");
     expect(screen.getByTestId("settings-hub-nav-page-language").getAttribute("aria-current")).toBe("page");
   });
@@ -374,8 +465,8 @@ describe("SettingsHubView five groups", () => {
     render(<SettingsHubView />);
     await screen.findByTestId("TAB_SETTINGS");
     const search = screen.getByPlaceholderText("settings_hub.search_placeholder");
-    // Rows that left the General page long ago must not come back as hits.
-    for (const gone of ["Privacy Mode", "Project Scope", "Safety Whitelist", "shared key proxy"]) {
+    // Rows that left the General page must not come back as hits.
+    for (const gone of ["Privacy Mode", "Project Scope", "Safety Whitelist", "shared key proxy", "Self-building", "Independent agent server"]) {
       fireEvent.change(search, { target: { value: gone } });
       expect(screen.queryByTestId("settings-hub-option-results")).toBeNull();
     }
@@ -389,18 +480,7 @@ describe("SettingsHubView five groups", () => {
     mockState.activeSection = "languages";
     render(<SettingsHubView />);
     const tab = await screen.findByTestId("TAB_SETTINGS");
-    expect(tab.getAttribute("data-sections")).toBe("languages,app,overlay-taskbar,music");
+    expect(tab.getAttribute("data-sections")).toBe("languages,app");
     expect(screen.getByTestId("settings-hub-nav-page-language").getAttribute("aria-current")).toBe("page");
-  });
-
-  it("leaves Settings for a page of its own", async () => {
-    render(<SettingsHubView />);
-    await screen.findByTestId("TAB_SETTINGS");
-    const link = screen.getByTestId("settings-hub-nav-link-dictation");
-    expect(link.getAttribute("title")).toBe("design.settings.opens_page");
-    fireEvent.click(link);
-    expect(mockState.setActiveSection).toHaveBeenCalledWith("dictation");
-    fireEvent.click(screen.getByTestId("settings-hub-nav-link-memory"));
-    expect(mockState.setActiveSection).toHaveBeenCalledWith("memory");
   });
 });

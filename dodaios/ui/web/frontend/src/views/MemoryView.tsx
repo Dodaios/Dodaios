@@ -29,6 +29,7 @@ import {
   VAULT_KEYS,
   undoForget,
   useVaultItems,
+  useVaultSubjects,
   type MemoryOrigin,
   useVaultOverview,
 } from "@/lib/personalMemoryApi";
@@ -59,6 +60,7 @@ export function MemoryView(): JSX.Element {
   const [origin, setOrigin] = useState<MemoryOrigin | "">("");
   const [period, setPeriod] = useState<"any" | "7" | "30" | "365">("any");
   const [sort, setSort] = useState<ListSort>("kind");
+  const [speaker, setSpeaker] = useState("");
   const [selecting, setSelecting] = useState(false);
   const [pageSize, setPageSize] = useState(PAGE);
   // The period reads as a start date; recomputed only when the choice changes.
@@ -68,9 +70,13 @@ export function MemoryView(): JSX.Element {
   );
 
   const overview = useVaultOverview();
+  const members = useVaultSubjects().data?.members ?? [];
+  // A member whose last memory was forgotten falls back to the owner's own view.
+  const subject = speaker === "everyone" || members.some((m) => m.ref === speaker) ? speaker : "";
   const items = useVaultItems(query, shelf === "history", {
     origin,
     since,
+    subject,
     sort: sort === "newest" ? "newest" : "",
     limit: pageSize,
   });
@@ -334,6 +340,25 @@ export function MemoryView(): JSX.Element {
                   { value: "365", label: t("vault.period_365") },
                 ]}
               />
+              {members.length > 0 && (
+                <FilterSelect
+                  label={t("vault.filter_subject")}
+                  testId="vault-filter-subject"
+                  value={subject}
+                  onChange={(value) => {
+                    setSpeaker(value);
+                    setPageSize(PAGE);
+                  }}
+                  options={[
+                    { value: "", label: t("vault.subject_mine") },
+                    { value: "everyone", label: t("vault.subject_everyone") },
+                    ...members.map((m) => ({
+                      value: m.ref,
+                      label: fill(t("vault.subject_member"), { ref: m.ref.slice(-6), count: m.count }),
+                    })),
+                  ]}
+                />
+              )}
               <FilterSelect
                 label={t("vault.sort_label")}
                 testId="vault-sort"
@@ -345,6 +370,15 @@ export function MemoryView(): JSX.Element {
                 ]}
               />
             </div>
+          )}
+
+          {mode === "memories" && subject && (
+            <p
+              data-testid="vault-subject-note"
+              className="shrink-0 border-b border-border px-4 py-2 text-[12px] text-muted-foreground"
+            >
+              {t("vault.subject_note")}
+            </p>
           )}
 
           <div className="min-h-0 flex-1">

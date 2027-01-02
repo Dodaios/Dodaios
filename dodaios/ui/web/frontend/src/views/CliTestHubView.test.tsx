@@ -10,7 +10,7 @@
  * request error. The backend is built concurrently, so every test drives the
  * view through a mocked fetch surface — no real network.
  */
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   cleanup,
   fireEvent,
@@ -21,6 +21,7 @@ import {
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 
 import { CliTestHubView } from "@/views/CliTestHubView";
+import { useEventStore } from "@/store/events";
 
 // ChatInput (pulled in via ViewHeader's module) lazily grabs a WS client in a
 // send handler; null keeps it a deterministic no-op in jsdom.
@@ -123,9 +124,14 @@ const SUCCESS_RESPONSE = {
   steps: [{ tool: "cli_gcloud", command: "gcloud projects list", exit_code: 0 }],
 };
 
+beforeEach(() => {
+  useEventStore.setState({ assistantName: "Dodaios" });
+});
+
 afterEach(() => {
   cleanup();
   vi.restoreAllMocks();
+  useEventStore.setState({ assistantName: "Assistant" });
 });
 
 describe("CliTestHubView — empty state", () => {
@@ -185,7 +191,7 @@ describe("CliTestHubView — run flow (success)", () => {
     // Empty instruction → button disabled.
     expect(runBtn.disabled).toBe(true);
 
-    const textarea = screen.getByLabelText("Instruction for Assistant");
+    const textarea = screen.getByLabelText("Instruction for Dodaios");
     fireEvent.change(textarea, { target: { value: "list my projects" } });
     expect(runBtn.disabled).toBe(false);
 
@@ -239,7 +245,7 @@ describe("CliTestHubView — run flow (success)", () => {
 
     renderWithClient(<CliTestHubView />);
 
-    fireEvent.change(screen.getByLabelText("Instruction for Assistant"), {
+    fireEvent.change(screen.getByLabelText("Instruction for Dodaios"), {
       target: { value: "delete everything" },
     });
     fireEvent.click(await screen.findByLabelText("Run instruction"));
@@ -275,7 +281,7 @@ describe("CliTestHubView — run flow (success)", () => {
 
     renderWithClient(<CliTestHubView />);
 
-    fireEvent.change(screen.getByLabelText("Instruction for Assistant"), {
+    fireEvent.change(screen.getByLabelText("Instruction for Dodaios"), {
       target: { value: "two steps" },
     });
     fireEvent.click(await screen.findByLabelText("Run instruction"));
@@ -296,7 +302,7 @@ describe("CliTestHubView — run flow (success)", () => {
 
     renderWithClient(<CliTestHubView />);
 
-    fireEvent.change(screen.getByLabelText("Instruction for Assistant"), {
+    fireEvent.change(screen.getByLabelText("Instruction for Dodaios"), {
       target: { value: "one step" },
     });
     fireEvent.click(await screen.findByLabelText("Run instruction"));
@@ -317,7 +323,7 @@ describe("CliTestHubView — request error", () => {
 
     renderWithClient(<CliTestHubView />);
 
-    fireEvent.change(screen.getByLabelText("Instruction for Assistant"), {
+    fireEvent.change(screen.getByLabelText("Instruction for Dodaios"), {
       target: { value: "do something" },
     });
     fireEvent.click(await screen.findByLabelText("Run instruction"));
@@ -336,7 +342,7 @@ describe("CliTestHubView — request error", () => {
 
     renderWithClient(<CliTestHubView />);
 
-    fireEvent.change(screen.getByLabelText("Instruction for Assistant"), {
+    fireEvent.change(screen.getByLabelText("Instruction for Dodaios"), {
       target: { value: "do something" },
     });
     fireEvent.click(await screen.findByLabelText("Run instruction"));

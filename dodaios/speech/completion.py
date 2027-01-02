@@ -147,7 +147,7 @@ _DE_MARKERS: Final[frozenset[str]] = frozenset(
 # fragment — it is a wake word, filler, or noise.
 _MIN_TOKENS: Final[int] = 2
 
-_WORD_RE: Final[re.Pattern[str]] = re.compile(r"[a-zA-ZäöüÄÖÜß']+")
+_WORD_RE: Final[re.Pattern[str]] = re.compile(r"[a-zA-Z\u00c0-\u024f']+")
 
 # Trailing ellipsis: two or more ASCII dots, or the unicode ellipsis (U+2026).
 # A single trailing "." is a normal sentence terminator and is deliberately NOT
@@ -174,13 +174,23 @@ def _tokens(text: str) -> list[str]:
 
 
 def _detect_language(tokens: list[str], hint: str) -> str:
-    """Return ``"de"`` or ``"en"``. Honours an explicit hint, else counts
-    marker words; ties resolve to German (the assistant's primary language)."""
+    """Honour an explicit hint (preserving non-de/en codes), else score markers."""
     if hint:
-        return "en" if hint.lower().startswith("en") else "de"
+        from dodaios.core.turn_language import normalize_any_language_tag
+
+        raw = hint.strip().lower()
+        if raw not in ("auto", "unknown", "und"):
+            norm = normalize_any_language_tag(raw)
+            if norm != "unknown":
+                return norm
+            return raw.replace("_", "-").split("-", 1)[0]
     en = sum(1 for t in tokens if t in _EN_MARKERS)
     de = sum(1 for t in tokens if t in _DE_MARKERS)
-    return "en" if en > de else "de"
+    if en > de:
+        return "en"
+    if de > en:
+        return "de"
+    return "de"
 
 
 def is_incomplete(text: str | None, language: str = "") -> IncompleteVerdict | None:
@@ -220,7 +230,11 @@ def is_incomplete(text: str | None, language: str = "") -> IncompleteVerdict | N
                 reason=REASON_CONJUNCTION, marker=last, language=lang
             )
 
-    determiners = _EN_DETERMINERS if lang == "en" else _DE_DETERMINERS
+    determiners = (
+        _EN_DETERMINERS
+        if lang == "en"
+        else (_DE_DETERMINERS if lang == "de" else frozenset())
+    )
     if last in determiners:
         return IncompleteVerdict(reason=REASON_DETERMINER, marker=last, language=lang)
 

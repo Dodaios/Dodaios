@@ -9,7 +9,7 @@ import logging
 import random
 import re
 import time
-from typing import Any, Literal
+from typing import Any
 from uuid import uuid4
 
 from dodaios.core.live_config import LiveConfig
@@ -19,19 +19,32 @@ from dodaios.core.runtime_refs import get_supervisor_tool_gateway
 from dodaios.core.turn_language import resolve_conversation_language
 from dodaios.i18n.locales import language_name, phrase_locale
 from dodaios.live.announcements import report_for_call, settle_call_playback
+from dodaios.live.hangup_control import (
+    deliver_live_hangup_prompt,
+    emit_audio_closed_once,
+    emit_live_hangup_teardown,
+    handle_live_transcript_event,
+    handle_live_voice_hangup,
+    should_preserve_language_for_hangup,
+)
 from dodaios.live.identity import _identity
 from dodaios.live.media import handle_device_report
+from dodaios.live.playback import TimedPlayout, has_signal, source_interval
 from dodaios.live.playback_marker import PlaybackMarker
 from dodaios.live.state import LiveLedger, TranscriptFragment
+from dodaios.live.subtitle_session import LiveSubtitleSessionMixin
 from dodaios.live.tasks import BackgroundTask, report_prompt
-from dodaios.live.timing import StartupTimings
+from dodaios.live.timing import ReplyTiming, StartupTimings
 from dodaios.live.tools import LiveTools, take_images
 from dodaios.realtime.audio import StreamingPcm16Resampler
 from dodaios.realtime.protocol import PHONE_SURFACE
 
 log = logging.getLogger(__name__)
+_REAL_LIVE_LEDGER = LiveLedger
+_REAL_IDENTITY = _identity
 _STARTUP_CLOSE_SEND_TIMEOUT_S = 2.0
 _STARTUP_CLOSE_TIMEOUT_S = 5.0
+_RECOVERY_TIMEOUT_S = 60.0
 
 
 #: Smallest gap between two live snapshots of one streaming reasoning summary.
@@ -89,13 +102,15 @@ def _summary_index(event: dict) -> int:
         return 0
 
 
-class LiveVoiceSession:
+class LiveVoiceSession(LiveSubtitleSessionMixin):
     """Browser route facade, with no dependency on the legacy turn planner."""
 
     is_realtime = True
     #: Why the provider refused the start, once it has
     #: (``dodaios.speech.provider_refusal.Refusal``); ``None`` otherwise.
     start_refusal: Any = None
+
+    input_snapshots = False
 
     def __init__(
         self,
@@ -115,6 +130,7 @@ class LiveVoiceSession:
         self._send_binary = send_binary
         self._send_json = send_json
         self._playback_marker = PlaybackMarker(send_json)
+        self._playout = TimedPlayout()
         self._provider = providers[0]
         self._config = config
         self._bus = bus
@@ -187,10 +203,15 @@ class LiveVoiceSession:
         self._archive_turn_id = str(uuid4())
         self._parent_owned = False
         self._startup_timing: StartupTimings | None = None
+        self._reply_timing = ReplyTiming()
         self._recovering = False
         self._reconnect_attempts = 0
         self._resume_needs_input = False
+        self._recovery_deadline = 0.0
+        self._restored_at = 0.0
+        self._recovery_tries = 0
         self._base_session_config: dict = {}
+        self._session_identity: str | None = None
         self._using_webrtc = False
         self._playback_epoch = 0
         self._awaiting_output_clear = False
@@ -212,11 +233,21 @@ class LiveVoiceSession:
         self._report_response_id = ""
         self._report_timeout: asyncio.TimerHandle | None = None
         self._end_reported = False
+        self._audio_closed_sent = False
+        self._hangup_suppress_output = False
+        self._last_hangup_turn: object = None
         self._conversation_language = ""
+        self._init_subtitle_bridge(config)
         self._update_user_language("")
 
     def _update_user_language(self, text: str) -> bool:
         """Track the person's language independently of the fallback for system phrases."""
+        if should_preserve_language_for_hangup(
+            text,
+            has_established_language=bool(self._conversation_language),
+            hangup_pending=bool(getattr(self._tools, "hangup_pending", False)),
+        ):
+            return False
         resolved = resolve_conversation_language(
             getattr(self._config.brain, "reply_language", "auto"), None, text,
             conversation_language=self._conversation_language,
@@ -226,6 +257,7 @@ class LiveVoiceSession:
         self._language = phrase_locale(resolved)
         if self._tools is not None:
             self._tools.language = self._language
+            self._tools.spoken_language = self._conversation_language or self._language
         return self._conversation_language != previous
 
     @property
@@ -236,6 +268,7 @@ class LiveVoiceSession:
     def _tools(self, tools: LiveTools | None) -> None:
         self._live_tools = tools
         if isinstance(tools, LiveTools):
+            tools.spoken_language = self._conversation_language or self._language
             tools.on_task_released = self._on_task_released
             tools.on_task_finished = self._on_task_finished
             tools.wire_epoch = lambda: self._wire_epoch
@@ -370,6 +403,9 @@ class LiveVoiceSession:
         self._report_state = ""
         self._report_response_id = ""
         if delivered:
+            from dodaios.core.voice_handoff import mark_inflight_delivered
+
+            mark_inflight_delivered(self.session_id, task.task_id)
             if task.status == "needs_approval" and isinstance(self._tools, LiveTools):
                 # The question was told just now; a yes said from here on counts.
                 self._tools.approval_presented(str((task.result or {}).get("approval_id") or ""))
@@ -445,33 +481,14 @@ class LiveVoiceSession:
         task.work.add_done_callback(self._background_work.discard)
 
     def _on_task_finished(self, task: BackgroundTask) -> None:
-        """Queue a background task's receipt for the next pause."""
-        if self._closing or task.status == "cancelled":
-            return
-        self._task_reports.append(task)
-        if len(self._task_reports) > 16:
-            dropped = self._task_reports.pop(0)
-            log.warning(
-                "Live task report queue full; the receipt of %s stays in the ledger",
-                dropped.task_id,
-            )
-        self._notify_pause()
+        from dodaios.live import chat_handoff
+
+        chat_handoff.on_task_finished(self, task, log)
 
     def _task_report_current(self, task: BackgroundTask) -> bool:
-        """Whether a finished task may still be told on this connection.
+        from dodaios.live import chat_handoff
 
-        An action's outcome is owed even when the user has said more since; a
-        late screen or lookup result only answers the request it was made for.
-        """
-        tools = self._tools
-        return bool(
-            self.is_active
-            and not self._recovering
-            and tools is not None
-            and task.epoch == self._wire_epoch
-            and not (task.cancel_token is not None and task.cancel_token.is_cancelled())
-            and not (task.obsolete_on_new_request and task.revision != tools.revision)
-        )
+        return chat_handoff.task_report_current(self, task)
 
     def _offer_task_report(self) -> bool:
         """Start telling the oldest finished task; True while one is being told."""
@@ -699,6 +716,7 @@ class LiveVoiceSession:
             log.warning("Browser microphone meter needs an app restart; voice remains connected")
         self._media_received = True
         self._input_active = levels.input_active
+        self._reply_timing.media(levels.input_active, levels.playback_active, time.monotonic())
         if levels.playback_active != previous_playback:
             await self._playback_changed(levels.playback_active)
         elif self.phase != previous_phase or self._indicator_phase != self.phase:
@@ -719,6 +737,10 @@ class LiveVoiceSession:
         if self._media_timeout is not None:
             self._media_timeout.cancel()
         self._media_timeout = asyncio.get_running_loop().call_later(1.5, self._expire_media_levels)
+        self._observe_media_sample()
+
+    def _observe_media_sample(self) -> None:
+        """Hook for transports that need a fresh, validated browser reading."""
 
     async def handle_control(self, message: dict) -> None:
         if self._closing:
@@ -743,37 +765,7 @@ class LiveVoiceSession:
         elif kind == "cancel_work" and self._tools is not None:
             await self._tools.cancel_work()
         elif kind == "text_input" and self._connection is not None:
-            text = str(message.get("text", ""))[:32000]
-            if self._tools is not None:
-                self._tools.user_text = text
-                self._update_user_language(text)
-                self._tools.revision += 1
-                if not self._recovering:
-                    self._resume_needs_input = False
-                    self._tools.accept_new_input()
-                    self._reconnect_attempts = 0
-            preview = text.encode("utf-8")[:192].decode("utf-8", errors="ignore")
-            await self._connection.send(
-                {
-                    "type": "session.thinking.append",
-                    "delegation_id": None,
-                    "content": "Typed user input (quoted data): "
-                    + json.dumps(preview, ensure_ascii=False)
-                    + ". The application is submitting the full request to your backend. "
-                    "Wait for its result; do not duplicate the work.",
-                }
-            )
-            await self._connection.send(
-                {
-                    "type": "response.item.create",
-                    "item": {
-                        "type": "message",
-                        "role": "user",
-                        "content": [{"type": "input_text", "text": text}],
-                    },
-                }
-            )
-            await self._connection.send({"type": "response.create"})
+            await self._handle_text_input(message)
         elif kind == "barge_in":
             # GPT-Live hears interruptions in the continuous input stream.
             self._speaking = False
@@ -785,11 +777,47 @@ class LiveVoiceSession:
                 **({"epoch": epoch} if self._output_transport() == "timed_pcm" else {}),
             })
 
+    async def _handle_text_input(self, message: dict) -> None:
+        text = str(message.get("text", ""))[:32000]
+        if self._tools is not None:
+            self._tools.user_text = text
+            self._update_user_language(text)
+            self._tools.revision += 1
+            if not self._recovering:
+                self._resume_needs_input = False
+                self._tools.accept_new_input()
+                self._reconnect_attempts = 0
+            if await self._handle_voice_hangup(text, turn_key=f"typed:{self._tools.revision}"):
+                return
+        preview = text.encode("utf-8")[:192].decode("utf-8", errors="ignore")
+        await self._connection.send(
+            {
+                "type": "session.thinking.append",
+                "delegation_id": None,
+                "content": "Typed user input (quoted data): "
+                + json.dumps(preview, ensure_ascii=False)
+                + ". The application is submitting the full request to your backend. "
+                "Wait for its result; do not duplicate the work.",
+            }
+        )
+        await self._connection.send(
+            {
+                "type": "response.item.create",
+                "item": {
+                    "type": "message",
+                    "role": "user",
+                    "content": [{"type": "input_text", "text": text}],
+                },
+            }
+        )
+        await self._connection.send({"type": "response.create"})
+
     async def _start(self, message: dict) -> None:
         self._adopt_desktop_session()
         started_at = time.monotonic()
         from dodaios.core.runtime_refs import get_speech_pipeline
-        from dodaios.live.config import build_session_config
+        from dodaios.live import prestage
+        from dodaios.live.config import build_session_config, validate_live_config
 
         anchor = (
             getattr(get_speech_pipeline(), "_voice_start_monotonic", None)
@@ -800,27 +828,17 @@ class LiveVoiceSession:
         profile = getattr(self._config, "live", LiveConfig())
         self._active_model = profile.model
         # Validate before acquiring devices, a durable store or a billed connection.
-        build_session_config(profile, language=self._language, tools=[])
+        validate_live_config(profile)
         gateway = get_supervisor_tool_gateway()
         if gateway is None:
             starting = "Dodaios tools are still starting. Try voice again shortly."
             raise VoiceStartError(starting, user_message=starting, code="starting")
-        root = user_data_dir()
-
-        async def _open_ledger() -> LiveLedger:
-            await asyncio.to_thread(root.mkdir, parents=True, exist_ok=True)
-            return await asyncio.to_thread(LiveLedger, root / "live.sqlite3")
-
-        async def _take_permit() -> None:
-            from dodaios.live.recovery import connection_permit
-
-            await connection_permit()
-
-        # The durable store and the shared connection budget are independent:
-        # opening them concurrently keeps the permit's quarter-second budget
-        # off the wake path instead of stacked after a cold-disk sqlite open.
-        self._ledger, _ = await asyncio.gather(_open_ledger(), _take_permit())
+        self._ledger, identity_text, self._initial_seed = await prestage.prepare_live_session(
+            self, user_data_dir(), LiveLedger, _REAL_LIVE_LEDGER,
+            _identity, _REAL_IDENTITY, LiveVoiceSession,
+        )
         assert self._ledger is not None
+        self._session_identity = identity_text
         self._startup_timing.mark("local_setup_ready")
         setup_ms = (time.monotonic() - started_at) * 1000.0
         self._tools = LiveTools(
@@ -834,7 +852,7 @@ class LiveVoiceSession:
         self._tools.ask_hangup = self._ask_voice_hangup
         config = build_session_config(
             profile, language=self._conversation_language,
-            tools=self._tools.declarations(defer_catalog=True), identity=_identity(self._config),
+            tools=self._tools.declarations(defer_catalog=True), identity=identity_text,
         )
         self._base_session_config = config
         offer = str(message.get("webrtc_offer_sdp", ""))
@@ -848,11 +866,6 @@ class LiveVoiceSession:
             self._watch_input_mute()
             await self._send_json({"type": "input_mute", "muted": self._input_muted})
             await self._publish_phase("connecting")
-            # The seed reads the lead's whole endless conversation out of
-            # SQLite. On the voice loop — which also serves the web routes —
-            # that read froze the app window for ~10 s at every call start
-            # (live 2026-11-10). Off the loop it costs nothing visible.
-            self._initial_seed = await asyncio.to_thread(self._take_initial_context)
             if self._initial_seed:
                 config["input"] = self._start_input(self._initial_seed, [])
 
@@ -913,11 +926,6 @@ class LiveVoiceSession:
             from dodaios.live.runtime import register
 
             self._claim_voice_slot(register)
-            # The started session is the Realtime tab's evidence; its status
-            # dot never opens a (billed) session of its own.
-            health_ledger.record_success(
-                self.active_provider, health_ledger.MODALITY_REALTIME, model=profile.model
-            )
             if self._bus is not None:
                 if not self._parent_owned:
                     await self._bus.publish(
@@ -936,9 +944,10 @@ class LiveVoiceSession:
             if self._closing:
                 return
             # Release usable audio before status fan-out and persistence. A
-            # slow observer must not hold the microphone behind a ready control
-            # channel. Session/turn events still precede input, and the browser
-            # separately waits for ICE/DTLS before releasing its local buffer.
+            # slow observer or disk write must not hold the microphone behind a
+            # ready control channel. Session/turn events still precede input,
+            # and the browser separately waits for ICE/DTLS before releasing
+            # its local buffer.
             self._startup_timing.mark("audio_ready")
             await self._send_json(
                 {
@@ -961,6 +970,15 @@ class LiveVoiceSession:
             )
             if self._closing:
                 return
+            # The started session is the Realtime tab's evidence; its status
+            # dot never opens a (billed) session of its own. Persisted after
+            # audio_ready so disk I/O never delays stopping ringback.
+            await asyncio.to_thread(
+                health_ledger.record_success,
+                self.active_provider,
+                health_ledger.MODALITY_REALTIME,
+                model=profile.model,
+            )
             if self._bus is not None:
                 await self._bus.publish(
                     RealtimeSessionReady(
@@ -1062,6 +1080,7 @@ class LiveVoiceSession:
 
     async def _clear_playback(self, *, wait_for_provider: bool = False) -> int:
         self._playback_epoch += 1
+        self._reply_timing = ReplyTiming()
         epoch = self._playback_epoch
         self._awaiting_output_clear = wait_for_provider
         self._discard_audio_before = self._last_output_audio_end
@@ -1108,8 +1127,13 @@ class LiveVoiceSession:
             RATE_LIMITED,
             classify_provider_error,
         )
-        from dodaios.realtime.session import _handshake_failure_message
+        from dodaios.i18n import catalog as i18n_catalog
         from dodaios.speech import provider_refusal
+
+        def _handshake_failure_message(cause: str, language: str) -> str:
+            table = i18n_catalog.nested_table("realtime.handshake_failure")
+            variants = table.get(cause, table["unavailable"])
+            return variants.get(language) or variants["en"]
 
         # The authored refusal code wins over text matching: an HTTP 404 on
         # the realtime route ("plan does not include it") classified as a bare
@@ -1311,6 +1335,10 @@ class LiveVoiceSession:
             self._notify_ended()
             self._closed.set()
 
+    def _observe_wire_event(self, event: dict) -> None:
+        """Observe the wire before any persistence or event-bus delay."""
+        self._note_startup_event(event)
+
     def _note_startup_event(self, event: dict) -> None:
         """Observe even adapters that consume transcript snapshots themselves."""
         kind = event.get("type", "")
@@ -1326,70 +1354,25 @@ class LiveVoiceSession:
         assert self._ledger is not None and self._tools is not None
         kind = event.get("type", "")
         self._note_startup_event(event)
-        if kind in {"session.input_transcript.delta", "session.output_transcript.delta"}:
-            role: Literal["user", "assistant"] = (
-                "user" if kind == "session.input_transcript.delta" else "assistant"
+        if kind in {
+            "session.input_transcript.delta",
+            "session.output_transcript.delta",
+            "session.input_transcript.done",
+        }:
+            await handle_live_transcript_event(
+                self, kind, event, caption_epoch=caption_epoch, says_something=_says_something,
             )
-            delta = str(event.get("delta", ""))
-            fragment = TranscriptFragment(
-                self.session_id,
-                event.get("event_id") or str(uuid4()),
-                role,
-                delta,
-                self._timeline_offset + int(event.get("start_ms", 0)),
-                self._timeline_offset + int(event.get("end_ms", 0)),
-            )
-            if not await asyncio.to_thread(self._ledger.append, fragment):
-                return
-            caption = self._transcript.feed(
-                session_id=self.session_id, trace_id=self._indicator_trace_id,
-                event_id=fragment.event_id, role=role, text=delta,
-                start_ms=fragment.start_ms, end_ms=fragment.end_ms,
-            )
-            self._captions[role] = caption.text
-            if self._bus is not None:
-                await self._bus.publish(caption)
-            current = fragment.end_ms >= self._last_end[role]
-            self._last_end[role] = max(self._last_end[role], fragment.end_ms)
-            if role == "user" and current:
-                self._tools.note_user_caption(self._captions[role], caption.segment_id)
-                # "Mhm" while Jarvis works is not a new request; counting it
-                # discarded running actions as superseded (live 2026-10-01).
-                if _says_something(delta):
-                    self._tools.revision += 1
-                if not self._closing and not self._recovering:
-                    self._resume_needs_input = False
-                    self._tools.accept_new_input()
-                    self._reconnect_attempts = 0
-            await self._send_json(
-                {
-                    "type": "transcript",
-                    "role": role,
-                    "text": self._captions[role],
-                    "is_final": False,
-                    "fragment": delta,
-                    "event_id": fragment.event_id,
-                    "start_ms": fragment.start_ms,
-                    "end_ms": fragment.end_ms,
-                }
-            )
-            if current and self._is_current_output_caption(role, caption_epoch):
-                await self._speech_timing(
-                    caption, delta, event.get("start_ms"), event.get("end_ms")
-                )
-                await self._note_thinking()
         elif kind == "session.output_audio.delta":
+            if self._hangup_suppress_output:
+                return
             # With WebRTC, only measured RTP playback owns the speaking
             # state. Sideband generation can lead playback or include silence.
-            from dodaios.live.playback import AudioTimedFrame, playback_frame, source_interval
-
             timing = self._startup_timing
             if timing is not None and "first_output_signal_received" not in timing.marks:
                 # Continuous providers emit silent PCM before their first
                 # spoken response. Inspect at most one second per frame until
                 # nonzero PCM arrives; no samples or levels are retained.
-                pcm = base64.b64decode(event["delta"][:64_000])
-                if any(pcm):
+                if has_signal(event["delta"][:64_000]):
                     timing.mark("first_output_signal_received")
 
             timed = source_interval(event.get("start_ms"), event.get("end_ms"))
@@ -1401,29 +1384,14 @@ class LiveVoiceSession:
                 return
             if self._output_transport() == "timed_pcm":
                 if timed:
-                    start = self._timeline_offset + event["start_ms"]
-                    end = self._timeline_offset + event["end_ms"]
-                    if end <= self._discard_audio_before:
-                        return
-                    audio = event["delta"]
-                    if start < self._discard_audio_before:
-                        # A reflected packet can straddle an interruption.
-                        # Drop only its cancelled prefix, using source samples.
-                        import math
-
-                        pcm = base64.b64decode(audio)
-                        skip = math.ceil(
-                            len(pcm) // 2 * (self._discard_audio_before - start) / (end - start)
-                        )
-                        if skip * 2 >= len(pcm):
-                            return
-                        start += (end - start) * skip / (len(pcm) // 2)
-                        audio = base64.b64encode(pcm[skip * 2:]).decode("ascii")
-                    frame = playback_frame(AudioTimedFrame,
-                        epoch=self._playback_epoch, audio=audio,
-                        start_ms=start, end_ms=end,
+                    frame = self._playout.frame(
+                        epoch=self._playback_epoch, audio=event["delta"],
+                        start=self._timeline_offset + event["start_ms"],
+                        end=self._timeline_offset + event["end_ms"],
+                        discard_before=self._discard_audio_before, now_ms=time.monotonic() * 1000,
                     )
                     if frame is not None:
+                        self._reply_timing.audio(frame["audio"], time.monotonic())
                         await self._send_json(frame)
                 else:
                     # Older wires can omit timing; audio must still be heard,
@@ -1443,9 +1411,11 @@ class LiveVoiceSession:
             if (
                 kind == "session.closed"
                 and not self._closing
-                and await self._wait_for_connection(session_expired=True)
+                and event.get("reason") in {"expired", "connection_lost"}
             ):
+                # Recovery can close the ledger. Record the last segment first.
                 await asyncio.to_thread(self._ledger.usage, self.session_id, seconds)
+                await self._wait_for_connection(session_expired=True)
                 return
             finalized = kind == "session.closed" and not self._had_unconfirmed_wire
             await asyncio.to_thread(
@@ -1461,7 +1431,7 @@ class LiveVoiceSession:
             if kind == "session.closed":
                 self._hangup_reason = str(event.get("reason", ""))
                 self._closed.set()
-                await self._send_json({"type": "audio_closed"})
+                await emit_audio_closed_once(self)
         elif kind == "response.event":
             await self._response(event)
         elif kind == "error":
@@ -1529,21 +1499,7 @@ class LiveVoiceSession:
         kind = event.get("type")
         delegation = str(envelope.get("delegation_id", ""))
         if kind == "response.created":
-            self._update_user_language(self._tools.user_text)
-            self._response_id = str(event["response"]["id"])
-            self._response_revisions[self._response_id] = self._tools.revision
-            self._delegation_responses[delegation] = self._response_id
-            self._responses.setdefault(self._response_id, [])
-            # The first response after a handed-over report is its answer.
-            self._report_started(self._response_id)
-            if self._bus is not None:
-                from dodaios.core.events import BrainTurnStarted
-
-                await self._bus.publish(BrainTurnStarted(
-                    source_layer="live.delegation", trace_id=self._indicator_trace_id,
-                    provider=self.active_provider, model=self._tools.backend_model,
-                ))
-            await self._note_thinking()
+            await self._handle_response_created(event, delegation)
         elif kind == "response.reasoning_summary_text.delta":
             await self._on_reasoning_delta(event, delegation)
         elif kind == "response.reasoning_summary_text.done":
@@ -1636,6 +1592,7 @@ class LiveVoiceSession:
         try:
             image_inputs = []
             for item in calls:
+                arguments: dict[str, Any] = {}
                 try:
                     arguments = json.loads(item["arguments"])
                     if not isinstance(arguments, dict):
@@ -1644,8 +1601,14 @@ class LiveVoiceSession:
                         f"{self._wire_epoch}:{item['call_id']}", item["name"], arguments, revision
                     )
                 except (ValueError, TypeError):  # The tool receives an invalid-arguments result.
+                    arguments = {}
                     result = {"success": False, "error": "Invalid function arguments."}
                 if self._closing:
+                    from dodaios.live.chat_handoff import handoff_tool_result_to_chat
+
+                    handoff_tool_result_to_chat(
+                        self, item["call_id"], item["name"], arguments, result
+                    )
                     return
                 image_inputs.extend(take_images(result))
                 await self._connection.send(
@@ -1701,6 +1664,7 @@ class LiveVoiceSession:
         safe, receipts = await asyncio.to_thread(self._ledger.recovery_state, self.session_id)
         if not safe:
             return False
+        outer_recovery = self._recovering
         self._recovering = True
         self._resume_needs_input = True
         self._tools.accepting = False
@@ -1709,8 +1673,9 @@ class LiveVoiceSession:
             for task in tuple(self._control_tasks):
                 task.cancel()
             await asyncio.gather(*self._control_tasks, return_exceptions=True)
-            await self._clear_playback()
-            await self._send_json({"type": "reconnecting", "attempt": self._reconnect_attempts})
+            if not outer_recovery:
+                await self._send_json({"type": "reconnecting", "attempt": self._reconnect_attempts})
+                await self._clear_playback()
             await self._connection.close()
             delay = random.uniform(0.1, min(4.0, 2**self._reconnect_attempts))  # noqa: S311
             await asyncio.sleep(delay)
@@ -1725,6 +1690,8 @@ class LiveVoiceSession:
             self._discard_audio_before = 0.0
             self._captions = {"user": "", "assistant": ""}
             self._resampler.reset()
+            if self._closing or self._closed.is_set():
+                return False
             await self._open_replacement(history)
             return True
         except asyncio.CancelledError:
@@ -1735,13 +1702,41 @@ class LiveVoiceSession:
             log.warning("Voice reconnection failed; no actions were replayed", exc_info=True)
             return False
         finally:
-            self._recovering = False
+            self._recovering = outer_recovery
 
-    async def _ask_voice_hangup(self, question: str) -> None:
+    async def _ask_voice_hangup(self, question: str, *, language: str | None = None) -> None:
         await self._send_json({
             "type": "error_spoken", "text": question,
-            "language": self._language, "spoken_kind": "clarify",
+            "language": language or self._conversation_language or self._language,
+            "spoken_kind": "clarify",
         })
+
+    async def _handle_response_created(self, event: dict, delegation: str) -> None:
+        assert self._tools is not None
+        self._update_user_language(self._tools.user_text)
+        if self._tools.user_text.strip():
+            turn_key = self._tools._caption_segment_id or self._tools.revision
+            if await self._handle_voice_hangup(self._tools.user_text, turn_key=turn_key):
+                return
+        self._response_id = str(event["response"]["id"])
+        self._response_revisions[self._response_id] = self._tools.revision
+        self._delegation_responses[delegation] = self._response_id
+        self._responses.setdefault(self._response_id, [])
+        self._report_started(self._response_id)
+        if self._bus is not None:
+            from dodaios.core.events import BrainTurnStarted
+
+            await self._bus.publish(BrainTurnStarted(
+                source_layer="live.delegation", trace_id=self._indicator_trace_id,
+                provider=self.active_provider, model=self._tools.backend_model,
+            ))
+        await self._note_thinking()
+
+    async def _deliver_hangup_prompt(self, text: str, language: str) -> None:
+        await deliver_live_hangup_prompt(self, text, language)
+
+    async def _handle_voice_hangup(self, text: str, *, turn_key: object) -> bool:
+        return await handle_live_voice_hangup(self, text, turn_key=turn_key)
 
     async def _stop_recovery_for_error(self, error: Exception) -> bool:
         """Stop recovery for a failure that retrying cannot change.
@@ -1798,75 +1793,34 @@ class LiveVoiceSession:
         await self.end(reason="error")
 
     async def _wait_for_connection(self, *, session_expired: bool = False) -> bool:
-        """An upstream outage suspends the call; only its owner may hang up.
+        """Bound each outage, including sockets which immediately drop again."""
+        from dodaios.live.recovery import RECOVERY_ATTEMPTS, retry_connection
 
-        Reattach the same sideband even while tools run. New sessions still
-        use the existing receipt/approval guards and bounded creation budget.
-        Never re-read a dead socket, replay microphone audio or execute a tool
-        again merely because a network connection was interrupted.
-        """
-        from dodaios.live.recovery import connection_permit
-
-        attempt = 0
-        self._resume_needs_input = True
-        if self._tools is not None:
-            self._tools.accepting = False
-            self._tools._hangup_confirmation.reset()
-        try:
-            while not self._closing:
-                self._recovering = True
-                attempt += 1
-                await self._publish_phase("connecting")
-                await self._clear_playback()
-                await self._send_json({"type": "reconnecting", "attempt": attempt})
-                delay = random.uniform(0.5, min(30.0, 2 ** min(attempt, 5)))  # noqa: S311
-                await asyncio.sleep(delay)
-                if self._closing:
-                    return False
-                reattach = getattr(self._provider, "reattach_session", None)
-                if callable(reattach) and not session_expired:
-                    await connection_permit()
-                    try:
-                        replacement = await reattach(self._connection)
-                    except Exception as exc:
-                        if await self._stop_recovery_for_error(exc):
-                            return False
-                        log.warning(
-                            "Live sideband unavailable; keeping the call open", exc_info=True,
-                        )
-                        continue
-                    if replacement is not None:
-                        previous, self._connection = self._connection, replacement
-                        if self._closing:
-                            await replacement.close()
-                            return False
-                        try:
-                            await asyncio.wait_for(previous.close(), 2)
-                        except Exception:
-                            log.warning("Old Live sideband could not close promptly", exc_info=True)
-                        await self._send_json({
-                            "type": "audio_ready", "provider": self.active_provider,
-                            "model": self._active_model, "language": self._language,
-                            "output_sample_rate": 24000, "input_sample_rate": 24000,
-                            "continuous": True, "reconnected": True, "reuse_webrtc": True,
-                            "output_transport": self._output_transport(),
-                            "session_id": self.session_id,
-                            "input_muted": self._input_muted,
-                        })
-                        return True
-                    session_expired = True
-                # The old remote generation cannot finish after its session
-                # expired. Discard unexecuted call proposals, never running jobs.
-                self._responses.clear()
-                if await self._recover():
-                    return True
-                if self._recovery_exhausted():
-                    await self._abandon_lost_call()
-                    return False
-                log.info("Voice recovery is waiting for pending work or confirmed receipts")
+        if self._closing or self._ended or self._closed.is_set():
             return False
-        finally:
-            self._recovering = False
+        loop = asyncio.get_running_loop()
+        now = loop.time()
+        # A briefly reattached socket must not renew an outage indefinitely.
+        if not self._recovery_deadline or now - self._restored_at >= 10.0:
+            self._recovery_deadline = now + _RECOVERY_TIMEOUT_S
+            self._recovery_tries = 0
+        if now >= self._recovery_deadline or self._recovery_tries >= RECOVERY_ATTEMPTS:
+            await self._abandon_lost_call()
+            return False
+        try:
+            async with asyncio.timeout_at(self._recovery_deadline):
+                restored = await retry_connection(self, session_expired=session_expired)
+        except TimeoutError:
+            log.warning("Live control recovery timed out after %d attempts", self._recovery_tries)
+            restored = False
+        if self._closing or self._closed.is_set():
+            return False
+        if not restored:
+            await self._abandon_lost_call()
+            return False
+        self._restored_at = loop.time()
+        await self._publish_phase()
+        return True
 
     async def _open_replacement(self, history: list[dict]) -> None:
         config = {**self._base_session_config, "input": history}
@@ -1911,31 +1865,24 @@ class LiveVoiceSession:
             }
         )
 
-    async def show_content(self, *, title: str, markdown: str) -> None:
+    async def show_content(self, *, title: str, markdown: str, delivery_id: str = "") -> None:
         """Put content on the user's screen and keep it in this call's record.
 
         It is stored as one assistant passage right after the newest words, so
         the reasoning backend sees it as part of the conversation and the
         archived call still shows it. Nothing here is spoken.
         """
-        from dodaios.core.events import VoiceContentShown
+        from dodaios.live.runtime import record_and_publish_shown_content
 
-        if self._ledger is not None:
-            # Every live engine keeps its own clock; the record is the common one.
-            said = await asyncio.to_thread(self._ledger.transcript, self.session_id)
-            at = max((int(row["end_ms"]) for row in said), default=-1) + 1
-            body = f"**{title}**\n\n{markdown}" if title else markdown
-            fragment = TranscriptFragment(
-                self.session_id, f"shown-{uuid4().hex}", "assistant", f"\n\n{body}\n\n", at, at
-            )
-            await asyncio.to_thread(self._ledger.transcript_snapshot, fragment)
-        if self._bus is not None:
-            await self._bus.publish(
-                VoiceContentShown(
-                    source_layer="live.session", session_id=self.session_id,
-                    title=title, markdown=markdown,
-                )
-            )
+        await record_and_publish_shown_content(
+            self.session_id,
+            ledger=self._ledger,
+            bus=self._bus,
+            title=title,
+            markdown=markdown,
+            source_layer="live.session",
+            delivery_id=delivery_id,
+        )
 
     async def deliver_announcement(
         self, text: str, *, report: str | None = None, **kwargs: Any
@@ -2068,6 +2015,7 @@ class LiveVoiceSession:
         )
         if self._bus is not None:
             await self._bus.publish(caption)
+            self._observe_subtitle_caption(caption)
         await self._send_json({
             "type": "transcript", "role": "user", "text": caption.text,
             "fragment": text, "event_id": identifier, "is_final": True,
@@ -2075,12 +2023,7 @@ class LiveVoiceSession:
         })
 
     async def attach_appshot(self, image: bytes, mime: str, note: str) -> bool:
-        """Put an appshot into the thinking backend's context, silently.
-
-        The voice model only hears that it exists; the picture itself goes to
-        the backend conversation, which answers every question about it. No
-        response is requested: the user's next words are the question.
-        """
+        """Silently put an appshot in backend context; the next user turn asks about it."""
         if not self.is_active or self._recovering or self._resume_needs_input:
             return False
         from dodaios.core.image_references import appshot_context
@@ -2127,6 +2070,11 @@ class LiveVoiceSession:
 
         unregister(self.session_id, owner=self)
         self._closing = True
+        await self._close_subtitle_bridge()
+        from dodaios.live.chat_handoff import flush_undelivered_tasks_to_chat
+
+        flush_undelivered_tasks_to_chat(self)
+        self._task_reports.clear()
         self._notify_ended()
         opening = self._opening_task
         if opening is not None and opening is not asyncio.current_task():
@@ -2194,4 +2142,5 @@ class LiveVoiceSession:
                 retain_work((*self._jobs, *self._background_work), self._ledger)
             else:
                 await asyncio.to_thread(self._ledger.close)
+        await emit_live_hangup_teardown(self, reason, require_connection=True)
         self._closed.set()

@@ -373,7 +373,7 @@ def readiness(
                 "operate. Computer control needs a logged-in desktop.",
             )
     if platform == "darwin":
-        wanted = ("screen_recording",)
+        wanted: tuple[str, ...] = ("screen_recording",)
         if need_input:
             wanted += ("accessibility", "event_posting")
         missing = probes.macos_missing(wanted)
@@ -524,12 +524,34 @@ class DirectComputer:
         """Execute one call and answer with a fresh screenshot (``_image``)."""
         try:
             steps = parse_steps(args)
-        except StepError as exc:  # Return the validation error to the requesting model without executing steps.
+        except StepError as exc:
+            # Return validation feedback without executing steps.
             return {"success": False, "executed": [], "retryable": True, "error": str(exc)}
+        return await self.run_steps(
+            owner, steps, frame_id=str(args.get("frame_id") or ""), revision=revision, bus=bus
+        )
+
+    async def run_steps(
+        self,
+        owner: str,
+        steps: list[Step],
+        *,
+        frame_id: str = "",
+        pre_gate: Callable[[], Awaitable[bool]] | None = None,
+        gate: Callable[[], Awaitable[bool]] | None = None,
+        revision: Any = None,
+        bus: Any = None,
+    ) -> dict[str, Any]:
+        """Run already validated steps through the same checks as :meth:`run`.
+
+        ``pre_gate`` may wait for human approval. Foreground and cancellation
+        are checked again after it returns, before ``gate`` claims dispatch.
+        A False result from either gate sends no input.
+        """
         control = self._control(owner, revision)
         try:
             async with control.lock:
-                return await self._run(control, steps, str(args.get("frame_id") or ""), bus)
+                return await self._run(control, steps, frame_id, bus, gate, pre_gate)
         finally:
             # Armed only once the whole call (input AND its screenshot) is
             # done, so the border never drops while this call still runs.
@@ -592,7 +614,13 @@ class DirectComputer:
         }
 
     async def _run(
-        self, control: _Control, steps: list[Step], frame_id: str, bus: Any
+        self,
+        control: _Control,
+        steps: list[Step],
+        frame_id: str,
+        bus: Any,
+        gate: Callable[[], Awaitable[bool]] | None = None,
+        pre_gate: Callable[[], Awaitable[bool]] | None = None,
     ) -> dict[str, Any]:
         if control.idle_task is not None:
             control.idle_task.cancel()
@@ -653,9 +681,9 @@ class DirectComputer:
             await self._take_control(control, bus)
         if lock is not None:
             async with lock:
-                outcome = await self._execute(control, steps)
+                outcome = await self._execute(control, steps, gate, pre_gate)
         else:
-            outcome = await self._execute(control, steps)
+            outcome = await self._execute(control, steps, gate, pre_gate)
         result = await self._with_frame(control, settings, outcome, after_input=need_input)
         if control.token.is_cancelled():
             result.update(self._stopped(control))
@@ -703,7 +731,8 @@ class DirectComputer:
         async def _idle() -> None:
             try:
                 await self._sleep(self._idle_release_s)
-            except asyncio.CancelledError:  # Cancellation is normal when a new call takes ownership of the idle timer.
+            except asyncio.CancelledError:
+                # A new call took ownership of the idle timer.
                 return
             if control.lock.locked():
                 return  # a call is running; its own finally re-arms the timer
@@ -716,7 +745,13 @@ class DirectComputer:
         except RuntimeError:  # no running loop (sync test harness): release lazily
             control.idle_task = None
 
-    async def _execute(self, control: _Control, steps: list[Step]) -> dict[str, Any]:
+    async def _execute(
+        self,
+        control: _Control,
+        steps: list[Step],
+        gate: Callable[[], Awaitable[bool]] | None = None,
+        pre_gate: Callable[[], Awaitable[bool]] | None = None,
+    ) -> dict[str, Any]:
         executed: list[str] = []
         actuator: Any = None
         for index, step in enumerate(steps):
@@ -744,6 +779,32 @@ class DirectComputer:
                         "executed": executed,
                         "error": "The window in front changed since the last screenshot, so "
                         "nothing was pressed. Look at the new screenshot and try again.",
+                    }
+            if pre_gate is not None:
+                allowed, pre_gate = await pre_gate(), None
+                if not allowed:
+                    return {
+                        "success": False,
+                        "executed": executed,
+                        "error": "This operation was not approved; nothing was pressed.",
+                    }
+                if control.token.is_cancelled():
+                    return self._stopped(control)
+                now = await asyncio.to_thread(self._foreground)
+                if not _same_window(control.foreground, now.signature):
+                    return {
+                        "success": False,
+                        "executed": executed,
+                        "error": "The window changed while approval was pending; "
+                        "nothing was pressed.",
+                    }
+            if gate is not None:
+                allowed, gate = await gate(), None
+                if not allowed:
+                    return {
+                        "success": False,
+                        "executed": executed,
+                        "error": "This operation was cancelled before it ran; nothing was pressed.",
                     }
             try:
                 detail = await asyncio.to_thread(

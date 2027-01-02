@@ -3,7 +3,7 @@
 
 1. ``dodaios/core/music_constants.py``                — the Python tuples (source of truth)
 2. ``dodaios/core/config.py::MusicConfig``           — the Pydantic Literals (asserted at import)
-3. ``dodaios/ui/web/settings_routes.py``             — the accepted set the route answers
+3. ``dodaios/ui/web/settings_routes/``               — the accepted set the route answers
 4. ``dodaios/ui/web/frontend/src/lib/musicSettings.ts`` — the TS const tuples
 5. ``dodaios/ui/web/frontend/src/i18n/locales/{en,de,es}.json``
                                                      — a label + description per value

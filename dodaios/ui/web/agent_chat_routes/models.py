@@ -60,6 +60,10 @@ class CreateSessionBody(BaseModel):
     #: Continue an existing Claude Code / Codex session (a grid pane's): the
     #: thread's next turn resumes it. Empty = a fresh conversation.
     vendor_session: str = ""
+    #: GitHub repository slug (``owner/repo``) targeted in provider cloud mode.
+    cloud_repo: str = Field(default="", max_length=200)
+    #: Remote branch name targeted in provider cloud mode.
+    cloud_branch: str = Field(default="", max_length=200)
 
 
 class ForkSessionBody(BaseModel):
@@ -69,6 +73,29 @@ class ForkSessionBody(BaseModel):
     name: str = Field(default="", max_length=120)
     #: The copy's title (the client words it in the person's language).
     title: str = Field(default="", max_length=120)
+    #: Copy up to and including this completed turn; empty = whole thread.
+    up_to_turn_id: str = Field(default="", max_length=120)
+
+
+class HandoverSessionBody(BaseModel):
+    """Hand a coding thread's context over to another agent/model or a fresh session."""
+
+    provider: str = Field(min_length=1, max_length=120)
+    model: str = Field(default="", max_length=200)
+    effort: str | None = None
+    speed: str = Field(default="", max_length=32)
+    #: ``in_place`` updates this thread; ``new_thread`` copies completed turns into a new one.
+    mode: Literal["in_place", "new_thread"] = "in_place"
+    #: Only for ``mode == "new_thread"``: create a new git worktree on its own branch.
+    worktree: bool = False
+    #: Branch / worktree name (worktree handovers only); suggested when empty.
+    name: str = Field(default="", max_length=120)
+    #: New thread title when ``mode == "new_thread"`` (defaults to the source thread's title).
+    title: str = Field(default="", max_length=120)
+    #: Optional follow-up instruction sent when ``send_now`` is true.
+    prompt: str = Field(default="", max_length=200_000)
+    #: Immediately start the first turn on the target agent.
+    send_now: bool = False
 
 
 class FromTerminalBody(BaseModel):
@@ -80,6 +107,7 @@ class FromTerminalBody(BaseModel):
 class PatchSessionBody(BaseModel):
     title: str | None = None
     provider: str | None = None
+    account_id: str | None = None
     model: str | None = None
     effort: str | None = None
     speed: str | None = Field(default=None, max_length=32)
@@ -89,6 +117,17 @@ class PatchSessionBody(BaseModel):
     #: plan builds in. Ignored for a session that is not in Plan.
     build_mode: str | None = Field(default=None, max_length=64)
     computer_id: str | None = None
+    cloud_repo: str | None = Field(default=None, max_length=200)
+    cloud_branch: str | None = Field(default=None, max_length=200)
+
+
+class ReplyToBody(BaseModel):
+    """Inline reply/quote target attached from the chat composer."""
+
+    message_id: str = Field(default="", max_length=200)
+    author: Literal["assistant", "user"] = "assistant"
+    text: str = Field(default="", max_length=8000)
+    excerpt: str = Field(default="", max_length=400)
 
 
 class MessageBody(BaseModel):
@@ -105,6 +144,20 @@ class MessageBody(BaseModel):
     #: running turn when its CLI takes one (ahead of waiting messages),
     #: ``after`` waits and starts as the next turn, ``auto`` steers when it can.
     delivery: Literal["auto", "now", "after"] = "auto"
+    #: Specific earlier message the person clicked Reply on; prepended into the
+    #: model prompt while keeping ``typed`` clean in the chat UI.
+    reply_to: ReplyToBody | None = None
+
+
+class SiblingBody(MessageBody):
+    """A new thread's first message for one more model (``agent_chat_routes/siblings.py``)."""
+
+    provider: str = Field(min_length=1, max_length=120)
+    model: str = Field(default="", max_length=200)
+    #: The checkout its worktree is made from.
+    folder: str = Field(min_length=1, max_length=4096)
+    #: The branch or commit the worktree starts from; empty = the checkout's own.
+    base: str = Field(default="", max_length=400)
 
 
 class PlanCommentBody(BaseModel):
@@ -184,6 +237,18 @@ class QuestionReplyBody(BaseModel):
     text: str = Field(default="", max_length=20000)
 
 
+class LimitResumePreviewBody(BaseModel):
+    pending_id: str = Field(min_length=1, max_length=80)
+    provider: str = Field(min_length=1, max_length=120)
+    account_id: str = Field(default="", max_length=160)
+
+
+class LimitResumeDecisionBody(BaseModel):
+    pending_id: str = Field(min_length=1, max_length=80)
+    #: ``wait`` | ``never`` | ``switch`` (switch names provider/account/model).
+    decision: dict[str, Any] = Field(default_factory=dict)
+
+
 class PlanBody(BaseModel):
     #: The turn whose plan card this answers.
     turn_id: str
@@ -194,6 +259,13 @@ class PlanBody(BaseModel):
     build_mode: str = Field(default="", max_length=64)
     #: The person's edits and comments from the plan's review window.
     review: PlanReviewBody | None = None
+
+
+class DraftResolveBody(BaseModel):
+    #: ``send``, ``save_draft`` (save to mail Drafts without sending), or ``discard``.
+    action: str
+    #: Inline edits of the draft fields (preview field key -> new text).
+    edits: dict[str, str] = Field(default_factory=dict)
 
 
 class PickFolderBody(BaseModel):
@@ -239,6 +311,23 @@ class LeadProactiveBody(BaseModel):
     interval_hours: int = 3
     #: IANA zone of the person, e.g. ``Europe/Berlin``.
     timezone: str = ""
+
+
+class LeadProactiveScanBody(BaseModel):
+    """Trigger an immediate cross-connector proactive intelligence scan."""
+
+    force: bool = False
+
+
+class LeadInsightFeedbackBody(BaseModel):
+    """User outcome on a proactive insight card."""
+
+    outcome: Literal["acted", "dismissed", "snoozed", "not_useful", "less_like_this"]
+    option_id: str = Field(default="", max_length=120)
+    option_label: str = Field(default="", max_length=160)
+    snooze_minutes: int = Field(default=60, ge=5, le=24 * 60)
+    category: str = Field(default="", max_length=80)
+    topic: str = Field(default="", max_length=40)
 
 
 class LeadCheckinBody(BaseModel):
@@ -291,10 +380,35 @@ class LeadTriggerEventBody(BaseModel):
     payload: dict[str, Any] = Field(default_factory=dict)
 
 
+class StopActivityBody(BaseModel, extra="forbid"):
+    turn_id: str = Field(min_length=1, max_length=256, pattern=r"^\S+$")
+    task_id: str = Field(min_length=1, max_length=256, pattern=r"^\S+$")
+
+
 class PreloadBody(BaseModel):
     provider: str = Field(min_length=1, max_length=64)
     model: str = Field(default="", max_length=256)
 
 
+class SwitchBody(BaseModel):
+    enabled: bool
+
+
 class QueuedEditBody(BaseModel):
     text: str = Field(max_length=200_000)
+
+
+class TopicCreateBody(BaseModel):
+    name: str = Field(min_length=1, max_length=120)
+    provider: str = Field(default="", max_length=120)
+    model: str = Field(default="", max_length=200)
+
+
+class TopicUpdateBody(BaseModel):
+    name: str | None = Field(default=None, max_length=120)
+    provider: str | None = Field(default=None, max_length=120)
+    model: str | None = Field(default=None, max_length=200)
+
+
+class TurnTopicBody(BaseModel):
+    topic_id: str | None = Field(default=None, max_length=80)

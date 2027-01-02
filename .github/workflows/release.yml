@@ -101,7 +101,8 @@ jobs:
           python-version: "3.12"
 
       - name: Install build tooling
-        run: python -m pip install -r scripts/ci/requirements-build.txt
+        run: |
+          python -m pip install --require-hashes --only-binary=:all: -r scripts/ci/requirements-build.txt
 
       # A tag that disagrees with the shipped version would publish something
       # nobody can trace back to a commit. Fail before the artifacts exist.

@@ -31,7 +31,7 @@ class _InMemorySecretStore:
         self.data[key] = value
         return True
 
-    def delete(self, key: str) -> bool:
+    def delete(self, key: str, env_fallback: str | None = None) -> bool:
         self.data.pop(key, None)
         return True
 

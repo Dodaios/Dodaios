@@ -4,25 +4,18 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 /**
  * The General settings page as the hub uses it: a slice shows exactly the
- * groups it names, in the order it names them, and nothing is folded away.
+ * essential groups it names, in the order it names them, and technical groups
+ * that rely on system defaults are omitted.
  */
 
 function stub(name: string) {
   return () => <div data-testid={`group-${name}`} />;
 }
 
-vi.mock("@/views/settings/OverlayTaskbarGroup", () => ({ OverlayTaskbarGroup: stub("overlay-taskbar") }));
 vi.mock("@/views/settings/LanguagesGroup", () => ({ LanguagesGroup: stub("languages") }));
-vi.mock("@/views/settings/MusicGroup", () => ({ MusicGroup: stub("music") }));
-vi.mock("@/views/settings/AppSettingsGroup", () => ({
-  AppSettingsGroup: ({ children }: { children?: React.ReactNode }) => <div data-testid="group-app">{children}</div>,
-}));
+vi.mock("@/views/settings/AppSettingsGroup", () => ({ AppSettingsGroup: stub("app") }));
 vi.mock("@/views/settings/VolumeGroup", () => ({ VolumeGroup: stub("volume") }));
 vi.mock("@/views/settings/AudioDevicesGroup", () => ({ AudioDevicesGroup: stub("audio-devices") }));
-vi.mock("@/views/settings/SystemPromptGroup", () => ({ SystemPromptGroup: stub("system-prompt") }));
-vi.mock("@/views/settings/AgentBriefsGroup", () => ({ AgentBriefsGroup: stub("agent-briefs") }));
-vi.mock("@/views/settings/SelfBuildGroup", () => ({ SelfBuildGroup: stub("self-build") }));
-vi.mock("@/views/settings/ApprovalModesGroup", () => ({ ApprovalModesGroup: stub("approvals") }));
 
 import { SettingsView } from "@/views/SettingsView";
 
@@ -57,10 +50,9 @@ describe("SettingsView slices", () => {
     expect(screen.queryByTestId("settings-more-options")).toBeNull();
   });
 
-  it("reads a slice in the order its entry names the groups", () => {
-    render(wrap(<SettingsView sections={["languages", "app", "overlay-taskbar", "music"]} />));
-    // Music follows Bar & Overlay here although the page defines it first.
-    expect(sectionIds()).toEqual(["languages", "app", "overlay-taskbar", "music"]);
+  it("renders only essential groups on the default page", () => {
+    render(wrap(<SettingsView />));
+    expect(sectionIds()).toEqual(["languages", "app", "voice", "wake-word"]);
     expect(screen.queryByTestId("settings-more-options-toggle")).toBeNull();
   });
 
@@ -78,13 +70,13 @@ describe("SettingsView slices", () => {
     try {
       render(wrap(
         <SettingsView
-          sections={["languages", "app", "overlay-taskbar", "music"]}
-          searchTarget="music"
+          sections={["languages", "app"]}
+          searchTarget="app"
           onSearchTargetHandled={handled}
         />,
       ));
       await waitFor(() => expect(handled).toHaveBeenCalledOnce());
-      expect(sectionIds()).toContain("music");
+      expect(sectionIds()).toContain("app");
       expect(scrollIntoView).toHaveBeenCalled();
     } finally {
       delete (HTMLElement.prototype as { scrollIntoView?: unknown }).scrollIntoView;

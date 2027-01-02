@@ -261,11 +261,11 @@ class ElevenLabsTTS:
             speed=self._speed,
         )
 
-        # ElevenLabs expects two-letter ISO-639-1 ("de" / "en"), not "de-DE".
+        # ElevenLabs expects two-letter ISO-639-1 ("de" / "en"), not "de-DE" or "auto".
         lang_short: str | None = None
         code = (language_code or self._language_code or "").lower().strip()
-        if code:
-            lang_short = code.split("-")[0] or None
+        if code and code not in ("auto", "automatic", "unknown", "und"):
+            lang_short = code.replace("_", "-").split("-", 1)[0] or None
 
         loop = asyncio.get_running_loop()
         queue: asyncio.Queue[bytes | None | BaseException] = asyncio.Queue(maxsize=64)

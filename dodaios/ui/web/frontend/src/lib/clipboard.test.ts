@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { robustCopy, robustPaste, robustPasteFiles, saveOrDownload } from "./clipboard";
+import { robustCopy, robustPaste, robustPasteFiles, saveAppUrlOrDownload, saveOrDownload } from "./clipboard";
 
 const originalClipboard = Object.getOwnPropertyDescriptor(navigator, "clipboard");
 const originalExecCommand = Object.getOwnPropertyDescriptor(document, "execCommand");
@@ -183,6 +183,101 @@ describe("saveOrDownload", () => {
     expect(saved).toBeNull();
     expect(fetchMock).toHaveBeenCalledTimes(1);
     expect(clickSpy).toHaveBeenCalledTimes(1);
+  });
+
+  it("reports a failed backend save to a strict caller instead of downloading", async () => {
+    const fetchMock = vi.fn(async () => ({ ok: false, status: 500 }));
+    vi.stubGlobal("fetch", fetchMock);
+    const { clickSpy } = stubBrowserDownload();
+
+    await expect(
+      saveOrDownload({ filename: "note.md", text: "hi", native: true, strict: true }),
+    ).rejects.toThrow("HTTP 500");
+
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(clickSpy).not.toHaveBeenCalled();
+  });
+
+  it("still takes the browser download for a strict caller outside the desktop app", async () => {
+    const fetchMock = vi.fn();
+    vi.stubGlobal("fetch", fetchMock);
+    const { clickSpy } = stubBrowserDownload();
+
+    const saved = await saveOrDownload({ filename: "note.md", text: "hi", native: false, strict: true });
+
+    expect(saved).toBeNull();
+    expect(fetchMock).not.toHaveBeenCalled();
+    expect(clickSpy).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("saveAppUrlOrDownload", () => {
+  afterEach(() => {
+    vi.restoreAllMocks();
+    vi.unstubAllGlobals();
+  });
+
+  it("copies via /api/downloads/save-from-url on desktop without browser download", async () => {
+    const fetchMock = vi.fn(async () => ({
+      ok: true,
+      status: 200,
+      json: async () => ({
+        saved_path: "C:\\Users\\me\\Downloads\\clip.mp4",
+        filename: "clip.mp4",
+      }),
+    }));
+    vi.stubGlobal("fetch", fetchMock);
+    const { clickSpy } = stubBrowserDownload();
+
+    const saved = await saveAppUrlOrDownload({
+      url: "/api/outputs/chat-media-1/files/clip.mp4/download",
+      filename: "clip.mp4",
+      native: true,
+      strict: true,
+    });
+
+    expect(saved).toEqual({
+      savedPath: "C:\\Users\\me\\Downloads\\clip.mp4",
+      filename: "clip.mp4",
+    });
+    expect(fetchMock).toHaveBeenCalledWith(
+      "/api/downloads/save-from-url",
+      expect.objectContaining({ method: "POST" }),
+    );
+    expect(clickSpy).not.toHaveBeenCalled();
+  });
+
+  it("uses a browser download outside the desktop shell", async () => {
+    const fetchMock = vi.fn();
+    vi.stubGlobal("fetch", fetchMock);
+    const { clickSpy } = stubBrowserDownload();
+
+    const saved = await saveAppUrlOrDownload({
+      url: "/api/outputs/chat-media-1/files/clip.mp4/download",
+      filename: "clip.mp4",
+      native: false,
+      strict: true,
+    });
+
+    expect(saved).toBeNull();
+    expect(fetchMock).not.toHaveBeenCalled();
+    expect(clickSpy).toHaveBeenCalledTimes(1);
+  });
+
+  it("throws on backend failure for strict desktop callers", async () => {
+    const fetchMock = vi.fn(async () => ({ ok: false, status: 404 }));
+    vi.stubGlobal("fetch", fetchMock);
+    const { clickSpy } = stubBrowserDownload();
+
+    await expect(
+      saveAppUrlOrDownload({
+        url: "/api/outputs/chat-media-1/files/missing.mp4/download",
+        native: true,
+        strict: true,
+      }),
+    ).rejects.toThrow("HTTP 404");
+
+    expect(clickSpy).not.toHaveBeenCalled();
   });
 });
 

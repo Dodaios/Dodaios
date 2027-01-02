@@ -38,7 +38,7 @@ if TYPE_CHECKING:
 
 # Every supported reply language (``SUPPORTED_REPLY_LANGUAGES`` minus "auto");
 # all locales are equal, so every table below carries each of them.
-Lang = Literal["de", "en", "es", "pt"]
+Lang = Literal["de", "en", "es", "fr", "it", "ja", "pt", "ru", "tr"]
 TemplateKey = Literal[
     "approved",
     "failed",
@@ -58,7 +58,8 @@ TemplateKey = Literal[
 MAX_VOICE_CHARS: Final[int] = 280
 
 
-READBACK_TEMPLATES: Final[dict[TemplateKey, dict[Lang, list[str]]]] = {  # i18n-allow: German TTS voice-output templates (paired de/en)
+# i18n-allow: Mission voice-output templates for every supported locale.
+READBACK_TEMPLATES: Final[dict[TemplateKey, dict[Lang, list[str]]]] = {
     "approved": {
         "de": [
             "Fertig. {summary}",  # i18n-allow
@@ -77,6 +78,11 @@ READBACK_TEMPLATES: Final[dict[TemplateKey, dict[Lang, list[str]]]] = {  # i18n-
             "Feito. {summary}",  # i18n-allow: PT TTS
             "Pronto. {summary}",  # i18n-allow: PT TTS
         ],
+        "fr": ["Terminé. {summary}"],
+        "it": ["Fatto. {summary}"],
+        "ja": ["完了しました。{summary}"],
+        "ru": ["Готово. {summary}"],
+        "tr": ["Tamamlandı. {summary}"],  # i18n-allow
     },
     "failed": {
         "de": [
@@ -96,6 +102,11 @@ READBACK_TEMPLATES: Final[dict[TemplateKey, dict[Lang, list[str]]]] = {  # i18n-
             "A tarefa falhou. Motivo: {reason}",  # i18n-allow: PT TTS
             "Tarefa falhada. {reason}",  # i18n-allow: PT TTS
         ],
+        "fr": ["La tâche a échoué. Raison : {reason}"],
+        "it": ["L'attività non è riuscita. Motivo: {reason}"],
+        "ja": ["タスクに失敗しました。理由: {reason}"],
+        "ru": ["Задача не выполнена. Причина: {reason}"],
+        "tr": ["Görev başarısız oldu. Nedeni: {reason}"],  # i18n-allow
     },
     "timeout": {
         "de": [
@@ -111,6 +122,11 @@ READBACK_TEMPLATES: Final[dict[TemplateKey, dict[Lang, list[str]]]] = {  # i18n-
         "pt": [
             "A tarefa excedeu o tempo limite.",  # i18n-allow: PT TTS
         ],
+        "fr": ["La tâche a dépassé le délai imparti."],
+        "it": ["L'attività ha superato il limite di tempo."],
+        "ja": ["タスクが時間切れになりました。"],
+        "ru": ["Время выполнения задачи истекло."],
+        "tr": ["Görev zaman aşımına uğradı."],  # i18n-allow
     },
     "cancelled": {
         "de": [
@@ -126,6 +142,11 @@ READBACK_TEMPLATES: Final[dict[TemplateKey, dict[Lang, list[str]]]] = {  # i18n-
         "pt": [
             "Tarefa cancelada.",  # i18n-allow: PT TTS
         ],
+        "fr": ["Tâche annulée."],
+        "it": ["Attività annullata."],
+        "ja": ["タスクをキャンセルしました。"],
+        "ru": ["Задача отменена."],
+        "tr": ["Görev iptal edildi."],  # i18n-allow
     },
     "budget_warn_50": {
         "de": [
@@ -141,6 +162,11 @@ READBACK_TEMPLATES: Final[dict[TemplateKey, dict[Lang, list[str]]]] = {  # i18n-
         "pt": [
             "Metade do orçamento já foi gasta.",  # i18n-allow: PT TTS
         ],
+        "fr": ["La moitié du budget a été utilisée."],
+        "it": ["È stata utilizzata metà del budget."],
+        "ja": ["予算の半分を使いました。"],
+        "ru": ["Использована половина бюджета."],
+        "tr": ["Bütçenin yarısı kullanıldı."],  # i18n-allow
     },
     "budget_warn_80": {
         "de": [
@@ -156,6 +182,11 @@ READBACK_TEMPLATES: Final[dict[TemplateKey, dict[Lang, list[str]]]] = {  # i18n-
         "pt": [
             "Oitenta por cento do orçamento já foi gasto.",  # i18n-allow: PT TTS
         ],
+        "fr": ["Quatre-vingts pour cent du budget ont été utilisés."],
+        "it": ["È stato utilizzato l'ottanta per cento del budget."],
+        "ja": ["予算の八割を使いました。"],
+        "ru": ["Использовано восемьдесят процентов бюджета."],
+        "tr": ["Bütçenin yüzde sekseni kullanıldı."],  # i18n-allow
     },
     "budget_exceeded": {
         "de": [
@@ -171,6 +202,11 @@ READBACK_TEMPLATES: Final[dict[TemplateKey, dict[Lang, list[str]]]] = {  # i18n-
         "pt": [
             "Orçamento esgotado. Tarefa cancelada.",  # i18n-allow: PT TTS
         ],
+        "fr": ["Budget épuisé. Tâche annulée."],
+        "it": ["Budget esaurito. Attività annullata."],
+        "ja": ["予算を使い切りました。タスクをキャンセルしました。"],
+        "ru": ["Бюджет исчерпан. Задача отменена."],
+        "tr": ["Bütçe tükendi. Görev iptal edildi."],  # i18n-allow
     },
     "injection_blocked": {
         "de": [
@@ -186,6 +222,11 @@ READBACK_TEMPLATES: Final[dict[TemplateKey, dict[Lang, list[str]]]] = {  # i18n-
         "pt": [
             "Tentativa de injeção detetada. Tarefa parada.",  # i18n-allow: PT TTS
         ],
+        "fr": ["Une tentative d'injection a été détectée. Tâche arrêtée."],
+        "it": ["Rilevato un tentativo di iniezione. Attività interrotta."],
+        "ja": ["不正な指示を検出しました。タスクを停止しました。"],
+        "ru": ["Обнаружена попытка внедрения инструкции. Задача остановлена."],
+        "tr": ["Komut enjeksiyonu girişimi algılandı. Görev durduruldu."],  # i18n-allow
     },
     "path_guard_blocked": {
         "de": [
@@ -201,10 +242,16 @@ READBACK_TEMPLATES: Final[dict[TemplateKey, dict[Lang, list[str]]]] = {  # i18n-
         "pt": [
             "Foi tocado um caminho protegido. Tarefa cancelada.",  # i18n-allow: PT TTS
         ],
+        "fr": ["Un chemin protégé a été touché. Tâche annulée."],
+        "it": ["È stato toccato un percorso protetto. Attività annullata."],
+        "ja": ["保護されたパスに触れました。タスクをキャンセルしました。"],
+        "ru": ["Затронут защищённый путь. Задача отменена."],
+        "tr": ["Korunan bir yola erişildi. Görev iptal edildi."],  # i18n-allow
     },
     "destructive_confirm": {
         "de": [
-            "Das wird {target} loeschen. Bist du sicher? Bitte in der UI bestaetigen.",  # i18n-allow
+            "Das wird {target} loeschen. Bist du sicher? "  # i18n-allow
+            "Bitte in der UI bestaetigen.",  # i18n-allow
             "Destruktive Aktion: {target}. Bestaetigung erforderlich.",
         ],
         "en": [
@@ -216,6 +263,11 @@ READBACK_TEMPLATES: Final[dict[TemplateKey, dict[Lang, list[str]]]] = {  # i18n-
         "pt": [
             "Isto vai eliminar {target}. Tens a certeza? Confirma na interface.",  # i18n-allow
         ],
+        "fr": ["Cela supprimera {target}. Confirmez dans l'interface."],
+        "it": ["Questo eliminerà {target}. Conferma nell'interfaccia."],
+        "ja": ["{target}を削除します。画面で確認してください。"],
+        "ru": ["Это удалит {target}. Подтвердите действие в интерфейсе."],
+        "tr": ["Bu işlem {target} öğesini silecek. Arayüzden onaylayın."],  # i18n-allow
     },
     "crash_recovery": {
         "de": [
@@ -231,6 +283,11 @@ READBACK_TEMPLATES: Final[dict[TemplateKey, dict[Lang, list[str]]]] = {  # i18n-
         "pt": [
             "Uma tarefa anterior foi cancelada devido a uma falha.",  # i18n-allow: PT TTS
         ],
+        "fr": ["Une tâche précédente a été interrompue après une erreur."],
+        "it": ["Un'attività precedente è stata interrotta dopo un errore."],
+        "ja": ["以前のタスクはエラーにより中断されました。"],
+        "ru": ["Предыдущая задача была прервана из-за ошибки."],
+        "tr": ["Önceki bir görev hata nedeniyle durduruldu."],  # i18n-allow
     },
     "iteration_running": {
         "de": [
@@ -246,6 +303,11 @@ READBACK_TEMPLATES: Final[dict[TemplateKey, dict[Lang, list[str]]]] = {  # i18n-
         "pt": [
             "Iteração {n} em curso.",  # i18n-allow: PT TTS
         ],
+        "fr": ["Itération {n} en cours."],
+        "it": ["Iterazione {n} in corso."],
+        "ja": ["{n}回目の処理を実行中です。"],
+        "ru": ["Выполняется итерация {n}."],
+        "tr": ["{n}. yineleme sürüyor."],  # i18n-allow
     },
 }
 
@@ -520,8 +582,9 @@ class MissionReadback:
         # (2026-05-27 finding #7; interrupted added 2026-06-07 for commit 13b86605).
         if short_reason == "crash_recovery":
             return self.render_crash_recovery(language=language)
+        reason_table = i18n_catalog.pick(FAILURE_REASON_PHRASES, language)
         if short_reason == "interrupted":
-            phrase = FAILURE_REASON_PHRASES.get(language, {}).get("interrupted", "")
+            phrase = reason_table.get("interrupted", "")
             if phrase:
                 return _truncate(render_agent_brand(phrase))
             return self.render_crash_recovery(language=language)
@@ -531,7 +594,7 @@ class MissionReadback:
         # Map a known machine reason code to a friendly human phrase so a
         # raw snake_case token is never spoken. Shared with the announcer via
         # FAILURE_REASON_PHRASES. Unmapped reasons fall back to the raw text.
-        mapped = FAILURE_REASON_PHRASES.get(language, {}).get(short_reason)
+        mapped = reason_table.get(short_reason)
         if mapped:
             mapped = render_agent_brand(mapped)
         safe_reason = mapped if mapped else (

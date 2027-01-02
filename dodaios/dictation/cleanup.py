@@ -88,11 +88,11 @@ FILLER_WORDS: dict[str, tuple[str, ...]] = {
     ),
     "de": (  # i18n-allow: speech-recognition input vocabulary (§1 list #3)
         "äh", "ähh", "ähhh", "ähm", "ähem", "hä",  # i18n-allow: input vocab
-        "öh", "öhm", "em",  # i18n-allow: input vocab
+        "öh", "öhm",  # i18n-allow: input vocab
         "hm", "hmm", "hmmm", "mhm", "mmh", "mm",
     ),
     "es": (
-        "ehh", "ehhh", "em", "emm",
+        "ehh", "ehhh", "emm",
         "mm", "mmm", "ajá", "aja",
     ),
     # European Portuguese: hesitation SOUNDS only. The discourse markers a

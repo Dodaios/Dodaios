@@ -63,10 +63,12 @@ from dodaios.core.turn_language import (
     detect_language_request,  # noqa: F401
     is_substantive_turn,  # noqa: F401
     normalize_language_tag,
+    resolve_conversation_language,  # noqa: F401
     resolve_output_language,  # noqa: F401
     validate_output_language,  # noqa: F401
 )
 from dodaios.i18n import catalog as i18n_catalog
+from dodaios.i18n.locales import LANGUAGE_NAMES as _LANGUAGE_NAMES
 from dodaios.realtime.audio import StreamingPcm16Resampler
 from dodaios.realtime.protocol import (
     PHONE_SURFACE,
@@ -1608,10 +1610,6 @@ def _delegate_bridge_prompt(*, language: str, exact_text: str) -> str:
     )
 
 
-_LANGUAGE_NAMES = {
-    "de": "German", "en": "English", "es": "Spanish", "pt": "European Portuguese",
-}
-
 _REALTIME_ENDING_SECTION_RE = re.compile(
     r"(?ms)^ENDING THE CALL[ \t]*\r?\n.*?(?=^CONTEXT[ \t]*(?:\r?\n|\Z)|\Z)"
 )
@@ -2187,7 +2185,7 @@ class RealtimeVoiceSession(
         brain_config = getattr(self._config, "brain", None)
         reply_language = str(
             getattr(brain_config, "reply_language", "auto") or "auto"
-        ).strip().lower()
+        ).strip().lower().replace("_", "-").split("-", 1)[0]
         self._language_is_pinned = reply_language in _LANGUAGE_NAMES
         self._initial_conversation_language = str(
             getattr(brain, "conversation_language", "") or ""

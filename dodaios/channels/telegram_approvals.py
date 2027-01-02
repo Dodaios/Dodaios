@@ -64,21 +64,11 @@ class Sent:
 
 
 def owner_chat_id(cfg: Any) -> int | None:
-    """The owner's private chat: the first allowed user, else the configured chat id."""
+    """The configured owner's private chat, never a legacy allowlist entry."""
+    from dodaios.channels.telegram_access import owner_user_id
+
     telegram = getattr(getattr(cfg, "integrations", None), "telegram", None)
-    if telegram is None:
-        return None
-    users = list(getattr(telegram, "allowed_user_ids", None) or [])
-    if users:
-        try:
-            return int(users[0])
-        except (TypeError, ValueError):  # an unreadable id means no owner is known
-            return None
-    chat = str(getattr(telegram, "chat_id", "") or "").strip()
-    try:
-        return int(chat) if chat else None
-    except ValueError:  # an unreadable id means no owner is known
-        return None
+    return owner_user_id(telegram)
 
 
 def callback_data(decision: str, approval_id: str) -> str:
@@ -318,12 +308,27 @@ class TelegramApprovalBridge:
         """
         from dodaios.core.turn_language import detect_text_language
 
+        try:
+            from dodaios.core.config import load_config
+
+            pin = str(getattr(load_config().brain, "reply_language", "") or "").strip().lower()
+            pin_primary = pin.replace("_", "-").split("-", 1)[0]
+            if pin_primary in _LANGS:
+                return pin_primary
+        except (OSError, ValueError, TypeError, AttributeError, RuntimeError):
+            log.debug("telegram approvals: reply_language lookup failed", exc_info=True)
         typed = self._owner_words(session_id)
         if typed:
             code = detect_text_language(typed)
             if code in _LANGS:
                 return code
-        told = str(getattr(channel, "owner_language", "") or "").lower().split("-")[0]
+        told = (
+            str(getattr(channel, "owner_language", "") or "")
+            .strip()
+            .lower()
+            .replace("_", "-")
+            .split("-", 1)[0]
+        )
         if told in _LANGS:
             return told
         code = notification_language("")
@@ -366,7 +371,11 @@ class TelegramApprovalBridge:
         sent = self._sent.get(approval_id)
         lang = sent.lang if sent else notification_language("")
         owner = self._owner(self._channel())
-        if owner is not None and from_user is not None and str(from_user) != str(owner):
+        if self._source == "telegram" and (type(from_user) is not int or from_user != owner):
+            return phrase("telegram_expired", lang)
+        if self._source != "telegram" and (
+            owner is None or from_user is None or str(from_user) != str(owner)
+        ):
             return phrase("telegram_expired", lang)
         if sent is None:
             return phrase("telegram_expired", lang)

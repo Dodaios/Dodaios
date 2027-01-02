@@ -218,11 +218,14 @@ pictures become board files.
 ## Clips
 
 A clip (`motion`) is a short film of scenes on one timeline. The spec holds
-only the scenes: their type (`title`, `text`, `bullets`, `stat`, `bars`,
-`chart`, `steps`, `quote`, `image`, `end`), their words and numbers, their
+the scenes: their type (`title`, `text`, `bullets`, `stat`, `bars`,
+`chart`, `steps`, `quote`, `image`, `video`, `end`), their words and numbers, their
 length in seconds (1.5 to 20) and the transition they come in with (`fade`,
-`slide`, `zoom`, `cut`). The whole clip has a format (`wide`, `square`,
-`tall`), a dark or light background, one accent colour and a loop switch.
+`slide`, `zoom`, `cut`, `wipe`, `dip`, `blur`). It may also hold `tracks` (text,
+overlay and audio) and `captions` beside the scenes
+([clips-editor.md](clips-editor.md) describes the video editor and the `clip`
+tool). The whole clip has a format (`wide`, `square`,
+`tall`, `portrait`), a dark or light background, one accent colour and a loop switch.
 How the scenes move is decided by the renderer
 (`dodaios/nodes/kinds/motion.py`), so every clip has the same calm motion.
 
@@ -782,6 +785,7 @@ The assistant works on nodes through one tool
 | `guide` | Returns the grammar of a type. Without a type it lists the types. |
 | `create` | Makes a node from `type`, `title` and `spec`. With `track` the node is kept current from the start. |
 | `update` | Revises a node: a new `spec`, or `changes`, and/or a new `title`. On a refresh run, `note` records why no source could be read. |
+| `look` | Draws the node's page and returns pictures of it, so the assistant sees what it made. |
 | `get` | Returns a node with its spec. |
 | `list` | Returns all nodes. |
 | `revert` | Puts the previous version back. |
@@ -789,6 +793,45 @@ The assistant works on nodes through one tool
 | `stop` | Stops the upkeep. |
 
 A node is named by its id or by its exact title.
+
+### Unfinished nodes
+
+An agent builds a node in steps: a skeleton first, then its content
+(`docs/node-live-build.md`). A skeleton that is never filled is not a finished
+node. `dodaios/nodes/gaps.py` reads a spec and names the places that hold
+nothing yet:
+
+| Type | An empty place |
+|------|----------------|
+| docs | No text at all, or a heading with nothing under it and no filled part below it. |
+| slides | A slide that holds nothing of its layout: a blank slide, or a content layout with a title only. The opening, a divider and the closing slide are complete with their title. |
+| sheets | A sheet with no row that holds a value. |
+| data | No section, or a section without text, metric, chart or table. |
+
+The check judges emptiness only, never quality. Each type's reader is the
+`gaps` function of its `NodeKind`. A whiteboard and a clip are built with
+their own tools and are not read.
+
+The `node` tool uses it on every write:
+
+* `create` and `update` name what is still empty and tell the agent to fill
+  it. Only a write that leaves nothing empty asks for the `look`.
+* The node's job in the ledger (`dodaios/orchestrator/jobs.py`) is `blocked`
+  with the list of empty places while there are any. The write that fills the
+  last one ends it as `done`.
+* `look`, `get` and `list` name the empty places too (`still_empty`).
+
+The store records whose write a node's content is (`built_by` in the node's
+`extra`, set from `live.writing`). An assistant's write sets the mark; the
+person's edit or save takes it away. Only a node with the mark counts as
+unfinished: a new node the person made themselves is empty and theirs. The
+library card of an unfinished node says so (`unfinished` on the card).
+
+### Judging a change
+
+Whether a change to the tool, a guide or a renderer made the nodes better is
+judged on a fixed set of real requests, built before and after and shown as
+pictures side by side: [the node yardstick](node-yardstick.md).
 
 ## The `whiteboard` tool
 
@@ -963,6 +1006,7 @@ All routes are in `dodaios/ui/web/nodes_routes.py`.
 | `POST /api/nodes/{id}/edit` | Body `{"path", "value", "as"}`. Saves one value the reader typed into the page; answers with the node's state. |
 | `PUT /api/nodes/{id}/spec` | Body `{"spec", "base_version"}`. A type editor's save of the whole spec, made from `base_version` (`null`: whatever the node holds). Answers `{"version", "updated_at", "spec"}` with the spec as the type kept it. `409` `{"detail", "version", "updated_at", "spec"}` when the node is no longer at `base_version`; `422` with the type's sentence when the spec is refused (and for a whiteboard). |
 | `POST /api/nodes/{id}/preview` | Body `{"spec"}`. The node's page drawn from that spec without saving it, served like the node's page (scripts run, network shut, not cached). `422` when the spec is refused. |
+| `POST /api/nodes/{id}/comments` | Body `{"comments": [{"text", "quote"?, "where"?}, ...]}`. Hands the reader's comments to the assistant as one background run. Answers `202` with `{"task_id", "count"}`. |
 | `POST /api/nodes/{id}/revert` | Puts the previous version back and returns the card. |
 | `POST /api/nodes/{id}/upkeep/stop` | Stops the upkeep and returns the node. |
 | `POST /api/nodes/{id}/upkeep/resume` | Body `{"every_minutes"?}`. Starts the upkeep again and returns the node. |
@@ -998,7 +1042,8 @@ last recorded.
    `NODE_TYPES` in `nodeModel.ts`. Add the other names people use to
    `_ALIASES`.
 2. Write `dodaios/nodes/kinds/<type>.py` with `normalize`, `render`,
-   `preview`, `starter` and `GUIDE`. Send every text from the spec through
+   `preview`, `starter` and `GUIDE`. If the `node` tool writes the type's
+   content, add a reader for its empty places to `dodaios/nodes/gaps.py`. Send every text from the spec through
    the helpers in `dodaios/nodes/shell.py`; they escape. Build the page with
    `shell.document`.
 3. Add the preview shape of the type to `nodeModel.ts` and a cover for the
@@ -1024,8 +1069,9 @@ one.
 | Renderers | `dodaios/nodes/kinds/` |
 | Whiteboard scene, page, pictures, actions | `dodaios/nodes/board/` |
 | Upkeep | `dodaios/nodes/refresh.py` |
+| What an agent left empty | `dodaios/nodes/gaps.py` |
 | The library's cards | `dodaios/nodes/library.py` |
-| The tools | `dodaios/plugins/tool/node.py`, `dodaios/plugins/tool/whiteboard.py` |
+| The tools | `dodaios/plugins/tool/node.py`, `dodaios/plugins/tool/whiteboard.py`, `dodaios/plugins/tool/clip.py` |
 | HTTP API | `dodaios/ui/web/nodes_routes.py` |
 | Card model of the frontend | `dodaios/ui/web/frontend/src/components/nodes/nodeModel.ts` |
 | The node window over a conversation | `dodaios/ui/web/frontend/src/components/nodes/peek/` |

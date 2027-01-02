@@ -70,6 +70,7 @@ class Deferred:
     name: str
     args: dict[str, Any]
     summary: str
+    option_kinds: frozenset[str] | None = None
 
 
 class DeferredApprovals:
@@ -112,6 +113,10 @@ class DeferredApprovals:
             self._grants.pop(key, None)
 
     # ------------------------------------------------------------------ grants
+
+    def grant_once(self, session_id: str, name: str, args: dict[str, Any]) -> None:
+        """Record a one-shot grant for an already-confirmed outbound draft call."""
+        self._grants[(session_id, call_key(name, args))] = time.monotonic() + GRANT_TTL_S
 
     def take_grant(self, session_id: str, name: str, args: dict[str, Any]) -> bool:
         """Whether this exact call was approved on a card that had been set aside."""

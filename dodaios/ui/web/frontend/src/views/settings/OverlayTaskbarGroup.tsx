@@ -13,6 +13,7 @@ import { useMuteMusic } from "@/hooks/useMuteMusic";
 import { useSoundEffects } from "@/hooks/useSoundEffects";
 import { useRestartApp } from "@/hooks/useRestartApp";
 import { useEventStore } from "@/store/events";
+import { OrbOnlyCallRow, SpeakCallsRow } from "@/views/settings/CallBehaviorRows";
 import { useT } from "@/i18n";
 import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
@@ -41,6 +42,8 @@ export function OverlayTaskbarGroup() {
           <BarPersistentRow />
           <FollowCursorRow />
         </>}
+        <OrbOnlyCallRow />
+        <SpeakCallsRow />
         <MuteMusicRow />
         <SoundEffectsRow />
       </SettingsCard>

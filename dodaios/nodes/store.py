@@ -54,6 +54,7 @@ from typing import Any, Final
 from dodaios.nodes import live
 from dodaios.nodes.board import files as board_files
 from dodaios.nodes.board.scene import MAX_SCENE_BYTES, is_scene, merge_scene
+from dodaios.nodes.gaps import BUILT_BY
 from dodaios.nodes.kinds import RENDER_REVISION, kind_of
 from dodaios.nodes.model import (
     HISTORY_DIR,
@@ -243,6 +244,21 @@ class SpecConflict(NodeError):
         self.node = node
 
 
+def _with_writer(extra: dict[str, Any]) -> dict[str, Any]:
+    """``extra`` saying whose write the node's content now is.
+
+    An assistant's write (``live.writing``) leaves its name under
+    :data:`~dodaios.nodes.gaps.BUILT_BY`; anyone else's takes that mark away.
+    What an assistant left empty counts as unfinished (``nodes/gaps.py``); what
+    the person wrote or saved is theirs to leave as it is.
+    """
+    author = live.current_author()
+    rest = {key: value for key, value in extra.items() if key != BUILT_BY}
+    if author.kind != live.ASSISTANT:
+        return rest
+    return {**rest, BUILT_BY: {"name": author.name, "id": author.id}}
+
+
 def _without_person_save(extra: dict[str, Any]) -> dict[str, Any]:
     """``extra`` without the mark of the person's last save from an editor: any
     other revision starts a new history version for the next save."""
@@ -381,6 +397,7 @@ class NodeStore:
             created_at=stamp,
             updated_at=stamp,
             language=lang,
+            extra=_with_writer({}),
         )
         write_marker(run_dir, kind=MARKER_KIND, title=clean_title)
         written = self._write(run_dir, node)
@@ -451,7 +468,7 @@ class NodeStore:
             version=node.version + 1 if revised else node.version,
             note=node.note if note is None else _clean(note, MAX_NOTE_CHARS),
             updated_at=now if now is not None else time.time(),
-            extra=_without_person_save(node.extra) if revised else node.extra,
+            extra=_with_writer(_without_person_save(node.extra)) if revised else node.extra,
         )
         if new_title != node.title:
             self._relabel(run_dir, new_title)
@@ -616,7 +633,10 @@ class NodeStore:
             spec=clean,
             version=node.version + 1,
             updated_at=stamp,
-            extra={**node.extra, "last_save": {"by": "person", "at": stamp, "since": since}},
+            extra={
+                **{key: value for key, value in node.extra.items() if key != BUILT_BY},
+                "last_save": {"by": "person", "at": stamp, "since": since},
+            },
         )
         written = self._write(run_dir, updated)
         live.changed(written, previous_version=node.version, action="save")

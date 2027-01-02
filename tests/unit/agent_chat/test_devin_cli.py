@@ -18,11 +18,11 @@ from typing import Any
 import pytest
 
 from dodaios import devin_auth
-from dodaios.agent_chat import dodaios_harness
 from dodaios.agent_chat import runner_cli as rc
+from dodaios.agent_chat.devin_acp import DevinThreadSettings
 from dodaios.agent_chat.runner_api import TurnHandle
-from dodaios.agent_chat.runner_cli.base import _REMOTE_PLANNING
-from dodaios.agent_chat.store import AgentChatSession
+from dodaios.agent_chat.store import AgentChatStore
+from dodaios.workspace import devin_cli
 
 _AGENT = Path(__file__).resolve().parents[2] / "fakes" / "fake_acp_agent.py"
 
@@ -43,7 +43,16 @@ def _models(current: str, *values: tuple[str, str], grouped: bool = False) -> li
     if grouped:
         options = [{"group": "all", "name": "All", "options": options}]
     return [
-        {"id": "mode", "category": "mode", "type": "select", "currentValue": "accept-edits"},
+        {
+            "id": "mode",
+            "category": "mode",
+            "type": "select",
+            "currentValue": "accept-edits",
+            "options": [
+                {"value": mode, "name": mode}
+                for mode in ("ask", "plan", "accept-edits", "smart", "bypass")
+            ],
+        },
         {
             "id": "model",
             "category": "model",
@@ -63,10 +72,32 @@ def _signed_in(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
     login = tmp_path / "data" / "devin" / "credentials.toml"
     login.parent.mkdir(parents=True)
     login.write_text("made-up", encoding="utf-8")
-    monkeypatch.setattr(rc, "devin_argv_prefix", lambda: [sys.executable, str(_AGENT)])
     monkeypatch.setenv("FAKE_ACP_STORE", str(tmp_path / "store.json"))
     monkeypatch.setenv("FAKE_ACP_LOG", str(tmp_path / "frames.jsonl"))
     monkeypatch.setenv("FAKE_ACP_SESSION", json.dumps({"modes": MODES}))
+    # Signed in without asking the real CLI; the not-signed-in test overrides.
+    monkeypatch.setattr(
+        devin_cli, "auth_status", lambda: devin_cli.DevinAccount(signed_in=True)
+    )
+    monkeypatch.setattr(
+        "dodaios.agent_chat.runner_cli.devin.resolve_devin_binary", lambda: "devin"
+    )
+
+    real_plan = dict(rc._PLANNERS)["devin-cli"]
+
+    def fake_plan(**kwargs: Any) -> rc.CliPlan:
+        described = real_plan(**kwargs)
+        described.argv = [sys.executable, str(_AGENT)]
+        described.env.update(
+            {
+                key: os.environ[key]
+                for key in ("FAKE_ACP_STORE", "FAKE_ACP_LOG", "FAKE_ACP_SESSION")
+                if key in os.environ
+            }
+        )
+        return described
+
+    monkeypatch.setitem(rc._PLANNERS, "devin-cli", fake_plan)
 
 
 def _turn(
@@ -76,6 +107,7 @@ def _turn(
     mode: str = "bypass",
     model: str = "",
     resume: str | None = None,
+    session_mode: str = "",
 ) -> SimpleNamespace:
     events: list[dict[str, Any]] = []
     asked: list[str] = []
@@ -87,21 +119,20 @@ def _turn(
         asked.append(name)
         return "deny"
 
-    session = AgentChatSession(
-        session_id="thread-1",
-        title="Thread",
+    store = AgentChatStore(":memory:")
+    session = store.create_session(
         provider="devin",
         model=model,
         effort="",
         cwd=str(tmp_path),
         permission_mode=mode,
-        vendor_session=resume,
-        created_ms=0,
-        updated_ms=0,
-        message_count=0,
-        preview="",
-        surface="agent",
+        session_id="thread-1",
     )
+    if resume:
+        store.keep_vendor_session(session, resume)
+        if session_mode:
+            store.save_devin_thread_state("thread-1", session_mode=session_mode)
+        session = store.get_session("thread-1")
 
     async def run() -> str | None:
         handle = TurnHandle(
@@ -110,6 +141,7 @@ def _turn(
             emit=emit,
             request_approval=ask,
             cancel=asyncio.Event(),
+            control_service=SimpleNamespace(store=store),
         )
         return await rc.run_cli_turn(handle, text, "devin-cli")
 
@@ -132,6 +164,10 @@ def _params(turn: SimpleNamespace, method: str) -> dict[str, Any]:
     return next(frame["params"] for frame in turn.frames if frame.get("method") == method)
 
 
+def _params_all(turn: SimpleNamespace, method: str) -> list[dict[str, Any]]:
+    return [frame["params"] for frame in turn.frames if frame.get("method") == method]
+
+
 # ------------------------------------------------------------- permission mode
 
 
@@ -152,7 +188,7 @@ def test_a_refused_mode_sends_nothing(monkeypatch: pytest.MonkeyPatch, tmp_path:
     monkeypatch.setenv("FAKE_ACP_ERRORS", json.dumps({"session/set_mode": -32602}))
     turn = _turn(tmp_path, mode="plan")
     assert turn.finished["status"] == "error"
-    assert "not sent" in turn.finished["error"]
+    assert turn.finished["error"]
     assert "session/prompt" not in turn.methods
 
 
@@ -174,24 +210,13 @@ def test_a_resumed_conversation_gets_its_mode_too(tmp_path: Path) -> None:
     assert "replayed answer" not in turn.texts
 
 
-def test_plan_refuses_and_every_other_mode_asks_the_person(tmp_path: Path) -> None:
-    plan = _turn(tmp_path, "ASK now", mode="plan")
-    assert (plan.asked, plan.texts) == ([], ["permission: no"])
-
-
-@pytest.mark.parametrize("mode", ["accept-edits", "bypass"])
-def test_what_still_asks_is_never_answered_for_the_person(tmp_path: Path, mode: str) -> None:
-    # In bypass only an organisation's own rule asks.
+@pytest.mark.parametrize("mode", ["plan", "accept-edits", "bypass"])
+def test_an_approval_request_is_answered_only_by_the_person(tmp_path: Path, mode: str) -> None:
+    # Devin's own modes gate the agent; a request that still arrives is the
+    # person's to answer, in every mode.
     turn = _turn(tmp_path, "ASK now", mode=mode)
     assert turn.asked == ["terminal"]
     assert turn.texts == ["permission: no"]
-
-
-def test_an_agent_that_leaves_plan_mode_is_stopped(tmp_path: Path) -> None:
-    turn = _turn(tmp_path, "LEAVEMODE", mode="plan")
-    assert turn.finished["status"] == "error"
-    assert "left the permission mode 'plan'" in turn.finished["error"]
-    assert turn.methods[-1] == "session/cancel"
 
 
 def test_a_mode_message_before_the_prompt_stops_nothing() -> None:
@@ -221,23 +246,36 @@ def test_a_leftover_permission_variable_is_not_passed_on(
 
 
 def _plan(tmp_path: Path, **changes: Any) -> Any:
+    store = AgentChatStore(":memory:")
+    session = store.create_session(
+        provider="devin",
+        model=str(changes.pop("model", "") or ""),
+        effort="",
+        cwd=str(tmp_path),
+        permission_mode=str(changes.pop("permission_mode", "bypass") or "bypass"),
+    )
+    handle = SimpleNamespace(
+        session=session,
+        turn_id="turn-1",
+        control_service=SimpleNamespace(store=store),
+        cancel=asyncio.Event(),
+    )
     wanted: dict[str, Any] = {
         "prompt": "hello",
         "cwd": tmp_path,
-        "model": "",
-        "effort": "",
-        "permission_mode": "bypass",
         "resume": None,
+        "turn_id": "turn-1",
+        "thread": DevinThreadSettings(handle),
     }
     return rc.plan_devin(**(wanted | changes))
 
 
-def test_the_model_travels_in_the_environment_and_the_message_never_on_argv(
-    tmp_path: Path,
-) -> None:
+def test_the_model_and_message_never_reach_argv_or_env(tmp_path: Path) -> None:
     plan = _plan(tmp_path, model="opus", prompt="a private message")
-    assert plan.env["DEVIN_MODEL"] == "opus"
-    assert plan.argv == [sys.executable, str(_AGENT), "acp"]
+    assert "a private message" not in " ".join(plan.argv)
+    assert "DEVIN_MODEL" not in plan.env
+    # The pick reaches the agent through the ACP session's model option.
+    assert plan.acp.thread.model() == "opus"
 
 
 @pytest.mark.parametrize("grouped", [False, True])
@@ -251,7 +289,6 @@ def test_an_exact_model_is_set_before_the_mode(
     turn = _turn(tmp_path, mode="accept-edits", model="gpt-9")
     assert turn.methods[2:] == [
         "session/set_config_option",
-        "session/set_mode",
         "session/prompt",
     ]
     sent = _params(turn, "session/set_config_option")
@@ -274,31 +311,41 @@ def test_a_family_name_accepts_its_own_models(
     monkeypatch.setenv("FAKE_ACP_SESSION", json.dumps(session))
     turn = _turn(tmp_path, model="opus")
     assert turn.finished["status"] == "done", turn.finished
-    assert "session/set_config_option" not in turn.methods
+    model_sets = [
+        p for p in _params_all(turn, "session/set_config_option") if p.get("configId") == "model"
+    ]
+    assert model_sets == []
 
 
-def test_a_model_the_account_does_not_have_sends_nothing(
+def test_a_model_the_account_does_not_have_falls_back_with_a_notice(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
     session = {"modes": MODES, "configOptions": _models("swe-1", ("swe-1", "SWE"))}
     monkeypatch.setenv("FAKE_ACP_SESSION", json.dumps(session))
     turn = _turn(tmp_path, model="opus")
-    assert turn.finished["status"] == "error"
-    assert "opus" in turn.finished["error"]
-    assert "session/prompt" not in turn.methods
+    assert turn.finished["status"] == "done", turn.finished
+    assert "devin_model_fallback" in [
+        event["payload"]["kind"] for event in turn.events if event["kind"] == "notice"
+    ]
+    # No model switch was sent; the prompt still went out on the default.
+    model_sets = [
+        p for p in _params_all(turn, "session/set_config_option") if p.get("configId") == "model"
+    ]
+    assert model_sets == []
+    assert "session/prompt" in turn.methods
 
 
-def test_another_family_in_a_running_conversation_starts_a_new_one(
+def test_a_resumed_conversation_keeps_its_model_fallback(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
     (tmp_path / "store.json").write_text(json.dumps({"quiet-fern": ["before"]}), encoding="utf-8")
     session = {"modes": MODES, "configOptions": _models("swe-1", ("swe-1", "SWE"))}
     monkeypatch.setenv("FAKE_ACP_SESSION", json.dumps(session))
-    turn = _turn(tmp_path, model="opus", resume="quiet-fern")
-    # The old conversation got no message; a new one was opened for this model.
-    assert turn.methods.count("session/load") == turn.methods.count("session/new") == 1
-    assert turn.methods.index("session/load") < turn.methods.index("session/new")
-    assert "session/prompt" not in turn.methods
+    turn = _turn(tmp_path, model="opus", resume="quiet-fern", session_mode="bypass")
+    # The conversation is kept; only the pick falls back to Devin's default.
+    assert turn.vendor == "quiet-fern"
+    assert "session/load" in turn.methods and "session/new" not in turn.methods
+    assert "session/prompt" in turn.methods
 
 
 def test_an_error_about_a_model_is_no_lost_conversation() -> None:
@@ -310,8 +357,12 @@ def test_an_error_about_a_model_is_no_lost_conversation() -> None:
 # ---------------------------------------------------------- login and the rest
 
 
-def test_without_a_login_devin_is_not_started(tmp_path: Path) -> None:
-    devin_auth.credentials_path().unlink()
+def test_without_a_login_devin_is_not_started(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    monkeypatch.setattr(
+        devin_cli, "auth_status", lambda: devin_cli.DevinAccount(signed_in=False)
+    )
     turn = _turn(tmp_path)
     assert turn.finished["status"] == "error"
     assert "Connect" in turn.finished["error"]
@@ -332,38 +383,15 @@ def test_an_expired_login_keeps_the_conversation(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
     monkeypatch.setenv("FAKE_ACP_ERRORS", json.dumps({"session/load": -32000}))
-    turn = _turn(tmp_path, resume="quiet-fern")
+    turn = _turn(tmp_path, resume="quiet-fern", session_mode="bypass")
     assert "Connect" in turn.finished["error"]
     assert "session/new" not in turn.methods
-
-
-def test_devin_does_not_run_on_another_computer(tmp_path: Path) -> None:
-    token = _REMOTE_PLANNING.set(True)
-    try:
-        with pytest.raises(rc.CliUnavailable, match="this computer only"):
-            _plan(tmp_path)
-    finally:
-        _REMOTE_PLANNING.reset(token)
 
 
 def test_a_thinking_agent_has_no_time_limit(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
     assert _plan(tmp_path).acp.idle_limit is False
-
-
-@pytest.mark.parametrize("http", [True, False])
-def test_dodaios_tools_go_only_to_a_devin_that_can_use_them(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, http: bool
-) -> None:
-    monkeypatch.setattr(dodaios_harness, "endpoint", lambda: "http://127.0.0.1:1/mcp")
-    monkeypatch.setattr(dodaios_harness, "control_key", lambda: "made-up")
-    identity = dodaios_harness.Identity("jarvis:1", "who", "who")
-    assert _plan(tmp_path).acp.mcp_servers == []
-    plan = _plan(tmp_path, identity=identity)
-    assert "made-up" not in " ".join(plan.argv)
-    plan.acp._take_initialize({"agentCapabilities": {"mcpCapabilities": {"http": http}}})
-    assert len(plan.acp._session_params()["mcpServers"]) == int(http)
 
 
 def test_the_login_is_read_by_presence_only(

@@ -1,0 +1,25 @@
+{
+  "slug": "split-thread-columns",
+  "tasks": [
+    {
+      "id": "T1",
+      "title": "Make the split thread column limit a setting",
+      "layer": "frontend",
+      "deps": [],
+      "acs": [
+        "AC-01",
+        "AC-02",
+        "AC-03",
+        "AC-04",
+        "AC-05"
+      ],
+      "dod": "The limit is chosen in Settings and followed by every way to open a column; vitest, tsc -b and the static gates pass.",
+      "files_hint": [
+        "dodaios/ui/web/frontend/src/store/ideThreads.ts",
+        "dodaios/ui/web/frontend/src/views/settings/ThreadColumnsRow.tsx"
+      ],
+      "file": "docs/features/split-thread-columns/tasks/column-limit-setting.md",
+      "status": "done"
+    }
+  ]
+}

@@ -72,6 +72,12 @@ def _normalize_punct(utterance: str) -> str:
     return " ".join(_PUNCT_RE.sub(" ", utterance).split())
 
 
+def _normalize_trigger_lang(lang: str | None) -> str:
+    """Normalize a BCP-47/underscore language tag to primary subtag or 'auto'."""
+    norm = str(lang or "").strip().lower().replace("_", "-").split("-", 1)[0]
+    return norm or "auto"
+
+
 def _strip_fillers(utterance: str) -> str:
     """Return ``utterance`` with leading/trailing politeness fillers removed.
 
@@ -157,6 +163,7 @@ class TriggerMatcher:
         #    on any skill always outranks a tolerant fallback hit on another
         punct = _normalize_punct(utterance)
         stripped = _strip_fillers(utterance)
+        norm_lang = _normalize_trigger_lang(lang)
         best: tuple[int, Skill, re.Match[str]] | None = None
         for sk in self.registry.by_trigger("voice"):
             if not self._is_matchable(sk):
@@ -166,7 +173,7 @@ class TriggerMatcher:
             for t in sk.frontmatter.triggers:
                 if t.type != "voice" or not t.pattern:
                     continue
-                if lang != "auto" and t.language and lang not in t.language:
+                if norm_lang != "auto" and t.language and norm_lang not in t.language:
                     continue
                 pat = self._get_pattern(t.pattern)
                 if pat is None:

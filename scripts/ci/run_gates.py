@@ -44,6 +44,7 @@ def _gates(base: str) -> list[Gate]:
     return [
         Gate("workflow-policy", ((PY, ci + "check_workflow_policy.py"),)),
         Gate("private-keys", ((PY, ci + "check_no_private_keys.py"),)),
+        Gate("external-licenses", ((PY, "scripts/external_licenses.py", "--check"),)),
         Gate("repo-junk", ((PY, ci + "check_repo_junk.py"),)),
         Gate("dist-consistency", ((PY, ci + "check_dist_consistency.py"),)),
         Gate("brand-logos", ((PY, ci + "check_brand_logos.py"),)),
@@ -51,6 +52,7 @@ def _gates(base: str) -> list[Gate]:
         Gate("agents-md", ((PY, ci + "check_agents_md.py"),)),
         Gate("agents-md-size", ((PY, ci + "check_agents_md_size.py"),)),
         Gate("cli-coverage", ((PY, ci + "check_cli_coverage.py"),)),
+        Gate("runner-parity", ((PY, ci + "check_runner_parity.py"),)),
         Gate("danger-metadata", ((PY, ci + "check_danger_metadata.py"),)),
         Gate("cli-install-methods", ((PY, ci + "check_cli_install_methods.py"),)),
         Gate("dead-config-switches", ((PY, ci + "check_config_switches_wired.py"),)),
@@ -78,6 +80,11 @@ def _gates(base: str) -> list[Gate]:
         Gate("public-docs", ((PY, ci + "check_public_docs.py"),)),
         Gate("shell-bash32", ((PY, ci + "check_shell_bash32.py", "--require"),), needs_docker=True),
         Gate("privacy", ((PY, ci + "privacy_scan_ci.py", "--base", base),), needs_base=True),
+        # Runs only when Folio or its harness changed since the base (origin/main without one).
+        Gate(
+            "folio-mutants",
+            ((PY, ci + "folio_mutation_check.py", *(("--base", base) if base else ())),),
+        ),
         Gate("no-new-german", ((PY, ci + "check_no_new_german.py", base),), pr_only=True),
         Gate(
             "history",

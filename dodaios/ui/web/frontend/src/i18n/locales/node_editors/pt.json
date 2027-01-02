@@ -91,8 +91,8 @@
           "insert_below": "Inserir {0} linha(s) abaixo",
           "insert_left": "Inserir {0} coluna(s) à esquerda",
           "insert_right": "Inserir {0} coluna(s) à direita",
-          "delete_rows": "Excluir {0} linha(s)",
-          "delete_columns": "Excluir {0} coluna(s)",
+          "delete_rows": "Eliminar {0} linha(s)",
+          "delete_columns": "Eliminar {0} coluna(s)",
           "clear": "Limpar conteúdo",
           "fill_down": "Preencher para baixo",
           "fill_right": "Preencher para a direita",
@@ -123,7 +123,7 @@
           "duplicate": "Duplicar planilha",
           "move_left": "Mover para a esquerda",
           "move_right": "Mover para a direita",
-          "delete": "Excluir planilha",
+          "delete": "Eliminar planilha",
           "menu": "Ações da planilha",
           "default": "Planilha",
           "copy_word": "cópia"
@@ -132,7 +132,7 @@
           "label": "Gráficos desta planilha",
           "untitled": "Gráfico sem título",
           "edit": "Editar",
-          "delete": "Excluir o gráfico {0}",
+          "delete": "Eliminar o gráfico {0}",
           "cannot_draw": "Estas células ainda não têm números suficientes para desenhar este gráfico."
         },
         "bar": {
@@ -157,7 +157,7 @@
           "used_by_formula": "Usada na fórmula de: {0}. Altere essa fórmula primeiro.",
           "chart_limit": "Uma planilha comporta até 8 gráficos.",
           "paste_keys": "Use {0}V para colar aqui.",
-          "sheet_deleted": "Planilha {0} excluída. Desfazer a traz de volta."
+          "sheet_deleted": "Planilha {0} eliminada. Desfazer a traz de volta."
         },
         "step": {
           "edit_cell": "Editar célula",
@@ -167,9 +167,9 @@
           "fill_down": "Preencher para baixo",
           "fill_right": "Preencher para a direita",
           "insert_rows": "Inserir linhas",
-          "delete_rows": "Excluir linhas",
+          "delete_rows": "Eliminar linhas",
           "insert_columns": "Inserir colunas",
-          "delete_columns": "Excluir colunas",
+          "delete_columns": "Eliminar colunas",
           "move_column": "Mover coluna",
           "sort": "Ordenar por {0}",
           "rename_column": "Renomear coluna",
@@ -187,10 +187,10 @@
           "rename_sheet": "Renomear planilha",
           "move_sheet": "Mover planilha",
           "duplicate_sheet": "Duplicar planilha",
-          "delete_sheet": "Excluir planilha",
+          "delete_sheet": "Eliminar planilha",
           "insert_chart": "Inserir gráfico",
           "edit_chart": "Editar gráfico",
-          "delete_chart": "Excluir gráfico"
+          "delete_chart": "Eliminar gráfico"
         }
       },
       "region": "Editor de {0}",
@@ -204,7 +204,7 @@
         "theirs": "A outra versão foi adotada"
       },
       "save": {
-        "saving": "Salvando…",
+        "saving": "A guardar…",
         "saved": "Salvo",
         "pending": "Alterações não salvas",
         "failed": "Ainda não salvo.",
@@ -213,7 +213,7 @@
         "retry": "Tentar novamente"
       },
       "conflict": {
-        "message": "{assistant} alterou este nó enquanto você editava. Qual versão você quer manter?",
+        "message": "{name} alterou este nó enquanto estavas a editar. Que versão queres manter?",
         "theirs": "Usar a deles",
         "mine": "Manter a minha"
       },
@@ -457,10 +457,10 @@
             "guides": "Zona segura",
             "timeline": "Ferramentas da linha do tempo",
             "split": "Dividir no cursor",
-            "delete": "Excluir",
-            "ripple": "Excluir e fechar a lacuna",
+            "delete": "Eliminar",
+            "ripple": "Eliminar e fechar a lacuna",
             "snap": "Encaixe",
-            "keys": "S dividir · Del excluir · Shift+Del fechar lacuna · J K L · Ctrl+roda zoom",
+            "keys": "S dividir · Del eliminar · Shift+Del fechar lacuna · J K L · Ctrl+roda zoom",
             "zoomOut": "Diminuir zoom",
             "fit": "Ajustar o clipe",
             "zoomIn": "Aumentar zoom"
@@ -483,7 +483,7 @@
             "captionsMake": "Fazer legendas",
             "captionsCount": "{n} linhas de legenda",
             "add": "Adicionar {file} no cursor",
-            "uploadFailed": "O arquivo não pôde ser importado.",
+            "uploadFailed": "O ficheiro não pôde ser importado.",
             "noSpeech": "Nenhuma fala foi ouvida no clipe.",
             "captionsFailed": "As legendas não puderam ser feitas."
           },
@@ -496,7 +496,7 @@
             "starting": "Preparando…",
             "cancel": "Cancelar",
             "done": "O vídeo está pronto.",
-            "download": "Salvar o MP4",
+            "download": "Guardar o MP4",
             "failed": "A exportação falhou.",
             "running": "Exportando…",
             "start": "Exportar MP4",
@@ -517,7 +517,7 @@
             "crop_t": "Topo",
             "crop_r": "Direita",
             "crop_b": "Base",
-            "delete": "Excluir",
+            "delete": "Eliminar",
             "dragHint": "Ou arraste na prévia.",
             "duck": "Abaixar sob a fala",
             "duration": "{clock} ({seconds} s)",
@@ -539,7 +539,7 @@
             "noKeysHint": "Adicione um quadro-chave para animar zoom, posição, rotação ou opacidade.",
             "length": "Duração",
             "look": "Aparência",
-            "missing": "Arquivo ausente",
+            "missing": "Ficheiro ausente",
             "motion": "Transformar",
             "mute": "Silenciar",
             "offset_x": "Mover na horizontal",
@@ -585,8 +585,8 @@
           },
           "history": {
             "split": "Dividir",
-            "ripple": "Excluir e fechar a lacuna",
-            "delete": "Excluir",
+            "ripple": "Eliminar e fechar a lacuna",
+            "delete": "Eliminar",
             "paste": "Colar",
             "duplicate": "Duplicar",
             "place": "Posicionar mídia",
@@ -694,7 +694,7 @@
         "block": {
           "label": "Tipo de bloco",
           "paragraph": "Texto",
-          "h2": "Título de seção",
+          "h2": "Título de secção",
           "h3": "Subtítulo",
           "h4": "Título menor",
           "other": "Título {0}",
@@ -745,9 +745,9 @@
           "row_below": "Inserir linha abaixo",
           "column_left": "Inserir coluna à esquerda",
           "column_right": "Inserir coluna à direita",
-          "delete_row": "Excluir linha",
-          "delete_column": "Excluir coluna",
-          "delete": "Excluir tabela",
+          "delete_row": "Eliminar linha",
+          "delete_column": "Eliminar coluna",
+          "delete": "Eliminar tabela",
           "align_left": "Alinhar coluna à esquerda",
           "align_center": "Centralizar coluna",
           "align_right": "Alinhar coluna à direita"
@@ -784,7 +784,7 @@
           "empty": "Os títulos aparecem aqui."
         },
         "errors": {
-          "too_long": "O documento é longo demais para salvar. Remova parte do texto ou das imagens."
+          "too_long": "O documento é longo demais para guardar. Remova parte do texto ou das imagens."
         }
       },
       "data": {
@@ -793,7 +793,7 @@
           "metrics": "Indicador",
           "charts": "Gráfico",
           "tables": "Tabela",
-          "section": "Seção"
+          "section": "Secção"
         },
         "view": {
           "label": "Visualização",
@@ -808,10 +808,10 @@
           "up": "Mover {0} para cima",
           "down": "Mover {0} para baixo",
           "duplicate": "Duplicar {0}",
-          "delete": "Excluir {0}"
+          "delete": "Eliminar {0}"
         },
         "grip": "Mover {0} (arraste ou use as setas)",
-        "held": "Cada indicador precisa de um rótulo e de um valor, e cada tabela de um nome de coluna. Preencha-os para salvar.",
+        "held": "Cada indicador precisa de um rótulo e de um valor, e cada tabela de um nome de coluna. Preencha-os para guardar.",
         "summary": "Resumo",
         "summary_hint": "O que estes números cobrem e de quando são.",
         "summary_placeholder": "Um resumo curto: o que estes números cobrem e de quando são.",
@@ -827,16 +827,16 @@
         "upkeep_note": "Este painel é atualizado a cada {0}. Uma atualização pode substituir valores digitados aqui; o layout que você definir permanece.",
         "inspector": {
           "dashboard": "Painel",
-          "section": "Seção"
+          "section": "Secção"
         },
         "section": {
-          "title": "Título da seção",
-          "title_placeholder": "Título da seção",
-          "text": "Texto da seção",
+          "title": "Título da secção",
+          "title_placeholder": "Título da secção",
+          "text": "Texto da secção",
           "text_placeholder": "Um parágrafo curto (opcional)",
           "text_hint": "**negrito**, *itálico* e [links](https://…) aparecem assim na página.",
-          "numbered": "Seção {0}",
-          "new_title": "Nova seção",
+          "numbered": "Secção {0}",
+          "new_title": "Nova secção",
           "counts": "{0} indicadores, {1} gráficos, {2} tabelas"
         },
         "metric": {
@@ -876,26 +876,26 @@
           "new_item": "Item",
           "new_value": "Valor",
           "size": "{0} linhas, {1} colunas",
-          "paste_hint": "Cole células copiadas de uma planilha ou de um arquivo CSV em qualquer célula: a tabela cresce para caber."
+          "paste_hint": "Cole células copiadas de uma planilha ou de um ficheiro CSV em qualquer célula: a tabela cresce para caber."
         },
         "history": {
           "add_metrics": "Adicionar indicador",
           "add_charts": "Adicionar gráfico",
           "add_tables": "Adicionar tabela",
-          "add_section": "Adicionar seção",
+          "add_section": "Adicionar secção",
           "cell": "Editar célula",
           "chart": "Editar gráfico",
           "column": "Renomear coluna",
           "column_add": "Adicionar coluna",
           "column_remove": "Remover coluna",
-          "delete": "Excluir",
+          "delete": "Eliminar",
           "duplicate": "Duplicar",
           "metric": "Editar indicador",
           "move": "Mover",
           "paste": "Colar células",
           "row_add": "Adicionar linha",
           "row_remove": "Remover linha",
-          "section": "Editar seção",
+          "section": "Editar secção",
           "source": "Editar fontes",
           "summary": "Editar resumo",
           "table": "Editar título da tabela"
@@ -915,7 +915,7 @@
         },
         "action": {
           "duplicate": "Duplicar slide",
-          "delete": "Excluir slide",
+          "delete": "Eliminar slide",
           "move_up": "Mover para cima",
           "move_down": "Mover para baixo"
         },
@@ -950,7 +950,7 @@
           "presenter_view": "Modo do apresentador",
           "presenter": "Modo do apresentador (P)",
           "elapsed": "Decorrido",
-          "reset_timer": "Reiniciar o cronômetro",
+          "reset_timer": "Reiniciar o cronómetro",
           "clock": "Hora",
           "up_next": "A seguir",
           "end_of_deck": "Fim da apresentação."
@@ -968,7 +968,7 @@
           "toggle": "Notas do apresentador"
         },
         "live": {
-          "working_on": "{name} está a trabalhar no slide {n}"
+          "working_on": "{author} está a trabalhar no slide {n}"
         },
         "strip": {
           "label": "Slides",
@@ -977,7 +977,7 @@
           "menu": "Ações do slide {n}",
           "moved": "Slide {from} movido para a posição {to}.",
           "duplicated": "Slide {n} duplicado.",
-          "deleted": "Slide {n} excluído.",
+          "deleted": "Slide {n} eliminado.",
           "has_notes": "Tem notas do apresentador"
         },
         "inspector": {
@@ -987,7 +987,7 @@
           "change": "Mudar layout",
           "change_short": "Mudar",
           "title": "Título",
-          "section": "Seção",
+          "section": "Secção",
           "bullets": "Tópicos",
           "columns": "Colunas",
           "quote": "Citação",
@@ -1098,7 +1098,7 @@
           "add_slide": "Novo slide",
           "add_image_slide": "Novo slide com imagem",
           "duplicate": "Duplicar slide",
-          "delete": "Excluir slide",
+          "delete": "Eliminar slide",
           "move": "Mover slide",
           "layout": "Mudar layout",
           "theme": "Mudar tema",
@@ -1134,7 +1134,7 @@
           "add_image": "Adicionar imagem",
           "add_table": "Adicionar tabela",
           "add_chart": "Adicionar gráfico",
-          "delete_element": "Excluir",
+          "delete_element": "Eliminar",
           "duplicate_element": "Duplicar",
           "paste": "Colar",
           "anim": "Animação",
@@ -1154,7 +1154,7 @@
           "deck_title": "Título da apresentação",
           "title": "Título do slide",
           "subtitle": "Subtítulo",
-          "section_title": "Título da seção",
+          "section_title": "Título da secção",
           "point": "Tópico {n}",
           "column": "Coluna {n}",
           "column_text": "Um texto curto",
@@ -1271,7 +1271,7 @@
           },
           "many": "{n} elementos",
           "duplicate": "Duplicar",
-          "delete": "Excluir",
+          "delete": "Eliminar",
           "lock": "Travar posição",
           "unlock": "Destravar",
           "section": {
@@ -1419,7 +1419,7 @@
         "transition": {
           "label": "Transição",
           "deck": "Como a apresentação",
-          "default": "Sutil (padrão)",
+          "default": "Subtil (padrão)",
           "none": "Nenhuma",
           "fade": "Esmaecer",
           "slide": "Deslizar",

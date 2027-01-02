@@ -3,8 +3,8 @@
 Currently:
 - ``wakeword/``: the word-agnostic openWakeWord feature backbones
   (melspectrogram, embedding) that a user-trained custom wake model needs to
-  load offline. NO named wake model ships (design 2026-07-07). Loaded via
-  :func:`bundled_wakeword_models` from the openWakeWord provider.
+  load offline (:func:`bundled_wakeword_models`), and the detector for the
+  single word "Dodaios" with its checksum (:func:`bundled_wake_model`).
 - ``vad/``: the Silero VAD ONNX model (MIT-licensed, ~2.2 MB) that powers
   end-of-speech detection (:mod:`dodaios.audio.vad`). Bundled so the core voice
   loop closes a turn on every install profile without the redundant
@@ -61,6 +61,12 @@ def bundled_wakeword_models() -> dict[str, Path] | None:
             return None
         resolved[key] = path
     return resolved
+
+
+def bundled_wake_model() -> Path | None:
+    """The "Dodaios" detector weights, only when their checksum ships beside them."""
+    path = _WAKEWORD_DIR / "dodaios.npz"
+    return path if path.is_file() and path.with_suffix(".sha256").is_file() else None
 
 
 def bundled_silero_vad_model() -> Path | None:
@@ -150,6 +156,7 @@ def bundled_music_player_icon() -> Path | None:
 
 
 __all__ = [
+    "bundled_wake_model",
     "bundled_wakeword_models",
     "bundled_silero_vad_model",
     "bundled_app_icon",

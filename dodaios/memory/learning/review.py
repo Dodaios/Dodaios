@@ -335,9 +335,10 @@ def _failure_kind(exc: BaseException) -> str:
     """A fixed word for why a review call failed, safe to log."""
     import asyncio
 
-    if isinstance(exc, (TimeoutError, asyncio.TimeoutError)):
+    chain = _chain(exc)
+    if any(isinstance(err, (TimeoutError, asyncio.TimeoutError)) for err in chain):
         return "timeout"
-    if isinstance(exc, asyncio.CancelledError):
+    if any(isinstance(err, asyncio.CancelledError) for err in chain):
         return "cancelled"
     return "error"
 
@@ -404,14 +405,49 @@ class ReviewFailure:
         return self.cause != CAUSE_TRANSIENT
 
 
+def _classify_refusal(provider: str, chain: list[BaseException]) -> Any:
+    from dodaios.agent_runtimes.provider_errors import classify
+
+    for err in chain:
+        try:
+            refusal = classify(provider, err)
+        except Exception:  # broad-except: classification is best effort: unknown means
+            log.debug(
+                "classify_failure: classification is best effort: unknown means",
+                exc_info=True,
+            )
+            refusal = None
+        if refusal is not None:
+            return refusal
+    return None
+
+
+def _http_status(chain: list[BaseException]) -> int | None:
+    for err in chain:
+        for value in (
+            getattr(err, "status_code", None),
+            getattr(err, "status", None),
+            getattr(err, "code", None),
+            getattr(getattr(err, "response", None), "status_code", None),
+        ):
+            if isinstance(value, int) and not isinstance(value, bool):
+                return value
+    return None
+
+
+_REFUSAL_CAUSES: Final[dict[str, str]] = {
+    "usage_limit": CAUSE_USAGE_LIMIT,
+    "billing": CAUSE_BILLING,
+    "provider_auth": CAUSE_AUTH,
+}
+
+
 def classify_failure(exc: BaseException, choice: SeatChoice) -> ReviewFailure:
     """Sort a failed review call into a configuration fault or a transient one.
 
     A spent usage limit or quota, a rejected key (401) and a signed-out
     subscription do not fix themselves, however often the review retries.
     """
-    from dodaios.agent_runtimes.provider_errors import classify
-
     seat = choice.seat
     where = {
         "provider": seat.provider,
@@ -419,26 +455,12 @@ def classify_failure(exc: BaseException, choice: SeatChoice) -> ReviewFailure:
         "runner": seat.runner,
         "billing": choice.billing,
     }
-    try:
-        refusal = classify(seat.provider, exc)
-    except Exception:  # broad-except: classification is best effort: unknown means
-        log.debug("classify_failure: classification is best effort: unknown means", exc_info=True)
-        refusal = None
-    if refusal is not None:
-        if refusal.code == "usage_limit":
-            return ReviewFailure(CAUSE_USAGE_LIMIT, **where)
-        if refusal.code == "billing":
-            return ReviewFailure(CAUSE_BILLING, **where)
-    text = " ".join(f"{err}" for err in _chain(exc)).lower()
-    status = next(
-        (
-            v
-            for err in _chain(exc)
-            for v in (getattr(err, "status_code", None), getattr(err, "status", None))
-            if isinstance(v, int)
-        ),
-        None,
-    )
+    chain = _chain(exc)
+    refusal = _classify_refusal(seat.provider, chain)
+    if refusal is not None and refusal.code in _REFUSAL_CAUSES:
+        return ReviewFailure(_REFUSAL_CAUSES[refusal.code], **where)
+    text = " ".join(f"{err}" for err in chain).lower()
+    status = _http_status(chain)
     if status == 402 or any(p in text for p in _BILLING_PHRASES):
         return ReviewFailure(CAUSE_BILLING, **where)
     if any(p in text for p in _LOGGED_OUT_PHRASES):
@@ -453,7 +475,11 @@ def _chain(exc: BaseException) -> list[BaseException]:
     current: BaseException | None = exc
     while current is not None and current not in seen and len(seen) < 5:
         seen.append(current)
-        current = current.__cause__ or current.__context__
+        original = getattr(current, "original", None)
+        if isinstance(original, BaseException):
+            current = original
+        else:
+            current = current.__cause__ or current.__context__
     return seen
 
 

@@ -1,3 +1,18 @@
+/* Prevent Monaco's default built-in `vs` light (#ffffff) theme from ever flashing before our theme applies. */
+.monaco-editor,
+.monaco-editor .monaco-editor-background,
+.monaco-editor .margin,
+.monaco-diff-editor {
+  background-color: hsl(var(--background));
+}
+
+/* Monaco sets both width (lineNumbersWidth) and padding-left (lineNumbersLeft)
+   on sticky-scroll line numbers assuming content-box; Tailwind's global
+   border-box would pull sticky line numbers left whenever a glyph margin is shown. */
+.monaco-editor .sticky-widget .sticky-line-number-inner {
+  box-sizing: content-box;
+}
+
 /* Gutter markers against the last commit (see lineDiff.ts), in theme colours. */
 .monaco-editor .jarvis-gutter-added,
 .monaco-editor .jarvis-gutter-modified {
@@ -25,6 +40,37 @@
   bottom: -4px;
 }
 
+/* Inline diff highlights inside the editable File tab editor (VS Code-like red/green changes). */
+.monaco-editor .jarvis-diff-added-line {
+  background: hsl(var(--success) / 0.14);
+}
+.monaco-editor .jarvis-diff-deleted-zone {
+  background: hsl(var(--destructive) / 0.13);
+  border-left: 3px solid hsl(var(--destructive) / 0.8);
+  color: hsl(var(--destructive));
+  font-family: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 13px;
+  line-height: 20px;
+  overflow: hidden;
+  pointer-events: none;
+  box-sizing: border-box;
+}
+.monaco-editor .jarvis-diff-deleted-row {
+  position: relative;
+  height: 20px;
+  white-space: pre;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.monaco-editor .jarvis-diff-deleted-sign {
+  position: absolute;
+  left: -18px;
+  width: 14px;
+  text-align: center;
+  opacity: 0.85;
+  user-select: none;
+}
+
 /* The diff overview's "you are here" box. Monaco fills the whole 30 px column
    with a grey slab; drawn as the app's thin pill thumb instead, so the change
    marks in both lanes stay visible beside it. */
@@ -46,4 +92,41 @@
 }
 .monaco-diff-editor .diffOverview .diffViewport:active::after {
   background: var(--vscode-scrollbarSlider-activeBackground);
+}
+
+/* Debugger (see debugGutter.ts): a breakpoint is a dot in the glyph margin, a
+   breakpoint the program could not place a hollow one, and the line a program
+   is paused on carries an arrow and a tint. */
+.monaco-editor .glyph-margin-widgets .cgmr,
+.monaco-editor .margin-view-overlays .cgmr {
+  cursor: pointer;
+}
+.monaco-editor .jarvis-debug-breakpoint::before,
+.monaco-editor .jarvis-debug-breakpoint-unplaced::before {
+  content: "";
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: 10px;
+  height: 10px;
+  margin: -5px 0 0 -5px;
+  box-sizing: border-box;
+  border-radius: 50%;
+  background: hsl(var(--destructive));
+}
+.monaco-editor .jarvis-debug-breakpoint-unplaced::before {
+  border: 2px solid hsl(var(--muted-foreground));
+  background: transparent;
+}
+.monaco-editor .jarvis-debug-paused-glyph::after {
+  content: "";
+  position: absolute;
+  right: 0;
+  top: 50%;
+  margin-top: -5px;
+  border: 5px solid transparent;
+  border-left-color: hsl(var(--warning));
+}
+.monaco-editor .jarvis-debug-paused-line {
+  background: hsl(var(--warning) / 0.18);
 }

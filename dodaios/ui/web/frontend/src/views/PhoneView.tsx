@@ -17,11 +17,12 @@ import { ScrollArea } from "@/components/ui/scroll-area";
 import { Switch } from "@/components/ui/switch";
 import { useT, useUiLanguage } from "@/i18n";
 import { OFFICIAL_REPO_URL } from "@/lib/branding";
-import { mobileApi, type PairingCode } from "@/lib/mobileApi";
+import { mobileApi, type EnrollableSession, type PairingCode } from "@/lib/mobileApi";
 import { Row, Section, StatusDot } from "@/views/computers/surface";
 
 export const phoneKeys = {
   status: ["mobile", "status"] as const,
+  sessions: ["mobile", "sessions"] as const,
 };
 
 const GUIDE_URL = `${OFFICIAL_REPO_URL}/blob/main/docs/mobile-companion.md`;
@@ -60,12 +61,23 @@ function useCountdown(code: PairingCode | null): number | null {
   return left;
 }
 
-function PairCard({ reachable }: { reachable: boolean }) {
+function PairCard({
+  reachable,
+  https,
+  sessions,
+  sessionsError,
+}: {
+  reachable: boolean;
+  https: boolean;
+  sessions: EnrollableSession[] | undefined;
+  sessionsError: boolean;
+}) {
   const t = useT();
   const [code, setCode] = useState<PairingCode | null>(null);
+  const [picked, setPicked] = useState<ReadonlySet<string>>(new Set());
   const left = useCountdown(code);
   const mint = useMutation({
-    mutationFn: mobileApi.pairCode,
+    mutationFn: (sessionIds: string[]) => mobileApi.pairCode(sessionIds),
     onSuccess: (next) => setCode(next),
   });
   const expired = left === 0;
@@ -76,6 +88,15 @@ function PairCard({ reachable }: { reachable: boolean }) {
     return base ? fill(t("mobile.settings.pair_type_hint"), { url: base }) : "";
   }, [code, link, t]);
 
+  const toggle = (id: string, on: boolean) => {
+    setPicked((prev) => {
+      const next = new Set(prev);
+      if (on) next.add(id);
+      else next.delete(id);
+      return next;
+    });
+  };
+
   return (
     <Row
       title={t("mobile.settings.pair_title")}
@@ -84,7 +105,7 @@ function PairCard({ reachable }: { reachable: boolean }) {
         <Button
           variant={code ? "outline" : "default"}
           size="sm"
-          onClick={() => mint.mutate()}
+          onClick={() => mint.mutate([...picked])}
           disabled={mint.isPending || !reachable}
           data-testid="phone-pair-button"
         >
@@ -96,6 +117,39 @@ function PairCard({ reachable }: { reachable: boolean }) {
       {mint.isError && (
         <p role="alert" className="text-sm text-destructive">{(mint.error as Error).message}</p>
       )}
+      <div className="space-y-2 pb-2 pt-1" data-testid="phone-enrollment-scope">
+        <p className="text-sm font-medium text-foreground-strong">
+          {t("mobile.settings.sessions_title")}
+        </p>
+        <p className="text-xs text-muted-foreground">{t("mobile.settings.sessions_hint")}</p>
+        {sessionsError && (
+          <p role="alert" className="text-sm text-destructive">{t("mobile.settings.load_failed")}</p>
+        )}
+        {sessions && sessions.length === 0 && (
+          <p className="text-sm text-muted-foreground">{t("mobile.settings.sessions_empty")}</p>
+        )}
+        {sessions && sessions.length > 0 && (
+          <ul className="max-h-56 space-y-1 overflow-y-auto" data-testid="phone-session-list">
+            {sessions.map((session) => (
+              <li key={session.id}>
+                <label className="flex min-h-[44px] cursor-pointer items-center gap-3 rounded-md px-2 py-1.5 text-sm hover:bg-accent/10">
+                  <input
+                    type="checkbox"
+                    className="h-4 w-4 accent-[var(--accent)]"
+                    checked={picked.has(session.id)}
+                    onChange={(event) => toggle(session.id, event.target.checked)}
+                    data-testid={`phone-session-${session.id}`}
+                  />
+                  <span className="min-w-0 flex-1 truncate">{session.title}</span>
+                </label>
+              </li>
+            ))}
+          </ul>
+        )}
+        <p className="text-xs text-muted-foreground">{t("mobile.settings.grant_summary")}</p>
+        <p className="text-xs text-muted-foreground">{t("mobile.settings.grant_expiry")}</p>
+        {https && <p className="text-xs text-muted-foreground">{t("mobile.settings.https_origin_note")}</p>}
+      </div>
       {code && (
         <div className="flex flex-col gap-4 pb-2 pt-1 sm:flex-row sm:items-start" data-testid="phone-pair-code">
           <div className="shrink-0 rounded-lg bg-white p-3" aria-hidden={expired}>
@@ -124,8 +178,14 @@ export function PhoneView() {
   const language = useUiLanguage();
   const queryClient = useQueryClient();
   const status = useQuery({ queryKey: phoneKeys.status, queryFn: mobileApi.status, retry: false });
+  const sessions = useQuery({ queryKey: phoneKeys.sessions, queryFn: mobileApi.sessions, retry: false });
   const revoke = useMutation({
     mutationFn: mobileApi.revoke,
+    onSuccess: () => queryClient.invalidateQueries({ queryKey: phoneKeys.status }),
+  });
+  const setCaps = useMutation({
+    mutationFn: ({ id, caps }: { id: string; caps: Record<string, boolean> }) =>
+      mobileApi.setCapabilities(id, caps),
     onSuccess: () => queryClient.invalidateQueries({ queryKey: phoneKeys.status }),
   });
   const whatsapp = useMutation({
@@ -174,9 +234,21 @@ export function PhoneView() {
                 testId="phone-not-reachable"
               />
             )}
-            <PairCard reachable={reachable} />
+            <PairCard
+              reachable={reachable}
+              https={Boolean(data?.listening.https)}
+              sessions={sessions.data}
+              sessionsError={sessions.isError}
+            />
             {data && !data.listening.https && (
               <Row description={t("mobile.settings.https_note")} title={<span className="sr-only">HTTPS</span>} testId="phone-https-note" />
+            )}
+            {data?.listening.https && data.browser_login_required === false && (
+              <Row
+                description={t("mobile.settings.login_lock_hint")}
+                title={<span className="sr-only">{t("mobile.settings.login_lock_title")}</span>}
+                testId="phone-login-lock-hint"
+              />
             )}
           </Section>
 
@@ -195,6 +267,18 @@ export function PhoneView() {
                   </span>
                 }
                 description={[
+                  device.policy === "legacy"
+                    ? t("mobile.settings.device_legacy")
+                    : device.policy
+                      ? fill(t("mobile.settings.device_policy_v1"), {
+                          count: device.session_count ?? 0,
+                        })
+                      : null,
+                  device.expires_at
+                    ? fill(t("mobile.settings.device_expires"), {
+                        date: formatDate(device.expires_at, language),
+                      })
+                    : null,
                   fill(t("mobile.settings.device_paired_on"), { date: formatDate(device.created_at, language) }),
                   device.last_seen_at
                     ? fill(t("mobile.settings.device_last_seen"), { date: formatDate(device.last_seen_at, language) })
@@ -214,7 +298,41 @@ export function PhoneView() {
                     {t("mobile.settings.device_remove")}
                   </Button>
                 }
-              />
+              >
+                {device.policy !== "legacy" && (
+                  <div className="space-y-2 pb-1 pt-2" data-testid={`phone-caps-${device.id}`}>
+                    <label className="flex items-center justify-between gap-3 text-sm">
+                      <span className="min-w-0">
+                        <span className="block font-medium text-foreground">{t("mobile.settings.cap_files_title")}</span>
+                        <span className="block text-xs text-muted-foreground">{t("mobile.settings.cap_files_desc")}</span>
+                      </span>
+                      <Switch
+                        checked={Boolean(device.capabilities?.includes("files.transfer"))}
+                        disabled={setCaps.isPending}
+                        onCheckedChange={(checked) => setCaps.mutate({ id: device.id, caps: { "files.transfer": checked } })}
+                        aria-label={t("mobile.settings.cap_files_title")}
+                        data-testid={`phone-cap-files-${device.id}`}
+                      />
+                    </label>
+                    <label className="flex items-center justify-between gap-3 text-sm">
+                      <span className="min-w-0">
+                        <span className="block font-medium text-foreground">{t("mobile.settings.cap_brain_title")}</span>
+                        <span className="block text-xs text-muted-foreground">{t("mobile.settings.cap_brain_desc")}</span>
+                      </span>
+                      <Switch
+                        checked={Boolean(device.capabilities?.includes("brain.switch"))}
+                        disabled={setCaps.isPending}
+                        onCheckedChange={(checked) => setCaps.mutate({ id: device.id, caps: { "brain.switch": checked } })}
+                        aria-label={t("mobile.settings.cap_brain_title")}
+                        data-testid={`phone-cap-brain-${device.id}`}
+                      />
+                    </label>
+                    {setCaps.isError && (
+                      <p role="alert" className="text-xs text-destructive">{t("mobile.settings.cap_save_failed")}</p>
+                    )}
+                  </div>
+                )}
+              </Row>
             ))}
           </Section>
 

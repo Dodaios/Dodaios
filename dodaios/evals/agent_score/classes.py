@@ -79,6 +79,7 @@ TOOL_CLASS: Final[dict[str, str]] = {
     "reply": "messaging",
     "home_assistant": "other",
     "google_drive": "other",
+    "backtest": "other",
 }
 
 #: Light keyword rules for turns whose tools do not decide (no tool, or unknown ones).

@@ -15,9 +15,9 @@ Windows, macOS, Linux, and headless hosts, not an implied feature.
 from __future__ import annotations
 
 import math
-import sys
-from array import array
 from dataclasses import dataclass
+
+import numpy as np
 
 
 @dataclass(frozen=True, slots=True)
@@ -85,20 +85,15 @@ class AudioQualityAccumulator:
         if usable <= 0 or rate <= 0:
             return
 
-        samples = array("h")
-        samples.frombytes(pcm[:usable])
-        if sys.byteorder != "little":  # pragma: no cover - uncommon host
-            samples.byteswap()
-        count = len(samples)
+        samples = np.frombuffer(pcm[:usable], dtype="<i2").astype(np.int64)
+        count = int(samples.size)
         if not count:
             return
 
         self._sample_rate_hz = rate
         self._sample_count += count
-        self._sum_squares += sum(int(value) * int(value) for value in samples)
-        self._clipped_samples += sum(
-            1 for value in samples if abs(int(value)) >= self._CLIP_LEVEL
-        )
+        self._sum_squares += int(np.dot(samples, samples))
+        self._clipped_samples += int(np.count_nonzero(np.abs(samples) >= self._CLIP_LEVEL))
 
         stamp = max(0, int(timestamp_ns or 0))
         duration_ns = round(count * 1_000_000_000 / rate)

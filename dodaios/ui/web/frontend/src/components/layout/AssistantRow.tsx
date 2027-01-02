@@ -3,13 +3,15 @@ import { Loader2 } from "lucide-react";
 import { PetMark } from "@/components/pets/PetMark";
 import { RAIL_BUTTON, RAIL_BUTTON_ON } from "@/components/layout/railStyles";
 import { useAssistantActivity, useAssistantOnStage } from "@/components/layout/assistantActivity";
+import { resolveThreadStatusDot } from "@/components/layout/threadStatusDot";
 import { QuickTooltip } from "@/components/ui/tooltip";
 import { useVoiceIndicator } from "@/hooks/useVoiceIndicator";
 import { useT } from "@/i18n";
 import { NEUTRAL_ASSISTANT_NAME } from "@/lib/assistantNameCache";
 import { focusChatComposer, startNewTextChat } from "@/lib/newChat";
 import { cn } from "@/lib/utils";
-import { readLeadSessionId, useAgentChatStore } from "@/store/agentChat";
+import { useAgentChatStore } from "@/store/agentChat";
+import { readLeadSessionId } from "@/store/agentChatSnapshots";
 import { useEventStore } from "@/store/events";
 import { useHomeStore } from "@/store/home";
 
@@ -76,12 +78,20 @@ export function AssistantRow({ railed = false }: { railed?: boolean }) {
       )}
     </span>
   );
-  const mark = activity === "working" ? (
-    <Loader2 role="img" aria-label={activityLabel} data-testid="assistant-activity" data-activity="working"
-      className="h-3.5 w-3.5 shrink-0 animate-spin text-muted-foreground" />
-  ) : activity === "unseen" ? (
-    <span role="img" aria-label={activityLabel} title={activityLabel} data-testid="assistant-activity" data-activity="unseen"
-      className="h-2 w-2 shrink-0 rounded-full bg-accent" />
+  const statusDot = resolveThreadStatusDot({
+    running: activity === "working",
+    hasUnreadReply: activity === "unseen",
+  });
+  const mark = statusDot ? (
+    <span
+      role="img"
+      aria-label={activityLabel}
+      title={activityLabel}
+      data-testid="assistant-activity"
+      data-activity={activity}
+      data-dot={statusDot.kind}
+      className={cn("h-2 w-2 shrink-0 rounded-full", statusDot.dotClass)}
+    />
   ) : null;
 
   if (railed) {

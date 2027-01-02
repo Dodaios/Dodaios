@@ -72,7 +72,7 @@ describe("PatConnectDialog owner lock", () => {
     expect(onSubmit).toHaveBeenCalledWith("ghp_x", null, null);
   });
 
-  it("forwards null when the owner-id field is left blank", () => {
+  it("requires a Telegram owner id before connecting", () => {
     const onSubmit = vi.fn();
     render(
       <PatConnectDialog
@@ -89,7 +89,10 @@ describe("PatConnectDialog owner lock", () => {
     });
     fireEvent.click(screen.getByRole("button", { name: /^Connect/i }));
 
-    expect(onSubmit).toHaveBeenCalledWith("123:ABC", null, null);
+    expect(onSubmit).not.toHaveBeenCalled();
+    fireEvent.change(screen.getByLabelText(/user id/i), { target: { value: "4242" } });
+    fireEvent.click(screen.getByRole("button", { name: /^Connect/i }));
+    expect(onSubmit).toHaveBeenCalledWith("123:ABC", 4242, null);
   });
 
   it("shows Discord browser helpers only for discord", () => {

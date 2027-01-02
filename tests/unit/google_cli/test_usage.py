@@ -391,3 +391,125 @@ async def test_the_row_has_no_resets_instead_of_an_error(
     monkeypatch.setattr(usage, "seat", lambda: snapshot)
     answer = await routes.list_account_resets(usage.ACCOUNT_ID)
     assert answer["status"] == "unsupported" and answer["can_redeem"] is False
+
+
+# ------------------------------------------------------------ usage --json
+
+
+def test_windows_from_json_parses_buckets_skips_disabled_and_falls_back_to_response() -> None:
+    import json
+
+    payload = {
+        "status": "SUCCESS",
+        "response": REAL_TABLE,
+        "command": {
+            "name": "usage",
+            "data": {
+                "groups": [
+                    {
+                        "name": "Gemini Models",
+                        "buckets": [
+                            {
+                                "id": "gemini-weekly",
+                                "window": "weekly",
+                                "remaining_fraction": 0.648,
+                                "reset_time": "2026-12-08T09:24:50Z",
+                            },
+                            {
+                                "id": "gemini-5h",
+                                "window": "5h",
+                                "remaining_fraction": 0.62,
+                                "reset_time": "2026-12-01T14:24:50Z",
+                            },
+                        ],
+                    },
+                    {
+                        "name": "Claude and GPT models",
+                        "buckets": [
+                            {
+                                "id": "3p-weekly",
+                                "window": "weekly",
+                                "remaining_fraction": 0,
+                                "reset_time": "2026-12-07T23:55:53Z",
+                            },
+                            {
+                                "id": "3p-5h",
+                                "window": "5h",
+                                "disabled": True,
+                                "remaining_fraction": 1,
+                            },
+                        ],
+                    },
+                ]
+            },
+        },
+    }
+    windows = usage.windows_from_json(json.dumps(payload), now=NOW)
+    found = {(w.kind, w.scope_label or w.raw_label): w for w in windows}
+    assert len(windows) == 3
+    assert found[("weekly", None)].percent == pytest.approx(35.2)
+    assert found[("session", None)].percent == pytest.approx(38.0)
+    scoped = found[("weekly_scoped", "Claude and GPT models")]
+    assert scoped.percent == 100.0 and scoped.severity == "critical"
+
+    # Without structured groups, falls back to the embedded tab table.
+    fallback = usage.windows_from_json(json.dumps({"response": REAL_TABLE}), now=NOW)
+    assert len(fallback) == 4
+    assert usage.windows_from_json("not-json", now=NOW) == ()
+
+
+def test_read_windows_prefers_usage_json_on_1_6_and_falls_back_when_it_fails(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    import json
+
+    binary = tmp_path / "agy.exe"
+    binary.write_bytes(b"agy")
+    monkeypatch.setattr(usage, "native_agy", lambda: str(binary))
+
+    json_out = json.dumps(
+        {
+            "command": {
+                "data": {
+                    "groups": [
+                        {
+                            "name": "Gemini Models",
+                            "buckets": [
+                                {
+                                    "window": "weekly",
+                                    "remaining_fraction": 0.75,
+                                    "reset_time": "2026-12-08T09:24:50Z",
+                                }
+                            ],
+                        }
+                    ]
+                }
+            }
+        }
+    )
+
+    calls: list[list[str]] = []
+
+    def ok_run(argv: list[str], **_kwargs) -> str | None:
+        calls.append(argv[1:])
+        return "1.6.4" if argv[1:] == ["--version"] else json_out
+
+    monkeypatch.setattr(usage, "_run", ok_run)
+    windows, error = usage.read_windows()
+    assert error == ""
+    assert [(w.kind, w.percent) for w in windows] == [("weekly", 25.0)]
+    assert calls == [["--version"], ["usage", "--json"]]
+
+    # If `usage --json` fails, fall back cleanly to `-p /usage`.
+    calls.clear()
+
+    def fallback_run(argv: list[str], **_kwargs) -> str | None:
+        calls.append(argv[1:])
+        if argv[1:] == ["usage", "--json"]:
+            return None
+        return REAL_TABLE
+
+    monkeypatch.setattr(usage, "_run", fallback_run)
+    windows, error = usage.read_windows()
+    assert error == "" and len(windows) == 4
+    assert calls == [["usage", "--json"], ["-p", "/usage"]]

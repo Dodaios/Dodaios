@@ -195,8 +195,13 @@ def test_every_cli_that_can_be_redirected_has_a_setup_allowlist() -> None:
     that keeps its configuration and its key in one file), it must not declare
     an override in the first place.
     """
+    assert {
+        platform for platform in agent_accounts.platforms()
+        if agent_accounts.env_var(platform) is None
+    } == {"devin"}
     for platform in agent_accounts.platforms():
-        assert agent_accounts.env_var(platform)
+        if agent_accounts.env_var(platform) is None:
+            continue
         entries = agent_config_parity.USER_SETUP.get(platform)
         assert entries, f"{platform} can be redirected but shares nothing back"
         # Every entry is one the CLI reads; nothing that identifies the account.

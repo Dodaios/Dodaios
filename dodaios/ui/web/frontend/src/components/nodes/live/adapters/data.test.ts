@@ -148,18 +148,24 @@ describe("the adapter", () => {
     expect(dataReveal.steps({ type: "data", previous, next, ops: null, initial: false, root })).toEqual([]);
   });
 
-  it("counts a changed figure and leaves the exact value at the end", () => {
-    vi.useFakeTimers();
+  it("counts a changed figure via UnitMotion and leaves the exact value when finished", () => {
     const root = body();
     const previous = spec([section({ metrics: [{ label: "A", value: "12" }, { label: "B", value: "7" }] })]);
     const next = spec([section({ metrics: [{ label: "A", value: "12" }, { label: "B", value: "7" }] })]);
     next.sections[0].metrics[0].value = "20";
-    root.querySelectorAll("input")[0]!.value = "20";
+    const input = root.querySelectorAll("input")[0]!;
+    input.value = "20";
     const steps = dataReveal.steps({ type: "data", previous, next, ops: null, initial: false, root });
     expect(steps).toHaveLength(1);
-    // The person clicks in: the count ends on the exact value.
-    root.dispatchEvent(new Event("pointerdown", { bubbles: true }));
-    vi.advanceTimersByTime(2000);
-    expect(root.querySelectorAll("input")[0]!.value).toBe("20");
+    const motion = steps[0].motion;
+    expect(motion).toBeDefined();
+    motion!.prepare(root);
+    motion!.start();
+    expect(input.value).toBe("12");
+    motion!.advance(Math.floor(motion!.steps / 2));
+    expect(Number(input.value)).toBeGreaterThan(12);
+    expect(Number(input.value)).toBeLessThan(20);
+    motion!.finish();
+    expect(input.value).toBe("20");
   });
 });

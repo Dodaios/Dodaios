@@ -467,12 +467,26 @@ def _capitalize_first(word: str) -> str:
 
 def _detect_languages(text: str) -> list[str]:
     """Finds ISO-639-1 codes by keyword matching. Deduplicated, order-preserving."""
-    # Normalise the search window: pad with whitespace so that " de " also
-    # matches at sentence start/end.
-    haystack = " " + text.lower().replace(",", " , ").replace(".", " . ") + " "
+    raw = text.lower()
+    haystack = " " + raw.replace(",", " , ").replace(".", " . ") + " "
+    tokens = re.findall(r"[a-z]+", raw)
+    # Bare 2-letter codes ("de", "en", "es", "it", "pt") are also ordinary
+    # function words in English/Spanish/Portuguese/German prose ("I like it",
+    # "hablo de eso", "ich habe es"). Only match them when the user actually
+    # wrote a compact code list (e.g. "de, en" or "DE/EN"), never inside prose.
+    _code_list_words = {
+        "de", "en", "es", "fr", "it", "nl", "pt", "pl", "tr",
+        "und", "and", "y", "e", "or", "oder",  # i18n-allow: input vocab
+    }
+    allow_bare_codes = bool(tokens) and len(tokens) <= 5 and all(
+        t in _code_list_words for t in tokens
+    )
     found: list[str] = []
     for keywords, code in _LANGUAGE_MAP:
         for kw in keywords:
+            is_bare_code = kw.strip(" ,.") == code
+            if is_bare_code and not allow_bare_codes:
+                continue
             if kw in haystack and code not in found:
                 found.append(code)
                 break

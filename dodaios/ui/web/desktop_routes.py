@@ -2,7 +2,7 @@
 
 Sections never get their own window; they are tiled side by side inside the
 main window (the frontend's tiling layout). The routes below open and close
-the shell's TOOL windows only — the appshot editor and the Dodaios X editor.
+the shell's tool windows, including the independent Canopy player.
 The window itself is created by the desktop shell (pywebview) because
 ``window.open`` is silently dropped inside WebView2.
 
@@ -12,7 +12,7 @@ Endpoints:
     POST /api/window/reattach {view}  → close the detached window
 
 Dispatch follows the ``app.state.desktop_app`` pattern (see
-``settings_routes.py::open_external``): when no desktop shell is attached —
+``settings_routes/system.py::open_external``): when no desktop shell is attached —
 headless server, Docker, degraded Linux desktop — the answer is an honest
 ``{"ok": false, "reason": "no_desktop_shell", "fallback_url": ...}`` so the
 caller can open the solo URL in a real browser tab instead. Every pywebview

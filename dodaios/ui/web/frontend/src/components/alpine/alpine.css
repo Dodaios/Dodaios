@@ -1,0 +1,28 @@
+.alpine-base{position:absolute;inset:0;overflow:hidden;background:#293f49;color:#f1f6f7;font:14px/1.4 "Inter Variable",system-ui,sans-serif;isolation:isolate}
+.alpine-canvas,.alpine-canvas canvas{position:absolute;inset:0;width:100%;height:100%;display:block;touch-action:none}
+.alpine-base button,.alpine-base select,.alpine-return{font:inherit;color:inherit;cursor:pointer}
+.alpine-base button{display:inline-flex;align-items:center;justify-content:center;gap:7px;border-radius:4px;padding:7px 10px;background:#22383e;color:#edf5f5}
+.alpine-base button:hover,.alpine-base button:focus-visible{background:#38585d}
+.alpine-base button:disabled{opacity:.52;cursor:default}
+.alpine-mast,.alpine-inspector,.alpine-regions,.alpine-controls,.alpine-return{border:1px solid #6c85887a;background:rgba(15,35,41,.94);box-shadow:0 6px 22px #12262d30}
+.alpine-mast{position:absolute;top:16px;left:16px;display:flex;align-items:center;gap:18px;border-radius:6px;padding:6px 8px 6px 14px}
+.alpine-wordmark{display:flex;align-items:center;gap:8px}.alpine-mast h1{font-size:18px;font-weight:650;letter-spacing:-.04em}
+.alpine-wordmark svg,.alpine-location{color:#f5be7f}
+.alpine-inspector{position:absolute;right:16px;bottom:18px;width:min(270px,42%);max-height:calc(100% - 86px);overflow:auto;border-radius:6px;padding:14px}
+.alpine-location{display:flex;align-items:center;justify-content:space-between;font-size:12px;font-weight:650}
+.alpine-location div{display:flex;gap:3px}.alpine-location button{padding:3px}
+.alpine-inspector h2{font-size:21px;font-weight:620;line-height:1.15;overflow-wrap:anywhere;margin:8px 0 3px}
+.alpine-meta,.alpine-controls,.alpine-list small{font-size:11px;color:#c0cfd1}
+.alpine-inspector label{display:block;font-size:12px;color:#cbd9da;margin:12px 0 4px}
+.alpine-inspector select{border:1px solid #52666d;border-radius:3px;padding:6px;background:#1a3037;width:100%}
+.alpine-base .alpine-primary{background:#e8bc83;color:#1b2929;font-weight:650;margin-top:8px;width:100%}
+.alpine-list{max-height:130px;overflow:auto;display:grid;gap:3px}.alpine-list button{justify-content:space-between;text-align:left;overflow-wrap:anywhere;font-size:12px}.alpine-list small{flex-shrink:0;max-width:45%;overflow:hidden;text-overflow:ellipsis}
+.alpine-regions{position:absolute;bottom:18px;left:16px;display:flex;gap:4px;padding:4px;border-radius:6px}
+.alpine-regions button[aria-current]{background:#e6bc86;color:#1e3032}
+.alpine-controls{position:absolute;left:16px;bottom:66px;padding:3px 7px;border-radius:4px;pointer-events:none}
+.alpine-return{position:absolute;top:8px;left:50%;transform:translateX(-50%);z-index:6;border-radius:4px;padding:6px 12px;color:white}
+@media(max-width:700px){.alpine-inspector{right:7px;bottom:63px;width:min(220px,54%);max-height:calc(100% - 123px)}.alpine-regions,.alpine-mast{left:7px}.alpine-controls{display:none}.alpine-regions{bottom:8px}}
+.alpine-canvas video{width:100%;height:100%;object-fit:contain}
+.alpine-tag-frame{position:absolute;overflow:hidden;pointer-events:none}
+.alpine-world-tag{position:absolute;transform:translate(-50%,calc(-100% - 5px));max-width:min(23ch,80%);padding:3px 7px;border-radius:3px;border:1px solid #9faeaf;background:#172b30ed;color:#f5faf9;box-shadow:0 1px 5px #10212766;font:600 12px/1.35 "Inter Variable",system-ui,sans-serif;overflow:hidden;white-space:nowrap;text-overflow:ellipsis;pointer-events:none}
+.alpine-stream-status{position:absolute;inset:30% auto auto 6%;max-width:45%;display:grid;gap:12px}

@@ -236,6 +236,69 @@ def _speed_tune_chain(
     return tuned
 
 
+def _hoist_cu_provider(
+    manager: Any,
+    chain: list[tuple[str, str | None]],
+    *,
+    local_only: bool,
+) -> list[tuple[str, str | None]]:
+    """Hoist the dedicated CU provider to the chain head unless blocked by local-only."""
+    cu_provider_fn = getattr(manager, "_cu_provider", None)
+    if not callable(cu_provider_fn):
+        return chain
+    try:
+        cu_provider = cu_provider_fn()
+    except Exception:  # broad-except: resolver must never break dispatch
+        logger.debug("[cu] _cu_provider resolver failed", exc_info=True)
+        return chain
+    if not cu_provider:
+        return chain
+    if local_only:
+        from dodaios.harness.computer_use_planner import (  # noqa: PLC0415
+            is_local_vision_provider,
+        )
+
+        if not is_local_vision_provider(cu_provider):
+            logger.info(
+                "[cu] local-only: nonlocal CU provider %s hard-blocked "
+                "(never hoisted, never attempted)",
+                cu_provider,
+            )
+            return chain
+    hoisted = [(p, m) for p, m in chain if p != cu_provider]
+    hoisted.insert(0, (cu_provider, None))
+    return hoisted
+
+
+def _apply_local_only_filter(
+    chain: list[tuple[str, str | None]],
+    *,
+    local_only: bool,
+) -> list[tuple[str, str | None]]:
+    """Drop nonlocal providers and fail closed when no local brain remains."""
+    if not local_only:
+        return chain
+    from dodaios.harness.computer_use_planner import (  # noqa: PLC0415
+        is_local_vision_provider,
+    )
+
+    blocked = [(p, m) for p, m in chain if not is_local_vision_provider(p)]
+    allowed = [(p, m) for p, m in chain if is_local_vision_provider(p)]
+    if blocked:
+        logger.info(
+            "[cu] local-only: hard-blocked nonlocal providers before any call: %s",
+            ", ".join(f"{p}({m})" for p, m in blocked),
+        )
+    if not allowed:
+        suffix = f" (blocked: {', '.join(p for p, _ in blocked)})" if blocked else ""
+        raise CUNoVisionProviderError(
+            "local-only mission: no local vision provider reachable "
+            "(Ollama / local-openai); nonlocal providers hard-blocked, "
+            "failing closed instead of cloud fallback" + suffix,
+        )
+    return allowed
+
+
 async def call_vision_brain(
     manager: Any,
     *,
@@ -243,8 +306,14 @@ async def call_vision_brain(
     images: list[ImageBlock],
     max_tokens: int = 256,
     early_stop_json: bool = False,
+    local_only: bool = False,
 ) -> BrainReply:
-    """Dispatch one screenshot-grounded call through the provider chain."""
+    """Dispatch one screenshot-grounded call through the provider chain.
+
+    ``local_only=True`` hard-blocks every nonlocal provider before any call
+    (including the CU-provider hoist and the last-resort pass) and fails closed
+    with :class:`CUNoVisionProviderError` when no local brain is reachable.
+    """
     # FakeBrain test shim: single-call managers used across the test suite.
     complete_text = getattr(manager, "complete_text", None)
     if complete_text is not None:
@@ -292,15 +361,8 @@ async def call_vision_brain(
     # pick degrades through the rest of the chain instead of bricking CU
     # (AP-21/22). CU-ONLY: never touches ``_build_fallback_chain`` itself,
     # whose "fast" level is shared with normal voice/chat turns.
-    cu_provider_fn = getattr(manager, "_cu_provider", None)
-    if callable(cu_provider_fn):
-        try:
-            cu_provider = cu_provider_fn()
-        except Exception:  # noqa: BLE001 — resolver must never break dispatch
-            cu_provider = ""
-        if cu_provider:
-            chain = [(p, m) for p, m in chain if p != cu_provider]
-            chain.insert(0, (cu_provider, None))
+    chain = _hoist_cu_provider(manager, chain, local_only=local_only)
+    chain = _apply_local_only_filter(chain, local_only=local_only)
 
     # Per-provider CU model override (Settings can pin a dedicated CU model).
     # A PIN is the user's explicit word and is never second-guessed; every
@@ -328,7 +390,9 @@ async def call_vision_brain(
     images_attached = bool(images)
     if images_attached:
         chain = _speed_tune_chain(chain, pinned=pinned_providers)
-    selector = ComputerUsePlannerSelector(manager=manager, chain=chain)
+    selector = ComputerUsePlannerSelector(
+        manager=manager, chain=chain, local_only=local_only,
+    )
     attempted = 0
 
     async def _try(provider: str, model: str | None, brain: Any) -> BrainReply | None:
@@ -447,10 +511,10 @@ async def call_vision_brain(
     # exit-2 "couldn't get a valid screen-control response" instead of the
     # honest exit-3 "no eyes — check your keys/credit"). Skipping it here lets
     # the CUNoVisionProviderError below carry that honest, actionable readback.
-    if images_attached and attempted == 0:
+    if images_attached and attempted == 0 and not local_only:
         already = set(chain) | {(e.provider, e.model) for e in selector.errors}
         for provider, model, brain in iter_last_resort_vision(
-            manager, already_tried=already,
+            manager, already_tried=already, local_only=local_only,
         ):
             try:
                 reply = await _try(provider, model, brain)

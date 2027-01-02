@@ -16,12 +16,23 @@ CLI, Claude Code) drive, is key-gated.
 """
 from __future__ import annotations
 
+import ipaddress
+import logging
+
 from fastapi import HTTPException, Request, status
 
 from dodaios.core import control_key as ck
 
 from .missions_auth import validate_token
-from .surface_security import COOKIE_NAME, open_access_granted
+from .surface_security import (
+    ADMIN_OFF_EDGE_DETAIL,
+    COOKIE_NAME,
+    EDGE_FORWARDING_HEADERS,
+    is_edge_forwarded_scope,
+    open_access_granted,
+)
+
+log = logging.getLogger(__name__)
 
 _LOOPBACK_HOSTS = frozenset({"127.0.0.1", "::1", "localhost"})
 _UNAUTHORIZED = {
@@ -87,6 +98,68 @@ async def require_control_key_or_session(request: Request) -> None:
     if open_access_granted(request.scope):
         return
     raise HTTPException(**_UNAUTHORIZED)
+
+
+def is_edge_forwarded(request: Request) -> bool:
+    """True when *request* carries any reverse-proxy / CDN edge forwarding header."""
+    headers = getattr(request, "headers", None)
+    if headers is not None:
+        lowered = {str(k).lower(): str(v) for k, v in headers.items()}
+        for name in EDGE_FORWARDING_HEADERS:
+            if name in lowered:
+                return True
+    scope = getattr(request, "scope", None)
+    if isinstance(scope, dict) and is_edge_forwarded_scope(scope):
+        return True
+    return False
+
+
+def is_loopback_peer(request: Request) -> bool:
+    """True only when *request* arrives directly from local loopback without edge headers.
+
+    Missing peer, non-loopback peer, or any reverse-proxy forwarding header
+    (``X-Forwarded-For``, ``Forwarded``, ``CF-Connecting-IP``, ``X-Real-IP``,
+    etc.) is treated fail-closed as off-loopback.
+    """
+    if is_edge_forwarded(request):
+        return False
+    host = ""
+    client = getattr(request, "client", None)
+    if client is not None:
+        host = str(getattr(client, "host", "") or "").strip()
+    if not host:
+        scope = getattr(request, "scope", None)
+        if isinstance(scope, dict):
+            scope_client = scope.get("client")
+            if isinstance(scope_client, (tuple, list)) and scope_client:
+                host = str(scope_client[0] or "").strip()
+    if not host:
+        return False
+    lowered = host.lower()
+    if lowered == "localhost":
+        return True
+    try:
+        addr = ipaddress.ip_address(lowered)
+    except ValueError:
+        log.debug("control_auth: peer %r is not a loopback IP literal", host)
+        return False
+    if addr.is_loopback:
+        return True
+    mapped = getattr(addr, "ipv4_mapped", None)
+    return bool(mapped is not None and mapped.is_loopback)
+
+
+async def require_local_admin(request: Request) -> None:
+    """FastAPI dependency: fail-closed loopback-only boundary for admin routes (ADR-0045).
+
+    Refuses any non-loopback or edge-forwarded request with HTTP 403 even when
+    the caller presents a valid Bearer control key or UI session cookie.
+    """
+    if not is_loopback_peer(request):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail=ADMIN_OFF_EDGE_DETAIL,
+        )
 
 
 def assert_bind_safe(host: str, key: str | None) -> None:

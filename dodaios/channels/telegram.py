@@ -6,7 +6,7 @@ Architecture (Phase F1):
 - **Long-polling** — no public HTTPS endpoint required.
 - **Token via Credential Manager** (``get_secret("telegram_bot_token", ...)``).
 - **getMe validation on ``start()``**: raises ``ChannelStartError`` on InvalidToken.
-- **Allowlist default**: empty ``allowed_user_ids`` = bot replies to nothing.
+- **Owner-only access**: ``DODAIOS_TELEGRAM_OWNER_ID`` and private user identity.
 - **Outbound routing via InflightMap**: ``trace_id -> chat_id`` with TTL.
 - **Readable text**: an outbound message is sent as written, links, code and
   lines kept; only keys and the call's hang-up marker are taken out
@@ -17,7 +17,7 @@ Architecture (Phase F1):
   transcribes the voice and hands the pictures to the turn. A picture sent
   without words waits briefly for the question that usually follows it.
 
-Jarvis-Agent pattern adopted: token hierarchy, ``group_policy``, ``require_mention``.
+Legacy group and first-contact settings do not grant inbound access.
 """
 from __future__ import annotations
 
@@ -31,17 +31,20 @@ from typing import TYPE_CHECKING, Any
 from uuid import UUID, uuid4
 
 from dodaios.channels.base import (
-    FIRST_CONTACT_PAIRING_WINDOW_S,
     ChannelMedia,
     ChannelMessage,
     ChannelSession,
-    sent_in_pairing_window,
 )
 from dodaios.channels.chat_text import readable_text, telegram_html, without_fences
 from dodaios.channels.manager import (
     ChannelContext,
     ChannelStartError,
     is_transient_start_error,
+)
+from dodaios.channels.telegram_access import (
+    OWNER_ID_ENV,
+    is_owner_private,
+    owner_user_id,
 )
 from dodaios.core.bus import EventBus
 from dodaios.core.config import TelegramConfig, get_secret, set_secret
@@ -78,22 +81,6 @@ class _Held:
     message: ChannelMessage
     album: str
     timer: asyncio.Task[None] | None = None
-
-
-def _sent_at(message: Any) -> float | None:
-    """When Telegram says the message was sent (epoch seconds), or ``None``."""
-    stamp = getattr(message, "date", None)
-    if isinstance(stamp, bool):
-        return None
-    if isinstance(stamp, (int, float)):
-        return float(stamp)
-    to_epoch = getattr(stamp, "timestamp", None)
-    if not callable(to_epoch):
-        return None
-    try:
-        return float(to_epoch())
-    except (OverflowError, OSError, ValueError):  # a date no clock can hold is no date
-        return None
 
 
 def _safe_error(exc: BaseException, token: str | None = None) -> str:
@@ -167,14 +154,6 @@ class TelegramChannel:
         self._event_handler_ref: Any = None
         self._bot_username: str = ""
         self._started = False
-        # First-contact pairing is open only for a short window after this
-        # instance is built (see FIRST_CONTACT_PAIRING_WINDOW_S).
-        self._pairing_closes_at = time.monotonic() + FIRST_CONTACT_PAIRING_WINDOW_S
-        self._pairing_closed_logged = False
-        # Only a message sent after this moment may claim the allowlist: the
-        # Bot API hands a bot the messages it was sent while it was offline.
-        self._pairing_opened_at = time.time()
-        self._pairing_stale_logged = False
         #: The language the owner's Telegram app is set to (``language_code``).
         self.owner_language = ""
         #: Per chat: pictures waiting for the message that belongs to them.
@@ -184,6 +163,10 @@ class TelegramChannel:
         #: ``(approval_id, decision, from_user_id) -> answer text`` for the
         #: Allow / Deny buttons; set by ``channels.telegram_approvals``.
         self.on_approval_callback: Callable[[str, str, int | None], Awaitable[str]] | None = None
+        #: Unified callback router for ``apr:``, ``lim:`` and ``q:`` buttons.
+        self.on_callback_router: Callable[[str, int | None], Awaitable[Any]] | None = None
+        #: Slash-command handler ``(command, chat_id, lang) -> optional reply``.
+        self.on_command: Callable[[str, int, str], Awaitable[str | None]] | None = None
 
     @classmethod
     def from_context(cls, ctx: ChannelContext) -> TelegramChannel:
@@ -250,16 +233,24 @@ class TelegramChannel:
 
         redact_logger("httpx")
         await self._validate_token(token)
+        if owner_user_id(self._cfg) is None:
+            # Fail closed: the bot still starts, but every update is ignored.
+            # The ID itself is never logged.
+            log.warning(
+                "Telegram owner user ID is missing or invalid; all Telegram input "
+                "is ignored. Set it in Plugins or via %s (docs/telegram-owner-access.md).",
+                OWNER_ID_ENV,
+            )
 
         failure: str | None = None
         transient = False
         try:
             self._app = ApplicationBuilder().token(token).build()
-            # Approval buttons (telegram_approvals.py) answer through callback
-            # queries; everything else is a message.
+            # Inline buttons (approvals, limit picker, questions) answer through
+            # callback queries; everything else is a message.
             if CallbackQueryHandler is not None:
                 self._app.add_handler(
-                    CallbackQueryHandler(self._on_callback_query, pattern=r"^apr:")
+                    CallbackQueryHandler(self._on_callback_query, pattern=r"^(apr|lim|q):")
                 )
             self._app.add_handler(MessageHandler(filters.ALL, self._on_telegram_msg))
 
@@ -267,8 +258,7 @@ class TelegramChannel:
             await self._app.start()
             await self._app.updater.start_polling(
                 poll_interval=self._cfg.polling_interval_s,
-                # Nobody is allowed yet, so nothing that waited at Telegram
-                # while the bot was offline can be for this channel.
+                # No configured owner means no queued message may be admitted.
                 drop_pending_updates=self._unclaimed(),
             )
         except Exception as exc:  # noqa: BLE001 — reported below without the token
@@ -397,13 +387,7 @@ class TelegramChannel:
             msg_obj = getattr(update, "message", None)
             if msg_obj is None:
                 return
-            if not self._is_allowed(update) and not self._pair_first_private_user(
-                update
-            ):
-                log.debug(
-                    "Telegram message dropped (not allowed): chat=%s",
-                    getattr(getattr(msg_obj, "chat", None), "id", "?"),
-                )
+            if not self._is_allowed(update):
                 return
 
             # A photo's words are its caption.
@@ -412,40 +396,41 @@ class TelegramChannel:
             user = getattr(msg_obj, "from_user", None)
             user_id = user.id if user is not None else None
 
+            told = str(getattr(user, "language_code", "") or "")
+            if told and getattr(getattr(msg_obj, "chat", None), "type", "") == "private":
+                # The owner's Telegram language words their approval requests.
+                self.owner_language = told
+
             command = text.strip().lower().split(maxsplit=1)[0] if text.strip() else ""
-            if command in {"/start", "/help"}:
-                await self._send_text(
-                    chat_id,
-                    "Telegram is connected. Send a message here and I will "
-                    "forward it directly to Dodaios.",
-                    language="en",
-                )
-                return
+            if command in {"/start", "/help", "/tokens", "/cotas"}:
+                if await self._handle_command(command, chat_id, told):
+                    return
 
             media = await self._media_of(msg_obj)
             if not text.strip() and not media:
                 log.debug("Telegram message without text or readable media dropped")
                 return
 
-            told = str(getattr(user, "language_code", "") or "")
-            if told and getattr(getattr(msg_obj, "chat", None), "type", "") == "private":
-                # The owner's Telegram language words their approval requests.
-                self.owner_language = told
             friend = await self._resolve_friend(chat_id, user)
             session = self._session_for_chat(chat_id, user)
+            reply_to = getattr(msg_obj, "reply_to_message", None)
+            reply_to_id = getattr(reply_to, "message_id", None)
+            meta: dict[str, Any] = {
+                "telegram_chat_id": chat_id,
+                "telegram_user_id": user_id,
+                "telegram_username": getattr(user, "username", None),
+                "telegram_language": getattr(user, "language_code", None),
+                "friend_id": str(friend.id) if friend else None,
+                "friend_display_name": friend.display_name if friend else None,
+            }
+            if isinstance(reply_to_id, int):
+                meta["telegram_reply_to_message_id"] = reply_to_id
 
             channel_msg = ChannelMessage(
                 session_id=session.session_id,
                 kind="voice" if any(m.kind == "voice" for m in media) else "text",
                 content=text,
-                metadata={
-                    "telegram_chat_id": chat_id,
-                    "telegram_user_id": user_id,
-                    "telegram_username": getattr(user, "username", None),
-                    "telegram_language": getattr(user, "language_code", None),
-                    "friend_id": str(friend.id) if friend else None,
-                    "friend_display_name": friend.display_name if friend else None,
-                },
+                metadata=meta,
                 media=media,
             )
             await self._deliver(
@@ -542,100 +527,14 @@ class TelegramChannel:
         return tuple(out)
 
     def _is_allowed(self, update: Any) -> bool:
-        msg = update.message
-        if msg is None or msg.from_user is None:
-            return False
-        user_id = msg.from_user.id
-        chat = msg.chat
-        chat_type = getattr(chat, "type", "private")
-        text = getattr(msg, "text", None) or getattr(msg, "caption", None) or ""
-
-        if chat_type == "private":
-            return user_id in self._cfg.allowed_user_ids
-
-        if self._cfg.group_policy == "disabled":
-            return False
-        if (
-            self._cfg.group_policy == "allowlist"
-            and chat.id not in self._cfg.allowed_chat_ids
-        ):
-            return False
-
-        if self._cfg.require_mention and self._bot_username:
-            mention = f"@{self._bot_username}"
-            if mention not in text.lower():
-                return False
-
-        return True
-
-    def _unclaimed(self) -> bool:
-        """Whether the allowlist is still empty and open to a first-contact claim."""
-        return bool(self._cfg.pair_on_first_private_message) and not (
-            self._cfg.allowed_user_ids or self._cfg.allowed_chat_ids
+        msg = getattr(update, "message", None)
+        return msg is not None and is_owner_private(
+            getattr(msg, "from_user", None), getattr(msg, "chat", None), self._cfg
         )
 
-    def _pair_first_private_user(self, update: Any) -> bool:
-        """Claim an empty private allowlist for the first sender.
-
-        The Marketplace can validate a bot token but cannot know which Telegram
-        user should be allowed. Without this pairing step the common setup
-        ("paste token, send /start") looks broken because every message is
-        silently dropped by the empty allowlist.
-        """
-        if not self._cfg.pair_on_first_private_message:
-            return False
-        if self._cfg.allowed_user_ids or self._cfg.allowed_chat_ids:
-            return False
-
-        msg = getattr(update, "message", None)
-        if msg is None:
-            return False
-        chat = getattr(msg, "chat", None)
-        user = getattr(msg, "from_user", None)
-        if chat is None or user is None:
-            return False
-        if getattr(chat, "type", "private") != "private":
-            return False
-
-        try:
-            user_id = int(user.id)
-        except (TypeError, ValueError):
-            return False
-
-        if time.monotonic() > self._pairing_closes_at:
-            if not self._pairing_closed_logged:
-                self._pairing_closed_logged = True
-                log.warning(
-                    "Telegram first-user pairing refused: the pairing window closed "
-                    "%.0f s after the channel started. Message the bot right after "
-                    "connecting it, or add your user id to allowed_user_ids.",
-                    FIRST_CONTACT_PAIRING_WINDOW_S,
-                )
-            return False
-
-        if not sent_in_pairing_window(self._pairing_opened_at, _sent_at(msg)):
-            if not self._pairing_stale_logged:
-                self._pairing_stale_logged = True
-                log.warning(
-                    "Telegram first-user pairing refused: the message was sent before "
-                    "this channel started. Send the bot a new message to pair."
-                )
-            return False
-
-        self._cfg.allowed_user_ids.append(user_id)
-        try:
-            from dodaios.core.config_writer import add_telegram_allowed_user_id
-
-            add_telegram_allowed_user_id(user_id)
-        except Exception as exc:  # noqa: BLE001
-            log.warning(
-                "Telegram first-user pairing could not be persisted "
-                "(user=%s): %s",
-                user_id,
-                exc,
-            )
-        log.info("Telegram first-user pairing: user_id=%s allowed", user_id)
-        return True
+    def _unclaimed(self) -> bool:
+        """Drop queued updates when no valid owner is configured."""
+        return owner_user_id(self._cfg) is None
 
     async def _resolve_friend(self, chat_id: int, user: Any) -> Friend | None:
         if self._friends is None:
@@ -724,52 +623,143 @@ class TelegramChannel:
     # Approvals (channels/telegram_approvals.py)
     # ------------------------------------------------------------------
 
+    def _command_language(self, told: str) -> str:
+        from dodaios.notify.reminders import notification_language
+
+        raw = (told or self.owner_language or "").strip().lower().replace("_", "-")
+        primary = raw.split("-", 1)[0]
+        if primary in ("en", "de", "es", "pt"):
+            return primary
+        code = notification_language("")
+        return code if code in ("en", "de", "es", "pt") else "en"
+
+    async def _handle_command(self, command: str, chat_id: int, told: str) -> bool:
+        lang = self._command_language(told)
+        if command in {"/start", "/help"}:
+            from dodaios.notify.reminders import phrase
+
+            await self._send_text(chat_id, phrase("telegram_connected", lang), language=lang)
+            return True
+        if self.on_command is None:
+            return False
+        try:
+            reply = await self.on_command(command, chat_id, lang)
+        except Exception as exc:  # noqa: BLE001 — command errors stay logged, never crash polling
+            log.warning("Telegram command %s failed: %s", command, _safe_error(exc))
+            return True
+        if reply:
+            await self.send_interactive(chat_id, reply, [])
+        return True
+
+    def _build_keyboard(self, buttons: list[list[tuple[str, str]]] | None) -> Any | None:
+        if not buttons:
+            return None
+        from telegram import InlineKeyboardButton, InlineKeyboardMarkup  # noqa: WPS433
+
+        rows = [
+            [InlineKeyboardButton(label, callback_data=data) for label, data in row]
+            for row in buttons
+            if row
+        ]
+        return InlineKeyboardMarkup(rows) if rows else None
+
+    async def send_interactive(
+        self,
+        chat_id: int,
+        text: str,
+        buttons: list[list[tuple[str, str]]] | None = None,
+        *,
+        html_mode: bool = True,
+    ) -> int | None:
+        """Send an owner-only message with optional inline buttons; returns message_id."""
+        if self._app is None or type(chat_id) is not int or chat_id != owner_user_id(self._cfg):
+            log.debug("TelegramChannel send_interactive aborted: unavailable recipient")
+            return None
+        cleaned = readable_text(text)
+        if not cleaned:
+            return None
+        keyboard = self._build_keyboard(buttons)
+        if html_mode:
+            try:
+                message = await self._app.bot.send_message(
+                    chat_id=chat_id,
+                    text=telegram_html(cleaned),
+                    parse_mode="HTML",
+                    reply_markup=keyboard,
+                )
+                return getattr(message, "message_id", None)
+            except Exception as exc:  # noqa: BLE001 — retry without HTML markup
+                log.warning("Telegram send_interactive as HTML failed: %s", _safe_error(exc))
+        try:
+            message = await self._app.bot.send_message(
+                chat_id=chat_id, text=without_fences(cleaned), reply_markup=keyboard
+            )
+        except Exception as again:  # noqa: BLE001
+            log.warning("Telegram send_interactive failed: %s", _safe_error(again))
+            return None
+        return getattr(message, "message_id", None)
+
+    async def edit_interactive(
+        self,
+        chat_id: int,
+        message_id: int,
+        text: str,
+        buttons: list[list[tuple[str, str]]] | None = None,
+        *,
+        html_mode: bool = True,
+    ) -> bool:
+        """Edit an existing owner message text and inline buttons in-place."""
+        if self._app is None or type(chat_id) is not int or chat_id != owner_user_id(self._cfg):
+            return False
+        cleaned = readable_text(text)
+        if not cleaned:
+            return False
+        keyboard = self._build_keyboard(buttons)
+        if html_mode:
+            try:
+                await self._app.bot.edit_message_text(
+                    chat_id=chat_id,
+                    message_id=message_id,
+                    text=telegram_html(cleaned),
+                    parse_mode="HTML",
+                    reply_markup=keyboard,
+                )
+                return True
+            except Exception as exc:  # noqa: BLE001 — retry plain text
+                log.warning("Telegram edit_interactive as HTML failed: %s", _safe_error(exc))
+        try:
+            await self._app.bot.edit_message_text(
+                chat_id=chat_id,
+                message_id=message_id,
+                text=without_fences(cleaned),
+                reply_markup=keyboard,
+            )
+            return True
+        except Exception as exc:  # noqa: BLE001
+            log.warning("Telegram edit_interactive failed: %s", _safe_error(exc))
+            return False
+
     async def send_approval(
         self, chat_id: int, text: str, approval_id: str, *, allow: str, deny: str
     ) -> int | None:
         """A waiting approval with Allow / Deny buttons; returns the message id."""
-        if self._app is None:
-            log.debug("TelegramChannel send_approval aborted: not started")
-            return None
-        from telegram import InlineKeyboardButton, InlineKeyboardMarkup  # noqa: WPS433
-
         from dodaios.channels.telegram_approvals import callback_data
 
-        # The whole command or diff, as it will run: read, not spoken, and in
-        # a code block, escaped for Telegram's HTML and nothing else.
-        cleaned = readable_text(text)
-        if not cleaned:
-            return None
-        keyboard = InlineKeyboardMarkup(
+        return await self.send_interactive(
+            chat_id,
+            text,
             [
                 [
-                    InlineKeyboardButton(allow, callback_data=callback_data("allow", approval_id)),
-                    InlineKeyboardButton(deny, callback_data=callback_data("deny", approval_id)),
+                    (allow, callback_data("allow", approval_id)),
+                    (deny, callback_data("deny", approval_id)),
                 ]
-            ]
+            ],
+            html_mode=True,
         )
-        try:
-            message = await self._app.bot.send_message(
-                chat_id=chat_id,
-                text=telegram_html(cleaned),
-                parse_mode="HTML",
-                reply_markup=keyboard,
-            )
-        except Exception as exc:  # noqa: BLE001
-            # Telegram refused the markup: the same words as plain text.
-            log.warning("Telegram send_approval as HTML failed: %s", _safe_error(exc))
-            try:
-                message = await self._app.bot.send_message(
-                    chat_id=chat_id, text=without_fences(cleaned), reply_markup=keyboard
-                )
-            except Exception as again:  # noqa: BLE001
-                log.warning("Telegram send_approval failed: %s", _safe_error(again))
-                return None
-        return getattr(message, "message_id", None)
 
     async def edit_message(self, chat_id: int, message_id: int, text: str) -> None:
         """Replace a sent message's text and drop its buttons."""
-        if self._app is None:
+        if self._app is None or type(chat_id) is not int or chat_id != owner_user_id(self._cfg):
             return
         try:
             await self._app.bot.edit_message_text(
@@ -779,20 +769,67 @@ class TelegramChannel:
             log.warning("Telegram edit_message failed: %s", _safe_error(exc))
 
     async def _on_callback_query(self, update: Any, _ctx: Any) -> None:
-        """An Allow / Deny button: answer the approval, then settle the message."""
+        """Route inline button callbacks (approvals, limit picker, questions)."""
         query = getattr(update, "callback_query", None)
         if query is None:
             return
-        from dodaios.channels.telegram_approvals import parse_callback
-
-        parsed = parse_callback(str(getattr(query, "data", "") or ""))
+        message = getattr(query, "message", None)
+        if not is_owner_private(
+            getattr(query, "from_user", None), getattr(message, "chat", None), self._cfg
+        ):
+            return
+        data = str(getattr(query, "data", "") or "")
         user = getattr(query, "from_user", None)
         user_id = getattr(user, "id", None)
+        if self.on_callback_router is not None:
+            try:
+                outcome = await self.on_callback_router(data, user_id)
+            except Exception as exc:  # noqa: BLE001
+                log.warning("Telegram callback router failed: %s", _safe_error(exc))
+                outcome = None
+            if outcome is not None and getattr(outcome, "handled", False):
+                await self._apply_callback_outcome(query, outcome)
+                return
+        await self._handle_legacy_approval_callback(query, data, user_id)
+
+    async def _apply_callback_outcome(self, query: Any, outcome: Any) -> None:
+        toast = str(getattr(outcome, "toast", "") or "")
+        try:
+            await query.answer(toast or None)
+        except Exception as exc:  # noqa: BLE001
+            log.debug("Telegram callback answer failed: %s", _safe_error(exc))
+        if getattr(outcome, "keep_original_append", False) and toast:
+            await self._append_settled_line(query, toast)
+            return
+        edit_text = getattr(outcome, "edit_text", None)
+        if not isinstance(edit_text, str) or not edit_text:
+            return
+        cleaned = readable_text(edit_text)
+        if not cleaned:
+            return
+        keyboard = self._build_keyboard(getattr(outcome, "edit_buttons", None))
+        use_html = bool(getattr(outcome, "edit_html", True))
+        try:
+            if use_html:
+                await query.edit_message_text(
+                    text=telegram_html(cleaned), parse_mode="HTML", reply_markup=keyboard
+                )
+            else:
+                await query.edit_message_text(
+                    text=without_fences(cleaned), reply_markup=keyboard
+                )
+        except Exception as exc:  # noqa: BLE001
+            log.debug("Telegram callback edit failed: %s", _safe_error(exc))
+
+    async def _handle_legacy_approval_callback(
+        self, query: Any, data: str, user_id: int | None
+    ) -> None:
+        from dodaios.channels.telegram_approvals import parse_callback
+
+        parsed = parse_callback(data)
         answer = ""
         try:
-            if parsed is None or self.on_approval_callback is None:
-                answer = ""
-            else:
+            if parsed is not None and self.on_approval_callback is not None:
                 decision, approval_id = parsed
                 answer = await self.on_approval_callback(approval_id, decision, user_id)
         except Exception as exc:  # noqa: BLE001
@@ -801,12 +838,12 @@ class TelegramChannel:
             await query.answer(answer or None)
         except Exception as exc:  # noqa: BLE001
             log.debug("Telegram callback answer failed: %s", _safe_error(exc))
-        if not answer:
-            return
+        if answer:
+            await self._append_settled_line(query, answer)
+
+    async def _append_settled_line(self, query: Any, answer: str) -> None:
         message = getattr(query, "message", None)
         original = str(getattr(message, "text", "") or "")
-        # The approval went out as HTML: keep its code block where the message
-        # says how it looked.
         marked = getattr(message, "text_html", None)
         try:
             if isinstance(marked, str) and marked:
@@ -821,8 +858,8 @@ class TelegramChannel:
             log.debug("Telegram callback edit failed: %s", _safe_error(exc))
 
     async def _send_text(self, chat_id: int, text: str, *, language: str) -> None:
-        if self._app is None:
-            log.debug("TelegramChannel send aborted: not started")
+        if self._app is None or type(chat_id) is not int or chat_id != owner_user_id(self._cfg):
+            log.debug("TelegramChannel send aborted: unavailable recipient")
             return
         cleaned = readable_text(text)
         if not cleaned:
@@ -849,8 +886,8 @@ class TelegramChannel:
         failure is logged but not propagated — a blocked friend must not
         stop the bus dispatch.
         """
-        if self._app is None:
-            log.debug("send_status_card aborted: not started")
+        if self._app is None or type(chat_id) is not int or chat_id != owner_user_id(self._cfg):
+            log.debug("send_status_card aborted: unavailable recipient")
             return
         text_lines = [f"*[Status] {update.event_type}*"]
         for key, value in update.fields.items():

@@ -19,7 +19,10 @@ usage meter can be confidently wrong, which is worse than having none at all:
 from __future__ import annotations
 
 import json
+import subprocess
+import threading
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
@@ -47,6 +50,7 @@ def _no_network(monkeypatch: pytest.MonkeyPatch) -> None:
     the disk fallbacks are what get exercised.
     """
     monkeypatch.setattr(agent_usage, "_http_get_json", lambda url, headers: None)
+    monkeypatch.setattr(agent_usage, "_http_post_bytes", lambda *a, **k: None)
     # Never read the developer's real macOS Keychain from a unit test.
     monkeypatch.setattr(agent_usage, "_claude_keychain_bearer", lambda config_dir: None)
 
@@ -292,6 +296,49 @@ def test_codex_reads_the_usage_endpoints_current_answer(
         assert (session.kind, session.percent) == ("session", 7.0)
     for odd in (None, [], {}, {"rate_limit": {}}, {"rate_limit": {"primary_window": {}}}):
         assert not agent_usage._codex_rate_limit_windows(agent_usage._codex_answer_limits(odd))
+
+
+def test_codex_keeps_additional_model_scoped_rate_limits_beside_the_main_bar(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Separately metered Codex models appear as weekly_scoped rows beside the main bar."""
+    _codex_signed_in(tmp_path)
+    answer: dict[str, Any] = {
+        "plan_type": "prolite",
+        "rate_limit": {
+            "primary_window": {
+                "used_percent": 3,
+                "limit_window_seconds": 604800,
+                "reset_at": 1796806620,
+            },
+            "secondary_window": None,
+        },
+        "additional_rate_limits": [
+            {
+                "limit_name": "GPT-6.2-Sol",
+                "metered_feature": "codex_sol",
+                "rate_limit": {
+                    "primary_window": {
+                        "used_percent": 100,
+                        "limit_window_seconds": 604800,
+                        "reset_at": 1796806620,
+                    },
+                    "secondary_window": {
+                        "used_percent": 40,
+                        "limit_window_seconds": 18000,
+                    },
+                },
+            }
+        ],
+    }
+    monkeypatch.setattr(agent_usage, "_http_get_json", lambda url, headers: answer)
+    usage = agent_usage.read_usage(_account("codex", tmp_path))
+    assert (usage.status, usage.plan) == ("ok", "Prolite")
+    assert [(w.kind, w.percent, w.scope_label) for w in usage.windows] == [
+        ("weekly", 3.0, None),
+        ("weekly_scoped", 100.0, "GPT-6.2-Sol"),
+    ]
+    assert usage.windows[1].severity == "critical"
 
 
 def test_codex_reads_the_newest_rate_limits_out_of_a_session_transcript(
@@ -613,6 +660,7 @@ def test_grok_build_reads_live_credit_usage_for_its_own_account(tmp_path, monkey
             }
         }
 
+    monkeypatch.setattr("dodaios.grok_build_auth.installed_grok_major", lambda: 1)
     monkeypatch.setattr(agent_usage, "_http_get_json", get)
     usage = agent_usage.read_usage(_account("grok-build", tmp_path))
     assert usage.status == "ok" and usage.source == "live"
@@ -621,18 +669,198 @@ def test_grok_build_reads_live_credit_usage_for_its_own_account(tmp_path, monkey
     assert "grok-test-bearer" not in json.dumps(usage.to_dict())
 
 
-@pytest.mark.parametrize("major", [2, None])
-def test_grok_2_login_is_never_sent_to_the_xai_proxy(tmp_path, monkeypatch, major):
-    (tmp_path / "auth.json").write_text(
-        json.dumps({"cursor::session": {"auth_mode": "oidc", "key": "grok-2-test-bearer"}}),
+def _write_grok_unified_auth(directory: Path, token: str = "grok-2-test-bearer") -> None:  # noqa: S107 - test fixture
+    directory.mkdir(parents=True, exist_ok=True)
+    (directory / "auth.json").write_text(
+        json.dumps({"cursor::session": {"auth_mode": "oidc", "key": token}}),
         encoding="utf-8",
     )
+
+
+def _fake_grok_proc(stdout: str = "", *, returncode: int = 0, stderr: str = "") -> SimpleNamespace:
+    return SimpleNamespace(returncode=returncode, stdout=stdout, stderr=stderr)
+
+
+@pytest.mark.parametrize("major", [2, None])
+def test_grok_2_login_is_never_sent_to_the_xai_proxy(tmp_path, monkeypatch, major):
+    _write_grok_unified_auth(tmp_path)
     monkeypatch.setattr("dodaios.grok_build_auth.installed_grok_major", lambda: major)
+    monkeypatch.setattr("dodaios.grok_build_auth.resolve_grok_binary", lambda: "/usr/bin/grok")
     monkeypatch.setattr(
         agent_usage, "_http_get_json", lambda *_args: pytest.fail("the token left the machine")
     )
+    payload = {
+        "status": "ok",
+        "plan": "Free",
+        "period": None,
+        "usedPercent": 70.5,
+        "resetsAt": "2027-01-13T02:50:57Z",
+    }
+    monkeypatch.setattr(subprocess, "run", lambda *_a, **_kw: _fake_grok_proc(json.dumps(payload)))
     usage = agent_usage.read_usage(_account("grok-build", tmp_path))
-    assert usage.status == "unsupported" and usage.windows == ()
+    assert usage.status == "ok" and usage.source == "live" and usage.plan == "Free"
+    assert len(usage.windows) == 1
+    win = usage.windows[0]
+    assert win.kind == "other" and win.window_minutes is None
+    assert win.percent == 70.5 and win.severity == "normal"
+    assert win.resets_at == "2027-01-13T02:50:57Z"
+    assert "grok-2-test-bearer" not in json.dumps(usage.to_dict())
+
+
+@pytest.mark.parametrize(
+    ("raw_percent", "expected_percent", "expected_severity"),
+    [(85, 85.0, "warning"), (96, 96.0, "critical"), (108, 100.0, "critical"), (-3, 0.0, "normal")],
+)
+def test_grok_2_clamps_percent_and_applies_shared_severity(
+    tmp_path, monkeypatch, raw_percent, expected_percent, expected_severity
+):
+    _write_grok_unified_auth(tmp_path)
+    monkeypatch.setattr("dodaios.grok_build_auth.installed_grok_major", lambda: 2)
+    monkeypatch.setattr("dodaios.grok_build_auth.resolve_grok_binary", lambda: "grok")
+    payload = {"status": "ok", "usedPercent": raw_percent}
+    monkeypatch.setattr(subprocess, "run", lambda *_a, **_kw: _fake_grok_proc(json.dumps(payload)))
+    usage = agent_usage.read_usage(_account("grok-build", tmp_path))
+    assert usage.status == "ok"
+    assert usage.windows[0].percent == expected_percent
+    assert usage.windows[0].severity == expected_severity
+
+
+@pytest.mark.parametrize(
+    ("period", "expected_kind", "expected_minutes"),
+    [
+        ("weekly", "weekly", agent_usage.WEEKLY_WINDOW_MINUTES),
+        ({"type": "USAGE_PERIOD_TYPE_WEEKLY"}, "weekly", agent_usage.WEEKLY_WINDOW_MINUTES),
+        ("monthly", "monthly", agent_usage.MONTHLY_WINDOW_MINUTES),
+        ({"type": "USAGE_PERIOD_TYPE_MONTHLY"}, "monthly", agent_usage.MONTHLY_WINDOW_MINUTES),
+        (None, "other", None),
+        ("yearly", "other", None),
+        ({"type": "unknown"}, "other", None),
+    ],
+)
+def test_grok_2_maps_period_to_kind_and_window_length(
+    tmp_path, monkeypatch, period, expected_kind, expected_minutes
+):
+    _write_grok_unified_auth(tmp_path)
+    monkeypatch.setattr("dodaios.grok_build_auth.installed_grok_major", lambda: 2)
+    monkeypatch.setattr("dodaios.grok_build_auth.resolve_grok_binary", lambda: "grok")
+    payload = {"status": "ok", "usedPercent": 42, "period": period}
+    monkeypatch.setattr(subprocess, "run", lambda *_a, **_kw: _fake_grok_proc(json.dumps(payload)))
+    usage = agent_usage.read_usage(_account("grok-build", tmp_path))
+    assert usage.status == "ok"
+    assert usage.windows[0].kind == expected_kind
+    assert usage.windows[0].window_minutes == expected_minutes
+    assert usage.windows[0].percent == 42.0
+
+
+def test_grok_2_isolates_seats_with_grok_home_and_drops_grok_auth_path(tmp_path, monkeypatch):
+    seat_a = tmp_path / "seat_a"
+    seat_b = tmp_path / "seat_b"
+    _write_grok_unified_auth(seat_a, "tok-a")
+    _write_grok_unified_auth(seat_b, "tok-b")
+    monkeypatch.setenv("GROK_AUTH_PATH", str(tmp_path / "shared-auth.json"))
+    monkeypatch.setattr("dodaios.grok_build_auth.installed_grok_major", lambda: 2)
+    monkeypatch.setattr("dodaios.grok_build_auth.resolve_grok_binary", lambda: "grok")
+    seen_envs: list[dict[str, str]] = []
+
+    def fake_run(_argv, **kwargs):
+        env = kwargs["env"]
+        seen_envs.append(env)
+        pct = 15 if env["GROK_HOME"] == str(seat_a) else 88
+        return _fake_grok_proc(json.dumps({"status": "ok", "usedPercent": pct}))
+
+    monkeypatch.setattr(subprocess, "run", fake_run)
+    usage_a = agent_usage.read_usage(_account("grok-build", seat_a))
+    usage_b = agent_usage.read_usage(_account("grok-build", seat_b))
+    assert usage_a.windows[0].percent == 15.0
+    assert usage_b.windows[0].percent == 88.0
+    assert [e["GROK_HOME"] for e in seen_envs] == [str(seat_a), str(seat_b)]
+    assert all("GROK_AUTH_PATH" not in e for e in seen_envs)
+
+
+@pytest.mark.parametrize(
+    "outcome",
+    [
+        "nonzero",
+        "timeout",
+        "invalid_json",
+        "status_error",
+        "missing_percent",
+    ],
+)
+def test_grok_2_errors_return_honest_unavailable(tmp_path, monkeypatch, outcome):
+    _write_grok_unified_auth(tmp_path)
+    monkeypatch.setattr("dodaios.grok_build_auth.installed_grok_major", lambda: 2)
+    monkeypatch.setattr("dodaios.grok_build_auth.resolve_grok_binary", lambda: "grok")
+
+    def fake_run(argv, **_kwargs):
+        if outcome == "timeout":
+            raise subprocess.TimeoutExpired(argv, 20.0)
+        if outcome == "nonzero":
+            return _fake_grok_proc("", returncode=1, stderr="secret-stderr-line")
+        if outcome == "invalid_json":
+            return _fake_grok_proc("not-json")
+        if outcome == "status_error":
+            return _fake_grok_proc(json.dumps({"status": "error", "usedPercent": 10}))
+        return _fake_grok_proc(json.dumps({"status": "ok", "usedPercent": None}))
+
+    monkeypatch.setattr(subprocess, "run", fake_run)
+    usage = agent_usage.read_usage(_account("grok-build", tmp_path))
+    assert usage.status == "unavailable" and usage.windows == ()
+    assert usage.message == "Grok Build usage could not be read. Reconnect if the login expired."
+    assert "secret-stderr-line" not in usage.message
+
+
+def test_grok_2_missing_binary_returns_unavailable_without_spawning(tmp_path, monkeypatch):
+    _write_grok_unified_auth(tmp_path)
+    monkeypatch.setattr("dodaios.grok_build_auth.installed_grok_major", lambda: 2)
+    monkeypatch.setattr("dodaios.grok_build_auth.resolve_grok_binary", lambda: None)
+    monkeypatch.setattr(
+        subprocess, "run", lambda *_a, **_kw: pytest.fail("should not spawn without binary")
+    )
+    usage = agent_usage.read_usage(_account("grok-build", tmp_path))
+    assert usage.status == "unavailable" and usage.windows == ()
+    assert "not found" in usage.message.lower()
+
+
+@pytest.mark.parametrize(
+    "auth_payload", [None, {"cursor::api_key": {"auth_mode": "api_key", "key": "k"}}]
+)
+def test_grok_2_signed_out_or_api_key_never_runs_cli(tmp_path, monkeypatch, auth_payload):
+    if auth_payload is not None:
+        (tmp_path / "auth.json").write_text(json.dumps(auth_payload), encoding="utf-8")
+    monkeypatch.setattr("dodaios.grok_build_auth.installed_grok_major", lambda: 2)
+    monkeypatch.setattr("dodaios.grok_build_auth.resolve_grok_binary", lambda: "grok")
+    monkeypatch.setattr(
+        subprocess, "run", lambda *_a, **_kw: pytest.fail("CLI must not run when signed out")
+    )
+    usage = agent_usage.read_usage(_account("grok-build", tmp_path))
+    assert usage.status == "signed_out" and usage.windows == ()
+
+
+def test_grok_2_subprocess_contract_and_worker_thread_in_collect(tmp_path, monkeypatch):
+    from dodaios.core.process_utils import NO_WINDOW_CREATIONFLAGS
+
+    _write_grok_unified_auth(tmp_path)
+    monkeypatch.setattr("dodaios.grok_build_auth.installed_grok_major", lambda: 2)
+    monkeypatch.setattr("dodaios.grok_build_auth.resolve_grok_binary", lambda: "/bin/grok")
+    caller_tid = threading.get_ident()
+    recorded: dict[str, Any] = {}
+
+    def fake_run(argv, **kwargs):
+        recorded["argv"] = argv
+        recorded["kwargs"] = kwargs
+        recorded["tid"] = threading.get_ident()
+        return _fake_grok_proc(json.dumps({"status": "ok", "usedPercent": 12}))
+
+    monkeypatch.setattr(subprocess, "run", fake_run)
+    account = _account("grok-build", tmp_path)
+    results = agent_usage.collect([account])
+    assert results[account.id].status == "ok"
+    assert recorded["argv"] == ["/bin/grok", "usage", "--json"]
+    assert recorded["kwargs"]["creationflags"] == NO_WINDOW_CREATIONFLAGS
+    assert recorded["kwargs"]["encoding"] == "utf-8"
+    assert recorded["kwargs"]["timeout"] == 20.0
+    assert recorded["tid"] != caller_tid
 
 
 def test_grok_missing_usage_does_not_invent_zero(tmp_path, monkeypatch):
@@ -648,6 +876,7 @@ def test_grok_missing_usage_does_not_invent_zero(tmp_path, monkeypatch):
         ),
         encoding="utf-8",
     )
+    monkeypatch.setattr("dodaios.grok_build_auth.installed_grok_major", lambda: 1)
     monkeypatch.setattr(agent_usage, "_http_get_json", lambda *args: {"config": {}})
     usage = agent_usage.read_usage(_account("grok-build", tmp_path))
     assert usage.status == "unavailable" and usage.windows == ()
@@ -964,3 +1193,270 @@ def test_claude_plan_uses_the_current_plan_names(tier: str, plan: str) -> None:
     """Anthropic renamed Max 20x to Ultra and Max 5x to Max on 2026-10-30."""
     claude_json = {"oauthAccount": {"organizationRateLimitTier": tier}}
     assert agent_usage._claude_plan_name(claude_json) == plan
+
+
+# ------------------------------------------------------------------ devin
+
+
+def _pb_varint(value: int) -> bytes:
+    out = bytearray()
+    while True:
+        byte = value & 0x7F
+        value >>= 7
+        out.append(byte | (0x80 if value else 0))
+        if not value:
+            return bytes(out)
+
+
+def _pb_len(number: int, payload: bytes) -> bytes:
+    return _pb_varint(number << 3 | 2) + _pb_varint(len(payload)) + payload
+
+
+def _pb_num(number: int, value: int) -> bytes:
+    return _pb_varint(number << 3) + _pb_varint(value)
+
+
+def _devin_credentials_file(directory: Path) -> None:
+    (directory / "credentials.toml").write_text(
+        'windsurf_api_key = "devin-test-key"\n'
+        'api_server_url = "https://seat.example.com"\n',
+        encoding="utf-8",
+    )
+
+
+def _pb_double_field(number: int, value: float) -> bytes:
+    import struct
+
+    return agent_usage._pb_varint(number << 3 | 1) + struct.pack("<d", value)
+
+
+def _devin_status_payload(
+    *,
+    daily_remaining: int | None = 97,
+    weekly_remaining: int | None = 99,
+    plan_name: bytes = b"Free",
+    hide_daily: bool = False,
+    hide_weekly: bool = False,
+    billing_strategy: int | None = None,
+    acu_consumed: float | None = None,
+    acu_limit: float | None = None,
+    dollars_consumed: float | None = None,
+    dollars_limit: float | None = None,
+) -> bytes:
+    """A ``GetUserStatusResponse`` in the wire shape the seat service sends."""
+    plan_info = _pb_len(2, plan_name)
+    if billing_strategy is not None:
+        plan_info += _pb_num(35, billing_strategy)
+    if hide_daily:
+        plan_info += _pb_num(36, 1)
+    if hide_weekly:
+        plan_info += _pb_num(37, 1)
+    plan_status = _pb_len(1, plan_info) + _pb_len(3, _pb_num(1, 1800396675))
+    if daily_remaining is not None:
+        plan_status += _pb_num(14, daily_remaining & ((1 << 64) - 1))
+    if weekly_remaining is not None:
+        plan_status += _pb_num(15, weekly_remaining & ((1 << 64) - 1))
+    plan_status += _pb_num(17, 1796198400) + _pb_num(18, 1796544000)
+    if acu_consumed is not None:
+        plan_status += _pb_double_field(19, acu_consumed)
+    if acu_limit is not None:
+        plan_status += _pb_double_field(20, acu_limit)
+    if dollars_consumed is not None:
+        plan_status += _pb_double_field(21, dollars_consumed)
+    if dollars_limit is not None:
+        plan_status += _pb_double_field(22, dollars_limit)
+    user_status = _pb_len(13, plan_status)
+    return _pb_len(1, user_status)
+
+
+def _devin_post(payload: bytes | None):
+    calls: list[tuple[str, bytes, str]] = []
+
+    def post(url, body, *, headers, content_type):
+        calls.append((url, body, content_type))
+        return payload
+
+    return post, calls
+
+
+def test_devin_reads_the_daily_and_weekly_quotas_as_used_percent(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _devin_credentials_file(tmp_path)
+    monkeypatch.setattr(
+        "dodaios.workspace.devin_cli.cli_version", lambda: "3000.15.14"
+    )
+    post, calls = _devin_post(_devin_status_payload(daily_remaining=97, weekly_remaining=40))
+    monkeypatch.setattr(agent_usage, "_http_post_bytes", post)
+
+    usage = agent_usage.read_usage(_account("devin", tmp_path, builtin=True))
+
+    assert usage.status == "ok" and usage.source == "live"
+    assert usage.plan == "Free"
+    daily, weekly = usage.windows
+    assert (daily.kind, daily.percent, daily.window_minutes) == ("session", 3, 1440)
+    assert daily.resets_at is not None
+    assert (weekly.kind, weekly.percent) == ("weekly", 60)
+    assert weekly.resets_at is not None
+
+    url, body, content_type = calls[0]
+    assert url == (
+        "https://seat.example.com"
+        "/exa.seat_management_pb.SeatManagementService/GetUserStatus"
+    )
+    assert content_type == "application/proto"
+    assert b"devin-test-key" in body
+    assert "devin-test-key" not in json.dumps(usage.to_dict())
+
+
+def test_devin_without_credentials_says_signed_out(tmp_path: Path) -> None:
+    usage = agent_usage.read_usage(_account("devin", tmp_path, builtin=True))
+    assert usage.status == "signed_out" and usage.windows == ()
+
+
+def test_devin_with_no_answer_is_unavailable_not_zero(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _devin_credentials_file(tmp_path)
+    monkeypatch.setattr(
+        "dodaios.workspace.devin_cli.cli_version", lambda: "3000.15.14"
+    )
+    usage = agent_usage.read_usage(_account("devin", tmp_path, builtin=True))
+    assert usage.status == "unavailable" and usage.windows == ()
+
+
+def test_devin_a_quota_the_plan_hides_is_not_drawn(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _devin_credentials_file(tmp_path)
+    monkeypatch.setattr(
+        "dodaios.workspace.devin_cli.cli_version", lambda: "3000.15.14"
+    )
+    monkeypatch.setattr(
+        agent_usage,
+        "_http_post_bytes",
+        _devin_post(_devin_status_payload(hide_daily=True))[0],
+    )
+    usage = agent_usage.read_usage(_account("devin", tmp_path, builtin=True))
+    assert [w.kind for w in usage.windows] == ["weekly"]
+
+
+def test_devin_omitted_zero_remaining_reports_100_percent_critical(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Proto3 omits zero int32 scalars; depleted quotas must show 100% critical, not vanish."""
+    _devin_credentials_file(tmp_path)
+    monkeypatch.setattr(
+        "dodaios.workspace.devin_cli.cli_version", lambda: "3000.17.27"
+    )
+    monkeypatch.setattr(
+        agent_usage,
+        "_http_post_bytes",
+        _devin_post(
+            _devin_status_payload(
+                daily_remaining=None,
+                weekly_remaining=None,
+                plan_name=b"Pro",
+                billing_strategy=2,
+            )
+        )[0],
+    )
+    usage = agent_usage.read_usage(_account("devin", tmp_path, builtin=True))
+    assert usage.status == "ok" and usage.plan == "Pro"
+    daily, weekly = usage.windows
+    assert (daily.kind, daily.percent, daily.severity) == ("session", 100.0, "critical")
+    assert (weekly.kind, weekly.percent, weekly.severity) == ("weekly", 100.0, "critical")
+
+
+def test_devin_negative_varint_clamps_to_100_percent_critical(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _devin_credentials_file(tmp_path)
+    monkeypatch.setattr(
+        "dodaios.workspace.devin_cli.cli_version", lambda: "3000.17.27"
+    )
+    monkeypatch.setattr(
+        agent_usage,
+        "_http_post_bytes",
+        _devin_post(_devin_status_payload(daily_remaining=-5, weekly_remaining=80))[0],
+    )
+    usage = agent_usage.read_usage(_account("devin", tmp_path, builtin=True))
+    daily, weekly = usage.windows
+    assert (daily.percent, daily.severity) == (100.0, "critical")
+    assert (weekly.percent, weekly.severity) == (20.0, "normal")
+
+
+def test_devin_optional_acu_and_dollar_totals_are_reported(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _devin_credentials_file(tmp_path)
+    monkeypatch.setattr(
+        "dodaios.workspace.devin_cli.cli_version", lambda: "3000.17.27"
+    )
+    monkeypatch.setattr(
+        agent_usage,
+        "_http_post_bytes",
+        _devin_post(
+            _devin_status_payload(
+                daily_remaining=50,
+                weekly_remaining=75,
+                acu_consumed=12.5,
+                acu_limit=50.0,
+                dollars_consumed=18.5,
+                dollars_limit=20.0,
+            )
+        )[0],
+    )
+    usage = agent_usage.read_usage(_account("devin", tmp_path, builtin=True))
+    assert len(usage.windows) == 4
+    acu, dollars = usage.windows[2], usage.windows[3]
+    assert (acu.percent, acu.raw_label) == (25.0, "12.5 / 50 ACU")
+    assert acu.resets_at is not None
+    assert (dollars.percent, dollars.severity, dollars.raw_label) == (
+        92.5,
+        "warning",
+        "$18.50 / $20",
+    )
+
+
+# ------------------------------------------------------------ antigravity
+
+
+def test_antigravity_usage_is_unified_in_agent_usage(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from types import SimpleNamespace
+
+    from dodaios.google_cli import usage as google_usage
+
+    account = _account("antigravity", tmp_path, builtin=True)
+    assert agent_usage.supports_usage("antigravity") is True
+
+    monkeypatch.setattr(google_usage, "seat", lambda: None)
+    assert agent_usage.read_usage(account).status == "signed_out"
+
+    live = agent_usage.AccountUsage(
+        account_id=google_usage.ACCOUNT_ID,
+        platform=google_usage.PLATFORM,
+        status="ok",
+        windows=(
+            agent_usage.UsageWindow(
+                kind="session",
+                percent=14.0,
+                severity="normal",
+                window_minutes=300,
+            ),
+        ),
+        source="live",
+        as_of=1000.0,
+    )
+    reads = iter([None, live])
+    monkeypatch.setattr(google_usage, "seat", lambda: SimpleNamespace(account=account))
+    monkeypatch.setattr(google_usage, "reading", lambda: next(reads))
+
+    # First read while background refresh is warming up is not cached for the full TTL.
+    warming = agent_usage.collect([account])[account.id]
+    assert warming.status == "unavailable"
+    ready = agent_usage.collect([account])[account.id]
+    assert ready.status == "ok" and ready.source == "live"
+    assert ready.windows[0].percent == 14.0

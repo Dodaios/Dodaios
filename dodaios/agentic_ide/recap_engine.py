@@ -462,6 +462,14 @@ def pane_id(term: Any) -> str:
     return str(getattr(term, "history_id", "") or getattr(term, "key", "") or "")
 
 
+def revision(term: Any) -> tuple[str, float, float]:
+    """What changes when this pane's pinned or model-written recap changes; cheap, no read."""
+    entry = _panes.get(pane_id(term))
+    if entry is None:
+        return ("", 0.0, 0.0)
+    return (entry.headline, entry.generated_at, entry.pinned_at)
+
+
 def _state(key: str) -> _PaneState:
     entry = _panes.get(key)
     if entry is None:
@@ -492,7 +500,8 @@ def _ui_language() -> str:
     try:
         from dodaios.core.config import load_config
 
-        return str(getattr(load_config().ui, "language", "en") or "en").strip().lower()
+        raw = str(getattr(load_config().ui, "language", "en") or "en").strip().lower()
+        return raw.replace("_", "-").split("-", 1)[0] or "en"
     except Exception:  # noqa: BLE001
         return "en"
 
@@ -597,13 +606,20 @@ def _why_no_summary(term: Any, entry: _PaneState | None, line_count: int | None)
     return WHY_WORKING
 
 
-def recap_for(term: Any, *, lines: Sequence[str] | None = None) -> SmartRecap:
+def recap_for(
+    term: Any, *, lines: Sequence[str] | None = None, explain: bool = True
+) -> SmartRecap:
     """This pane's best available recap, right now, without waiting for anything.
 
     Three layers, in the order the user's own intent outranks the machine's:
     what they wrote for this pane themselves, the model's sentence once one has
     been written, and the deterministic one until then — so a pane always has a
     header, from the moment it opens.
+
+    ``explain=False`` leaves ``reason`` empty on the deterministic floor, for a
+    caller that shows only the headline and detail: finding out why there is
+    no model summary loads the config, once per pane, which made it the
+    costliest part of serializing a workspace for a field nobody read there.
     """
     entry = _panes.get(pane_id(term))
     if entry is not None and entry.pinned_headline:
@@ -640,7 +656,9 @@ def recap_for(term: Any, *, lines: Sequence[str] | None = None) -> SmartRecap:
             writer=entry.writer,
         )
     plain = recap.summarize(term, lines=None if lines is None else list(lines))
-    reason = _why_no_summary(term, entry, None if lines is None else len(lines))
+    reason = (
+        _why_no_summary(term, entry, None if lines is None else len(lines)) if explain else ""
+    )
     # Remember what the header is about to show, so a reader that cannot afford
     # this read (see known_headline) can still repeat it — but only a headline
     # that names the work. A state label ("running since 10:52") is true for

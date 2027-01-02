@@ -9,7 +9,8 @@
  * something downloads. A failure says why in one sentence and offers to try
  * again; a second try resumes the download where it stopped.
  */
-import { Check, Cpu, Loader2, RotateCcw } from "lucide-react";
+import { Check, Loader2, RotateCcw } from "lucide-react";
+import { ProviderLogo } from "@/components/providers/ProviderLogo";
 import { Button } from "@/components/ui/button";
 import { fill, useLocaleChunk, useT } from "@/i18n";
 import { cn } from "@/lib/utils";
@@ -85,9 +86,7 @@ export function LocalModelQuickstart({
     >
       <div className="flex items-center gap-3">
         {!compact && (
-          <span className="grid h-8 w-8 shrink-0 place-items-center rounded-md bg-secondary text-muted-foreground" aria-hidden>
-            <Cpu className="h-4 w-4" />
-          </span>
+          <ProviderLogo providerId="ollama" label="Ollama" className="h-5 w-5 rounded-none bg-transparent" />
         )}
         <div className="min-w-0 flex-1">
           <p className={cn("font-medium text-foreground", compact ? "text-xs" : "text-sm")}>

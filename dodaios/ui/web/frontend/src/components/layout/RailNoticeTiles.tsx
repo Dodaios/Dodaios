@@ -20,12 +20,14 @@ import { useSocietyRoster } from "@/components/society/data";
 import { HoverCard, type HoverCardHandle } from "@/components/ui/hover-card";
 import { QuickTooltip } from "@/components/ui/tooltip";
 import { refreshPluginAttention } from "@/hooks/usePluginAttention";
+import { prewarmPluginConnect } from "@/hooks/useSignIn";
 import { useServiceConnect, type ServiceToConnect } from "@/hooks/useServiceConnect";
 import { fill, useT } from "@/i18n";
 import { submitAgentChatCredential } from "@/lib/agentChatApi";
 import { requestPluginFocus } from "@/lib/customConnector";
 import { cn } from "@/lib/utils";
 import { useEventStore } from "@/store/events";
+import { BrandTile } from "@/views/plugins/pluginMarks";
 
 import {
   NOTICE_GAP_PX, NOTICE_TILE_PX, NOTICES_SHOWN, noticePlaces, type NoticeAsk,
@@ -131,6 +133,9 @@ function ServiceMark({ name, size }: { name: string; size: number }) {
 /** Who the notice is about: a logo kept in its own colours, a face, or a plain sign. */
 function SubjectMark({ notice, size }: { notice: RailNotice; size: number }) {
   const { mark, subject } = notice;
+  if (mark.type === "plugin" && mark.artwork) {
+    return <BrandTile plugin={{ id: mark.id, name: subject, ...mark.artwork }} size="sm" />;
+  }
   if (mark.type === "plugin" || mark.type === "tool") {
     return <ToolChoiceIcon row={serviceIconRow(mark.type === "tool" ? "cli" : "plugin", mark.id, subject)} size={size} />;
   }
@@ -169,7 +174,10 @@ function serviceOf(notice: RailNotice): ServiceToConnect | null {
  * `note` replaces the notice's second line while a sign-in runs (finish it in
  * the browser, the code to type there) or after it failed.
  */
-function useNoticeGo(notice: RailNotice, onDone?: () => void): { go: () => void; busy: boolean; note: string | null } {
+function useNoticeGo(
+  notice: RailNotice,
+  onDone?: () => void,
+): { go: () => void; prewarm: () => void; busy: boolean; note: string | null } {
   const t = useT();
   const service = serviceOf(notice);
   const { phase, connect } = useServiceConnect(service ?? { kind: "plugin", id: "", label: notice.subject }, async () => {
@@ -192,6 +200,12 @@ function useNoticeGo(notice: RailNotice, onDone?: () => void): { go: () => void;
     ? phase.code ? fill(t("plugin_reconnect.code"), { code: phase.code }) : t("plugin_reconnect.waiting")
     : failure;
 
+  const prewarm = () => {
+    if (service?.kind === "plugin" && service.id && !busy) {
+      prewarmPluginConnect(service.id);
+    }
+  };
+
   const go = () => {
     const { target } = notice;
     if (service) {
@@ -203,7 +217,7 @@ function useNoticeGo(notice: RailNotice, onDone?: () => void): { go: () => void;
       requestPluginFocus(target.pluginId);
       useEventStore.getState().setActiveSection("plugins");
     } else if (target.type === "keys") {
-      openKeys();
+      openKeys({ providerId: target.providerId, tab: target.tab });
     } else if (target.type === "row" && target.row.link.workspace_id && target.row.link.pane) {
       openPaneSession({ workspace_id: target.row.link.workspace_id, name: target.row.link.pane });
     } else if (target.type === "row") {
@@ -211,7 +225,7 @@ function useNoticeGo(notice: RailNotice, onDone?: () => void): { go: () => void;
     }
     onDone?.();
   };
-  return { go, busy, note };
+  return { go, prewarm, busy, note };
 }
 
 /**
@@ -219,14 +233,24 @@ function useNoticeGo(notice: RailNotice, onDone?: () => void): { go: () => void;
  * button that does what the tile's click does, for whoever reads the card
  * first and then goes for the word.
  */
-function NoticeWords({ notice, note, go }: { notice: RailNotice; note: string | null; go: () => void }) {
+function NoticeWords({
+  notice,
+  note,
+  go,
+  prewarm,
+}: {
+  notice: RailNotice;
+  note: string | null;
+  go: () => void;
+  prewarm: () => void;
+}) {
   const second = note ?? notice.detail;
   return (
     <span className="flex max-w-[264px] flex-col gap-0.5 whitespace-normal py-0.5" data-testid="rail-notice-words">
       <span className="font-medium text-foreground-strong">{notice.title}</span>
       {second && <span className="line-clamp-2 text-xs text-muted-foreground [overflow-wrap:anywhere]">{second}</span>}
       {!note && (
-        <button type="button" onClick={go} data-testid="rail-notice-action"
+        <button type="button" onClick={go} onPointerEnter={prewarm} onFocus={prewarm} data-testid="rail-notice-action"
           className="-mx-1 mt-0.5 self-start rounded px-1 py-0.5 text-xs font-medium text-accent hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
           {notice.action}
         </button>
@@ -375,17 +399,17 @@ function NoticeTile({ notice, onMenu }: { notice: RailNotice; onMenu: OpenMenu }
   const cardRef = useRef<HoverCardHandle | null>(null);
   // A click that leads somewhere closes the card; a sign-in keeps it, to show how far it is.
   const close = () => cardRef.current?.close();
-  const { go, busy, note } = useNoticeGo(notice, close);
+  const { go, prewarm, busy, note } = useNoticeGo(notice, close);
   return (
     <HoverCard ref={cardRef} className="flex" label={notice.title}
-      content={<NoticeWords notice={notice} note={note} go={go} />}>
-      <button type="button" onClick={go} data-testid="rail-notice"
+      content={<NoticeWords notice={notice} note={note} go={go} prewarm={prewarm} />}>
+      <button type="button" onClick={go} onPointerEnter={prewarm} onFocus={prewarm} data-testid="rail-notice"
         onContextMenu={(event) => {
           // The menu stands where the card would; the card makes way for it.
           close();
           onMenu(menuAt(event, notice, go));
         }} data-ask={notice.ask} data-tone={notice.tone} data-key={notice.key}
-        aria-busy={busy || undefined} aria-label={[notice.title, note ?? notice.detail, notice.action].filter(Boolean).join(" · ")}
+        aria-busy={busy || undefined} aria-label={[notice.title, note ?? notice.detail, !busy && notice.action].filter(Boolean).join(" · ")}
         className={TILE}>
         <span className="flex h-full w-full items-center justify-center overflow-hidden rounded-lg">
           <SubjectMark notice={notice} size={18} />
@@ -398,10 +422,10 @@ function NoticeTile({ notice, onMenu }: { notice: RailNotice; onMenu: OpenMenu }
 
 /** One notice as a line of the full list: its mark, its sentence, and what it is about. */
 function NoticeRow({ notice, onDone, onMenu }: { notice: RailNotice; onDone: () => void; onMenu: OpenMenu }) {
-  const { go, busy, note } = useNoticeGo(notice, onDone);
+  const { go, prewarm, busy, note } = useNoticeGo(notice, onDone);
   const second = note ?? notice.detail;
   return (
-    <button type="button" onClick={go} data-testid="rail-notice-row"
+    <button type="button" onClick={go} onPointerEnter={prewarm} onFocus={prewarm} data-testid="rail-notice-row"
       onContextMenu={(event) => onMenu(menuAt(event, notice, go))} data-ask={notice.ask} aria-busy={busy || undefined}
       className="group flex w-full min-w-0 items-center gap-3 rounded-lg px-2 py-2 text-left transition-colors hover:bg-secondary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
       <span className="relative flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-secondary ring-1 ring-inset ring-border group-hover:bg-muted">

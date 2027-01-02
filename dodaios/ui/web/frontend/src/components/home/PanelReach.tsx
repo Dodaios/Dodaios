@@ -73,7 +73,7 @@ export function PanelReach({ call, name }: { call: CallSwitch; name: string }) {
       {!call.live && (
         <button type="button" data-testid="assistant-panel-call" data-live={call.live} disabled={call.busy}
           onClick={call.toggle} onPointerEnter={() => warmVoiceCall()} onFocus={() => warmVoiceCall()}
-          title={fill(t("assistant_chat.voice_enter_hint"), { name })}
+          title={fill(t("assistant_chat.voice_enter_hint"), { agent: name })}
           className={cn(BUTTON, "shrink-0")}>
           <Phone aria-hidden strokeWidth={1.75} className="h-4 w-4 shrink-0" />
           <span className="truncate">{t("sidebar.call")}</span>

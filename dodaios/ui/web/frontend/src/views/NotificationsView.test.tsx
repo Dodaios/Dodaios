@@ -15,6 +15,12 @@ const SETTINGS = {
 
 function stubFetch(telegram = { connected: false, owner_known: false }) {
   const calls: { url: string; init?: RequestInit }[] = [];
+  let current = {
+    ...SETTINGS,
+    kinds: { ...SETTINGS.kinds },
+    quiet_hours: { ...SETTINGS.quiet_hours },
+    phone: { ...SETTINGS.phone },
+  };
   const fetcher = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = String(input);
     calls.push({ url, init });
@@ -24,16 +30,16 @@ function stubFetch(telegram = { connected: false, owner_known: false }) {
     }
     if (init?.method === "PUT") {
       const patch = JSON.parse(String(init.body)) as Record<string, unknown>;
-      const merged = {
-        ...SETTINGS,
+      current = {
+        ...current,
         ...patch,
-        kinds: { ...SETTINGS.kinds, ...((patch.kinds as object) ?? {}) },
-        quiet_hours: { ...SETTINGS.quiet_hours, ...((patch.quiet_hours as object) ?? {}) },
-        phone: { ...SETTINGS.phone, ...((patch.phone as object) ?? {}) },
+        kinds: { ...current.kinds, ...((patch.kinds as object) ?? {}) },
+        quiet_hours: { ...current.quiet_hours, ...((patch.quiet_hours as object) ?? {}) },
+        phone: { ...current.phone, ...((patch.phone as object) ?? {}) },
       };
-      return new Response(JSON.stringify(merged));
+      return new Response(JSON.stringify(current));
     }
-    return new Response(JSON.stringify(SETTINGS));
+    return new Response(JSON.stringify(current));
   });
   vi.stubGlobal("fetch", fetcher);
   return calls;
@@ -54,10 +60,11 @@ it("loads the settings and saves a kind switch on the spot", async () => {
   expect(screen.getByText("notify.telegram_not_connected")).toBeTruthy();
 });
 
-it("quiet hours take a start and an end", async () => {
+it("quiet hours stay collapsed while off and take a start and an end when enabled", async () => {
   const calls = stubFetch({ connected: true, owner_known: true });
   render(<NotificationsView />);
   await waitFor(() => expect(screen.getByTestId("notify-quiet")).toBeTruthy());
+  expect(screen.queryByTestId("notify-quiet-start")).toBeNull();
   fireEvent.click(screen.getByTestId("notify-quiet"));
   await waitFor(() => expect(screen.getByTestId("notify-quiet").getAttribute("aria-checked")).toBe("true"));
   fireEvent.change(screen.getByTestId("notify-quiet-start"), { target: { value: "23:30" } });

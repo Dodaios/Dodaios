@@ -1,6 +1,7 @@
 """The provider-chain half of a brain turn: one attempt per chain entry."""
 from __future__ import annotations
 
+import asyncio
 import time
 from typing import TYPE_CHECKING, Any
 
@@ -29,13 +30,56 @@ else:
     _HostBase = object
 
 
+def _override_fault_stops_chain(turn_override: Any, exc: Exception) -> bool:
+    """Picked turns retry quota/rate trouble only, never deterministic prompt/schema/auth faults."""
+    if turn_override is None:
+        return False
+    return _seat_health.classify_seat_failure(exc) not in {
+        _seat_health.CLASS_QUOTA,
+        _seat_health.CLASS_RATE,
+    }
+
+
+def _record_brain_prompt_memories(disp: Any, turn_context: str) -> None:
+    """Note the memory lines in the prompt this dispatch is about to send."""
+    from dodaios.memory.vault.attached import record_sent_prompt
+
+    system = getattr(disp, "_system_prompt", None)
+    record_sent_prompt(system if isinstance(system, str) else "", turn_context, source="brain")
+
+
 class _TurnChainMixin(_HostBase):
     """Walk the provider chain: skips, brain, tool surface, dispatch, bookkeeping."""
+
+    async def _override_spare_ready(
+        self, t: _TurnState, idx: int, prov_name: str, model: str | None
+    ) -> bool:
+        """Lazily verify a non-picked override spare has a usable credential."""
+        if t.turn_override is None or idx == 0:
+            return True
+        ready = t.credential_ready.get(prov_name)
+        if ready is None:
+            try:
+                ready = await asyncio.to_thread(_m._override_spare_credential_ready, prov_name)
+            except (ImportError, OSError, ValueError, RuntimeError):
+                log.debug(
+                    "override fallback credential probe crashed for %s",
+                    prov_name,
+                    exc_info=True,
+                )
+                ready = False
+            t.credential_ready[prov_name] = ready
+        if not ready:
+            t.provider_errors.append(
+                (prov_name, model or "", "missing_credential", "no usable credential")
+            )
+            log.debug("Skipping override fallback %s(%s): no usable credential", prov_name, model)
+        return ready
 
     async def _turn_run_chain(self, t: _TurnState) -> None:
         """Walk the provider chain until one entry answers the turn."""
         for idx, (prov_name, model) in enumerate(t.chain):
-            if await self._chain_entry(t, idx, prov_name, model):
+            if await self._chain_entry(t, idx, prov_name, model) or t.stop_chain:
                 break
 
     async def _chain_entry(
@@ -78,6 +122,9 @@ class _TurnChainMixin(_HostBase):
             t.provider_errors.append(
                 (prov_name, model, "skipped_cooldown",
                  "still in 30s rate-limit cooldown"))
+            return False
+
+        if not await self._override_spare_ready(t, idx, prov_name, model):
             return False
 
         try:
@@ -372,6 +419,10 @@ class _TurnChainMixin(_HostBase):
             # CostMeter: start per-trace tracking (idempotent if already started).
             if self._cost_meter is not None:
                 self._cost_meter.start(trace_uuid, prov_name, model)
+            # The lines under the chat message are the ones in THIS prompt.
+            # No watcher (a voice turn) makes this a no-op. The helper keeps
+            # the branch count of this function where it was.
+            _record_brain_prompt_memories(disp, turn_context)
             agg = await disp.dispatch(
                 user_text,
                 images=images,
@@ -679,6 +730,8 @@ class _TurnChainMixin(_HostBase):
             # change; cutting it at 200 chars would drop exactly that.
             detail = msg if kind == "local_context" else msg[:200]
             t.provider_errors.append((prov_name, model, kind, detail))
+        if _override_fault_stops_chain(turn_override, exc):
+            t.stop_chain = True
         # NOTE BUG-019 (2026-05-11): this generic ``continue`` does
         # not touch the failing provider's *internal* state. For
         # most providers that's correct (an HTTP error is purely

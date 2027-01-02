@@ -21,22 +21,26 @@ from __future__ import annotations
 import asyncio
 import inspect
 import logging
+import os
 import threading
 import time
 from collections.abc import Callable
 from typing import Any, Final, Literal, get_args
 
-from fastapi import APIRouter, HTTPException, Request, Response
+from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from pydantic import BaseModel, Field
 
 from dodaios.brain import background_policy
 from dodaios.brain import provider_health_ledger as _health_ledger
 from dodaios.brain import provider_test as _provider_test
 from dodaios.brain import section_health as _section_health
+from dodaios.brain.gateway_models import gateway_model
 from dodaios.brain.model_catalog import ModelInfo, catalog_spec, classify_model
 from dodaios.codex_auth import CodexAuthService
 from dodaios.core import config as cfg_mod
 from dodaios.core.events import SecretConfigured
+from dodaios.core.model_selection import GATEWAY_DEFAULTS
+from dodaios.core.swr_cache import SwrCache
 
 # The canonical slug is re-exported even though this module no longer uses it
 # directly: the anti-drift parity test pins BOTH names to the single source
@@ -53,9 +57,11 @@ from dodaios.missions.worker_runtime.provider_map import (
 from dodaios.missions.worker_runtime.provider_map import (
     GROK_BUILD_SUBAGENT_SLUGS as _GROK_BUILD_SUBAGENT_SLUGS,
 )
-from dodaios.setup.wizard import SECRETS as WIZARD_SECRETS
+from dodaios.setup.secret_allowlist import ALLOWED_SECRET_KEYS, secret_env_fallback
 from dodaios.speech.local_models import whisper_card_model
+from dodaios.ui.web.control_auth import require_local_admin
 
+from . import realtime_switch_access as _rt_access
 from .provider_spec import (
     DICTATION_SPEC_ID_BY_FAMILY,
     PROVIDERS,
@@ -83,10 +89,6 @@ _KEYLESS_CREDENTIAL_NOTES: dict[str, str] = dict.fromkeys(
 
 router = APIRouter(prefix="/api", tags=["providers"])
 
-
-# Exact allowlist of credential slots declared by the setup wizard.
-_SECRET_ENV_FALLBACKS = {spec.key: spec.env_fallback for spec in WIZARD_SECRETS}
-ALLOWED_SECRET_KEYS: frozenset[str] = frozenset(_SECRET_ENV_FALLBACKS)
 
 # The airgapped local-provider allowlist (LOCAL_PROVIDERS) moved to
 # dodaios.brain.app_control: the lock is enforced inside apply_provider_switch
@@ -119,6 +121,7 @@ class SecretBody(BaseModel):
 class SwitchBody(BaseModel):
     provider: str = Field(..., min_length=1)
     persist: bool = Field(default=True, description="Write the selection to jarvis.toml")
+    gemini_access: Literal["api_key", "subscription"] | None = None
     accept_experimental: bool = Field(
         default=False,
         description="Acknowledge an explicitly selected experimental provider",
@@ -150,6 +153,7 @@ assert set(get_args(ProviderTestStatusLiteral)) == set(_provider_test.PROVIDER_T
 
 class ProviderTestResponse(BaseModel):
     provider: str
+    model: str = ""
     status: ProviderTestStatusLiteral
     detail: str = ""
     latency_ms: float = 0.0
@@ -164,6 +168,13 @@ class ProviderTestResponse(BaseModel):
 # the model list (live fetch vs. served-from-cache vs. offline static fallback) —
 # the UI must never present ``static`` as the live catalog.
 CatalogSourceLiteral = Literal["live", "cache", "static", "curated"]
+
+
+class ModelPricingInfoSchema(BaseModel):
+    billing: Literal["api", "subscription", "free", "local"]
+    input_per_mtok: float | None = None
+    output_per_mtok: float | None = None
+    cost_tier: Literal["free", "low", "medium", "high", "premium"] | None = None
 
 
 class BrainModelInfo(BaseModel):
@@ -188,6 +199,9 @@ class BrainModelInfo(BaseModel):
     # means the catalog does not expose it; runtime activation still performs
     # the authoritative capability probe.
     tools: bool | None = None
+    # Presentation-only pricing and usage hint for chat model pickers (AP-21).
+    pricing: ModelPricingInfoSchema | None = None
+    use_case: Literal["thinking", "coding", "everyday", "fast"] | None = None
 
 
 class BrainModelsResponse(BaseModel):
@@ -377,16 +391,13 @@ def _codex_brain_usable() -> bool:
         return False
 
 
-def _stored_base_url(spec: ProviderSpec) -> str | None:
-    """The persisted ``[brain.providers.<id>].base_url`` override, or ``None``.
-
-    Only read for cards that expose the URL field; "" (the cleared state the
-    writer leaves behind) reports as ``None`` so the UI shows the placeholder.
-    """
+def _stored_base_url(spec: ProviderSpec, *, cfg: Any | None = None) -> str | None:
+    """The persisted ``[brain.providers.<id>].base_url`` override, or ``None``."""
     if not spec.supports_base_url:
         return None
     try:
-        prov = cfg_mod.load_config().brain.providers.get(spec.id)
+        resolved = cfg if cfg is not None else cfg_mod.load_config()
+        prov = resolved.brain.providers.get(spec.id)
     except Exception:  # noqa: BLE001 — a card list must never 500 on config trouble
         return None
     value = (getattr(prov, "base_url", None) or "").strip()
@@ -588,6 +599,8 @@ def _spec_to_payload(
     active_dictation: str | None = None,
     local_model_override: str | None = None,
     local_requested_device: str = "cpu",
+    google_live_subscription_ready: bool | None = None,
+    cfg: Any | None = None,
 ) -> dict[str, Any]:
     if spec.tier == "brain":
         active = spec.id == active_brain
@@ -650,7 +663,7 @@ def _spec_to_payload(
     }
     codex_status = None
     if spec.auth_mode == "codex":
-        codex_status = CodexAuthService(_codex_binary_path()).status().to_dict()
+        codex_status = CodexAuthService(_codex_binary_path(cfg=cfg)).status().to_dict()
     antigravity_status = None
     if spec.id == "antigravity":
         from dodaios.google_cli.auth_service import GoogleCliAuthService
@@ -662,6 +675,14 @@ def _spec_to_payload(
 
         grok_build_status = GrokBuildAuthService().status().to_dict()
 
+    configured_override = _rt_access.spec_configured_override(
+        spec.id,
+        antigravity_status=antigravity_status,
+        grok_build_status=grok_build_status,
+        codex_status=codex_status,
+        has_secret_keys=bool(spec.secret_keys),
+        google_live_subscription_ready=google_live_subscription_ready,
+    )
     payload = {
         "id": spec.id,
         "label": spec.label,
@@ -691,8 +712,9 @@ def _spec_to_payload(
         # Local/self-hosted cards: editable server URL
         # (PUT /providers/{id}/base-url); None base_url = vendor default.
         "supports_base_url": spec.supports_base_url,
+        "gateway_model_picker": spec.id in GATEWAY_DEFAULTS,
         "default_base_url": spec.default_base_url,
-        "base_url": _stored_base_url(spec),
+        "base_url": _stored_base_url(spec, cfg=cfg),
         # Whether this card's server can be TOLD to fetch a model
         # (POST /providers/{id}/pull). A capability flag, so the UI renders the
         # download panel without knowing a provider name (AP-21).
@@ -747,18 +769,10 @@ def _spec_to_payload(
             else None
         ),
         "configured": (
-            bool(antigravity_status["connected"])
-            if antigravity_status is not None
-            else bool(
-                grok_build_status["connected"]
-                and grok_build_status["mode"] == "subscription"
-            )
-            if grok_build_status is not None
-            else bool(codex_status["connected"] and codex_status["mode"] == "chatgpt")
-            if codex_status is not None and not spec.secret_keys
+            configured_override
+            if configured_override is not None
             else _is_credential_present(
-                spec,
-                _codex_binary_path() if spec.auth_mode == "codex" else None,
+                spec, _codex_binary_path() if spec.auth_mode == "codex" else None
             )
         ),
         "active": active,
@@ -1045,19 +1059,16 @@ def _resolve_cfg(request: Request):
         return None
 
 
-def _codex_binary_path(request: Request | None = None) -> str | None:
-    cfg = _resolve_cfg(request) if request is not None else None
+def _codex_binary_path(request: Request | None = None, *, cfg: Any | None = None) -> str | None:
+    if cfg is None:
+        cfg = _resolve_cfg(request) if request is not None else None
     if cfg is None:
         try:
             cfg = cfg_mod.load_config()
         except Exception as exc:  # noqa: BLE001 — fall back to PATH resolution
-            # Same trap: without the log, a broken config silently becomes
-            # "no pinned binary path", which reads downstream as a missing CLI.
             log.warning(
-                "Codex binary path unavailable — configuration could not be "
-                "loaded (%s: %s); falling back to PATH resolution",
-                type(exc).__name__,
-                exc,
+                "Codex binary path unavailable (%s: %s); falling back to PATH resolution",
+                type(exc).__name__, exc,
             )
             cfg = None
     return getattr(getattr(cfg, "codex", None), "binary_path", "") or None
@@ -1270,77 +1281,78 @@ def _bus_from_brain(request: Request):
 # ----------------------------------------------------------------------
 
 
-@router.get("/providers")
-async def list_providers(request: Request) -> dict[str, Any]:
-    """Return every provider with its current configured and active status."""
+_PROVIDERS_CACHE_GEN: int = 0
+_PROVIDERS_LIST_SWR: SwrCache[tuple[Any, ...], list[dict[str, Any]]] = SwrCache(
+    maxsize=16, name="providers-list"
+)
+_FAMILIES_LIST_SWR: SwrCache[tuple[Any, ...], list[dict[str, Any]]] = SwrCache(
+    maxsize=16, name="providers-families"
+)
+_PROVIDERS_STALE_S, _PROVIDERS_EXPIRE_S = 20.0, 600.0
+
+
+def _build_providers_snapshot(request: Request) -> list[dict[str, Any]]:
     active_brain = _active_brain(request)
     active_tts = _active_tts(request)
     active_stt = _active_stt(request)
-    # Subscription discovery can invoke the Codex CLI. Keep that synchronous
-    # login probe off FastAPI's event loop just like the credential payload
-    # build below.
-    active_realtime = await asyncio.to_thread(_active_realtime, request)
+    active_realtime = _active_realtime(request)
     active_computer_use = _active_computer_use(request)
-    # Resolved in a worker thread first (keyring + config file); the read that
-    # follows is then a memo hit. See ``_warm_active_polish``.
-    await _warm_active_polish(request)
     active_dictation = _active_polish(request)
-    # When a local STT provider is ALREADY the active one, its card must report
-    # on the checkpoint the config names — not the catalog default. Otherwise a
-    # user who pinned a different Whisper size in jarvis.toml would read a
-    # reassuring "ready" about a model their install never loads.
     local_model_override: str | None = None
-    # The device the config asks the local recognizer for. Read regardless of
-    # the active provider: the local card shows GPU truth even while a cloud
-    # provider is active, because that is when a person decides to switch.
     local_requested_device = "cpu"
+    cfg = None
     try:
         cfg = _resolve_cfg(request)
         stt_cfg = getattr(cfg, "stt", None)
         local_model_override = whisper_card_model(cfg)
-        local_requested_device = (
-            (getattr(stt_cfg, "device", "") or "cpu").strip().lower() or "cpu"
-        )
+        local_requested_device = (getattr(stt_cfg, "device", "") or "cpu").strip().lower() or "cpu"
     except Exception as exc:  # noqa: BLE001 — the provider list must never 500
         log.debug("Local STT model override lookup failed (%s); using the default.", exc)
 
-    # Off the event loop: building the payload reads every secret slot from the
-    # OS keyring and probes the Codex/Google CLI status — all synchronous. On the
-    # loop it stalled EVERY concurrent request for seconds each time the UI
-    # refetched after a key save / switch / test (the "whole screen feels stuck"
-    # complaint); in a worker thread the loop stays responsive.
-    def _build() -> list[dict[str, Any]]:
-        return [
-            _spec_to_payload(
-                spec,
-                active_brain=active_brain,
-                active_tts=active_tts,
-                active_stt=active_stt,
-                active_realtime=active_realtime,
-                active_computer_use=active_computer_use,
-                active_dictation=active_dictation,
-                local_model_override=local_model_override,
-                local_requested_device=local_requested_device,
-            )
-            for spec in PROVIDERS
-            # A hidden spec is withdrawn from the catalog: no card, no CLI
-            # row. Its runtime plumbing stays live for an existing selection.
-            if not spec.hidden
-        ]
+    cache_key = (
+        id(cfg), cfg_mod.secret_generation(), _PROVIDERS_CACHE_GEN,
+        active_brain, active_tts, active_stt, active_realtime,
+        active_computer_use, active_dictation, local_model_override,
+        local_requested_device, os.environ.get("PATH", ""),
+        id(cfg_mod.get_secret), id(CodexAuthService),
+    )
 
-    return {"providers": await asyncio.to_thread(_build)}
+    def _compute() -> list[dict[str, Any]]:
+        kw = dict(
+            active_brain=active_brain, active_tts=active_tts, active_stt=active_stt,
+            active_realtime=active_realtime, active_computer_use=active_computer_use,
+            active_dictation=active_dictation, local_model_override=local_model_override,
+            local_requested_device=local_requested_device,
+            google_live_subscription_ready=_rt_access.google_live_subscription_ready(cfg), cfg=cfg,
+        )
+        return [_spec_to_payload(spec, **kw) for spec in PROVIDERS if not spec.hidden]
+
+    return _PROVIDERS_LIST_SWR.get_or_compute(
+        cache_key, _compute, stale_after_s=_PROVIDERS_STALE_S, hard_expire_s=_PROVIDERS_EXPIRE_S
+    )
+
+
+@router.get("/providers")
+async def list_providers(request: Request) -> dict[str, Any]:
+    """Return every provider with its current configured and active status."""
+    await _warm_active_polish(request)
+    return {"providers": await asyncio.to_thread(_build_providers_snapshot, request)}
 
 
 @router.get("/providers/families")
 async def list_provider_families() -> dict[str, Any]:
-    """The catalog folded into one entry per company (see ``provider_families``).
-
-    Presence only — never a key value. Built off the event loop: every family
-    reads its key slots from the OS keyring.
-    """
+    """The catalog folded into one entry per company (presence only)."""
     from dodaios.providers.families import build_families
 
-    return {"families": await asyncio.to_thread(build_families)}
+    cache_key = (
+        cfg_mod.secret_generation(), _PROVIDERS_CACHE_GEN,
+        id(build_families), id(cfg_mod.get_secret),
+    )
+    families = await _FAMILIES_LIST_SWR.get_or_compute_async(
+        cache_key, build_families,
+        stale_after_s=_PROVIDERS_STALE_S, hard_expire_s=_PROVIDERS_EXPIRE_S,
+    )
+    return {"families": families}
 
 
 # Belt-and-suspenders ceiling for the whole /test call. run_provider_test's own
@@ -1368,7 +1380,9 @@ def _tier_test_ceiling_s(spec: ProviderSpec) -> float:
     return _tier_test_budget_s(spec) + 15.0
 
 
-async def _run_tier_test(spec: ProviderSpec, cfg: Any, *, model: str | None = None) -> Any:
+async def _run_tier_test(
+    spec: ProviderSpec, cfg: Any, *, model: str | None = None, catalog: Any = None
+) -> Any:
     """Dispatch a card to the probe that can actually judge it.
 
     Every tier but one is judged by ``run_provider_test``. A dictation card is
@@ -1388,19 +1402,12 @@ async def _run_tier_test(spec: ProviderSpec, cfg: Any, *, model: str | None = No
 
         return await probe_polish_family(family, cfg, model=model or "")
     return await _provider_test.run_provider_test(
-        spec, cfg, model=model, timeout_s=_tier_test_budget_s(spec)
+        spec, cfg, model=model, timeout_s=_tier_test_budget_s(spec), catalog=catalog
     )
 
 
 def _human_detail(result: Any) -> str:
-    """The card text for a provider-test *result*.
-
-    One seam for every surface that shows a failure to the user (the per-card
-    Test button, the section-health banner, the model-picker probe), so a shape
-    that has been put into words is worded the same everywhere. An unrecognised
-    error keeps its raw text — losing it would trade a confusing message for an
-    unactionable one.
-    """
+    """Use the same explanation for Test, section health and the picker."""
     raw = getattr(result, "detail", "") or ""
     return _provider_test.explain_provider_error(raw) or raw
 
@@ -1430,7 +1437,8 @@ async def test_provider_connection(provider_id: str, request: Request) -> Provid
     # honest "unreachable" instead of a hung HTTP request.
     ceiling = _tier_test_ceiling_s(spec)
     try:
-        result = await asyncio.wait_for(_run_tier_test(spec, cfg), timeout=ceiling)
+        catalog = getattr(request.app.state, "model_catalog", None)
+        result = await asyncio.wait_for(_run_tier_test(spec, cfg, catalog=catalog), timeout=ceiling)
     except TimeoutError:
         result = _provider_test.ProviderTestResult(
             provider=spec.id,
@@ -1440,16 +1448,20 @@ async def test_provider_connection(provider_id: str, request: Request) -> Provid
         )
     # The status dots read the passive health record, never a probe of their
     # own; this user-clicked verdict is the freshest evidence there is.
-    _record_test_verdict(spec, result.status)
+    model = getattr(result, "model", "")
+    skipped = getattr(result, "skipped", False)
+    if not skipped:
+        _record_test_verdict(spec, result.status, model=model or None)
     # This exact result is newer than any cached rollup. Drop it so the UI
     # refresh reads the verdict just recorded.
     _invalidate_section_health_state(request)
     return ProviderTestResponse(
         provider=result.provider,
+        model=model,
         status=result.status,
         detail=_human_detail(result),
         latency_ms=round(result.latency_ms, 1),
-        integration_ok=result.status in _provider_test.INTEGRATION_OK_STATUSES,
+        integration_ok=not skipped and result.status in _provider_test.INTEGRATION_OK_STATUSES,
     )
 
 
@@ -1697,10 +1709,16 @@ async def _tier_section_health(
             detail=f"{spec.label}: local, no key needed",
             subject_id=spec.id,
         )
+    google_live_sub_ready = (
+        await asyncio.to_thread(_rt_access.google_live_subscription_ready, cfg)
+        if spec.id == "gemini-live"
+        else None
+    )
     try:
-        configured = await _provider_credential_present_for_binary_async(
-            spec,
-            binary_path,
+        configured = (
+            google_live_sub_ready
+            if google_live_sub_ready is not None
+            else await _provider_credential_present_for_binary_async(spec, binary_path)
         )
     except Exception as exc:  # noqa: BLE001 — a failed presence check is "not set up", not a crash
         log.info("section-health credential check for %s failed: %s", spec.id, exc)
@@ -1734,7 +1752,7 @@ async def _tier_section_health(
         credential = await asyncio.to_thread(_current_credential_fingerprint, spec)
     outcome = _health_ledger.effective_outcome(spec.id, modality, credential=credential)
     if outcome is None:
-        if getattr(spec, "auth_mode", None) != "api_key":
+        if getattr(spec, "auth_mode", None) != "api_key" or google_live_sub_ready is not None:
             return SectionHealth(
                 status=_section_health.OK,
                 reason="connected",
@@ -2079,6 +2097,7 @@ def _section_health_fingerprint(
         ("stt-model", str(getattr(stt, "model", None) or "")),
         ("realtime-model", _provider_value("realtime", "model")),
         ("realtime-voice", _provider_value("realtime", "voice")),
+        *_rt_access.realtime_health_fingerprint_entries(cfg),
         ("jarvis-agent-model", str(getattr(worker, "model", None) or "")),
         ("dictation-polish", "1" if _polish_enabled(cfg) else "0"),
         ("dictation-provider", str(getattr(dictation, "polish_provider", None) or "")),
@@ -2093,7 +2112,11 @@ def _section_health_fingerprint(
 
 
 def _invalidate_section_health_state(request: Request) -> None:
-    """Discard cached and in-flight health work after a configuration change."""
+    """Discard cached provider lists and in-flight health work after a config change."""
+    global _PROVIDERS_CACHE_GEN
+    _PROVIDERS_CACHE_GEN += 1
+    _PROVIDERS_LIST_SWR.invalidate()
+    _FAMILIES_LIST_SWR.invalidate()
     request.app.state._section_health_cache = None
     tasks = getattr(request.app.state, "_section_health_tasks", None)
     if not isinstance(tasks, dict):
@@ -2333,14 +2356,7 @@ def _get_model_catalog(request: Request):
 def _current_brain_model(cfg: Any, provider: str) -> str:
     """The model currently in effect for ``provider`` (override or frontier
     default), so the picker can highlight the active selection."""
-    from dodaios.brain.manager import get_tier_default_model
-
-    pc = None
-    providers = getattr(getattr(cfg, "brain", None), "providers", None)
-    if isinstance(providers, dict):
-        pc = providers.get(provider)
-    model = getattr(pc, "model", None) if pc is not None else None
-    return model or get_tier_default_model("router", provider) or ""
+    return _provider_test.resolve_brain_model(cfg, provider)
 
 
 def _provider_cu_model(cfg: Any, provider: str) -> str:
@@ -2535,10 +2551,28 @@ def _current_selection(cfg: Any, provider_id: str, cat: Any) -> str:
     return ""
 
 
-def _brain_model_info(m: ModelInfo) -> BrainModelInfo:
+def _brain_model_info(m: ModelInfo, provider_id: str = "") -> BrainModelInfo:
     """Wire a catalog ``ModelInfo`` into the API model, attaching the
-    presentation-only filter/star tags from ``classify_model``."""
+    presentation-only filter/star tags and pricing/usage hints (AP-21)."""
+    from dodaios.brain import resolve_model_presentation
+
     tags = classify_model(m.id, m.label)
+    pres = resolve_model_presentation(
+        model_id=m.id,
+        label=m.label,
+        provider_id=provider_id,
+        rates=m.pricing,
+    )
+    pricing = (
+        ModelPricingInfoSchema(
+            billing=pres.pricing.billing,
+            input_per_mtok=pres.pricing.input_per_mtok,
+            output_per_mtok=pres.pricing.output_per_mtok,
+            cost_tier=pres.pricing.cost_tier,
+        )
+        if pres.pricing is not None
+        else None
+    )
     return BrainModelInfo(
         id=m.id,
         label=m.label,
@@ -2548,6 +2582,8 @@ def _brain_model_info(m: ModelInfo) -> BrainModelInfo:
         starred=tags.starred,
         vision=(("image" in m.input_modalities) if m.input_modalities is not None else None),
         tools=(("tools" in m.supported_parameters) if m.supported_parameters is not None else None),
+        pricing=pricing,
+        use_case=pres.use_case,
     )
 
 
@@ -2573,7 +2609,10 @@ async def list_brain_models(
     # before it is installed. Filtered here rather than in the catalog so the
     # catalog stays the complete list a download route can work from.
     models = _derived_alias_free(provider_id, _installed_local_models(provider_id, result.models))
-    current = _current_selection(cfg, provider_id, cat)
+    if provider_id in GATEWAY_DEFAULTS:
+        current = await gateway_model(cfg, provider_id, catalog=catalog, result=result)
+    else:
+        current = _current_selection(cfg, provider_id, cat)
     # Safety net: for a curated TTS/STT list, never echo a value that isn't in the
     # list (e.g. a stale global value belonging to a different provider) — show the
     # placeholder instead. Brain keeps its value (custom model ids are allowed).
@@ -2582,7 +2621,7 @@ async def list_brain_models(
     return BrainModelsResponse(
         provider=provider_id,
         current_model=current,
-        models=[_brain_model_info(m) for m in models],
+        models=[_brain_model_info(m, provider_id=provider_id) for m in models],
         source=result.source,
         fetched_at=result.fetched_at,
         selects=result.selects,
@@ -2627,18 +2666,23 @@ async def _apply_brain_model(
     )
     probe_payload: BrainModelProbe | None = None
     if probe:
-        probe_model = model or _current_brain_model(cfg, provider_id)
-        result = await _probe_brain_model(provider_id, probe_model)
         picked_spec = get_spec(provider_id)
-        if picked_spec is not None:
-            # The user just picked this model: the probe is their action and
-            # its verdict feeds the same record the status dots read.
+        if provider_id in GATEWAY_DEFAULTS and picked_spec is not None:
+            result = await _run_tier_test(
+                picked_spec, cfg, model=model, catalog=_get_model_catalog(request)
+            )
+            probe_model = result.model
+        else:
+            probe_model = model or _current_brain_model(cfg, provider_id)
+            result = await _probe_brain_model(provider_id, probe_model)
+        skipped = getattr(result, "skipped", False)
+        if picked_spec is not None and not skipped:
             _record_test_verdict(picked_spec, result.status, model=probe_model)
         probe_payload = BrainModelProbe(
             status=result.status,
             detail=_human_detail(result),
             latency_ms=round(result.latency_ms, 1),
-            integration_ok=result.status in _provider_test.INTEGRATION_OK_STATUSES,
+            integration_ok=not skipped and result.status in _provider_test.INTEGRATION_OK_STATUSES,
         )
 
     await _emit(
@@ -4232,6 +4276,7 @@ async def codex_logout(request: Request) -> dict[str, Any]:
     # A deliberate sign-out ends subscription mode for background work now,
     # not after the 30-day memory in background_policy.
     await asyncio.to_thread(background_policy.forget, "codex")
+    _invalidate_section_health_state(request)
     return {"ok": True, "message": "Codex was disconnected"}
 
 
@@ -4257,6 +4302,7 @@ async def codex_subscription_voice_logout(request: Request) -> dict[str, Any]:
             status_code=500,
             detail=error or "Subscription voice logout failed.",
         )
+    _invalidate_section_health_state(request)
     return {"ok": True, "message": "Subscription voice was disconnected."}
 
 
@@ -4289,7 +4335,11 @@ def _secret_slot_labels(slots: tuple[str, ...]) -> list[str]:
     return list(labels)
 
 
-@router.post("/secrets/{key}", openapi_extra={"x-jarvis-dangerous": True})
+@router.post(
+    "/secrets/{key}",
+    dependencies=[Depends(require_local_admin)],
+    openapi_extra={"x-jarvis-dangerous": True},
+)
 async def set_secret_value(key: str, body: SecretBody, request: Request) -> dict[str, Any]:
     """Save a key for its whole provider family, or ask which scope was meant.
 
@@ -4323,7 +4373,7 @@ async def set_secret_value(key: str, body: SecretBody, request: Request) -> dict
         if not cfg_mod.set_secret(slot, value):
             raise HTTPException(status_code=500, detail="Keyring write failed")
     for slot in plan.deletes:
-        if not cfg_mod.delete_secret(slot, env_fallback=_SECRET_ENV_FALLBACKS.get(slot)):
+        if not cfg_mod.delete_secret(slot, env_fallback=secret_env_fallback(slot)):
             # The new key IS saved; a leftover scoped copy only means one
             # surface keeps its old key. Say so instead of failing the save.
             log.warning(
@@ -4349,11 +4399,11 @@ async def set_secret_value(key: str, body: SecretBody, request: Request) -> dict
     }
 
 
-@router.delete("/secrets/{key}")
+@router.delete("/secrets/{key}", dependencies=[Depends(require_local_admin)])
 async def delete_secret_value(key: str, request: Request) -> dict[str, Any]:
     if key not in ALLOWED_SECRET_KEYS:
         raise HTTPException(status_code=404, detail=f"Unknown secret key: {key}")
-    if not cfg_mod.delete_secret(key, env_fallback=_SECRET_ENV_FALLBACKS[key]):
+    if not cfg_mod.delete_secret(key, env_fallback=secret_env_fallback(key)):
         raise HTTPException(
             status_code=500,
             detail="Credential deletion could not be verified.",
@@ -4793,8 +4843,9 @@ async def tts_preview(body: TtsPreviewBody) -> Response:
     sentence. Any failure (no key / 4xx / transport) is a clean 4xx/5xx JSON
     error — never a 500 that breaks the page — so the picker can show a toast.
     """
-    lang = (body.language or _TTS_PREVIEW_DEFAULT_LANG).lower().split("-", 1)[0]
-    sample = _TTS_PREVIEW_SAMPLES.get(lang, _TTS_PREVIEW_SAMPLES[_TTS_PREVIEW_DEFAULT_LANG])
+    raw = (body.language or "").strip().lower().replace("_", "-").split("-", 1)[0]
+    lang = raw if raw in _TTS_PREVIEW_SAMPLES else _TTS_PREVIEW_DEFAULT_LANG
+    sample = _TTS_PREVIEW_SAMPLES[lang]
 
     from dodaios.core.config import TTSConfig
     from dodaios.plugins.tts import _build_provider, _canonical_tts_name
@@ -4804,9 +4855,8 @@ async def tts_preview(body: TtsPreviewBody) -> Response:
     # Build the EXACT requested family (not the key-aware cross-resolve) so the
     # preview plays what the user picked. A missing key makes synthesize fall
     # back / error → an honest 502 toast, never a broken page.
-    tcfg = TTSConfig(provider=fam, model=body.model or None)
     try:
-        tts = _build_provider(tcfg, fam)
+        tts = _build_provider(TTSConfig(provider=fam, model=body.model or None), fam)
     except Exception as exc:  # noqa: BLE001 — never 500 the page
         raise HTTPException(
             status_code=400, detail=f"Cannot preview {body.provider!r}: {exc}"
@@ -4851,30 +4901,28 @@ class ReadAloudBody(BaseModel):
 
 def _read_aloud_language(text: str, requested: str, cfg: Any) -> str:
     """The language to speak: the caller's, else the text's, else the voice's own."""
-    from dodaios.core.turn_language import detect_text_language
+    from dodaios.core.turn_language import detect_conversation_language
 
-    lang = (requested or "").strip().lower().split("-", 1)[0]
+    lang = (requested or "").strip().lower().replace("_", "-").split("-", 1)[0]
     if lang in _READ_ALOUD_BCP47:
         return lang
-    detected = detect_text_language(text)
+    detected = detect_conversation_language(text)
     if detected in _READ_ALOUD_BCP47:
         return detected
     configured = str(getattr(getattr(cfg, "tts", None), "language_code", "") or "")
-    configured = configured.lower().split("-", 1)[0]
+    configured = configured.strip().lower().replace("_", "-").split("-", 1)[0]
     return configured if configured in _READ_ALOUD_BCP47 else "en"
 
 
 @router.post("/tts/read-aloud")
 async def tts_read_aloud(body: ReadAloudBody, request: Request) -> Response:
-    """Speak a stretch of an answer with the person's own voice settings.
+    """Return one WAV stretch and its language so the next stretch keeps the same voice."""
+    import httpx
 
-    The read-aloud button under an agent's answer calls this. It builds the
-    TTS the voice pipeline would build (the configured provider, crossed to a
-    family that has a key, with its fallback) and returns ``audio/wav``. The
-    detected language comes back in ``X-Read-Language`` so the next stretch of
-    the same answer keeps the same voice.
-    """
-    text = body.text.strip()
+    from dodaios.plugins.tts import build_tts_from_config
+    from dodaios.plugins.tts.reasoning_strip import strip_reasoning_markup
+
+    text = strip_reasoning_markup(body.text)
     if not text:
         raise HTTPException(status_code=400, detail="There is no text to read aloud.")
     cfg = _resolve_cfg(request)
@@ -4883,10 +4931,8 @@ async def tts_read_aloud(body: ReadAloudBody, request: Request) -> Response:
         raise HTTPException(status_code=503, detail="The voice settings are unavailable.")
     lang = _read_aloud_language(text, body.language, cfg)
 
-    from dodaios.plugins.tts import build_tts_from_config
-
     try:
-        tts = build_tts_from_config(tts_cfg)
+        tts = await asyncio.to_thread(build_tts_from_config, tts_cfg)
     except Exception as exc:  # noqa: BLE001 — never 500 the page
         raise HTTPException(status_code=409, detail=f"No voice is set up: {exc}") from exc
 
@@ -4896,6 +4942,12 @@ async def tts_read_aloud(body: ReadAloudBody, request: Request) -> Response:
         async for chunk in tts.synthesize(text, language_code=_READ_ALOUD_BCP47[lang]):
             pcm += bytes(chunk.pcm)
             sample_rate = chunk.sample_rate
+    except httpx.HTTPStatusError as exc:
+        status = exc.response.status_code
+        raise HTTPException(
+            status_code=502, detail=f"Voice provider returned HTTP {status}.",
+            headers={"X-Voice-Status": str(status)},
+        ) from exc
     except Exception as exc:  # noqa: BLE001 — never 500 the page
         raise HTTPException(status_code=502, detail=f"Reading aloud failed: {exc}") from exc
     finally:
@@ -4903,7 +4955,7 @@ async def tts_read_aloud(body: ReadAloudBody, request: Request) -> Response:
         if aclose is not None:
             await aclose()
 
-    if not pcm:
+    if len(pcm) % 2 or pcm.count(0) == len(pcm):
         raise HTTPException(
             status_code=502,
             detail="The voice produced no audio. Check the voice provider in Settings.",
@@ -5044,87 +5096,55 @@ async def stt_switch(body: SwitchBody, request: Request) -> dict[str, Any]:
     }
 
 
-@router.post("/realtime/switch")
-async def realtime_switch(body: SwitchBody, request: Request) -> dict[str, Any]:
-    """Switch the active realtime provider.
+async def _verify_realtime_access(spec: Any, body: SwitchBody, request: Request) -> str:
+    from dodaios.ui.web.realtime_switch_access import verify_google_subscription_switch
 
-    The desktop and browser runtimes resolve the selected provider whenever a
-    voice call opens. An active call is closed and reopened against the new
-    provider; no application restart is required. Realtime is cross-family
-    (AP-22), so validation is registry/tier based.
-    """
-    spec = get_spec(body.provider)
-    if spec is None:
-        raise HTTPException(status_code=404, detail=f"Unknown provider: {body.provider}")
-    if spec.tier != "realtime":
-        raise HTTPException(
-            status_code=400,
-            detail=(f"Provider '{body.provider}' is not a realtime provider (tier={spec.tier})"),
+    sub_status = await verify_google_subscription_switch(
+        body.provider, body.gemini_access, _resolve_cfg(request), request
+    )
+    if sub_status is not None:
+        return sub_status
+    if not await _provider_credential_present_async(spec, request):
+        msg = (
+            f"Provider '{body.provider}' has no configured credentials. "
+            "Connect or configure this provider first."
         )
-    if spec.experimental and not body.accept_experimental:
-        raise HTTPException(
-            status_code=409,
-            detail=(
-                f"Provider '{body.provider}' is experimental. Explicitly acknowledge "
-                "the experimental transport before activating it."
-            ),
-        )
-    credential_present = await _provider_credential_present_async(spec, request)
-    if not credential_present:
-        raise HTTPException(
-            status_code=409,
-            detail=(
-                f"Provider '{body.provider}' has no configured credentials. "
-                "Connect or configure this provider first."
-            ),
-        )
+        raise HTTPException(status_code=409, detail=msg)
     try:
         from dodaios.core.registry import load
         from dodaios.realtime.protocol import RealtimeProvider
 
-        provider_cls = load(
-            "jarvis.realtime",
-            body.provider,
-            protocol=RealtimeProvider,
-        )
+        provider_cls = load("jarvis.realtime", body.provider, protocol=RealtimeProvider)
         verify_activation = getattr(provider_cls, "verify_activation", None)
         if callable(verify_activation):
             result = verify_activation(_resolve_cfg(request))
             if inspect.isawaitable(result):
-                # A cold activation gate can start app-server, whose RPCs each
-                # carry ~20s timeouts. Bound the whole HTTP response instead
-                # of letting a wedged gate hold the request open indefinitely.
                 await asyncio.wait_for(result, timeout=45.0)
     except TimeoutError as exc:
-        raise HTTPException(
-            status_code=409,
-            detail=("The provider's activation check timed out. Try again in a moment."),
-        ) from exc
+        msg = "The provider's activation check timed out. Try again in a moment."
+        raise HTTPException(status_code=409, detail=msg) from exc
     except Exception as exc:  # noqa: BLE001 - provider gate returns a safe 409
         raise HTTPException(status_code=409, detail=str(exc)) from exc
+    return ""
 
+
+@router.post("/realtime/switch")
+async def realtime_switch(body: SwitchBody, request: Request) -> dict[str, Any]:
+    """Verify the billing choice, persist it and reconnect the active call."""
+    spec = _require_realtime_provider(body.provider)
+    if spec.experimental and not body.accept_experimental:
+        raise HTTPException(
+            status_code=409,
+            detail=(f"Provider '{body.provider}' is experimental. Explicitly acknowledge "
+                    "the experimental transport before activating it."),
+        )
+    access_status = await _verify_realtime_access(spec, body, request)
     cfg = _resolve_cfg(request)
     if body.persist:
-        try:
-            from dodaios.core.config_writer import set_realtime_provider
-
-            set_realtime_provider(body.provider)
-        except FileNotFoundError as exc:
-            raise HTTPException(status_code=500, detail=str(exc)) from exc
-        except Exception as exc:  # noqa: BLE001
-            raise HTTPException(status_code=500, detail=f"TOML write failed: {exc}") from exc
-
-    if cfg is not None and getattr(cfg, "brain", None) is not None:
-        try:
-            realtime_cfg = getattr(cfg.brain, "realtime", None)
-            if realtime_cfg is None:
-                from dodaios.core.config import BrainTierConfig
-
-                cfg.brain.realtime = BrainTierConfig(provider=body.provider)
-            else:
-                realtime_cfg.provider = body.provider
-        except Exception as exc:  # noqa: BLE001 — frozen/detached cfg is not an error
-            log.debug("In-memory realtime.provider update skipped: %s", exc)
+        _rt_access.persist_realtime_switch(body.provider, body.gemini_access)
+    _rt_access.apply_realtime_switch_state(
+        cfg, provider=body.provider, gemini_access=body.gemini_access
+    )
     await _emit(request, SecretConfigured(key="brain.realtime.provider", action="set"))
 
     from dodaios.ui.web.voice_runtime import reconnect_realtime, voice_engine_status
@@ -5153,6 +5173,7 @@ async def realtime_switch(body: SwitchBody, request: Request) -> dict[str, Any]:
     return {
         "ok": True,
         "active": body.provider,
+        "access_status": access_status,
         "persisted": body.persist,
         "restart_required": False,
         "session_restarted": session_restarted,

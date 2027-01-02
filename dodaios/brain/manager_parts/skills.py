@@ -938,6 +938,8 @@ class _SkillsMixin(_HostBase):
                 exc_info=True,
             )
             return None
+        ack_lang = self._spawn_ack_language(user_text)
+        out_lang = _m._turn_phrase_language(self, user_text)
         args = {
             "utterance": (
                 f"Execute the installed skill '{name}' as a background "
@@ -950,6 +952,7 @@ class _SkillsMixin(_HostBase):
             ],
             "action": "",
             "target": "",
+            "language": ack_lang,
         }
         log.info("Mission skill dispatch: %s (%r)", name, user_text[:120])
         try:
@@ -958,6 +961,7 @@ class _SkillsMixin(_HostBase):
                 args,
                 user_utterance=user_text,
                 trace_id=trace_id or uuid4(),
+                config_snapshot={"output_language": out_lang},
             )
         except Exception:  # noqa: BLE001
             log.warning("mission skill dispatch failed — inline fallback", exc_info=True)

@@ -87,7 +87,7 @@ export function useBrowserView(agentId: string, enabled = true, panel = false) {
     let lastLiveEvent = Date.now();
     let renderedFrames = 0;
     let moved = false;
-    let latestFrame: { data: string; sequence: number; timestamp: number; generation: string; geometry_id?: string; extended_input?: boolean } | null = null;
+    let latestFrame: { data: string; sequence: number; timestamp: number; generation: string; width?: number; height?: number; geometry_id?: string; extended_input?: boolean } | null = null;
     manual.current = false;
     previewPaused.current = false;
     claiming.current = false;
@@ -105,6 +105,8 @@ export function useBrowserView(agentId: string, enabled = true, panel = false) {
       const el = canvas.current;
       if (el) el.width = 1280;
       if (el) delete el.dataset.browserGeometryId;
+      if (el) delete el.dataset.browserCssWidth;
+      if (el) delete el.dataset.browserCssHeight;
     };
     clearCanvas();
     if (!enabled) return;
@@ -126,6 +128,8 @@ export function useBrowserView(agentId: string, enabled = true, panel = false) {
           publishBrowserFrame(agentId, image.src);
           inputGeneration.current = frame.generation;
           el.dataset.browserGeometryId = frame.geometry_id ?? "";
+          el.dataset.browserCssWidth = typeof frame.width === "number" && frame.width > 0 ? String(frame.width) : "";
+          el.dataset.browserCssHeight = typeof frame.height === "number" && frame.height > 0 ? String(frame.height) : "";
           // Read-only diagnostics for end-to-end stream acceptance and support.
           el.dataset.browserFrameAgeMs = String(Math.max(0, Date.now() - frame.timestamp * 1000));
           el.dataset.browserRenderedFrames = String(++renderedFrames);
@@ -251,6 +255,11 @@ export function useBrowserView(agentId: string, enabled = true, panel = false) {
                 previewPaused: paused, ready: paused || awaitingChrome || changedGeneration ? false : s.ready,
                 pointer: paused || awaitingChrome || changedGeneration ? undefined : s.pointer }));
             } else if (event.kind === "control") {
+              if (event.op === "copy" && typeof event.copied === "string" && event.copied.length > 0) {
+                void navigator.clipboard?.writeText(event.copied).catch(() => {
+                  // Clipboard write can be denied if the window lost focus between keydown and reply.
+                });
+              }
               if (event.op === "takeover" || typeof event.manual === "boolean") transitioning.current = false;
               if (typeof event.manual === "boolean") manual.current = event.manual;
               if (typeof event.login_mode === "boolean") loginMode.current = event.login_mode;
@@ -381,7 +390,7 @@ export function useBrowserView(agentId: string, enabled = true, panel = false) {
       inputs.current = [];
       setState((s) => ({ ...s, controlPending: true }));
     }
-    if (["click", "scroll", "text", "key"].includes(op)
+    if (["click", "pointer_down", "pointer_move", "pointer_up", "copy", "scroll", "text", "key"].includes(op)
       && (!manual.current || (loginCapability.current && !loginMode.current))) {
       if (inputs.current.length >= 128) {
         setState((s) => ({ ...s, error: translate("society.browser_live.error_queue_full") }));

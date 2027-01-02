@@ -115,7 +115,8 @@ def language_display_name(code: object) -> str:
     key = str(code or "").strip().lower()
     if not key:
         return ""
-    return LANGUAGE_ENGLISH_NAMES.get(key, key)
+    primary = key.replace("_", "-").split("-", 1)[0]
+    return LANGUAGE_ENGLISH_NAMES.get(key) or LANGUAGE_ENGLISH_NAMES.get(primary, key)
 
 
 def build_translate_prompt(

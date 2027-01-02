@@ -46,12 +46,19 @@ def owed(event: AnnouncementRequested) -> bool:
 
 def spoken(event: AnnouncementRequested) -> None:
     if getattr(event, "voice_call_id", ""):
+        request_id = ""
         with _lock:
             call = _open.get(event.voice_call_id)
             if call:
                 key = event.detail or ""
-                if call.pending.pop(key, None):
+                settled = call.pending.pop(key, None)
+                if settled is not None:
                     call.heard.add(key)
+                    request_id = str(getattr(settled, "request_id", "") or "")
+        if request_id:
+            from dodaios.core.voice_handoff import mark_delegated_work_heard
+
+            mark_delegated_work_heard(event.voice_call_id, request_id=request_id)
 
 
 def coding_result(

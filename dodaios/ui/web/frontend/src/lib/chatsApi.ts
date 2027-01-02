@@ -15,6 +15,8 @@ export interface ChatTurn {
   role: string;
   text: string;
   ts_ms: number;
+  display_text?: string | null;
+  display_language?: string | null;
   /** The stored reasoning trace behind an assistant reply, when one was kept. */
   trace?: StoredTrace | null;
 }
@@ -127,6 +129,12 @@ function historyMessageId(detail: ConversationDetail, index: number): string {
  *  (so the live pushMessage dedup never collides with a loaded transcript). */
 export function detailToMessages(detail: ConversationDetail): ChatMessage[] {
   return detail.messages.map((m, i) => {
+    const displayText = typeof m.display_text === "string" && m.display_text.trim()
+      ? m.display_text.trim()
+      : undefined;
+    const displayLanguage = typeof m.display_language === "string" && m.display_language.trim()
+      ? m.display_language.trim()
+      : undefined;
     const message: ChatMessage = {
       id: historyMessageId(detail, i),
       role: m.role as MessageRole,
@@ -134,6 +142,8 @@ export function detailToMessages(detail: ConversationDetail): ChatMessage[] {
       ts: m.ts_ms,
       thread_id: detail.id,
       attachments: userAttachments(m.attachments),
+      ...(displayText ? { displayText } : {}),
+      ...(displayLanguage ? { displayLanguage } : {}),
     };
     const trace = m.role === "assistant" && m.trace ? replayTrace(m.trace) : null;
     if (trace) message.trace = trace;

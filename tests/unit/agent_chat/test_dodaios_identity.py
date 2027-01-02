@@ -86,11 +86,11 @@ async def test_failing_layers_never_cost_the_turn(monkeypatch):
 
 def test_the_compact_cut_keeps_the_addendum_whole():
     long_text = ("a line of soul\n" * 3000) + "\n\n" + dodaios_harness.SYSTEM_PREAMBLE
-    # A budget above the addendum's own length (about 7,700 characters), far
+    # A budget above the addendum's own length (about 8,300 characters), far
     # below the body's: the body is what gets trimmed.
-    assert len(dodaios_harness.SYSTEM_PREAMBLE) < 7800
-    compact = dodaios_harness.compact_identity(long_text, max_chars=8000)
-    assert len(compact) <= 8100
+    assert len(dodaios_harness.SYSTEM_PREAMBLE) < 8500
+    compact = dodaios_harness.compact_identity(long_text, max_chars=8800)
+    assert len(compact) <= 8900
     assert compact.endswith(dodaios_harness.SYSTEM_PREAMBLE)
     assert "…" in compact
 
@@ -144,7 +144,7 @@ def test_claude_takes_the_identity_as_a_file_and_names_the_session(monkeypatch, 
     assert argv[argv.index("--append-system-prompt-file") + 1] == str(tmp_path / "id.md")
     assert "--append-system-prompt" not in argv
     config = argv[argv.index("--mcp-config") + 1]
-    assert dodaios_harness.HEADER_NAME in config and "sess-1" in config
+    assert "--session" in config and "sess-1" in config
     assert plan.stdin_text and "FULL IDENTITY" not in plan.stdin_text
 
 
@@ -291,7 +291,7 @@ def test_grok_with_identity_writes_a_project_mcp_config(monkeypatch, tmp_path: P
     assert "https://mcp.linear.app/mcp" in config
     assert "[mcp_servers.dodaios]" in config
     assert config.count("[mcp_servers.dodaios]") == 1
-    assert "/api/control/mcp/" in config
+    assert "/api/control/assistant-tools/" in config
     assert 'bearer_token_env_var = "JARVIS_CONTROL_API_KEY"' in config
     assert "sess-1" in config
     assert plan.env["JARVIS_CONTROL_API_KEY"] == "k"
@@ -344,7 +344,7 @@ def test_agy_with_identity_drops_a_workspace_plugin(monkeypatch, tmp_path: Path)
     # The file is written whole, so one mount is all it can hold.
     assert list(payload["mcpServers"]) == ["dodaios"]
     server = payload["mcpServers"]["dodaios"]
-    assert server["serverUrl"].endswith("/api/control/mcp/")
+    assert server["serverUrl"].endswith("/api/control/assistant-tools/")
     assert server["headers"]["Authorization"] == "Bearer k"
     assert server["headers"][dodaios_harness.HEADER_NAME] == "sess-1"
 
@@ -416,8 +416,12 @@ def test_the_config_names_the_header_only_with_a_session(monkeypatch):
     runtime_refs.set_api_base_url("http://127.0.0.1:47821")
     plain = dodaios_harness.mcp_config_json() or ""
     named = dodaios_harness.mcp_config_json("sess-2") or ""
-    assert dodaios_harness.HEADER_NAME not in plain
-    assert dodaios_harness.HEADER_NAME in named and "sess-2" in named
+    assert "--session" not in plain
+    assert "--session" in named and "sess-2" in named
     assert "${JARVIS_CONTROL_API_KEY}" in named, "the key still travels by env, never in the config"
+    plain_remote = dodaios_harness.mcp_config_json(remote=True) or ""
+    named_remote = dodaios_harness.mcp_config_json("sess-2", remote=True) or ""
+    assert dodaios_harness.HEADER_NAME not in plain_remote
+    assert dodaios_harness.HEADER_NAME in named_remote and "sess-2" in named_remote
     assert not any("http_headers" in a for a in dodaios_harness.codex_config_args())
     assert any("http_headers" in a for a in dodaios_harness.codex_config_args("sess-2"))

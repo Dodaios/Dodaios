@@ -32,6 +32,14 @@ from __future__ import annotations
 import re
 from dataclasses import dataclass, field
 
+from dodaios.brain.false_save_guard import (
+    FAKE_BRACKET_TOOL_MARKER_RE,
+    FAKE_XML_TOOL_SINGLE_RE,
+    FalseSaveCheckResult,
+    ToolExecutionRecord,
+    check_false_save_reply,
+    strip_fake_tool_markers,
+)
 from dodaios.core.hangup_signal import END_CALL_SIGNAL
 from dodaios.i18n import catalog as i18n_catalog
 
@@ -763,6 +771,8 @@ def scrub_for_voice(
     new = _strip_function_call_blocks(out)
     new = ANTHROPIC_INVOKE_RE.sub("", new)
     new = GENERIC_TOOL_WRAPPER_RE.sub("", new)
+    new = FAKE_XML_TOOL_SINGLE_RE.sub("", new)
+    new = FAKE_BRACKET_TOOL_MARKER_RE.sub("", new)
     new = BASE64_DATA_URI_RE.sub("", new)
     new = LONG_BASE64_RE.sub("", new)
     new = TOOL_XML_RE.sub("", new)
@@ -935,8 +945,12 @@ def scrub_for_voice(
 
 
 __all__ = [
+    "FalseSaveCheckResult",
     "ScrubResult",
+    "ToolExecutionRecord",
+    "check_false_save_reply",
     "scrub_for_voice",
+    "strip_fake_tool_markers",
     "WHITELIST_WORDS",
     "JARGON_WORDS",
     "OPENER_BUDGET",

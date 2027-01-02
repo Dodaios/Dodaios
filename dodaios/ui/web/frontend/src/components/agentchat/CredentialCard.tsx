@@ -120,6 +120,7 @@ function OpenCard({ credential }: { credential: CredentialState }) {
   return (
     <ActionCard
       id={`credential:${credential.requestId}`}
+      cardRef={credential.requestId}
       testId="credential-card"
       state="open"
       source={{ icon: <KeyRound strokeWidth={1.75} />, label: credential.label }}
@@ -188,6 +189,7 @@ function ClosedCard({ credential }: { credential: CredentialState }) {
   return (
     <ActionCard
       id={`credential:${credential.requestId}`}
+      cardRef={credential.requestId}
       testId="credential-card"
       state={credential.status ?? ""}
       source={{ icon: <KeyRound strokeWidth={1.75} />, label: credential.label }}

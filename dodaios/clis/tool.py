@@ -63,6 +63,19 @@ def _is_help_command(parts: list[str]) -> bool:
     return len(parts) > 1 and "help" in parts[1:]
 
 
+def _windows_batch_arg_error(binary_name: str, parts: list[str]) -> str | None:
+    """Reject cmd.exe metacharacters when invoking Windows ``.cmd``/``.bat`` shims."""
+    if sys.platform != "win32" or not parts[0].lower().endswith((".cmd", ".bat")):
+        return None
+    cmd_meta = set("&|<>^%\r\n!")
+    if any(ch in cmd_meta for arg in parts[1:] for ch in arg):
+        return (
+            "Refused: unsafe cmd.exe metacharacter in argument to "
+            f"Windows batch shim '{binary_name}'."
+        )
+    return None
+
+
 class CliTool:
     def __init__(
         self,
@@ -152,6 +165,9 @@ class CliTool:
         # (gcloud, npm, vercel, ...) are exec'able under shell=False on Windows.
         # The binary-guard above already pinned parts[0] to spec.binary_name.
         parts[0] = resolve_executable(parts[0])
+        batch_error = _windows_batch_arg_error(self._spec.binary_name, parts)
+        if batch_error is not None:
+            return ToolResult(success=False, output=None, error=batch_error)
         stdout_cap = (
             MAX_HELP_STDOUT_CHARS if _is_help_command(parts) else MAX_STDOUT_CHARS
         )

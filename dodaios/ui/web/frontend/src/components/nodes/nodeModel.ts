@@ -139,6 +139,8 @@ export interface NodeCard {
   /** That refresh is running (not stopped or paused). */
   refreshing: boolean;
   every_minutes: number;
+  /** An assistant left places of it empty: it is not a finished node. */
+  unfinished?: boolean;
   /** What the person asked for, when the run recorded it; "" otherwise. */
   request: string;
   /**

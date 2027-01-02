@@ -21,6 +21,15 @@ import {
 /** Largest file read in the browser (the server takes up to 20 MB of text). */
 const MAX_FILE_BYTES = 20 * 1024 * 1024;
 
+async function toBase64(file: File): Promise<string> {
+  const bytes = new Uint8Array(await file.arrayBuffer());
+  let binary = "";
+  for (let i = 0; i < bytes.length; i += 0x8000) {
+    binary += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
+  }
+  return btoa(binary);
+}
+
 type Step = { kind: "pick" } | { kind: "reading"; name: string } | { kind: "review"; name: string; reading: ImportReading };
 
 export function ForeignImportSheet({
@@ -56,7 +65,12 @@ export function ForeignImportSheet({
     }
     setStep({ kind: "reading", name: file.name });
     try {
-      const reading = await readForeignExport(file.name, await file.text());
+      // Zipped chat exports (ChatGPT/Claude/Gemini) go up as bytes; the
+      // backend unpacks the conversation JSON inside.
+      const zipped = /\.zip$/i.test(file.name);
+      const reading = zipped
+        ? await readForeignExport(file.name, "", await toBase64(file))
+        : await readForeignExport(file.name, await file.text());
       setKeep(reading.candidates.map((row) => !row.exists));
       setStep({ kind: "review", name: file.name, reading });
     } catch (error) {

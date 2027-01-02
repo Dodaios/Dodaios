@@ -106,3 +106,23 @@ def test_the_bundle_is_checked_out_byte_for_byte_without_eol_conversion() -> Non
         check=True,
     )
     assert result.stdout.strip() == "dodaios/ui/web/dist/index.html: text: unset"
+
+
+def test_mobile_entry_html_chunks_are_reachable_and_not_orphans() -> None:
+    files = _bundle()
+    files[f"{gate.DIST}/m/index.html"] = (
+        '<script type="module" src="/assets/mobile-11111111.js"></script>'
+        '<link rel="stylesheet" href="/assets/mobile-22222222.css">'
+    )
+    files[A + "mobile-11111111.js"] = 'console.log("mobile");'
+    files[A + "mobile-22222222.css"] = "body{}"
+
+    reachable, missing = gate._walk(set(files), files.__getitem__)
+    assert not missing
+    assert A + "mobile-11111111.js" in reachable
+    assert A + "mobile-22222222.css" in reachable
+    assert gate._orphans(files, reachable) == [
+        A + "Lazy-EEEEEEEE.js",
+        A + "Old-FFFFFFFF.js",
+    ]
+

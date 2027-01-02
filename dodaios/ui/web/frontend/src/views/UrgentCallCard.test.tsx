@@ -17,10 +17,10 @@ const OFF: UrgentCallSettings = {
   phone_number: "",
 };
 
-it("ships off and turns on only by the owner's switch", () => {
+it("ships off, hides detail controls while off, and turns on only by the owner's switch", () => {
   const save = vi.fn();
   render(<UrgentCallCard value={OFF} saving={false} onSave={save} />);
-  expect((screen.getByTestId("notify-urgent-event-approval") as HTMLButtonElement).disabled).toBe(true);
+  expect(screen.queryByTestId("notify-urgent-event-approval")).toBeNull();
   fireEvent.click(screen.getByTestId("notify-urgent-enabled"));
   expect(save).toHaveBeenCalledWith({ urgent_call: { enabled: true } });
 });

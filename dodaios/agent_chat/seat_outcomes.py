@@ -60,35 +60,53 @@ def notice_payload(
     }
 
 
-def observe_turn_finished(service: Any, session_id: str, event: dict[str, Any]) -> None:
+def observe_turn_finished(
+    service: Any,
+    session_id: str,
+    event: dict[str, Any],
+    *,
+    loop: asyncio.AbstractEventLoop | None = None,
+) -> None:
     """Report one finished turn. Never raises into the chat."""
     try:
-        _observe(service, session_id, event)
+        _observe(service, session_id, event, loop)
     except Exception:  # noqa: BLE001 — a health record must never cost the turn it describes
         log.debug("seat outcomes: could not record %s", session_id, exc_info=True)
 
 
-def _observe(service: Any, session_id: str, event: dict[str, Any]) -> None:
+def _observe(
+    service: Any, session_id: str, event: dict[str, Any], loop: asyncio.AbstractEventLoop | None
+) -> None:
     payload = event.get("payload") or {}
     if str(payload.get("status") or "") == "cancelled":
         return
     session = service.store.get_session(session_id)
     if session is None or not session.provider:
         return
+    from dodaios.agent_chat.catalog import ACCESS_ACCOUNTS
+
+    provider = str(payload.get("provider") or session.provider)
+    model = str(payload.get("model") or session.model)
+    account = str(session.account_id or "")
+    if account in ACCESS_ACCOUNTS:
+        account = ""
     health = sh.get_seat_health()
     error = payload.get("error")
     if not (isinstance(error, str) and error.strip()):
-        health.record_success(session.provider, session.account_id, model=session.model)
+        health.record_success(provider, account, model=model)
         return
-    failure = health.record_failure(
-        session.provider, session.account_id, error, model=session.model
-    )
+    failure = health.record_failure(provider, account, error, model=model)
     if failure.notify and session_id.startswith("society:"):
+        if loop is not None:
+            loop.call_soon_threadsafe(
+                lambda: asyncio.create_task(_post_notice(session_id, provider, failure))
+            )
+            return
         try:
             loop = asyncio.get_running_loop()
         except RuntimeError:  # no running loop (sync caller): the record holds the facts
             return
-        loop.create_task(_post_notice(session_id, session.provider, failure))
+        loop.create_task(_post_notice(session_id, provider, failure))
 
 
 async def _post_notice(session_id: str, provider: str, failure: sh.SeatFailure) -> None:

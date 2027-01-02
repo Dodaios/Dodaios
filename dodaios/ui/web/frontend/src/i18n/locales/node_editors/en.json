@@ -213,7 +213,7 @@
         "retry": "Try again"
       },
       "conflict": {
-        "message": "{assistant} changed this node while you were editing. Which version do you want to keep?",
+        "message": "{name} changed this node while you were editing. Which version do you want to keep?",
         "theirs": "Take theirs",
         "mine": "Keep mine"
       },
@@ -968,7 +968,7 @@
           "toggle": "Speaker notes"
         },
         "live": {
-          "working_on": "{name} is working on slide {n}"
+          "working_on": "{author} is working on slide {n}"
         },
         "strip": {
           "label": "Slides",

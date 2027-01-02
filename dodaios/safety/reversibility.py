@@ -70,6 +70,7 @@ _DECLARED: Final[dict[str, dict[str, str]]] = {
         "*": "reversible",
     },
     "slack": {"post_message": "irreversible", "*": "reversible"},
+    "backtest": {"*": "reversible"},
     "remember": {"*": "reversible"},
     "search_web": {"*": "reversible"},
     "call_contact": {"*": "irreversible"},

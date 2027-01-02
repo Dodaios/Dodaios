@@ -108,16 +108,7 @@ class PetManifest:
         every fallback chain ends at ``idle``, which a valid manifest always
         has. Raises ``KeyError`` for a name outside ``PET_STATES``.
         """
-        if state not in PET_STATES:
-            raise KeyError(f"unknown pet state {state!r}")
-        resolved = state
-        seen: set[str] = set()
-        while resolved not in self.animations:
-            seen.add(resolved)
-            resolved = STATE_FALLBACKS.get(resolved, "idle")
-            if resolved in seen:  # defensive: a cyclic table must not hang
-                resolved = "idle"
-                break
+        resolved = resolve_state(state, self.animations)
         return resolved, self.animations[resolved]
 
     def to_json(self) -> dict:
@@ -139,6 +130,43 @@ class PetManifest:
             out["acts_sheet"] = self.acts_sheet
             out["acts"] = {name: spec_json(spec) for name, spec in self.acts.items()}
         return out
+
+
+def resolve_state(state: str, declared: Mapping[str, object]) -> str:
+    """The state whose entry ``state`` uses: itself, or the first declared fallback.
+
+    Every chain ends at ``idle``, which a valid manifest always declares.
+    Raises ``KeyError`` for a name outside ``PET_STATES``.
+    """
+    if state not in PET_STATES:
+        raise KeyError(f"unknown pet state {state!r}")
+    resolved = state
+    seen: set[str] = set()
+    while resolved not in declared:
+        seen.add(resolved)
+        resolved = STATE_FALLBACKS.get(resolved, "idle")
+        if resolved in seen:  # defensive: a cyclic table must not hang
+            return "idle"
+    return resolved
+
+
+def parse_label(data: Mapping) -> tuple[str, str]:
+    """A pet's ``name`` and ``description``, trimmed and within their limits."""
+    name = data.get("name")
+    if not isinstance(name, str) or not name.strip():
+        raise PetManifestError("The pet needs a name.")
+    name = name.strip()
+    if len(name) > MAX_NAME_CHARS:
+        raise PetManifestError(f"The name is longer than {MAX_NAME_CHARS} characters.")
+    description = data.get("description", "")
+    if not isinstance(description, str):
+        raise PetManifestError("The description must be text.")
+    description = description.strip()
+    if len(description) > MAX_DESCRIPTION_CHARS:
+        raise PetManifestError(
+            f"The description is longer than {MAX_DESCRIPTION_CHARS} characters."
+        )
+    return name, description
 
 
 def spec_json(spec: AnimationSpec) -> dict:
@@ -222,21 +250,7 @@ def parse_manifest(data: object, *, builtin: bool) -> PetManifest:
     elif not USER_ID_RE.match(pet_id):
         raise PetManifestError("A user pet id is 'u' followed by 16 hex digits.")
 
-    name = data.get("name")
-    if not isinstance(name, str) or not name.strip():
-        raise PetManifestError("The pet needs a name.")
-    name = name.strip()
-    if len(name) > MAX_NAME_CHARS:
-        raise PetManifestError(f"The name is longer than {MAX_NAME_CHARS} characters.")
-
-    description = data.get("description", "")
-    if not isinstance(description, str):
-        raise PetManifestError("The description must be text.")
-    description = description.strip()
-    if len(description) > MAX_DESCRIPTION_CHARS:
-        raise PetManifestError(
-            f"The description is longer than {MAX_DESCRIPTION_CHARS} characters."
-        )
+    name, description = parse_label(data)
 
     frame_size = data.get("frame_size")
     if (

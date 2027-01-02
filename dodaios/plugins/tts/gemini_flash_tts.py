@@ -322,15 +322,19 @@ class GeminiFlashTTS:
         # 2026-06-19 voice forensic). ``None``/empty leaves it unpinned =
         # auto-detect = the historical behaviour, so a path that omits it never
         # regresses.
+        clean_lang = (language_code or "").strip()
+        if clean_lang.lower() in ("", "auto", "automatic", "unknown", "und"):
+            clean_lang_opt: str | None = None
+        else:
+            clean_lang_opt = clean_lang
         return types.GenerateContentConfig(
             response_modalities=["AUDIO"],
             speech_config=types.SpeechConfig(
                 voice_config=types.VoiceConfig(
                     prebuilt_voice_config=types.PrebuiltVoiceConfig(voice_name=voice)
                 ),
-                # ``or None``: an empty string (a misconfigured resolver) means
-                # "unset" just like None — both leave the model on auto-detect.
-                language_code=language_code or None,
+                # ``None`` leaves the model on auto-detect.
+                language_code=clean_lang_opt,
             ),
             seed=self._seed,
             temperature=self._temperature,

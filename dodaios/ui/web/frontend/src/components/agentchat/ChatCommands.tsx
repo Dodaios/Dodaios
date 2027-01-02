@@ -1,8 +1,8 @@
-import { useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent, type RefObject } from "react";
-import { createPortal } from "react-dom";
+import { useEffect, useMemo, useRef, useState, type KeyboardEvent, type RefObject } from "react";
+import { ComposerMenu, CommandMark, MenuHeading, MenuLine } from "./ComposerMenu";
 import { Loader2, Pause, Play, X } from "lucide-react";
 import { useT } from "@/i18n";
-import { cn } from "@/lib/utils";
+import { revealChatMessage } from "@/lib/revealChatMessage";
 import { createAgentChatSession, freshStartLead, type ChatAttachment } from "@/lib/agentChatApi";
 import { CHAT_COMMAND_NAMES, fetchChatCommands, isStopWord, parseChatCommand, runChatCommand,
   type ChatCommand, type ChatCommandName, type ChatCommandResult, type ChatControlState, type ChatSearchHit } from "@/lib/chatControlApi";
@@ -25,7 +25,7 @@ function atWork(timeline: Timeline): boolean {
 export function useChatCommands({ value, setValue, onModel, onClear, agentId = "jarvis", attachments = [], attachmentsBusy = false, onAttachmentsSent }: Options) {
   const t = useT();
   const localeValue = t("slash.locale");
-  const locale = ["en", "de", "es", "pt"].includes(localeValue) ? localeValue : "en";
+  const locale = ["en", "de", "es", "pt", "zh"].includes(localeValue) ? localeValue : "en";
   const store = useAgentChatApi();
   const sid = useAgentChat((s) => s.activeSessionId);
   const surface = useAgentChat((s) => s.surface);
@@ -177,7 +177,11 @@ export function useChatCommands({ value, setValue, onModel, onClear, agentId = "
   function reveal(hit: ChatSearchHit) {
     restoreTranscriptView(hit.session_id);
     setPanel(null);
-    requestAnimationFrame(() => document.querySelector(`[data-chat-item="${CSS.escape(hit.item_id)}"], [data-message-id="${CSS.escape(hit.item_id)}"], [data-turn-id="${CSS.escape(hit.item_id)}"]`)?.scrollIntoView({ block: "center" }));
+    requestAnimationFrame(() => {
+      const id = CSS.escape(hit.item_id);
+      const row = document.querySelector(`[data-chat-item="${id}"], [data-message-id="${id}"], [data-turn-id="${id}"]`);
+      if (row) revealChatMessage(row, "auto");
+    });
   }
   return { enabled, open, matches, activeIndex, setActiveIndex, select, execute, onKeyDown,
     // The stop word counts as a command, so it can be sent whatever state
@@ -188,33 +192,10 @@ export function useChatCommands({ value, setValue, onModel, onClear, agentId = "
 
 export function ChatCommandPanel({ control, anchorRef }: { control: ReturnType<typeof useChatCommands>; anchorRef: RefObject<HTMLElement | null> }) {
   const t = useT();
-  const list = useRef<HTMLDivElement>(null);
-  const [position, setPosition] = useState<CSSProperties | null>(null);
-  useLayoutEffect(() => {
-    if (!control.open) return;
-    const measure = () => {
-      const anchor = anchorRef.current;
-      if (!anchor) return;
-      const rect = anchor.getBoundingClientRect();
-      const width = Math.min(Math.max(rect.width, 320), window.innerWidth - 16);
-      setPosition({
-        left: Math.min(Math.max(8, rect.left), Math.max(8, window.innerWidth - width - 8)),
-        bottom: window.innerHeight - rect.top + 6,
-        width,
-        maxHeight: Math.max(120, Math.min(340, rect.top - 14)),
-      });
-    };
-    measure();
-    window.addEventListener("scroll", measure, true);
-    window.addEventListener("resize", measure);
-    return () => {
-      window.removeEventListener("scroll", measure, true);
-      window.removeEventListener("resize", measure);
-    };
-  }, [control.open, anchorRef, control.matches.length]);
-  useEffect(() => { list.current?.querySelector<HTMLElement>('[aria-selected="true"]')?.scrollIntoView?.({ block: "nearest" }); }, [control.activeIndex, control.open]);
   if (!control.enabled) return null;
   const goal = control.state?.goal;
+  const selected = control.matches[control.activeIndex];
+  const example = selected?.available && selected.example !== "/" + selected.name ? selected.example : undefined;
   return <div className="relative text-xs" data-testid="chat-commands">
     {control.state?.mode === "plan" ? <div className="mb-2 rounded-md border border-border bg-secondary px-3 py-2">{t("slash.plan_active")}</div> : null}
     {/* Build is the ordinary mode: only Plan, the exception, gets a banner. */}
@@ -239,14 +220,20 @@ export function ChatCommandPanel({ control, anchorRef }: { control: ReturnType<t
         <span className="text-muted-foreground">#{hit.seq}</span> <span className="whitespace-pre-wrap">{hit.text}</span></button>) : <p>{t("slash.no_matches")}</p> : null}
     </section> : null}
     {control.result?.data.result ? <p className="mb-2 text-muted-foreground" role="status">{t("slash.command_done")}: /{control.result.command}</p> : null}
-    {control.open && position ? createPortal(<div ref={list} role="listbox" aria-label={t("slash.help")} data-combobox-panel="" data-testid="slash-command-picker" style={position}
-      className="pointer-events-auto fixed z-[70] overflow-y-auto rounded-xl border border-border-strong bg-popover p-1 text-xs text-foreground shadow-float">
-      {control.matches.map((row, index) => <button key={row.name} role="option" aria-selected={index === control.activeIndex} aria-disabled={!row.available}
-        onMouseEnter={() => control.setActiveIndex(index)} onMouseDown={(e) => e.preventDefault()} onClick={() => control.select(row)}
-        className={cn("block w-full rounded-lg px-3 py-2 text-left", index === control.activeIndex && "bg-secondary", !row.available && "opacity-50")}>
-        <span className="font-medium">/{row.name}</span><span className="ml-3 text-muted-foreground">{t(`slash.commands.${row.name}`)}</span>
-        <span className="mt-0.5 block text-xs text-muted-foreground">{row.available ? row.example : row.reason}</span>
-      </button>)}
-    </div>, anchorRef.current?.closest<HTMLElement>('[role="dialog"]') ?? document.body) : null}
+    {control.open && <ComposerMenu anchorRef={anchorRef} trigger="/" label={t("slash.help")}
+      activeIndex={control.activeIndex} testId="slash-command-picker" usage={example}>
+      <MenuHeading>{t("agent_chat.typeahead_group_cli")}</MenuHeading>
+      {control.matches.map((row, index) => {
+        const hint = t(`slash.commands.${row.name}`);
+        return <button key={row.name} type="button" role="option" className="composer-menu-row"
+          aria-selected={index === control.activeIndex} aria-disabled={!row.available}
+          title={row.available ? row.example : row.reason}
+          onMouseMove={() => { if (index !== control.activeIndex) control.setActiveIndex(index); }}
+          onClick={() => control.select(row)}>
+          <MenuLine icon={<CommandMark name={row.name} />} name={"/" + row.name}
+            hint={row.available ? hint : row.reason || hint} />
+        </button>;
+      })}
+    </ComposerMenu>}
   </div>;
 }

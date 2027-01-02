@@ -1,0 +1,865 @@
+{
+  "home_lights": {
+    "on": "照明をつけました。",
+    "off": "照明を消しました。",
+    "accepted": "コマンドは受け付けられましたが、照明の状態は確認できませんでした。",
+    "failed": "照明を操作できませんでした。プラグインで Home Assistant の接続を確認してください。",
+    "timeout": "Home Assistant が時間内に応答しませんでした。照明の状態が変わった可能性があります。コマンドは再送信していません。",
+    "not_connected": "照明のショートカットを使うには、プラグインで Home Assistant に接続してください。",
+    "blocked": "照明のショートカットは許可されていません。設定とチャットの権限を確認してください。",
+    "unconfirmed": "Home Assistant は指定された照明の状態を確認できませんでした。"
+  },
+  "google_voice": {
+    "sign_in": "Antigravity で個人の Google アカウントに再度サインインしてから、もう一度お試しください。",
+    "plan_required": "このアカウントには対象となる個人向け Google AI サブスクリプションがありません。",
+    "quota_exhausted": "プランに含まれる Gemini の利用枠を使い切りました。リセットされるまでお待ちください。",
+    "unavailable": "Antigravity で音声を開始できませんでした。公式クライアントで音声の利用可否、マイク、スピーカーを確認してください。",
+    "update_cli": "ライブ音声とセッション設定に対応したバージョンの Antigravity CLI に更新してください。",
+    "missing_cli": "サブスクリプション音声を使うには、このコンピューターに Antigravity CLI をインストールしてください。",
+    "audio_unavailable": "Antigravity にはこのコンピューター上のマイクとスピーカーが必要です。",
+    "local_only": "マイクとスピーカーが接続されているコンピューターで Dodaios を開いてください。",
+    "busy": "別の Antigravity 通話がすでに開いています。",
+    "tools_unavailable": "Dodaios のツールはまだ起動中です。少し待ってからもう一度発信してください。",
+    "greeting": "こんにちは、{assistant} です。ご用件は何でしょうか？"
+  },
+  "brain": {
+    "cli_failure": {
+      "cause": "コマンドが失敗しました: {cause}",
+      "code": "コマンドが終了コード {code} で失敗しました。",
+      "bare": "コマンドが失敗しました。"
+    },
+    "nothing_found": "それについては何も見つかりませんでした。",
+    "navigation_ack": "{label} を開きます。",
+    "evidence_unfulfilled": "今すぐ取得できませんでした — ツール呼び出しが通りませんでした。もう一度おっしゃっていただければ再試行します。",
+    "evidence_domain_labels": {
+      "calendar": "カレンダー",
+      "email": "受信トレイ",
+      "tasks": "タスク",
+      "repos": "リポジトリ",
+      "deployments": "デプロイ",
+      "cloud": "クラウド請求",
+      "activity": "アクティビティ履歴"
+    },
+    "evidence_unfulfilled_domain": "今すぐ {label} を取得できませんでした — アクセスが通りませんでした。もう一度おっしゃっていただければ再試行します。",
+    "action_unfulfilled": {
+      "society_propose_change": "ルーティンは作成されませんでした。保存処理が実行されませんでした。",
+      "society-create-routine": "ルーティンは作成されませんでした。保存処理が実行されませんでした。",
+      "contact-upsert": "その連絡先はまだ保存できていません — もう一度詳細を教えていただければ追加します。",
+      "wiki-ingest": "まだ Wiki に記録できていません — もう一度おっしゃっていただければ書き留めます。",
+      "run_shell": "まだ実行できていません — コマンドが走りませんでした。もう一度おっしゃっていただければすぐ実行します。"
+    },
+    "lang_switch_confirm_session": "このセッションでは日本語で返答します — 永続的な保存はできませんでした。",
+    "subagent_switch_confirm": "完了しました — 次のミッションからサブエージェントは {p} で動作します。",
+    "subagent_switch_fail": {
+      "missing_credential": "{p} が接続されていません — 先に設定してから切り替えます。",
+      "other": "サブエージェントを {p} に切り替えられませんでした。"
+    },
+    "provider_switch_confirm": "完了しました — メインブレインは {p} で動作します。",
+    "provider_switch_fail": {
+      "missing_credential": "{p} が設定されていません — 先にキーを追加してから切り替えます。",
+      "subagent_only": "{p} はサブエージェント専用で、メインブレインとしては使えません。",
+      "other": "メインブレインを {p} に切り替えられませんでした。"
+    },
+    "cancel_confirm": "完了しました — 実行中のタスク {n} 件を停止しました。",
+    "cancel_none": "停止する実行中のタスクはありませんでした。",
+    "depth_confirm": {
+      "deep": "了解しました — これからはより深く考えます。",
+      "fast": "了解しました — これからはより素早く応答します。"
+    },
+    "provider_down": [
+      "申し訳ありません、今すぐ言語モデルに接続できません。少々お待ちください。",
+      "ただいま言語モデルを利用できません。まもなく再試行します。",
+      "今すぐ応答できません — モデルへの接続に失敗しています。少しお待ちください。"
+    ],
+    "provider_down_cause": {
+      "missing_key": "申し訳ありません — 現在、言語モデルの API キーが設定されていません。サイドバーの API キーを開いて追加していただければ、すぐに続けられます。",
+      "bad_key": "申し訳ありません — 保存されている API キーが拒否されました。無効または期限切れのようです。サイドバーの API キーから差し替えてください。",
+      "account_blocked": "申し訳ありません — 言語モデルのアカウントが現在ブロックされています。クレジット切れか上限到達の可能性があります。プロバイダーのアカウントをご確認ください。",
+      "rate_limit": "申し訳ありません — リクエストが多すぎるためプロバイダーから制限されています。少し待ってからもう一度お尋ねください。",
+      "invalid_model": "申し訳ありません — 設定されたモデルがプロバイダーに受け付けられません。設定でモデルの選択を確認してください。",
+      "context_overflow": "申し訳ありません — このリクエストは設定されたモデルには大きすぎます（コンテキストウィンドウが不足しています）。より大きなコンテキストのモデルを選ぶか、新しいチャットを始めてください。",
+      "local_context": "申し訳ありません — ローカルモデルのコンテキストウィンドウがこのリクエストには小さすぎます。ローカルモデルサーバーでコンテキスト長を引き上げてモデルを再読み込みしてください（ローカルモデル内のモデルは Tune を使用）。必要なサイズはログに記録されています。",
+      "unreachable": "申し訳ありません — 現在プロバイダーに接続できません。ネットワークまたはプロバイダー側の問題の可能性があります。少し待ってから再試行してください。",
+      "vision_unsupported": "申し訳ありません — 現在接続されているアシスタントはいずれも画像を検査できません。キーはありますがビジョン機能がありません。API キーからビジョン対応プロバイダーを選択してください。"
+    },
+    "mid_answer_error": "手順は実行しましたが、回答の作成中に問題が発生しました。少し待ってからもう一度お尋ねください。",
+    "action_failed": "操作は認識しましたが、実行できませんでした。",
+    "lang_switch_confirm": "完了しました — これからは日本語で返答します。",
+    "lang_switch_confirm_auto": "完了しました — これからはお使いの言語に合わせて返答します。",
+    "ack": {
+      "final_markers": "完了しました。",
+      "generic_ack": [
+        "はい、少々お待ちください。",
+        "ちょっとお待ちください。",
+        "了解です、少しお待ちください。",
+        "少々お待ちください、処理中です。",
+        "わかりました、そのままお待ちください。"
+      ],
+      "shell_ack": [
+        "少々お待ちください、確認します。",
+        "少し見てみます。",
+        "今確認しています。",
+        "確認するので少しお待ちください。",
+        "ざっと確認しています。"
+      ],
+      "cli_service_ack": [
+        "{service} をざっと確認しています。",
+        "少々お待ちください、{service} を確認しています。",
+        "{service} から取得してみます。",
+        "今 {service} を確認しています。",
+        "{service} の中を少し見ています。"
+      ],
+      "harness_ack": [
+        "了解しました、取りかかります。",
+        "わかりました、引き受けます。",
+        "承知しました、作業中です。",
+        "はい、今取りかかっています。",
+        "もちろん、少々お待ちください。"
+      ],
+      "search_topic_ack": [
+        "はい、{topic} を調べています。",
+        "{topic} を手早く検索しています。",
+        "少々お待ちください、{topic} を掘り下げています。",
+        "{topic} について何が見つかるか見てみます。"
+      ],
+      "search_generic_ack": [
+        "はい、調査しています。",
+        "調べてみます。",
+        "少々お待ちください、探しています。",
+        "情報を集めるので少しお待ちください。"
+      ],
+      "multi_spawn_ack": [
+        "はい、{n} 件のタスクを並列実行しています。",
+        "{n} 件のジョブを同時に進めています。",
+        "{n} 件を並列で処理中です。"
+      ],
+      "open_app_ack": [
+        "はい、{app} を開きます。",
+        "少々お待ちください、{app} を起動します。",
+        "{app} を開始しています。"
+      ],
+      "run_skill_ack": [
+        "はい、{skill} を実行します。",
+        "少々お待ちください、{skill} を開始します。",
+        "今 {skill} を動かしています。"
+      ],
+      "gmail_read_ack": [
+        "はい、メールを確認しています。",
+        "少々お待ちください、受信トレイを開いています。",
+        "メールをざっと確認しています。",
+        "受信トレイをのぞいています。"
+      ],
+      "calendar_ack": [
+        "はい、カレンダーを確認しています。",
+        "少々お待ちください、予定を見ています。",
+        "予定を確認してみます。",
+        "カレンダーをざっと見ています。"
+      ],
+      "remember_ack": [
+        "はい、メモしておきます。",
+        "了解しました、覚えておきます。",
+        "書き留めておきます。"
+      ],
+      "verify_ack": [
+        "はい、確認しています。",
+        "少々お待ちください、テストしています。",
+        "検証してみます。"
+      ],
+      "server_ack": [
+        "はい、サーバーを起動しています。",
+        "少々お待ちください、サーバーを立ち上げています。",
+        "サーバーを起動中です。"
+      ],
+      "set_config_ack": [
+        "はい、更新しています。",
+        "少々お待ちください、変更しています。",
+        "今調整しています。"
+      ]
+    },
+    "action_honesty": {
+      "action_not_started_phrases": "その操作はまだ開始していないため、結果がありません。もう一度お申し付けください。"
+    },
+    "local_action_gate": {
+      "unsupported_response": "それはまだ実行できません。対応する登録済みツールがありません。どの MCP や連携で処理すべきか教えていただければ学習できます。"
+    },
+    "unsupported_intent": "それはまだ実行できません。対応する登録済みツールがありません。どの MCP や連携で処理すべきか教えていただければ学習できます。",
+    "lang_switch_confirm_auto_session": "このセッションでは自動的に言語を合わせます — 永続的な保存はできませんでした。",
+    "lang_switch_confirm_named": "完了しました — これからは {language} で返答します。",
+    "lang_switch_confirm_named_session": "このセッションでは {language} で返答します — 永続的な保存はできませんでした。"
+  },
+  "tool_loop": {
+    "anti_silence": "今はそれを実行できません — 適切なツールが見つかりません。",
+    "meta_debug_ack": "承知しました。具体的にどこをどう変えるべきでしたか？"
+  },
+  "output_filter": {
+    "fallback": "エラーが発生しました。"
+  },
+  "speech": {
+    "erase_voice": [
+      "私の声を消して",
+      "私の声を削除して",
+      "私の声を忘れて",
+      "私の声紋を削除して"
+    ],
+    "brain_unavailable": "申し訳ありません — 現在どの言語モデルにも接続できません。プロバイダーにクレジットが残っているかご確認ください。",
+    "stt_unavailable": "すみません、聞き取れませんでした。もう一度おっしゃっていただけますか？",
+    "realtime_unavailable": "現在音声を開始できません。準備完了のリアルタイム音声プロバイダーがありません。API キーで音声プロバイダーを確認してください。",
+    "timeout_tool_stall": "時間内に回答を得られませんでした。待機していたツールが応答しませんでした。",
+    "timeout_no_answer": "今すぐそれを調べられませんでした。",
+    "provider_refused": {
+      "plan": "お使いの {provider} アカウントの現在のプランでは、この音声接続を利用できません。",
+      "key": "音声用の {provider} キーが拒否されました。音声設定で確認してください。",
+      "credit": "{provider} 音声のクレジットが使い切られています。プロバイダーでチャージすると再び利用できます。",
+      "busy": "{provider} 音声が現在混雑しており、通話を拒否しました。",
+      "unreachable": "{provider} 音声に接続できませんでした。",
+      "rejected": "{provider} が音声設定を拒否しました。音声設定で声とモデルを確認してください。",
+      "continued_realtime": "別の音声接続でこの通話を続けています。",
+      "ended": "現在この通話を続けられません。"
+    },
+    "brief": {
+      "today": "今日: {items}。",
+      "item_at": "{time} に {text}",
+      "more": "ほか {count} 件。",
+      "open": "未完了: {items}。",
+      "nothing": "把握している限り、今日の予定はありません。"
+    },
+    "ritual": {
+      "started": "取りかかります。",
+      "pending": "取りかかります。残りも順次進めます。"
+    }
+  },
+  "missions": {
+    "announcer": {
+      "failed_prefix": "ミッションが失敗しました。",
+      "reason_label": "理由",
+      "cancelled": "ミッションがキャンセルされました。",
+      "timed_out": "ミッションがタイムアウトしました。"
+    },
+    "readback": {
+      "failure_reason": {
+        "critic_loop_exhausted": "3 回の試行では不十分でした。",
+        "critic_rejected": "レビュー基準を満たせませんでした。",
+        "task_error": "ワーカーが中断しました。",
+        "attempts_timed_out": "制限時間に達しました。",
+        "review_time_budget_exhausted": "レビューの時間上限に達しました。途中までの出力を利用できます。",
+        "budget_exceeded": "コスト上限に達しました。",
+        "decompose_failed": "タスクを分解できませんでした。",
+        "crash_recovery": "古いミッションをクリーンアップしました。",
+        "interrupted": "実行中のミッションが中断されました。途中までの結果を利用できます。",
+        "empty_diff": "ファイルは書き込まれませんでした。",
+        "critic_unavailable": "レビュアーがクラッシュしました。作業内容はワークツリーに保存されています。",
+        "worktree_setup_failed": "ワークスペースを作成できませんでした。",
+        "checkpoint_missing": "保存された進捗が見つからないため、続行できません。",
+        "git_missing": "{agents} には git がインストールされ PATH に通っている必要があります。",
+        "git_not_a_repository": "{agents} には git チェックアウトが必要です（ZIP ダウンロードではなく git インストーラーで導入してください）。",
+        "source_checkout_unavailable": "この {agent} タスクにはソースチェックアウトが必要ですが、この環境では利用できません。",
+        "provider_auth": "AI プロバイダーのサインインが無効または期限切れです。",
+        "provider_quota": "AI プロバイダーの利用枠を使い切りました。",
+        "provider_unreachable": "AI プロバイダーに現在接続できません。",
+        "worker_timeout": "ワーカーが制限時間に達しました。"
+      },
+      "empty_summary": "タスクが完了しました。",
+      "unknown_reason": "不明なエラー",
+      "no_tool_call": "実行できませんでした — ツール呼び出しが行われませんでした。",
+      "capacity_wait_phrases": {
+        "provider_quota": "{provider} の利用枠は現在使い切られています。",
+        "provider_auth": "{provider} のサインイン有効期限が切れています。",
+        "provider_unavailable": "{provider} は現在利用できません。",
+        "paid_cap_reached": "このミッションでの {provider} のコスト上限に達しました。",
+        "paid_daily_cap_reached": "{provider} の自動利用の 1 日あたり上限に達しました。",
+        "paid_consent_revoked": "{provider} の自動利用がオフにされました。",
+        "saved": "ここまでの進捗は保存されました。",
+        "progress": "{total} ステップ中 {done} 完了、残り {open}。",
+        "progress_single": "タスク自体はまだ未完了です。",
+        "file": "1 件のファイルを保存しました。",
+        "files": "{files} 件のファイルを保存しました。",
+        "wait": "利用枠が回復するまでミッションは待機しています。",
+        "wait_auth": "再サインインされるまでミッションは待機しています。",
+        "paid": "有料 API の利用は Nodes での明示的な承認がある場合のみ行われます。"
+      },
+      "provider_fallback_name": "AI プロバイダー",
+      "default_target": "この操作"
+    },
+    "deliverable": {
+      "deliverable_templates": {
+        "one": "完了しました。{name} をアーティファクトとして保存しました。",
+        "few": "完了しました。{count} 件のファイルをアーティファクトとして保存しました: {joined}。",
+        "many": "完了しました。{count} 件のファイルをアーティファクトとして保存しました。"
+      },
+      "mission_completed_phrases": "ミッションが完了しました。",
+      "delivered_templates": {
+        "one": "完了しました。{name} をアーティファクトとして保存しました。",
+        "few": "完了しました。{count} 件のファイルをアーティファクトとして保存しました: {joined}。",
+        "many": "完了しました。{count} 件のファイルをアーティファクトとして保存しました。"
+      }
+    }
+  },
+  "realtime": {
+    "reply_missing": "お声は聞こえましたが、返答がまだ始まっていません。通話は開いたままですので、続けるようおっしゃってください。",
+    "local_output_failure": "今すぐ再生できませんでした。スピーカーが見つかりません。",
+    "output_language_failure": "今すぐ日本語で安全な回答を生成できませんでした。",
+    "handshake_failure": {
+      "timeout": "音声接続が時間内に確立されなかったため停止しました。",
+      "unavailable": "今すぐ音声接続を確立できませんでした。",
+      "rate_limited": "現在音声接続が混雑しています。少し待ってから再試行してください。",
+      "no_credits": "音声接続のクレジットが使い切られています。プロバイダーでチャージすると再び利用できます。",
+      "not_offered": "お使いのアカウントでは現在この音声接続を利用できません。プランを確認するか別のアカウントを選択してください。",
+      "dropped": "音声接続が切断されました。"
+    },
+    "public_fact_uncertainty": "今すぐ公開ソースで確実に裏付けることができませんでした。",
+    "delegate_bridge_texts": [
+      "まだ作業中です。",
+      "少々お待ちください、もう少しです。",
+      "引き続き進めています、少しお待ちください。",
+      "そのままお待ちください、少し時間がかかっています。"
+    ],
+    "interrupt_ack_texts": [
+      "はい、停止しました。",
+      "わかりました、キャンセルします。",
+      "はい、取りやめます。"
+    ],
+    "local_voice": {
+      "refusals": {
+        "not_set_up": "このマシンではローカル音声がまだセットアップされていません。設定の「ローカル音声」カードでセットアップを実行してください。",
+        "loading": "ローカル音声はまだ読み込み中です（{percent} %）。設定の「ローカル音声」カードで進捗を確認できます。",
+        "failed": "ローカル音声を開始できませんでした。設定の「ローカル音声」カードで原因を確認できます。"
+      }
+    }
+  },
+  "self_mod": {
+    "short_error": {
+      "pre_validate": "事前チェックで値が拒否されました",
+      "reload": "再読み込みテストで新しい値が拒否されました",
+      "rollback": "ロールバック自体が失敗しました — 手動での復元が必要です",
+      "unexpected": "設定変更中に予期しないエラーが発生しました"
+    }
+  },
+  "voice": {
+    "action": {
+      "phrases": {
+        "cu_done": "完了しました。",
+        "lookup_unspoken": "情報は取得できましたが、今すぐ読み上げられませんでした。もう一度試しましょうか？",
+        "lookup_empty": "それについては何も見つかりませんでした。",
+        "cu_done_detail": "完了しました。{detail}",
+        "cu_failed": "画面上での操作がうまくいきませんでした。",
+        "cu_failed_reason": "画面上での操作がうまくいきませんでした: {error}",
+        "cu_crashed": "画面上での操作中に問題が発生しました。",
+        "cu_exit_gave_up": "画面上で試みましたが完了できませんでした。",
+        "cu_exit_no_view": "画面を正しく認識できなかったため停止しました。",
+        "cu_exit_confused": "有効な画面操作の応答を得られなかったため停止しました。",
+        "cu_exit_no_provider": "現在、画面を認識できる AI モデルがありません。設定で API キーまたはクレジットを確認してください。",
+        "cu_exit_too_many_steps": "画面上のステップ数が多すぎたため停止しました。",
+        "cu_exit_action_failed": "画面上の操作が失敗したため停止しました。",
+        "cu_exit_cancelled": "画面上の操作はキャンセルされました。",
+        "cu_exit_needs_elevation": "管理者の承認を待ちましたが応答がなかったため停止しました。",
+        "cu_blocked_permission": "停止しました。{sentence}",
+        "cu_blocked_restart_hint": "停止しました: {permission} 権限は Dodaios を終了して開き直した後に有効になる場合があります。アプリを再起動してからもう一度お試しください。",
+        "cu_blocked_unavailable": "停止しました: Dodaios はこのセッションで {permission} 権限を要求できません。",
+        "cu_blocked_waiting": "macOS が {permission} 権限について確認しているため停止しました。ダイアログに応答してからもう一度お試しください。",
+        "cu_blocked_dialog": "macOS のシステムダイアログが開いているため停止しました。ご自身で応答してからもう一度お試しください。",
+        "cu_blocked_restricted": "停止しました: 必要な権限がこの Mac でプロファイルまたはペアレンタルコントロールにより制限されています。アプリからは変更できません。",
+        "cu_blocked_generic": "macOS で Dodaios の権限が必要なため停止しました。「システム設定」の「プライバシーとセキュリティ」で許可してからもう一度お試しください。",
+        "cu_timeout": "画面上の処理に時間がかかりすぎたため（{secs} 秒超）キャンセルされました。",
+        "open_app_launched": "起動しました: {app}",
+        "open_app_launched_raised": "起動して前面に表示しました: {app}",
+        "open_app_not_found": "アプリケーション '{app}' が見つかりませんでした。",
+        "cu_not_wired": "このマシンでは画面操作がオフになっています。設定で computer_use.enabled をオンにしてから一度再起動してください。",
+        "cu_dispatch_ack": "了解です。画面上で処理し、終わったらお知らせします。",
+        "cu_awaiting_elevation": "管理者権限が必要です。セキュリティ確認を一度承認していただければ続行します。",
+        "cu_awaiting_human": "このステップはご本人の操作が必要です。サインインまたは認証を完了していただければ続行します。",
+        "cost_cooldown": "コストのクールダウン中です（1 日の予算を使い切りました）。クールダウン終了後に新しいリクエストが再開されます。",
+        "task_budget": "この会話のタスク予算を超過しました。",
+        "daily_budget": "1 日の予算を超過しました。",
+        "tool_failed": "{tool} が失敗しました。",
+        "action_failed_generic": "今すぐうまく実行できませんでした。",
+        "stale_repeat_clarify": "それについては先ほどお答えしました。具体的に何を知りたいですか？",
+        "action_failed_reason": "うまくいきませんでした: {reason}",
+        "delegate_no_brain": "このリクエストに応答したモデルがありませんでした。",
+        "delegate_no_result": "根拠のある結果を得られませんでした。",
+        "delegate_failed_internal": "内部で問題が発生したため安全に停止しました。",
+        "actions_unavailable": "今は操作を実行できませんが、会話は続けられます。",
+        "actions_not_requested": "まだ何も実行していません。何をしてほしいか教えてください。",
+        "skill_loaded_not_run": "その手順は読み込みましたが、まだ実行していません。",
+        "action_timeout": "時間がかかりすぎたため停止しました。",
+        "ws_git_none": "開いているワークスペースフォルダーがないため、確認できるリポジトリがありません。",
+        "ws_git_not_repo": "{folder} は git リポジトリではありません。",
+        "ws_git_failed": "git の状態を読み取れませんでした: {folder}。",
+        "ws_git_clean": "ブランチ {branch}: ワークスペースはクリーンです。",
+        "ws_git_dirty": "ブランチ {branch}: 変更 {modified} 件、ステージ済み {staged} 件、未追跡 {untracked} 件のファイルがあります。",
+        "ws_list_none": "開いているワークスペースはありません。",
+        "ws_list_some": "{count} 個のワークスペースが開いています: {names}。",
+        "spawn_failed_generic": "今すぐバックグラウンドヘルパーを起動できませんでした。",
+        "spawn_failed_reason": "バックグラウンドヘルパーを起動できませんでした: {reason}",
+        "spawn_no_runner": "現在タスクを開始できません。再起動してください。",
+        "artifact_building": "バックグラウンドで「{title}」を作成中です。準備ができたらお知らせします。",
+        "artifact_revising": "バックグラウンドで「{title}」を修正中です。準備ができたらお知らせします。",
+        "workflow_trigger_failed": "ルーティン {name} を開始できませんでした。次の予定時刻に再試行します。",
+        "workflow_scheduler_stalled": "スケジュールされたルーティンが現在動作していません。引き続き試行します。",
+        "workflow_step_failed": "ルーティン {name} が {step} で停止したため終了しました。",
+        "workflow_step_failed_reason": "ルーティン {name} が {step} で停止したため終了しました。理由: {reason}",
+        "workflow_step_ordinal": "ステップ {n}",
+        "workflow_unnamed": "名称未設定",
+        "wiki_saving": "今 Wiki に書き込んでいます。",
+        "wiki_saved": "Wiki に保存しました。",
+        "wiki_saved_detail": "Wiki に保存しました: {detail}。",
+        "wiki_save_failed": "Wiki への保存に失敗しました。",
+        "wiki_save_failed_reason": "Wiki への保存に失敗しました: {reason}",
+        "wiki_nothing_to_save": "Wiki に何を書けばよいか分かりませんでした。内容を含めてもう一度おっしゃってください。",
+        "ide_prompt_sent": "{terminal} に送信しました。",
+        "ide_prompt_sent_files": "{count} 件のファイルを添付して {terminal} に送信しました。",
+        "ide_prompt_sent_one_file": "{file} と一緒に {terminal} に送信しました。",
+        "ide_terminal_not_running": "{terminal} は現在実行されていません（{status}）。何も送信しませんでした。",
+        "ide_prompt_sent_many": "{names} に送信しました。",
+        "ide_prompt_sent_partial": "{names} に送信しました。{failed} には届きませんでした。",
+        "ide_prompt_sent_nobody": "{failed} に届かなかったため、何も実行されていません。",
+        "ide_prompt_typed_not_started": "{names} ではテキストが入力欄に入ったままです。",
+        "ide_names_pair": "{head} と {last}",
+        "ide_terminals_spawned_one": "{names} が開きました。",
+        "ide_terminals_spawned": "新しいターミナル {count} 個: {names}。",
+        "ide_terminals_briefing_queued": "ターミナルの準備ができ次第タスクを渡します。",
+        "ide_terminals_closed": "{count} 個のターミナルを閉じました: {names}。",
+        "ide_terminals_none_to_close": "一致する開いたターミナルがありません。",
+        "ide_terminals_spawned_capped": "{count} 個だけ開けました: {names}。",
+        "ide_terminals_open_failed": "ターミナルを開けませんでした。",
+        "ide_terminal_kind_unclear": "「{spoken}」と聞こえました。{first} と {second} のどちらですか？",
+        "ide_terminal_kind_unclear_one": "「{spoken}」と聞こえました。{first} のことですか？",
+        "ide_terminal_kind_unknown": "{name} という種類のターミナルはありません。利用可能: {available}。",
+        "ide_terminals_opened_workspace": "{folder} を開きました: {names}。",
+        "ide_terminal_clarify_one": "「{spoken}」と聞こえました。{name} のことですか？",
+        "ide_terminal_clarify_many": "「{spoken}」と聞こえました。{names} のことですか？",
+        "ide_prompt_already_delivered": "{name} は {time} にタスクを受け取り済みです。二重送信はしません。",
+        "join_or": " または ",
+        "join_and": " と ",
+        "ide_terminal_clarify_also": "「{spoken}」とも聞こえました。{names} のことですか？",
+        "ide_terminal_who_else": "{names} しか特定できませんでした。ほかに誰のことですか？",
+        "ide_terminals_nowhere": "開いているワークスペースも最近の履歴もありません。Agentic IDE でフォルダーを選択してください。"
+      },
+      "permission_cause_templates": "Dodaios には現在 {name} の権限がありません。",
+      "permission_cause_names": {
+        "microphone": "マイク",
+        "accessibility": "アクセシビリティ",
+        "screen_recording": "画面収録",
+        "input_monitoring": "入力監視",
+        "automation": "オートメーション",
+        "event_posting": "アクセシビリティ"
+      }
+    },
+    "tool_confirmation": {
+      "tool_questions": {
+        "gmail": "本当にメールを送信しますか？はい、またはいいえでお答えください。",
+        "gmail_rest": "本当にメールを送信しますか？はい、またはいいえでお答えください。",
+        "call-contact": "本当に電話をかけますか？はい、またはいいえでお答えください。"
+      },
+      "generic_question": "本当にそれを実行しますか？はい、またはいいえでお答えください。",
+      "impact_questions": {
+        "destructive": "注意してください。このコマンドはデータを削除する可能性があります（{commands}）。本当に実行しますか？はい、またはいいえでお答えください。",
+        "modify": "このコマンドはコンピューター上の内容を変更します（{commands}）。実行しますか？はい、またはいいえでお答えください。",
+        "read": "このコマンドはデータの読み取りのみを行います（{commands}）。実行しますか？はい、またはいいえでお答えください。"
+      },
+      "outcome": {
+        "done": "完了しました。",
+        "vetoed": "わかりました、そのままにしておきます。",
+        "timeout": "応答が聞こえなかったため、そのままにしておきます。",
+        "failed": "うまくいきませんでした。",
+        "unclear": "はい、またはいいえだけでお答えください。",
+        "unavailable": "ご本人の承認が必要ですが、ここで承認できる人がいないため実行しませんでした。"
+      }
+    },
+    "echo_confirmation": {
+      "value_words": {
+        "on": "オン",
+        "off": "オフ",
+        "empty": "空"
+      },
+      "echo_templates": "了解しました — {label} を {old} から {new} に切り替えます。よろしいですか？",
+      "echo_templates_sensitive": "了解しました — {label} を新しい値に変更します。よろしいですか？",
+      "outcome_words": {
+        "new_value": "新しい値",
+        "old_value": "以前の値",
+        "validation_failed": "検証に失敗しました",
+        "unknown_error": "不明なエラー"
+      },
+      "outcome_templates": {
+        "safe_applied": "了解しました — {label} は {new} になりました。",
+        "applied": "完了しました — {label} は {new} になりました。",
+        "applied_restart": "完了しました — {label} は {new} になりました。変更を反映するには Dodaios を再起動してください。",
+        "validate_failed": "変更できません — {err}。設定は {old} のままです。",
+        "rollback": "保存できなかったため以前の状態に戻しました。{err}",
+        "vetoed": "わかりました、そのままにしておきます。",
+        "timeout": "応答が聞こえなかったため中止します。設定は {old} のままです。"
+      }
+    },
+    "parked_results": {
+      "anchor_pools": [
+        "先ほどのリクエスト（{topic}）について: {result}",
+        "{topic} の件に戻ります: {result}",
+        "{topic} についての結果です: {result}"
+      ],
+      "anchor_pools_no_topic": [
+        "先ほどのリクエストについて: {result}",
+        "先ほどお尋ねの件に戻ります: {result}"
+      ]
+    },
+    "config_readback": {
+      "phrases": {
+        "applied": "完了しました — {label} は {value} になりました。",
+        "applied_restart": "完了しました — {label} は {value} になりました。反映するには一度 Dodaios を再起動してください。",
+        "refused": "それは音声では変更しません — 設定画面から意図的に行ってください。",
+        "unknown_setting": "それは私が変更できる設定ではありません。",
+        "invalid_value": "その値は使えません — 設定は変更されません。",
+        "rollback": "保存できなかったため、以前の状態に戻しました。"
+      }
+    }
+  },
+  "tools": {
+    "delegate": {
+      "ack": "{name} が対応中です。完了したらお知らせします。",
+      "quiet_ack": "{name} が対応中です。",
+      "error_ack": "{name} が対応中です。問題があれば報告します。",
+      "queued": "{name} へのタスクを記録しました。開始はまだ確認されていません。",
+      "no_agent": "{target} という名前のエージェントは分かりません。",
+      "ask_agent": "{names} のことですか？",
+      "or": " または ",
+      "available": "利用可能なエージェント: {names}。",
+      "no_fit": "このタスクに適したエージェントがいません。",
+      "refused": "{name} は現在それを引き受けられません: {reason}。",
+      "not_ready": "エージェントの準備がまだできていません。",
+      "status_idle": "{name} は現在待機中です。",
+      "status_working": "{name} が作業中: {text}",
+      "status_last": "{name}: 直近の {kind}、{text}",
+      "roster": "あなたのエージェント: {names}。",
+      "empty_roster": "チームエージェントはまだいません。"
+    },
+    "dispatch_review": {
+      "voice_holding_phrases": "そのタスクに少し取りかかります。",
+      "voice_outcome_templates": {
+        "success": "完了しました — {summary}",
+        "cap_fired": "最善の結果ですが、1 点注意点があります: {top_issue}",
+        "fail": "このままでは動作しません — {summary}",
+        "precheck_fail": "タスクが短すぎるか不明確です — もう少し文脈を添えて再試行してください。"
+      },
+      "voice_fallback_fillers": {
+        "success": "完了",
+        "cap_fired": "軽微な残課題がいくつかあります",
+        "fail": "設計上の問題"
+      }
+    },
+    "spawn_worker": {
+      "init_failed": "バックグラウンドワーカーを初期化できませんでした — ログを確認してください。",
+      "not_ready": "バックグラウンドワーカーの準備がまだできていません — 起動中です。少し待ってから再試行してください。"
+    }
+  },
+  "telephony": {
+    "default_greetings": "もしもし、どのようなご用件でしょうか？",
+    "named_greetings": "{name} です。どのようなご用件でしょうか？"
+  },
+  "cu": {
+    "indicator": {
+      "esc_hints": "Esc でキャンセル"
+    }
+  },
+  "clis": {
+    "cloud": {
+      "no_output": "クラウドターンは返信もパッチもなしに終了しました。",
+      "unavailable": "Dodaios は直前のターンを読み取れませんでした。クラウドタスクを開いて状態とアカウントを確認してください。",
+      "busy": "前のクラウドターンがまだ実行中です。完了するまで待ってから次のメッセージを送ってください。",
+      "unconfirmed": "クラウドサービスが配信を確認しませんでした。メッセージを再送する前にプロバイダーポータルでタスクを確認してください。",
+      "stopped_waiting": "Dodaios は待機を終了しました。タスクはクラウド上で続行できます。",
+      "check_progress": "結果がまだ利用できません。クラウドタスクを開くか状態を更新してください。",
+      "failed": "クラウドターンが失敗しました。",
+      "codex_default_model": "Codex Cloud は {model} ではなく既定モデルでこのターンを実行しました。モデル指定はライブ接続のみ対応しており、その接続を利用できませんでした。",
+      "codex_default_model_reason": "Codex Cloud は {model} ではなく既定モデルでこのターンを実行しました。ライブ接続が拒否されました（{reason}）。"
+    },
+    "capability": {
+      "refusal_hints": {
+        "installed": " {name} はインストール済みですが未接続です — おっしゃっていただければ一緒に設定します。",
+        "catalog": " CLI カタログに {name} があります — 一緒にセットアップできます。"
+      }
+    }
+  },
+  "ui": {
+    "desktop": {
+      "conductor_news_phrases": {
+        "failing": "スケジュールされたジョブ {name} が失敗し始めました。",
+        "recovered": "スケジュールされたジョブ {name} が正常に戻りました。"
+      }
+    },
+    "bar": {
+      "mic_mute": "マイクをミュート",
+      "mic_unmute": "マイクのミュートを解除",
+      "talk": "{assistant} と話す",
+      "hang_up": "通話を終了",
+      "speaker_mute": "音声をミュート",
+      "speaker_unmute": "音声のミュートを解除",
+      "compose": "チャット",
+      "stop_dictation": "音声入力を停止",
+      "prompt_pause": "プロンプトモードを一時停止",
+      "prompt_resume": "プロンプトモードを再開"
+    }
+  },
+  "harness": {
+    "step_progress": "{total} ステップ中 {done} 完了。"
+  },
+  "self_build": {
+    "code": {
+      "title": "{repo} の Issue #{number} を修正: {title}",
+      "case": "{repo} の Issue #{number} は無人エージェントに向いています（{signal}）。離席中にサブスクリプションを使って専用のワークツリーとブランチでコーディングエージェントが作業し、テスト（{tests}）を実行します。結果は Issue を閉じるプルリクエストになり、自動マージを許可していない限りドラフトとして作成されます。{url}"
+    }
+  },
+  "notify": {
+    "reminder_title": "リマインダー",
+    "trigger_ask": "{source} のイベントがルール「{policy}」に一致しました: {summary}。対応しましょうか？",
+    "an_agent": "エージェント",
+    "needs_you_title": "{agent} が応答を求めています",
+    "needs_you_body": "会話を開いて回答してください。",
+    "approval_title": "{agent} が承認を待っています",
+    "approval_body": "アプリ内で許可または拒否してください。",
+    "finished_title": "{agent} が完了しました",
+    "finished_body": "結果は会話内にあります。",
+    "telegram_approval": "{agent} が {tool} の実行を求めています: {summary}",
+    "telegram_allow": "許可",
+    "telegram_deny": "拒否",
+    "telegram_allowed": "Telegram から許可されました。",
+    "telegram_denied": "Telegram から拒否されました。",
+    "slack_allowed": "Slack から許可されました。",
+    "slack_denied": "Slack から拒否されました。",
+    "telegram_settled": "アプリ内で決定済みです。",
+    "telegram_expired": "このリクエストはすでに閉じられています。",
+    "telegram_coding_agent": "コーディングエージェント「{title}」",
+    "telegram_wants_command": "{agent} がコマンドを実行しようとしています。",
+    "telegram_wants_edit": "{agent} がファイルを変更しようとしています。",
+    "telegram_wants_create": "{agent} がファイルを作成しようとしています。",
+    "telegram_wants_delete": "{agent} がファイルを削除しようとしています。",
+    "telegram_wants_plan": "{agent} が計画に着手しようとしています。",
+    "telegram_wants_tool": "{agent} が {tool} を使用しようとしています。",
+    "telegram_why": "理由: {why}",
+    "telegram_folder": "フォルダー: {folder}",
+    "telegram_file": "ファイル: {path}",
+    "telegram_lines": "{added} 行追加、{removed} 行削除",
+    "telegram_more_lines": "… ほか {count} 行（アプリ内で表示）",
+    "telegram_cut": "…（省略、全文はアプリ内にあります）",
+    "telegram_irreversible": "この操作は元に戻せません。",
+    "telegram_settled_allowed": "アプリ内で許可されました。",
+    "telegram_settled_denied": "アプリ内で拒否されました。",
+    "call_ring_title": "{agent} が緊急の判断について発信しています",
+    "call_opening_approval": "{agent} が判断を求めています: {summary}。許可するなら「はい」、拒否するなら「いいえ」、保留にするなら「あとで」とお答えください。",
+    "call_opening_question": "{agent} から急ぎの質問があります: {summary}。推奨の回答は {answer} です。採用するなら「はい」、保留にするなら「あとで」とお答えください。",
+    "call_opening_notice": "{agent} が緊急の用件で呼んでいます: {summary}。アプリを開いて応答してください。",
+    "call_reprompt": "すみません、聞き取れませんでした。「はい」「いいえ」「あとで」のどれでしょうか？",
+    "call_done_allowed": "完了しました、許可しました。失礼します。",
+    "call_done_denied": "完了しました、拒否しました。失礼します。",
+    "call_done_answered": "完了しました、推奨の回答を使いました。失礼します。",
+    "call_done_open": "わかりました、アプリ内で保留にしておきます。失礼します。",
+    "call_done_gone": "その判断はすでに閉じられています。失礼します。",
+    "test_title": "通知はオンです",
+    "test_body": "アプリがバックグラウンドにあるとき、Dodaios はこのように通知します。",
+    "voice": {
+      "busy": "予定ありの枠",
+      "reminder": "リマインダーです: {title}。",
+      "all_day": "今日は {title} です。",
+      "appointment_range": "{title} は {start} に始まり {end} までです。",
+      "appointment_at": "{title} は {start} に始まります。",
+      "appointment": "{title} の時間です。",
+      "tidy": "あなたに関する記憶を整理しました: {changes}。「メモリ」で確認できます。",
+      "tidy_plain": "あなたに関する記憶を整理しました。「メモリ」で確認できます。",
+      "tidy_merged": "重複 {n} 件を統合",
+      "tidy_resolved": "矛盾 {n} 件を解消",
+      "tidy_retired": "古い項目 {n} 件を整理",
+      "tidy_reworded": "教訓 {n} 件を明確化",
+      "and": "、",
+      "tidy_merged_one": "重複 1 件を統合",
+      "tidy_resolved_one": "矛盾 1 件を解消",
+      "tidy_retired_one": "古い項目 1 件を整理",
+      "tidy_reworded_one": "教訓 1 件を明確化",
+      "retired": "以前作成された名前付きエージェントをアーカイブしました: {names}。削除されたものはありません。Dodaios は 1 人のアシスタントで動作するようになり、これまでの役割は私が引き継げます。",
+      "retired_routines": "以前作成された名前付きエージェントをアーカイブしました: {names}。それらの {n} 件のルーティンは停止され、今後は実行されません（削除されたものはありません）。Dodaios は 1 人のアシスタントで動作するため、どれを引き継ぐか教えてください。"
+    },
+    "telegram_connected": "Telegram が接続されました。ここにメッセージを送って Dodaios と話すか、/tokens でプロバイダーの残り枠を確認できます。",
+    "telegram_question_header": "❓ {agent} からの質問:",
+    "telegram_question_header_multi": "❓ {agent}（{step}/{total}）:",
+    "telegram_question_why": "推奨理由: {reason}",
+    "telegram_question_confirm": "✅ 選択を確定",
+    "telegram_question_skip": "⏭ スキップ（推奨を使用）",
+    "telegram_question_reply_hint": "ヒント: このメッセージにテキストや音声で返信すると自由回答を送れます。",
+    "telegram_question_pick_one": "まず少なくとも 1 つ選択してください。",
+    "telegram_question_skipped_val": "スキップ",
+    "telegram_question_saved": "回答を保存しました。",
+    "telegram_question_answered": "✅ {agent} — 回答済み: {answer}",
+    "telegram_question_settled_app": "💬 {agent} — アプリ内で回答済みです。",
+    "telegram_limit_header": "⚠️ {agent} が {provider}（{model}）の利用上限に達しました。回復予定: {when} 頃。",
+    "telegram_limit_soon": "まもなく",
+    "telegram_limit_retry": "🔁 30 秒ごとに自動再試行",
+    "telegram_limit_wait": "⏳ リセットを待つ",
+    "telegram_limit_wait_when": "⏳ リセットを待つ（〜{when}）",
+    "telegram_limit_other_account": "🔄 別のアカウント: {label}{pct}",
+    "telegram_limit_stop": "❌ 停止（再開しない）",
+    "telegram_limit_metered": "従量課金 API",
+    "telegram_limit_metered_rate": "従量課金（1M あたり ${inp}/${out}）",
+    "telegram_limit_wk": "週",
+    "telegram_limit_not_reported": "使用量未報告",
+    "telegram_limit_unknown": "使用量取得不可",
+    "telegram_limit_cached": "キャッシュ",
+    "telegram_limit_step2_header": "🔀 {provider}{account}",
+    "telegram_limit_pick_model": "続行するモデルを選択:",
+    "telegram_limit_back": "⬅ プロバイダー一覧へ戻る",
+    "telegram_limit_preview_failed": "現在利用できません（{reason}）。",
+    "telegram_limit_settled_wait": "⏳ {agent} — トークンのリセットを待機中。",
+    "telegram_limit_settled_stop": "❌ {agent} — 停止しました（自動再開しません）。",
+    "telegram_limit_settled_retry": "🔁 {agent} — 30 秒ごとに自動再試行中。",
+    "telegram_limit_settled_switch": "✅ {provider}（{model}）に切り替えました。再開しています…",
+    "telegram_quota_back_live": "✅ {company}{account}: トークンが回復しました！利用可能: {available}。",
+    "telegram_quota_back_estimated": "🔓 {company}{account}: 想定された制限期間が終了しました — 再試行できます。",
+    "telegram_tokens_title": "📊 プロバイダー別のトークン残量:",
+    "telegram_tokens_cooldown": "〜{when} まで制限中",
+    "telegram_tokens_empty": "接続済みプロバイダーの使用量データが見つかりません。"
+  },
+  "folio": {
+    "blocked": {
+      "not_git": "このフォルダーは git リポジトリではないため、ブランチを作成できません。",
+      "no_commit": "このリポジトリにはまだコミットがありません。"
+    },
+    "scout": {
+      "issue_why": "Issue #{number} は未解決で担当者もおらず、無人作業に適しています（{signal}）。",
+      "untested_title": "{path} のテストを追加",
+      "untested_why": "{path} を指定するテストがなく、過去 30 日間に {changes} 回変更されています。",
+      "setup_title": "テストコマンドを設定",
+      "setup_why": "このプロジェクトにはテストコマンドがありません。テストなしでは検証できないため、これが最優先です。",
+      "todo_title": "{path} 内の未対応メモ {count} 件を処理",
+      "todo_why": "{path} には TODO または FIXME が {count} 件あり、このリポジトリ内で最多です。",
+      "person_why": "あなた自身のアイデアです。"
+    },
+    "journal": {
+      "worktree": "ブランチ {branch} に専用のワークツリーを作成しました。",
+      "coding": "{agent} がタスクを開始しました。",
+      "answer_question": "エージェントが質問しました。回答: 自分で判断して続行してください。",
+      "answer_plan": "エージェントが計画段階で停止しました。回答: すべて実装してください。",
+      "nudge": "エージェントが途中で停止したため作業に戻しました。理由: {reason}",
+      "judge_failed": "チェックに失敗したためエージェントに差し戻しました。{detail}",
+      "judge_passed": "チェックに通過しました（{count} 件のファイル変更）。",
+      "critic_object": "独立レビューで {count} 件の指摘があり、エージェントに差し戻しました。",
+      "critic_pass": "独立レビューで問題は見つかりませんでした。",
+      "critic_none": "独立レビューは実行されませんでした（空きモデルがありませんでした）。",
+      "local_review": "変更はローカルブランチ {branch} であなたのレビューを待っています。",
+      "pull_opened": "プルリクエスト #{number} を作成しました。",
+      "pull_adopted": "エージェント自身が作成したプルリクエスト #{number} を引き継ぎました。",
+      "pull_held": "公開中のプルリクエストの自動マージをオフのままにし、未確認でマージされないようにしました。",
+      "ci_failed": "プルリクエストのチェックが失敗したため（{checks}）、エージェントに差し戻しました。",
+      "merge_refused": "マージされませんでした: {reason}",
+      "merged": "作成されたとおりにマージされました。",
+      "merged_corrected": "あなたの修正後にマージされました。",
+      "closed": "マージせずにクローズしました。",
+      "approved": "あなたが承認しました。",
+      "rejected": "あなたが却下しました。ブランチは削除されました。",
+      "changes_asked": "あなたが変更を依頼し、エージェントに送りました。",
+      "failed": "実行が失敗しました: {reason}",
+      "held": "実行が保留に戻されました: {reason}",
+      "declined": "エージェントは何も変更せず、理由を述べました: {reason}",
+      "declined_silent": "エージェントは何も変更せず、理由も示しませんでした。"
+    },
+    "choice": {
+      "sealed": "あなたが承認したため開始されました。",
+      "only": "現在自動で開始できる唯一の提案だったため選ばれました。",
+      "new": "この種類の作業がまだ一度も完了していないため選ばれました。",
+      "fewest": "この種類の完了回数がまだ少ないため選ばれました。これまでの完了数: {n}。",
+      "uncertain": "この種類の作業結果が最も不確実なため選ばれました（{n} 回中 {clean} 回が修正なしでマージ）。",
+      "unmastered": "開始可能な他の種類の作業はすべて習熟済みのため選ばれました。これまでの完了数: {n}。",
+      "mastered": "この種類の作業は習熟済みですが（直近 {n} 回中 {clean} 回が修正なしでマージ）、他に自動開始できるものがないため選ばれました。",
+      "order": "開始可能なすべての作業種類の習熟度が同じため、通常の順序で選ばれました。各種の完了数: {n}。"
+    },
+    "status": {
+      "paused": "一時停止中: 新しい作業は開始されません。",
+      "holding": "利用上限の後、または空きコーディングエージェントがないため待機中です。30 分以内に再試行します。",
+      "idle": "開始待ちの項目はありません。"
+    },
+    "note": {
+      "refused": "まだマージされていません。理由はこの実行のジャーナルに記録されています。",
+      "waits_for_checks": "承認済みです。チェックが通り次第マージされます。"
+    }
+  },
+  "limit_resume": {
+    "question": "{provider} {model} の利用上限に達しました{when}。回復を待って自動的に再開しますか？",
+    "resets_suffix": " — {when} 頃にリセットされます",
+    "option_wait": "はい、自動で再開する",
+    "option_wait_desc": "回復すると会話が自動で続きます{when}",
+    "option_never": "いいえ、停止したままにする",
+    "option_never_desc": "次にメッセージを書くまで何も実行しません",
+    "option_retry": "30 秒ごとに自動再試行する",
+    "option_retry_desc": "通るまで継続リクエストを再送します（各試行がカードに表示されます）",
+    "option_switch_included": "プラン内 · 別のプロバイダー",
+    "option_switch_metered": "従量課金 · 別のプロバイダー",
+    "fired": "利用上限がリセットされました — {provider} {model} で会話を自動再開しました。",
+    "expired": "自動再開できませんでした: {provider} {model} はまだ制限中または利用不可です。"
+  },
+  "proactive": {
+    "open_day_planner": {
+      "title": "今日のカレンダーには空きがあります",
+      "body": "今日は予定が {busy_minutes} 分あり、{free_hours} 時間の空き枠があります。さらに未読メッセージ {unread_count} 件と未完了項目 {open_items_count} 件があります。受信トレイで予定を確認するか、集中スケジュールを組みましょうか？"
+    },
+    "imminent_meeting_prep_gap": {
+      "title": "{title} の前の準備確認",
+      "body": "{title} は {minutes_until} 分後に始まります。参加者からの未読メッセージ {unread_count} 件と関連する未完了項目 {open_items_count} 件があります。手短な準備ブリーフを作成しましょうか？"
+    },
+    "commitment_calendar_missing": {
+      "title": "カレンダー未登録: {title}",
+      "body": "{title} は {when} に予定されていますが、まだカレンダーに入っていません。カレンダー予定の下書きを作成しましょうか？"
+    },
+    "commitment_calendar_clash": {
+      "title": "{title} との予定重複",
+      "body": "{title}（{when}）がカレンダー上の {clash_title} と重なっています。詳細を確認するか、重複の解消を手伝いましょうか？"
+    },
+    "unanswered_thread": {
+      "title": "{sender} が返信を待っています",
+      "body": "{sender} から {age_hours} 時間前に「{subject}」で直接の質問があり、まだ返信していません。簡潔な返信案を作成しましょうか？"
+    },
+    "stalled_goal": {
+      "title": "期限前の停滞リスク: {title}",
+      "body": "{title} は残り {days_left} 日で期限ですが、最近の進捗がありません（カレンダー負荷 {load_pct}%）。集中時間を確保するか、最初のステップに分解しましょうか？"
+    },
+    "schedule_clash": {
+      "title": "予定の重複: {first_title} と {second_title}",
+      "body": "{first_title} と {second_title} が {overlap_minutes} 分重なっています。代替枠を探すか、日程調整の連絡案を作成しましょうか？"
+    },
+    "schedule_overload": {
+      "title": "{day} は予定が詰まっています",
+      "body": "{day} には合計 {total_hours} 時間の会議があり、{contiguous_hours} 時間連続しています。バッファ枠を追加するか、動かせる予定を確認しましょうか？"
+    },
+    "dev_ci_blocker": {
+      "title": "ブロック中の作業ストリーム: {title}",
+      "body": "{title} でチェックの失敗またはコンフリクトが進行を妨げています。失敗原因を診断するか、修正計画を作成しましょうか？"
+    },
+    "dev_review_waiting": {
+      "title": "レビュー待ち: {title}",
+      "body": "{title} が {wait_hours} 時間レビュー待ちになっています。変更点と未解決コメントの要約を作成しましょうか？"
+    },
+    "option": {
+      "find_plans_in_emails": "メールから予定を探す",
+      "build_day_plan": "1 日の計画を立てる",
+      "block_focus_time": "集中時間を確保する",
+      "build_prep_brief": "準備ブリーフを作成する",
+      "summarize_attendee_context": "参加者の文脈を要約する",
+      "draft_talking_points": "議題メモを作成する",
+      "resolve_calendar_clash": "予定の重複を解消する",
+      "draft_calendar_event": "カレンダー予定を下書きする",
+      "inspect_source_email": "元のメッセージを確認する",
+      "draft_concise_reply": "簡潔な返信を下書きする",
+      "summarize_thread_questions": "未回答の質問を要約する",
+      "remind_tomorrow_morning": "明日の朝リマインドする",
+      "reserve_focus_slot": "集中枠を予約する",
+      "break_into_first_step": "最初のステップに分解する",
+      "draft_blocker_nudge": "ブロッカー確認メッセージを下書きする",
+      "find_alternative_slots": "代替の空き枠を探す",
+      "draft_reschedule_note": "日程変更メッセージを下書きする",
+      "add_buffer_block": "バッファ枠を追加する",
+      "diagnose_ci_failure": "CI 失敗を診断する",
+      "summarize_pr_review": "PR レビューを要約する",
+      "draft_fix_plan": "修正計画を下書きする"
+    },
+    "digest": {
+      "header": "前回のブリーフ以降の控えめなバックグラウンドメモ"
+    }
+  },
+  "build": {
+    "stalled": "承認済みの計画にはまだ未完了のステップがあります。エージェントからそれ以上の進捗報告はありませんでした。再開する前に最後の結果を確認してください。",
+    "limit": "承認済みの計画にはまだ未完了のステップがあります。自動継続の上限に達しました。進捗を確認し、続行を依頼してください。"
+  }
+}

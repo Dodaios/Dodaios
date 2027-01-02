@@ -46,7 +46,10 @@ async def test_needs_input_is_pushed_to_every_phone_once(paired: MobileDevices) 
     await notifier.on_attention(event)
     assert sorted(e for e, _ in sender.sent) == ["https://push.test/one", "https://push.test/two"]
     note = sender.sent[0][1]
-    assert note["title"] == "Scout needs you" and note["body"] == "Run the deploy script"
+    # T8/NFR-05: the payload is generic — the summary never leaves the machine.
+    assert note["title"] == "Scout needs you"
+    assert note["body"] == "An action waits for your approval."
+    assert "deploy" not in str(note)
     assert note["tag"] == "needs-ap1" and note["urgency"] == "high" and note["url"] == "/m/"
     # The same card again within the window is not pushed twice.
     await notifier.on_attention(event)
@@ -158,3 +161,80 @@ async def test_no_phones_means_nothing_is_sent(tmp_path) -> None:
     notifier = MobilePushNotifier(devices=MobileDevices(tmp_path / "d.json"), sender=sender)
     assert await notifier.push(tag="a", title="t", body="b") == 0
     assert sender.sent == []
+
+
+@pytest.mark.asyncio
+async def test_tp08_attention_is_scoped_to_enrolled_sessions(paired: MobileDevices) -> None:
+    """TP-08: a decision on an unenrolled session notifies nobody."""
+    sender = _Sender()
+    notifier = MobilePushNotifier(devices=paired, sender=sender, assistant_name=lambda: "Nova")
+    # Both test phones enrolled with no sessions: an event naming a session
+    # they cannot see produces zero sends.
+    await notifier.on_attention(
+        AgentAttentionChanged(
+            count=1, transition="needs_input", kind="approval",
+            ref_id="ap9", session_id="secret-session",
+        )
+    )
+    assert sender.sent == []
+    # An event with no session scope still reaches grant-holding phones.
+    await notifier.on_attention(
+        AgentAttentionChanged(
+            count=1, transition="needs_input", kind="question", ref_id="q1",
+        )
+    )
+    assert len(sender.sent) == 2
+
+
+@pytest.mark.asyncio
+async def test_tp08_legacy_devices_get_no_decision_pushes(tmp_path) -> None:
+    """TP-08/AC-10: a pre-V1 record has no decision authority, push included."""
+
+    from dodaios.mobile import devices as devices_mod
+
+    store = MobileDevices(tmp_path / "devices.json")
+    token = "mdt_" + "legacy" * 6
+    store.path.parent.mkdir(parents=True, exist_ok=True)
+    store.path.write_text(
+        '{"devices":[{"id":"old1","name":"Old","digest":"'
+        + devices_mod._digest(token)
+        + '","created_at":1.0,"last_seen_at":0.0,"user_agent":"","push":null}]}',
+        encoding="utf-8",
+    )
+    store = MobileDevices(store.path)
+    devices_mod.set_devices(store)
+    sender = _Sender()
+    notifier = MobilePushNotifier(devices=store, sender=sender)
+    # Give the legacy record a push subscription directly.
+    legacy = store.devices()[0]
+    store.set_push(legacy.id, _subscription("https://push.test/old"))
+    sent = await notifier.push(
+        tag="needs-x", title="t", body="b", require_grant=True, revision="r1"
+    )
+    assert sent == 0 and sender.sent == []
+    devices_mod.set_devices(None)
+
+
+@pytest.mark.asyncio
+async def test_tp08_dedupe_is_per_device_and_revision(paired: MobileDevices) -> None:
+    """A changed decision revision may notify again; the same one stays quiet."""
+    sender = _Sender()
+    notifier = MobilePushNotifier(devices=paired, sender=sender)
+    assert await notifier.push(tag="needs-a", title="t", body="b", revision="r1") == 2
+    assert await notifier.push(tag="needs-a", title="t", body="b", revision="r1") == 0
+    assert await notifier.push(tag="needs-a", title="t", body="b", revision="r2") == 2
+
+
+@pytest.mark.asyncio
+async def test_an_open_phone_gets_no_push(paired: MobileDevices) -> None:
+    """Presence: a phone that just called is looking at the same state."""
+    sender = _Sender()
+    notifier = MobilePushNotifier(devices=paired, sender=sender)
+    one = paired.devices()[0]
+    paired.note_presence(one.id)
+    sent = await notifier.push(tag="needs-y", title="t", body="b")
+    assert sent == 1
+    assert [e for e, _ in sender.sent] == ["https://push.test/two"]
+    # Once the window passes the quiet phone hears again.
+    paired._presence[one.id] = 0.0  # noqa: SLF001
+    assert await notifier.push(tag="needs-z", title="t", body="b") == 2

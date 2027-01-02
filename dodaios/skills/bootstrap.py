@@ -29,6 +29,7 @@ from __future__ import annotations
 import hashlib
 import json
 import logging
+import os
 import shutil
 from pathlib import Path
 
@@ -42,6 +43,7 @@ log = logging.getLogger(__name__)
 BOOTSTRAP_VERSION_FILE = ".bootstrap-version"
 BOOTSTRAP_VERSION = "3"
 SHIPPED_HASHES_FILE = ".shipped-hashes.json"
+BOOTSTRAP_CACHE_FILE = ".bootstrap-cache.json"
 
 # One-time v2→v3 migration aid (AD-S8): SHA-256 of every builtin SKILL.md as
 # shipped BEFORE the 2026-06-09 instruction-skill migration. Installs that
@@ -115,6 +117,8 @@ def ensure_user_skills_dir() -> Path:
     """
     ensure_user_dirs()
     dst_root = user_skills_dir()
+    if _bootstrap_cache_is_fresh(dst_root):
+        return dst_root
     shipped = _load_shipped_hashes(dst_root)
 
     copied: list[str] = []
@@ -171,27 +175,54 @@ def ensure_user_skills_dir() -> Path:
     # Before the manifest is rewritten: its entry is one way a retired copy is
     # recognised as unedited.
     retired, kept_retired = _retire_unshipped(dst_root, shipped)
-    _write_shipped_hashes(dst_root, new_manifest)
+    if new_manifest != shipped or not (dst_root / SHIPPED_HASHES_FILE).is_file():
+        _write_shipped_hashes(dst_root, new_manifest)
     _write_version_marker(dst_root)
-    if copied:
-        log.info("bootstrap: %d builtin skills copied: %s",
-                 len(copied), ", ".join(copied))
-    if refreshed:
-        log.info("bootstrap: %d unedited builtin skills refreshed: %s",
-                 len(refreshed), ", ".join(refreshed))
-    if kept_edited:
-        log.info("bootstrap: %d user-edited builtin skills NOT refreshed: %s",
-                 len(kept_edited), ", ".join(kept_edited))
-    if upgraded:
-        log.info("bootstrap: %d builtin skills got new resources: %s",
-                 len(upgraded), ", ".join(upgraded))
-    if retired:
-        log.info("bootstrap: %d unedited builtin skills no longer ship, removed: %s",
-                 len(retired), ", ".join(retired))
-    if kept_retired:
-        log.info("bootstrap: %d retired builtin skills were edited, kept as "
-                 "personal skills: %s", len(kept_retired), ", ".join(kept_retired))
+    _write_bootstrap_cache(dst_root)
+    _log_bootstrap_summary(copied, refreshed, kept_edited, upgraded, retired, kept_retired)
     return dst_root
+
+
+def _log_bootstrap_summary(
+    copied: list[str],
+    refreshed: list[str],
+    kept_edited: list[str],
+    upgraded: list[str],
+    retired: list[str],
+    kept_retired: list[str],
+) -> None:
+    if copied:
+        log.info("bootstrap: %d builtin skills copied: %s", len(copied), ", ".join(copied))
+    if refreshed:
+        log.info(
+            "bootstrap: %d unedited builtin skills refreshed: %s",
+            len(refreshed),
+            ", ".join(refreshed),
+        )
+    if kept_edited:
+        log.info(
+            "bootstrap: %d user-edited builtin skills NOT refreshed: %s",
+            len(kept_edited),
+            ", ".join(kept_edited),
+        )
+    if upgraded:
+        log.info(
+            "bootstrap: %d builtin skills got new resources: %s",
+            len(upgraded),
+            ", ".join(upgraded),
+        )
+    if retired:
+        log.info(
+            "bootstrap: %d unedited builtin skills no longer ship, removed: %s",
+            len(retired),
+            ", ".join(retired),
+        )
+    if kept_retired:
+        log.info(
+            "bootstrap: %d retired builtin skills were edited, kept as personal skills: %s",
+            len(kept_retired),
+            ", ".join(kept_retired),
+        )
 
 
 def _sha256(path: Path) -> str:
@@ -308,12 +339,95 @@ def _sync_missing_resources(src: Path, dst: Path) -> list[str]:
 def _write_version_marker(dst_root: Path) -> None:
     """Writes the bootstrap version marker. Failures are swallowed —
     the marker is pure info, not a blocker."""
+    marker = dst_root / BOOTSTRAP_VERSION_FILE
     try:
-        (dst_root / BOOTSTRAP_VERSION_FILE).write_text(
-            BOOTSTRAP_VERSION, encoding="utf-8"
-        )
+        if marker.is_file() and marker.read_text(encoding="utf-8") == BOOTSTRAP_VERSION:
+            return
+        marker.write_text(BOOTSTRAP_VERSION, encoding="utf-8")
     except OSError:  # pragma: no cover
         pass
+
+
+def _dir_sig(root: Path) -> tuple[int, int] | None:
+    try:
+        mtime = os.stat(root).st_mtime_ns
+        with os.scandir(root) as it:
+            count = sum(1 for entry in it if not entry.name.startswith("."))
+    except OSError:  # Unreadable skills dir forces the full bootstrap pass.
+        return None
+    return mtime, count
+
+
+def _collect_bootstrap_fingerprint(dst_root: Path) -> dict[str, object] | None:
+    src_sig = _dir_sig(BUILTIN_SKILLS_DIR)
+    dst_sig = _dir_sig(dst_root)
+    if src_sig is None or dst_sig is None:
+        return None
+    from dodaios import __version__ as pkg_version
+
+    return {
+        "version": BOOTSTRAP_VERSION,
+        "pkg_version": pkg_version,
+        "src_root": str(BUILTIN_SKILLS_DIR),
+        "src_dir_mtime_ns": src_sig[0],
+        "src_count": src_sig[1],
+        "builtins": list(BUILTIN_SKILL_NAMES),
+        "retired": sorted(_RETIRED_SHIPPED_HASHES.keys()),
+        "dst_dir_mtime_ns": dst_sig[0],
+        "dst_count": dst_sig[1],
+    }
+
+
+def _bootstrap_cache_is_fresh(dst_root: Path) -> bool:
+    """Return True when every builtin and user SKILL.md stat matches the last bootstrap."""
+    cache_path = dst_root / BOOTSTRAP_CACHE_FILE
+    if (
+        not cache_path.is_file()
+        or not (dst_root / SHIPPED_HASHES_FILE).is_file()
+        or not (dst_root / BOOTSTRAP_VERSION_FILE).is_file()
+    ):
+        return False
+    try:
+        cached = json.loads(cache_path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):  # Corrupt or missing cache falls back to full bootstrap.
+        return False
+    if not isinstance(cached, dict):
+        return False
+    if (
+        cached.get("version") != BOOTSTRAP_VERSION
+        or cached.get("src_root") != str(BUILTIN_SKILLS_DIR)
+        or cached.get("builtins") != list(BUILTIN_SKILL_NAMES)
+        or cached.get("retired") != sorted(_RETIRED_SHIPPED_HASHES.keys())
+    ):
+        return False
+    for retired_name in _RETIRED_SHIPPED_HASHES:
+        if (
+            retired_name not in BUILTIN_SKILL_NAMES
+            and (dst_root / retired_name / "SKILL.md").exists()
+        ):
+            return False
+    current = _collect_bootstrap_fingerprint(dst_root)
+    return current is not None and current == cached
+
+
+def _write_bootstrap_cache(dst_root: Path) -> None:
+    """Persist the stat fingerprint so unchanged boots skip SHA-256 reads."""
+    cache_path = dst_root / BOOTSTRAP_CACHE_FILE
+    try:
+        # Touch the cache file first? No — writing inside dst_root updates dst_root's
+        # mtime on POSIX/NTFS, so write once, then record the settled dst_dir_mtime_ns
+        # only if writing did not alter it; on NTFS updating an existing file's contents
+        # leaves directory mtime unchanged, so writing twice on first creation locks it in.
+        fp = _collect_bootstrap_fingerprint(dst_root)
+        if fp is None:
+            return
+        cache_path.write_text(json.dumps(fp, sort_keys=True), encoding="utf-8")
+        settled_mtime = os.stat(dst_root).st_mtime_ns
+        if settled_mtime != fp["dst_dir_mtime_ns"]:
+            fp["dst_dir_mtime_ns"] = settled_mtime
+            cache_path.write_text(json.dumps(fp, sort_keys=True), encoding="utf-8")
+    except OSError:  # pragma: no cover — cache is a pure speedup
+        log.debug("could not write %s", BOOTSTRAP_CACHE_FILE)
 
 
 __all__ = ["ensure_user_skills_dir", "BOOTSTRAP_VERSION"]

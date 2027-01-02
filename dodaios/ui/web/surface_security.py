@@ -33,6 +33,9 @@ from dodaios.ui.web.peer_owner import peer_is_local_user
 log = logging.getLogger(__name__)
 
 COOKIE_NAME = SESSION_COOKIE_NAME
+MOBILE_COOKIE_NAME = "jarvis_mobile"
+MOBILE_COOKIE_PATH = "/api/mobile/app"
+_MOBILE_COOKIE_MAX_AGE_S = 365 * 24 * 3600
 
 _LOOPBACK_HOSTS = frozenset({"localhost", "127.0.0.1", "::1"})
 _SAFE_HTTP_METHODS = frozenset({"GET", "HEAD"})
@@ -44,7 +47,7 @@ Receive = Callable[[], Awaitable[dict[str, Any]]]
 Send = Callable[[dict[str, Any]], Awaitable[None]]
 ASGIApp = Callable[[Scope, Receive, Send], Awaitable[None]]
 CredentialValidator = Callable[[str], bool]
-AuthKind = Literal["control", "session", "open", "mcp", "gateway", "mobile"]
+AuthKind = Literal["control", "session", "open", "mcp", "gateway", "mobile", "mobile_cookie"]
 Origin = tuple[str, str, int | None]
 
 _BOOTSTRAP_TOKEN_LOCK = threading.Lock()
@@ -189,6 +192,84 @@ def reset_ws_tickets() -> None:
         _WS_TICKETS.clear()
 
 
+_SESSION_RATE_LOCK = threading.Lock()
+_SESSION_FAILURES: dict[str, list[float]] = {}
+_SESSION_FAIL_WINDOW_S = 60.0
+_SESSION_FAIL_MAX = 20
+_SESSION_RATE_MAX_CLIENTS = 1024
+
+_DEFAULT_SECURITY_HEADERS: tuple[tuple[bytes, bytes], ...] = (
+    (b"x-frame-options", b"SAMEORIGIN"),
+    (b"x-content-type-options", b"nosniff"),
+    (b"referrer-policy", b"no-referrer"),
+    (b"content-security-policy", b"frame-ancestors 'self'"),
+)
+
+
+def _client_key(scope: Scope) -> str:
+    client = scope.get("client")
+    if isinstance(client, (tuple, list)) and client:
+        return str(client[0])
+    return "unknown"
+
+
+def _session_rate_limited(client_key: str) -> bool:
+    now = time.monotonic()
+    cutoff = now - _SESSION_FAIL_WINDOW_S
+    with _SESSION_RATE_LOCK:
+        stamps = _SESSION_FAILURES.get(client_key)
+        if not stamps:
+            return False
+        fresh = [t for t in stamps if t >= cutoff]
+        if fresh:
+            _SESSION_FAILURES[client_key] = fresh
+        else:
+            _SESSION_FAILURES.pop(client_key, None)
+        return len(fresh) >= _SESSION_FAIL_MAX
+
+
+def _record_session_failure(client_key: str) -> None:
+    now = time.monotonic()
+    cutoff = now - _SESSION_FAIL_WINDOW_S
+    with _SESSION_RATE_LOCK:
+        if (
+            len(_SESSION_FAILURES) >= _SESSION_RATE_MAX_CLIENTS
+            and client_key not in _SESSION_FAILURES
+        ):
+            _SESSION_FAILURES.clear()
+        stamps = [t for t in _SESSION_FAILURES.get(client_key, []) if t >= cutoff]
+        stamps.append(now)
+        _SESSION_FAILURES[client_key] = stamps
+
+
+def _clear_session_failures(client_key: str) -> None:
+    with _SESSION_RATE_LOCK:
+        _SESSION_FAILURES.pop(client_key, None)
+
+
+def reset_session_rate_limit() -> None:
+    """Test hook: clears recorded failed session-bootstrap attempts."""
+    with _SESSION_RATE_LOCK:
+        _SESSION_FAILURES.clear()
+
+
+def _with_security_headers(scope: Scope, send: Send) -> Send:
+    """Attach default framing and MIME-sniffing headers on HTTP responses if absent."""
+    if scope.get("type") != "http":
+        return send
+
+    async def wrapped(message: dict[str, Any]) -> None:
+        if message.get("type") == "http.response.start":
+            raw_headers = list(message.get("headers") or ())
+            present = {bytes(name).lower() for name, _ in raw_headers}
+            added = [pair for pair in _DEFAULT_SECURITY_HEADERS if pair[0] not in present]
+            if added:
+                message = {**message, "headers": raw_headers + added}
+        await send(message)
+
+    return wrapped
+
+
 def _iter_values(value: str | Iterable[str] | None) -> tuple[str, ...]:
     if value is None:
         return ()
@@ -197,17 +278,45 @@ def _iter_values(value: str | Iterable[str] | None) -> tuple[str, ...]:
     return tuple(str(item) for item in value)
 
 
-def _headers(scope: Scope, name: str) -> list[str]:
-    wanted = name.lower().encode("latin-1")
-    values: list[str] = []
-    for raw_name, raw_value in scope.get("headers", ()):
-        if bytes(raw_name).lower() != wanted:
+_HEADER_INDEX_CACHE = threading.local()
+
+
+def _header_index(scope: Scope) -> dict[bytes, list[str]]:
+    """Build a single-pass header map per ASGI request without mutating ``scope``."""
+    raw_headers = scope.get("headers", ())
+    cached = getattr(_HEADER_INDEX_CACHE, "entry", None)
+    try:
+        raw_len = len(raw_headers)
+    except TypeError:  # non-sized header iterable skips single-pass cache
+        raw_len = -1
+    if cached is not None and cached[0] is raw_headers and cached[1] == raw_len:
+        return cached[2]
+
+    index: dict[bytes, list[str]] = {}
+    bad: set[bytes] = set()
+    for raw_name, raw_value in raw_headers:
+        key = bytes(raw_name).lower()
+        if key in bad:
             continue
         try:
-            values.append(bytes(raw_value).decode("latin-1").strip())
+            val = bytes(raw_value).decode("latin-1").strip()
         except (AttributeError, UnicodeDecodeError):
-            return []
-    return values
+            bad.add(key)
+            index.pop(key, None)
+            continue
+        bucket = index.get(key)
+        if bucket is None:
+            index[key] = [val]
+        else:
+            bucket.append(val)
+    if raw_len >= 0:
+        _HEADER_INDEX_CACHE.entry = (raw_headers, raw_len, index)
+    return index
+
+
+def _headers(scope: Scope, name: str) -> list[str]:
+    values = _header_index(scope).get(name.lower().encode("latin-1"))
+    return list(values) if values else []
 
 
 def _single_header(scope: Scope, name: str) -> str | None:
@@ -479,18 +588,91 @@ _RELAY_INDICATOR_HEADERS = (
     "forwarded",
     "x-forwarded-for",
     "x-forwarded-host",
+    "x-forwarded-proto",
     "x-real-ip",
     "via",
     "cf-connecting-ip",
     "true-client-ip",
     "fly-client-ip",
 )
+_RELAY_INDICATOR_BYTES = frozenset(name.encode("latin-1") for name in _RELAY_INDICATOR_HEADERS)
+
+#: Public tuple of edge/proxy forwarding headers that mark a request as off-loopback.
+EDGE_FORWARDING_HEADERS: tuple[str, ...] = _RELAY_INDICATOR_HEADERS
+
+#: HTTP 403 error message returned when an admin route is hit off loopback or via an edge proxy.
+ADMIN_OFF_EDGE_DETAIL = "Administration endpoints are restricted to local loopback."
+
+#: Admin path prefixes where ANY HTTP method is restricted to direct local loopback.
+_ADMIN_ANY_METHOD_PREFIXES: tuple[str, ...] = (
+    "/api/control/api-key",
+    "/api/secrets",
+    "/api/control/secrets",
+)
+
+#: Admin paths where unsafe HTTP methods (POST/PUT/PATCH/DELETE) stay off the edge.
+_ADMIN_UNSAFE_METHOD_PREFIXES: tuple[str, ...] = (
+    "/api/settings/restart-app",
+    "/api/settings/restart-unelevated",
+    "/api/plugins",
+    "/api/marketplace/install",
+    "/api/marketplace/uninstall",
+    "/api/marketplace/plugins/install",
+    "/api/marketplace/plugins/uninstall",
+    "/api/control/config",
+    "/api/config",
+)
+
+
+def _host_is_loopback(host: str) -> bool:
+    """True only for genuine loopback addresses (including IPv4-mapped IPv6)."""
+    candidate = host.strip().lower()
+    if not candidate:
+        return False
+    if candidate == "localhost":
+        return True
+    try:
+        addr = ipaddress.ip_address(candidate)
+    except ValueError:
+        log.debug("surface_security: host %r is not a loopback IP literal", host)
+        return False
+    if addr.is_loopback:
+        return True
+    mapped = getattr(addr, "ipv4_mapped", None)
+    return bool(mapped is not None and mapped.is_loopback)
 
 
 def _relay_indicator_present(scope: Scope) -> bool:
-    for name in _RELAY_INDICATOR_HEADERS:
-        if _headers(scope, name):
-            return True
+    return not _RELAY_INDICATOR_BYTES.isdisjoint(_header_index(scope))
+
+
+def is_edge_forwarded_scope(scope: Scope) -> bool:
+    """True when *scope* carries any reverse-proxy / CDN forwarding header."""
+    return _relay_indicator_present(scope)
+
+
+def is_loopback_peer_scope(scope: Scope) -> bool:
+    """True only when *scope* came directly from a loopback peer with no edge headers."""
+    if is_edge_forwarded_scope(scope):
+        return False
+    client = scope.get("client")
+    if not (isinstance(client, (tuple, list)) and client):
+        return False
+    return _host_is_loopback(str(client[0]))
+
+
+def _path_matches_prefix(path: str, prefix: str) -> bool:
+    return path == prefix or path.startswith(f"{prefix}/")
+
+
+def is_admin_surface_path(path: str, method: str) -> bool:
+    """True when ``(path, method)`` targets a local-only administration surface (ADR-0045)."""
+    normalized_path = (path or "").rstrip("/") or "/"
+    upper_method = (method or "GET").upper()
+    if any(_path_matches_prefix(normalized_path, p) for p in _ADMIN_ANY_METHOD_PREFIXES):
+        return True
+    if upper_method in _UNSAFE_HTTP_METHODS:
+        return any(_path_matches_prefix(normalized_path, p) for p in _ADMIN_UNSAFE_METHOD_PREFIXES)
     return False
 
 
@@ -598,7 +780,37 @@ def _presented_bearer(scope: Scope) -> tuple[bool, str | None]:
     return True, None
 
 
-def _presented_session_cookie(scope: Scope) -> str | None:
+def build_mobile_cookie_header(token: str, secure: bool) -> str:
+    """Build the HttpOnly mobile-device cookie scoped strictly to ``/api/mobile/app``."""
+    if not token or not _TOKEN_RE.fullmatch(token):
+        raise ValueError("mobile device token must be a non-empty URL-safe value")
+    cookie = SimpleCookie()
+    cookie[MOBILE_COOKIE_NAME] = token
+    morsel = cookie[MOBILE_COOKIE_NAME]
+    morsel["path"] = MOBILE_COOKIE_PATH
+    morsel["httponly"] = True
+    morsel["samesite"] = "Strict"
+    morsel["max-age"] = str(_MOBILE_COOKIE_MAX_AGE_S)
+    if secure:
+        morsel["secure"] = True
+    return morsel.OutputString()
+
+
+def build_clear_mobile_cookie_header(secure: bool) -> str:
+    """Expire the mobile-device cookie on unpair or revocation."""
+    cookie = SimpleCookie()
+    cookie[MOBILE_COOKIE_NAME] = ""
+    morsel = cookie[MOBILE_COOKIE_NAME]
+    morsel["path"] = MOBILE_COOKIE_PATH
+    morsel["httponly"] = True
+    morsel["samesite"] = "Strict"
+    morsel["max-age"] = "0"
+    if secure:
+        morsel["secure"] = True
+    return morsel.OutputString()
+
+
+def _presented_cookie(scope: Scope, name: str) -> str | None:
     found: list[str] = []
     for header in _headers(scope, "cookie"):
         try:
@@ -606,12 +818,20 @@ def _presented_session_cookie(scope: Scope) -> str | None:
             cookie.load(header)
         except (CookieError, ValueError):
             return None
-        morsel = cookie.get(COOKIE_NAME)
+        morsel = cookie.get(name)
         if morsel is not None and morsel.value:
             found.append(morsel.value)
     if not found or len(set(found)) != 1:
         return None
     return found[0]
+
+
+def _presented_session_cookie(scope: Scope) -> str | None:
+    return _presented_cookie(scope, COOKIE_NAME)
+
+
+def _presented_mobile_cookie(scope: Scope) -> str | None:
+    return _presented_cookie(scope, MOBILE_COOKIE_NAME)
 
 
 def _default_control_key_validator(token: str) -> bool:
@@ -747,6 +967,20 @@ async def reject_unauthorized(scope: Scope, send: Send, receive: Receive | None 
     )
 
 
+async def reject_admin_off_edge(
+    scope: Scope, send: Send, receive: Receive | None = None
+) -> None:
+    """Reject an administration request that arrived off loopback or via an edge proxy."""
+    await _reject(
+        scope,
+        send,
+        status_code=403,
+        detail=ADMIN_OFF_EDGE_DETAIL,
+        ws_code=4403,
+        receive=receive,
+    )
+
+
 def _presented_ws_ticket(scope: Scope) -> str | None:
     """Extract the single ``ticket`` query value from a websocket scope.
 
@@ -865,8 +1099,10 @@ class SurfaceSecurity:
         bootstrap_tokens: tuple[str, ...] = (),
         control_key_validator: CredentialValidator | None = None,
         session_validator: CredentialValidator | None = None,
+        allow_remote_admin: bool = False,
     ) -> None:
         self.app = app
+        self._allow_remote_admin = bool(allow_remote_admin)
         self._trusted_hosts = _trusted_hostnames(
             trusted_hosts=trusted_hosts,
             public_urls=public_urls,
@@ -982,6 +1218,9 @@ class SurfaceSecurity:
                 return "session" if self._session_validator(bearer) else None
             except Exception:
                 return None
+        mobile_token = _presented_mobile_cookie(scope)
+        if mobile_token is not None and self._mobile_token_accepted(scope, mobile_token):
+            return "mobile_cookie"
         token = _presented_session_cookie(scope)
         if token is None:
             return None
@@ -1009,6 +1248,8 @@ class SurfaceSecurity:
         best-effort sync lets its route-local WebSocket guards recognize tokens
         issued while only the dependency-light holding app existed.
         """
+        if not self._local_session_tokens:
+            return
         module = sys.modules.get("dodaios.ui.web.missions_auth")
         register = getattr(module, "register_token", None) if module is not None else None
         if not callable(register):
@@ -1076,6 +1317,17 @@ class SurfaceSecurity:
             )
             return
 
+        client_key = _client_key(scope)
+        if _session_rate_limited(client_key):
+            await _reject(
+                scope,
+                send,
+                status_code=429,
+                detail="Too many failed sign-in attempts; retry shortly.",
+                ws_code=4429,
+            )
+            return
+
         payload = await self._read_session_request(receive)
         if payload is None:
             await _reject(
@@ -1112,8 +1364,10 @@ class SurfaceSecurity:
             bootstrap_session = _bootstrap_token_is_valid(session_token)
             valid = bootstrap_session or self._issued_session_token_valid(session_token)
         if not valid:
+            _record_session_failure(client_key)
             await reject_unauthorized(scope, send)
             return
+        _clear_session_failures(client_key)
         if session_token:
             if bootstrap_session and not _consume_bootstrap_token(session_token):
                 # A concurrent exchange already consumed the one-time token.
@@ -1197,11 +1451,21 @@ class SurfaceSecurity:
         )
         await send({"type": "http.response.body", "body": body})
 
+    def _admin_request_blocked(self, scope: Scope, path: str, method: str) -> bool:
+        """True when an administration endpoint is reached across the edge (ADR-0045)."""
+        if self._allow_remote_admin:
+            return False
+        if not is_admin_surface_path(path, method):
+            return False
+        return not (is_loopback_peer_scope(scope) and is_loopback_request(scope))
+
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
         kind = scope.get("type")
         if kind not in {"http", "websocket"}:
             await self.app(scope, receive, send)
             return
+
+        send = _with_security_headers(scope, send)
 
         if not self.host_is_trusted(scope):
             await reject_host(scope, send, receive)
@@ -1256,6 +1520,9 @@ class SurfaceSecurity:
             if _http_auth_exception(path, method):
                 await self.app(scope, receive, send)
                 return
+            if self._admin_request_blocked(scope, path, method):
+                await reject_admin_off_edge(scope, send, receive)
+                return
 
             auth_kind = self._authenticate(scope)
             if auth_kind is None and open_access_granted(scope):
@@ -1267,7 +1534,7 @@ class SurfaceSecurity:
             # methods keep the CSRF defense: a browser always attaches Origin
             # to POST/PUT/PATCH/DELETE. A local non-browser tool that sends no
             # Origin must present the control key instead (Bearer is exempt).
-            if auth_kind in ("session", "open") and method in _UNSAFE_HTTP_METHODS:
+            if auth_kind in ("session", "open", "mobile_cookie") and method in _UNSAFE_HTTP_METHODS:
                 if not self.origin_is_trusted(scope, required=True):
                     await reject_origin(scope, send, receive)
                     return
@@ -1276,7 +1543,7 @@ class SurfaceSecurity:
             # no Origin, so only fetch metadata can refuse it. A configured
             # trusted Origin (the Vite dev server) still passes.
             if (
-                auth_kind in ("session", "open")
+                auth_kind in ("session", "open", "mobile_cookie")
                 and foreign_site_initiated(scope)
                 and not self.origin_is_trusted(scope, required=True)
             ):
@@ -1335,21 +1602,32 @@ class SurfaceSecurity:
 
 
 __all__ = [
+    "ADMIN_OFF_EDGE_DETAIL",
     "COOKIE_NAME",
+    "EDGE_FORWARDING_HEADERS",
+    "MOBILE_COOKIE_NAME",
+    "MOBILE_COOKIE_PATH",
     "SurfaceSecurity",
     "WS_TICKET_SCOPE_KEY",
     "append_session_cookie",
     "browser_login_required",
+    "build_clear_mobile_cookie_header",
+    "build_mobile_cookie_header",
     "build_set_cookie_header",
     "credentials_valid",
     "foreign_site_initiated",
+    "is_admin_surface_path",
+    "is_edge_forwarded_scope",
+    "is_loopback_peer_scope",
     "is_loopback_request",
     "is_secure_or_loopback",
     "open_access_granted",
+    "reject_admin_off_edge",
     "reject_host",
     "reject_origin",
     "reject_unauthorized",
     "reset_browser_login_required",
+    "reset_session_rate_limit",
     "reset_ws_tickets",
     "scope_host_is_trusted",
     "scope_origin_is_trusted",

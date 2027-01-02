@@ -11,10 +11,11 @@
 import { useUiLanguage } from "@/i18n";
 
 export function localeForUiLanguage(language: string): string {
-  if (language === "de") return "de-DE";
-  if (language === "es") return "es-ES";
-  if (language === "zh") return "zh-CN";
-  if (language === "pt") return "pt-PT";
+  const primary = String(language || "").trim().toLowerCase().replace(/_/g, "-").split("-", 1)[0];
+  if (primary === "de") return "de-DE";
+  if (primary === "es") return "es-ES";
+  if (primary === "zh") return "zh-CN";
+  if (primary === "pt") return "pt-PT";
   return "en-US";
 }
 
@@ -33,4 +34,16 @@ export function fmtMs(ms: number): string {
   if (ms <= 0) return "0ms";
   if (ms >= 1000) return `${(ms / 1000).toFixed(1)}s`;
   return `${Math.round(ms)}ms`;
+}
+
+const CLOCKS = new Map<string, Intl.DateTimeFormat>();
+
+/** Hour and minute in the UI language; the formatter is kept because every timeline step asks. */
+export function fmtClock(ms: number, locale: string): string {
+  let format = CLOCKS.get(locale);
+  if (!format) {
+    format = new Intl.DateTimeFormat(locale, { hour: "2-digit", minute: "2-digit" });
+    CLOCKS.set(locale, format);
+  }
+  return format.format(ms);
 }

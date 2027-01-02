@@ -43,6 +43,8 @@ export interface Footing {
 
 /** How high a person steps up or down without a stair. */
 export const STEP_M = 0.6;
+/** Small seam or gap between two platforms a walking stride crosses without snagging. */
+export const GAP_BRIDGE_M = 0.55;
 
 const local = { x: 0, z: 0 };
 
@@ -74,8 +76,20 @@ function heightOn(patch: Patch, x: number, z: number): number | null {
   return patch.frame.y + patch.y0 + (patch.y1 - patch.y0) * along + (patch.lift?.() ?? 0);
 }
 
+/** Whether a point lies on a patch's area (any height), with a margin around it. */
+export function overPatch(patch: Patch, x: number, z: number, margin = 0): boolean {
+  toLocal(patch.frame, x, z);
+  if (patch.radius !== undefined) return Math.hypot(local.x - patch.x0, local.z - patch.z0) <= patch.radius + margin;
+  return local.x >= patch.x0 - margin && local.x <= patch.x1 + margin && local.z >= patch.z0 - margin && local.z <= patch.z1 + margin;
+}
+
 export class Walk {
   private readonly patches: Patch[] = [];
+
+  /** Every patch, for building what depends on where a person can be. */
+  all(): readonly Patch[] {
+    return this.patches;
+  }
 
   add(patch: Patch): Patch {
     this.patches.push(patch);
@@ -92,31 +106,77 @@ export class Walk {
     return this.add({ frame, x0, x1, z0, z1, y0, y1, tag });
   }
 
-  /** The footing under a point for a person whose feet are at `y`, or null over the void. */
+  /**
+   * The footing under a point for a person whose feet are at `y`, or null over the void.
+   * Of the surfaces within reach the highest wins, as with a real step: a stair that starts
+   * on a floor is climbed from its first tread, not walked under.
+   */
   footing(x: number, y: number, z: number, reach = STEP_M): Footing | null {
     let best: Footing | null = null;
     for (const patch of this.patches) {
       const height = heightOn(patch, x, z);
       if (height === null || Math.abs(height - y) > reach) continue;
-      if (!best || Math.abs(height - y) < Math.abs(best.y - y)) best = { y: height, patch };
+      if (!best || height > best.y + 1e-4) best = { y: height, patch };
+    }
+    return best;
+  }
+
+  /**
+   * Highest walkable patch at or below `maxY` within `maxDrop`, used when landing
+   * from a jump. Also samples a small foot radius so seams never drop through.
+   */
+  groundBelow(x: number, maxY: number, z: number, maxDrop = 12): Footing | null {
+    const sample = (sx: number, sz: number): Footing | null => {
+      let best: Footing | null = null;
+      for (const patch of this.patches) {
+        const height = heightOn(patch, sx, sz);
+        if (height === null) continue;
+        if (height > maxY + 0.28 || maxY - height > maxDrop) continue;
+        if (!best || height > best.y) best = { y: height, patch };
+      }
+      return best;
+    };
+    const center = sample(x, z);
+    if (center) return center;
+    const r = 0.22;
+    let best: Footing | null = null;
+    for (const [ox, oz] of [[r, 0], [-r, 0], [0, r], [0, -r]] as const) {
+      const hit = sample(x + ox, z + oz);
+      if (hit && (!best || hit.y > best.y)) best = hit;
     }
     return best;
   }
 
   /**
    * Take a step from one place towards another. Returns where the person ends
-   * up: the target when it has footing, a slide along the edge when only one
-   * direction has, or the starting place.
+   * up: the target when it has footing, a smooth bridge across a small seam
+   * between platforms, a slide along the edge when only one direction has
+   * footing, or null when blocked.
    */
   step(fromX: number, fromY: number, fromZ: number, toX: number, toZ: number, standingOn: Patch | null): { x: number; z: number; footing: Footing } | null {
     const direct = this.footing(toX, fromY, toZ);
     if (direct) return { x: toX, z: toZ, footing: direct };
+
+    // Bridge small gaps (up to GAP_BRIDGE_M) when solid footing continues right ahead.
+    const dx = toX - fromX;
+    const dz = toZ - fromZ;
+    const dist = Math.hypot(dx, dz);
+    if (dist > 1e-5) {
+      const nx = dx / dist;
+      const nz = dz / dist;
+      for (const probe of [0.16, 0.32, 0.45, GAP_BRIDGE_M]) {
+        const ahead = this.footing(toX + nx * probe, fromY, toZ + nz * probe);
+        if (ahead) {
+          const blend = Math.min(1, dist / (dist + probe));
+          return { x: toX, z: toZ, footing: { y: fromY + (ahead.y - fromY) * blend, patch: ahead.patch } };
+        }
+      }
+    }
+
     // Slide along the structure the person stands on, so an edge is followed and not stuck to.
     const yaw = standingOn?.frame.yaw ?? 0;
     const cos = Math.cos(yaw);
     const sin = Math.sin(yaw);
-    const dx = toX - fromX;
-    const dz = toZ - fromZ;
     const alongX = dx * cos - dz * sin;
     const alongZ = dx * sin + dz * cos;
     const tries: [number, number][] = [[alongX, 0], [0, alongZ]];

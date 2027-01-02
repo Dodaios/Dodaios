@@ -6,10 +6,10 @@
     "single_turn_mode": false
   },
   "tts": {
-    "provider": "grok-voice",
+    "provider": "piper-local",
     "fallback": "grok-voice",
-    "voice_de": "Kore",
-    "voice_en": "Kore",
+    "voice_de": "vits-piper-pt_PT-tugao-medium",
+    "voice_en": "vits-piper-pt_PT-tugao-medium",
     "language_code": "auto",
     "chunk_by_sentence": false,
     "seed": 7,
@@ -19,7 +19,7 @@
     "vertex_location": "us-central1",
     "service_account_path": "~/.config/jarvis/vertex-sa.json",
     "model": "sonic-2",
-    "volume": 1.0
+    "volume": 0.51
   },
   "tts.cartesia": {
     "model_id": "sonic-3.5",
@@ -33,7 +33,7 @@
     "allow_sapi5_fallback": false
   },
   "brain": {
-    "primary": "openai",
+    "primary": "ollama",
     "fallback": "openrouter",
     "deep_brain": "claude-cli",
     "routing_provider": "grok",
@@ -64,8 +64,8 @@
     "fallback_model_2": "gemini-3-pro-preview"
   },
   "stt": {
-    "provider": "groq-api",
-    "model": "whisper-large-v3",
+    "provider": "openai-api",
+    "model": "large-v3",
     "bias_prompt": "Jarvis, OpenClaw, Codex, Gemini, Grok, Claude, Anthropic, OpenAI, OpenRouter, Whisper, Subagent, Sub-Agent, Mission-Manager, Critic-Loop, Critic, Worker, Router-Brain, Router, Kontrollierer, Voice-Pipeline, Wake-Word, Silero, VAD, TTS, STT, Telemetry, Transkript, Token, Provider, Plugin, Sprechblase, Orb, Mascot, Quip, Browser, Terminal, Repository, Branch, Commit, Push, Pull-Request, Issue, Merge, Refactor, Deployment, Screenshot, Debuggen, Workflow, Microservice, Container, Docker, Kubernetes, FastAPI, React, TypeScript, Python, JSON, Markdown, Logfile, Konfiguration, Endpoint, Webhook, API-Key, Service-Account, Cloud, Google Cloud, Vertex AI, BigQuery, GitHub, Twilio, ElevenLabs, OAuth, Credential Manager, Frontend, Backend, Skript, Daemon, Hangup, Auflegen, Denkpause, submitted, distanziert, erkennt",
     "language": "auto",
     "models": {
@@ -121,7 +121,7 @@
   "brain.providers.ollama": {
     "tool_model": "gemma4:12b-it-qat",
     "cu_model": "gemma4:12b-it-qat",
-    "model": "deepseek-r1:14b",
+    "model": "qwen3.5:4b",
     "deep_model": "deepseek-r1:14b"
   },
   "brain.providers.grok": {
@@ -159,9 +159,7 @@
     "provider": "openai-live-subscription",
     "model": "gpt-live-1-codex"
   },
-  "voice": {
-    "mode": "realtime"
-  },
+  "voice": {},
   "brain.providers.openai-live": {
     "model": "gpt-live-1"
   }

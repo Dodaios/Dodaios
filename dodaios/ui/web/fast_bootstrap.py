@@ -108,6 +108,8 @@ class FastBootstrap:
     ) -> None:
         self._full: dict[str, Any] = {"app": None}
         self._ready = asyncio.Event()
+        self._config_ready = asyncio.Event()
+        self._config: Any = None
         self._hold_timeout = hold_timeout
         self._server: Any = None
         self._task: asyncio.Task | None = None
@@ -138,6 +140,7 @@ class FastBootstrap:
         # GIL-holding imports, so slow WebView initialization cannot regress to
         # a blank native window while the browser main thread is still cold.
         self._shell_painted = asyncio.Event()
+        self._shell_active = asyncio.Event()
 
     # ---- the ASGI callable -------------------------------------------------
 
@@ -163,6 +166,25 @@ class FastBootstrap:
             return guard.origin_is_trusted(scope) and not foreign_site_initiated(scope)
         local_user = open_access_granted(scope) or guard.issued_session_presented(scope)
         return local_user and guard.origin_is_trusted(scope, required=True)
+
+    async def _try_warming_fastpath(
+        self, scope: dict, receive: Any, send: Any
+    ) -> bool:
+        """Answer stdlib-only onboarding and read-only pet paths during warm-up."""
+        if scope.get("type") != "http" or not self._onboarding_fastpath_allowed(scope):
+            return False
+        path = str(scope.get("path", ""))
+        if path.startswith("/api/onboarding"):
+            from dodaios.setup.onboarding_fastpath import handle as _onboarding_handle
+
+            return await _onboarding_handle(scope, receive, send)
+        if scope.get("method") in ("GET", "HEAD") and (
+            path == "/api/pets" or path.startswith("/api/pets/")
+        ):
+            from dodaios.ui.pets.boot_fastpath import handle as _pets_handle
+
+            return await _pets_handle(scope, receive, send)
+        return False
 
     async def _entry_app(self, scope: dict, receive: Any, send: Any) -> None:
         """Guard warm-up, then delegate directly to the secured full app."""
@@ -217,6 +239,7 @@ class FastBootstrap:
             and scope.get("path") == "/api/ui/shell-painted"
         ):
             self._shell_painted.set()
+            self._shell_active.set()
             await self._no_content(send)
             return
 
@@ -230,15 +253,8 @@ class FastBootstrap:
         # through as local open access: a trusted Host (no DNS rebinding) and,
         # for the consent writes, a same-origin page. Anything else falls
         # through to the hold below and is judged by the real app's boundary.
-        if (
-            kind == "http"
-            and scope.get("path", "").startswith("/api/onboarding")
-            and self._onboarding_fastpath_allowed(scope)
-        ):
-            from dodaios.setup.onboarding_fastpath import handle as _onboarding_handle
-
-            if await _onboarding_handle(scope, receive, send):
-                return
+        if await self._try_warming_fastpath(scope, receive, send):
+            return
 
         # A websocket during warming must NOT hold the handshake open: a
         # browser times out a pending WS handshake (tens of seconds) and its
@@ -269,6 +285,36 @@ class FastBootstrap:
                 return
             # No build on disk → fall through to hold (the real app may still
             # render a server-side placeholder once it is up).
+
+        await self._serve_dynamic(scope, receive, send)
+
+    async def _serve_dynamic(self, scope: dict, receive: Any, send: Any) -> None:
+        # AuthGate waits for this read before it mounts the desktop. The
+        # configuration exists before voice and optional routes are ready.
+        # This is inside SurfaceSecurity. Recheck local access after waiting:
+        # configuration loading may itself have enabled the browser lock.
+        if scope.get("method") == "GET" and scope.get("path") == "/api/config":
+            # React is running even when a covered window cannot paint.
+            # Shorten only the fallback. Never count this as an actual frame.
+            self._shell_active.set()
+            try:
+                await asyncio.wait_for(self._config_ready.wait(), timeout=self._hold_timeout)
+            except TimeoutError:  # The warming response tells the client to retry.
+                await self._warming(scope, send)
+                return
+            if self._config is not None and not self._ready.is_set():
+                if open_access_granted(scope) or self._secured_app.issued_session_presented(scope):
+                    data = self._config.model_dump_json().encode("utf-8")
+                    await send({
+                        "type": "http.response.start",
+                        "status": 200,
+                        "headers": [
+                            (b"content-type", b"application/json"),
+                            (b"cache-control", b"no-store"),
+                        ],
+                    })
+                    await send({"type": "http.response.body", "body": data})
+                    return
 
         try:
             await asyncio.wait_for(self._ready.wait(), timeout=self._hold_timeout)
@@ -444,9 +490,13 @@ class FastBootstrap:
         if self._shell_painted.is_set():
             return True
         try:
-            await asyncio.wait_for(self._shell_painted.wait(), timeout=timeout)
-            return True
-        except TimeoutError:
+            async with asyncio.timeout(timeout):
+                await self._shell_active.wait()
+                # Give the two paint frames another second once AuthGate
+                # is executing. A hidden renderer may not send them at all.
+                await asyncio.wait_for(self._shell_painted.wait(), timeout=1.0)
+                return True
+        except TimeoutError:  # Desktop boot reports the fallback to its log.
             return False
 
     def _resolve_static_file(self, path: str) -> Path | None:
@@ -473,6 +523,11 @@ class FastBootstrap:
 
     # ---- lifecycle ---------------------------------------------------------
 
+    def set_desktop_config(self, config: Any) -> None:
+        """Release only the secured desktop config read, after the login policy is set."""
+        self._config = config
+        self._config_ready.set()
+
     def set_app(self, app: Any) -> None:
         """Register the real ASGI app; held + future requests delegate to it.
 
@@ -480,6 +535,8 @@ class FastBootstrap:
         docstring) so the readiness event is set loop-locally.
         """
         self._full["app"] = app
+        self._config = None
+        self._config_ready.set()
         self._secured_app.sync_local_tokens()
         self._ready.set()
 

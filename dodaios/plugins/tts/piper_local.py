@@ -43,6 +43,7 @@ from typing import Any
 import numpy as np
 
 from dodaios.core.protocols import AudioChunk
+from dodaios.plugins.tts.piper_dsp import PiperDspProcessor, PiperDspSettings
 
 log = logging.getLogger(__name__)
 
@@ -100,6 +101,14 @@ def _speech_text(text: str) -> str:
     return " ".join(_MARKUP_RE.sub(" ", text or "").split())
 
 
+def pcm16(samples: Any) -> bytes:
+    """float32 samples in [-1, 1] as the int16 PCM the pipeline plays."""
+    values = np.asarray(samples, dtype=np.float32)
+    if values.size == 0:
+        return b""
+    return (np.clip(values, -1.0, 1.0) * _INT16_FULL_SCALE).astype(np.int16).tobytes()
+
+
 class PiperLocalTTS:
     """Local neural text-to-speech (keyless, on-device, multilingual by voice)."""
 
@@ -120,6 +129,8 @@ class PiperLocalTTS:
         gender: str | None = None,
         num_threads: int = 2,
         speed: float | None = None,
+        dsp: PiperDspSettings | None = None,
+        custom_voices_dir: Path | None = None,
     ) -> None:
         self._preferred_voice = (voice or "").strip() or None
         # Voice PROFILE rather than a single voice id: the pipeline may switch
@@ -130,6 +141,8 @@ class PiperLocalTTS:
         self._num_threads = max(1, int(num_threads))
         self._speed = float(speed) if speed is not None and speed > 0 else _DEFAULT_SPEED
         self._speed_explicit = speed is not None
+        self._dsp = dsp if dsp is not None else PiperDspSettings()
+        self._custom_voices_dir = custom_voices_dir
         #: model_id -> loaded engine. Voices load lazily and stay cached; a
         #: German-only conversation never pays for the Spanish voice.
         self._engines: dict[str, Any] = {}
@@ -141,6 +154,40 @@ class PiperLocalTTS:
         from dodaios.speech.local_models import SHERPA_BUNDLES
 
         return {model_id: bundle for model_id, bundle in SHERPA_BUNDLES.items() if bundle.language}
+
+    def _custom_voices_root(self) -> Path:
+        if self._custom_voices_dir is not None:
+            return self._custom_voices_dir
+        from dodaios.speech.local_models import models_root
+
+        return models_root() / "piper-custom"
+
+    @staticmethod
+    def _is_custom_voice_dir(path: Path) -> bool:
+        return (
+            path.is_dir()
+            and any(path.glob("*.onnx"))
+            and (path / "tokens.txt").is_file()
+            and (path / "espeak-ng-data").is_dir()
+        )
+
+    @staticmethod
+    def _custom_voice_language(name: str) -> str:
+        head, sep, _ = name.lower().partition("-")
+        if sep and 2 <= len(head) <= 3 and head.isalpha():
+            return head
+        return ""
+
+    def _installed_custom_voices(self) -> dict[str, Path]:
+        """User-installed Piper voices under ``<models>/piper-custom/<name>/``."""
+        base = self._custom_voices_root()
+        if not base.is_dir():
+            return {}
+        return {
+            path.name: path
+            for path in sorted(base.iterdir())
+            if self._is_custom_voice_dir(path)
+        }
 
     def _installed_voices(self) -> dict[str, Any]:
         """Catalogued voices whose files are actually on this machine.
@@ -156,6 +203,28 @@ class PiperLocalTTS:
             if bundle_present(model_id)
         }
 
+    @staticmethod
+    def _requested_voice(
+        requested: str, language: str, installed: dict[str, Any], custom: dict[str, Path]
+    ) -> str | None:
+        if requested in installed or requested in custom:
+            return requested
+        localized = f"{language}-{requested}"
+        return localized if language and localized in custom else None
+
+    def _fallback_voice(self, installed: dict[str, Any], custom: dict[str, Path]) -> str:
+        fallback_pool = list(installed) or list(custom)
+        preferred = [
+            model for model in fallback_pool
+            if model in installed and installed[model].gender == self._gender
+        ]
+        return (preferred or fallback_pool)[0]
+
+    def _choose_catalog_voice(self, candidates: list[str], installed: dict[str, Any]) -> str:
+        # Same speaker profile across languages where possible.
+        preferred = [m for m in candidates if installed[m].gender == self._gender]
+        return (preferred or candidates)[0]
+
     def _resolve_voice(self, voice: str | None, language_code: str | None) -> str | None:
         """Pick the voice for ONE turn: explicit request, else language + profile.
 
@@ -163,40 +232,109 @@ class PiperLocalTTS:
         honest "no voice downloaded" error rather than emitting silence.
         """
         installed = self._installed_voices()
-        if not installed:
+        custom = self._installed_custom_voices()
+        if not installed and not custom:
             return None
-        requested = (voice or self._preferred_voice or "").strip()
-        if requested in installed:
-            return requested
 
-        language = (language_code or "").strip().lower().split("-", 1)[0]
+        raw_lang = (language_code or "").strip().lower().replace("_", "-")
+        language = (
+            ""
+            if raw_lang in ("", "auto", "automatic", "unknown", "und")
+            else raw_lang.split("-", 1)[0]
+        )
+        requested = (voice or self._preferred_voice or "").strip()
+        if requested:
+            selected = self._requested_voice(requested, language, installed, custom)
+            if selected:
+                return selected
+
         candidates = [
             model_id
             for model_id, bundle in installed.items()
             if not language or bundle.language == language
         ]
-        if not candidates:
-            # The turn's language has no local voice. Speaking it in another
-            # language's accent is the wrong trade-off to make silently, but
-            # saying nothing is worse — so fall back and say so in the log.
-            log.warning(
-                "No local Piper voice is installed for language %r; using another "
-                "installed voice. Download the matching voice from the API-Keys "
-                "view to fix the accent.",
-                language or "unknown",
-            )
-            candidates = list(installed)
-        # Same speaker profile across languages where possible.
-        preferred = [m for m in candidates if installed[m].gender == self._gender]
-        return (preferred or candidates)[0]
+        if candidates:
+            return self._choose_catalog_voice(candidates, installed)
+
+        custom_matches = [
+            name
+            for name in custom
+            if not language or self._custom_voice_language(name) == language
+        ]
+        if custom_matches:
+            return custom_matches[0]
+
+        # The turn's language has no local voice. Speaking it in another
+        # language's accent is the wrong trade-off to make silently, but
+        # saying nothing is worse — so fall back and say so in the log.
+        log.warning(
+            "No local Piper voice is installed for language %r; using another "
+            "installed voice. Download the matching voice from the API-Keys "
+            "view to fix the accent.",
+            language or "unknown",
+        )
+        return self._fallback_voice(installed, custom)
 
     def list_voices(self, language: str | None = None) -> list[str]:
-        """Installed voices, optionally filtered by language."""
+        """Installed voices (catalogued + custom), optionally filtered by language."""
         installed = self._installed_voices()
+        custom = self._installed_custom_voices()
+        short = ""
         if language:
-            short = language.lower().split("-", 1)[0]
-            return [m for m, b in installed.items() if b.language == short]
-        return list(installed)
+            norm = language.strip().lower().replace("_", "-").split("-", 1)[0]
+            if norm and norm not in ("auto", "automatic", "unknown", "und"):
+                short = norm
+        catalog_list = [
+            m for m, b in installed.items() if not short or b.language == short
+        ]
+        custom_list = [
+            name
+            for name in custom
+            if name not in installed
+            and (not short or self._custom_voice_language(name) == short)
+        ]
+        return [*catalog_list, *custom_list]
+
+    def _voice_language(self, model_id: str) -> str:
+        from dodaios.speech.local_models import SHERPA_BUNDLES
+
+        bundle = SHERPA_BUNDLES.get(model_id)
+        if bundle is not None and bundle.language:
+            return bundle.language
+        return self._custom_voice_language(model_id) or "en"
+
+    def _effective_speed(self, model_language: str, *, sherpa2: bool) -> float:
+        base = (
+            0.90
+            if sherpa2 and model_language == "fr" and not self._speed_explicit
+            else self._speed
+        )
+        return self._dsp.compensated_speed(base)
+
+    def _encode_samples(
+        self,
+        samples: Any,
+        dsp_holder: list[PiperDspProcessor | None],
+        sample_rate: int,
+    ) -> bytes:
+        if self._dsp.is_neutral:
+            return pcm16(samples)
+        processor = dsp_holder[0]
+        if processor is None:
+            processor = PiperDspProcessor(self._dsp, sample_rate or 22_050)
+            dsp_holder[0] = processor
+        return pcm16(processor.process(samples))
+
+    def _resolve_model_files(self, model_id: str) -> tuple[Path | None, Path | None, Path | None]:
+        custom_dir = self._installed_custom_voices().get(model_id)
+        if custom_dir is not None:
+            onnx = next(iter(sorted(custom_dir.glob("*.onnx"))), None)
+            return onnx, custom_dir / "tokens.txt", custom_dir / "espeak-ng-data"
+        from dodaios.speech.sherpa_models import model_paths
+
+        paths = model_paths(model_id)
+        onnx = next((p for name, p in paths.items() if name.endswith(".onnx")), None)
+        return onnx, paths.get("tokens.txt"), paths.get("espeak-ng-data")
 
     # -- engine -------------------------------------------------------------
     def _build_engine(self, model_id: str) -> Any:
@@ -221,12 +359,7 @@ class PiperLocalTTS:
                 "speak. Install it from the API-Keys view."
             ) from exc
 
-        from dodaios.speech.sherpa_models import model_paths
-
-        paths = model_paths(model_id)
-        onnx = next((p for name, p in paths.items() if name.endswith(".onnx")), None)
-        tokens = paths.get("tokens.txt")
-        data_dir = paths.get("espeak-ng-data")
+        onnx, tokens, data_dir = self._resolve_model_files(model_id)
         if onnx is None or tokens is None or data_dir is None:
             raise RuntimeError(f"Voice '{model_id}' is not catalogued correctly.")
         missing = [p.name for p in (onnx, tokens, data_dir) if not p.exists()]
@@ -267,6 +400,8 @@ class PiperLocalTTS:
         Reject unknown IPA characters rather than emitting silent audio.
         This synchronous helper runs in the existing synthesis worker thread.
         """
+        from dodaios.core.process_utils import NO_WINDOW_CREATIONFLAGS
+
         language = language_code.lower().replace("_", "-")
         voice_language = language.split("-", 1)[0]
         if shutil.which("espeak-ng") is None:
@@ -279,6 +414,8 @@ class PiperLocalTTS:
             input=text,
             capture_output=True,
             text=True,
+            encoding="utf-8",
+            creationflags=NO_WINDOW_CREATIONFLAGS,
             timeout=15,
             check=True,
         )
@@ -345,21 +482,14 @@ class PiperLocalTTS:
                 "voice output to a provider you have a key for."
             )
         engine = await self._engine_for(model_id)
-        from dodaios.speech.local_models import SHERPA_BUNDLES
-
-        model_language = SHERPA_BUNDLES[model_id].language
+        model_language = self._voice_language(model_id)
         sample_rate = int(getattr(engine, "sample_rate", 0) or 0)
         chunks: queue.Queue[bytes | object] = queue.Queue(maxsize=8)
         end = object()
         stopped = threading.Event()
         failure: list[Exception] = []
         emitted = threading.Event()
-
-        def _pcm(samples: Any) -> bytes:
-            values = np.asarray(samples, dtype=np.float32)
-            if values.size == 0:
-                return b""
-            return (np.clip(values, -1.0, 1.0) * _INT16_FULL_SCALE).astype(np.int16).tobytes()
+        dsp_holder: list[PiperDspProcessor | None] = [None]
 
         def _put(value: bytes | object) -> bool:
             while not stopped.is_set():
@@ -376,6 +506,7 @@ class PiperLocalTTS:
         def _generate() -> None:
             try:
                 sherpa2 = _sherpa_major_version() >= 2
+                effective_speed = self._effective_speed(model_language, sherpa2=sherpa2)
                 segments = (
                     self._prosody_segments(spoken)
                     if sherpa2 and model_language == "fr"
@@ -391,7 +522,7 @@ class PiperLocalTTS:
                         progress: float,
                         segment_emitted: threading.Event = segment_emitted,
                     ) -> int:
-                        data = _pcm(samples)
+                        data = self._encode_samples(samples, dsp_holder, nonlocal_rate[0])
                         if data:
                             emitted.set()
                             segment_emitted.set()
@@ -404,11 +535,7 @@ class PiperLocalTTS:
                         import sherpa_onnx  # only required for real sherpa 2 engines
 
                         options = sherpa_onnx.GenerationConfig()
-                        options.speed = (
-                            0.90
-                            if model_language == "fr" and not self._speed_explicit
-                            else self._speed
-                        )
+                        options.speed = effective_speed
                         options.phoneme_codepoints = self._phonemize(segment, model_language)
                         try:
                             audio = engine.generate(segment, options, callback=segment_callback)
@@ -426,7 +553,7 @@ class PiperLocalTTS:
                     else:
                         try:
                             audio = engine.generate(
-                                segment, 0, self._speed, callback=segment_callback
+                                segment, 0, effective_speed, callback=segment_callback
                             )
                         except TypeError as exc:
                             if not any(
@@ -438,14 +565,16 @@ class PiperLocalTTS:
                                 )
                             ):
                                 raise
-                            audio = engine.generate(segment, 0, self._speed)
+                            audio = engine.generate(segment, 0, effective_speed)
 
                     if not sample_rate:
                         rate = int(getattr(audio, "sample_rate", 0) or 0)
                         if rate:
                             nonlocal_rate[0] = rate
                     if not segment_emitted.is_set():
-                        data = _pcm(getattr(audio, "samples", ()))
+                        data = self._encode_samples(
+                            getattr(audio, "samples", ()), dsp_holder, nonlocal_rate[0]
+                        )
                         if data:
                             emitted.set()
                             segment_emitted.set()
@@ -535,3 +664,43 @@ def voice_files(model_id: str) -> dict[str, Path]:
     from dodaios.speech.sherpa_models import model_paths
 
     return model_paths(model_id)
+
+
+# -- shared with the other sherpa-onnx voices --------------------------------
+# The Kokoro provider reaches the local model catalog through these, so the one
+# plugin -> speech dependency stays in this module (scripts/ci/check_layers.py).
+
+
+def bundle_installed(model_id: str) -> bool:
+    """Whether the catalogued bundle *model_id* is completely on disk."""
+    from dodaios.speech.local_models import bundle_present
+
+    return bundle_present(model_id)
+
+
+def load_sherpa_runtime(needs: tuple[str, ...]) -> Any:
+    """The sherpa-onnx module, loaded through the readiness probe.
+
+    Raises ``RuntimeError`` with the sentence a user can act on when the runtime
+    is missing or does not load.
+    """
+    from dodaios.speech.local_models import import_runtime
+
+    try:
+        return import_runtime("sherpa-onnx", needs=needs)
+    except ImportError as exc:
+        raise RuntimeError(
+            "The local speech runtime (sherpa-onnx) is not installed or "
+            f"cannot be loaded ({exc}), so the on-device voice cannot "
+            "speak. Install it from the API-Keys view."
+        ) from exc
+
+
+def sherpa_major_version() -> int:
+    """Major version of the loaded sherpa-onnx runtime."""
+    return _sherpa_major_version()
+
+
+def speech_text(text: str) -> str:
+    """The words of *text* without Markdown, on one line."""
+    return _speech_text(text)

@@ -8,7 +8,10 @@ records remain unknown; they do not manufacture a stop.
 from __future__ import annotations
 
 import asyncio
+import copy
 import json
+import os
+import threading
 import time
 from collections.abc import Iterable, Iterator
 from dataclasses import dataclass, replace
@@ -42,8 +45,19 @@ class Evidence:
     waits: ClaudeWaits | None = None
 
 
+#: How long a resolved record path is trusted before it is looked up again,
+#: in case the CLI started a new file for the same session.
+PATH_TTL_S = 60.0
+#: The agents whose record this reads, by the layout that finds it.
+_LAYOUTS = frozenset({"claude", "codex"})
+
 _readings: dict[tuple, Evidence] = {}
-_files: dict[tuple, tuple[tuple, Evidence]] = {}
+#: Pane key -> the transcript read so far (see :class:`_Tail`).
+_files: dict[tuple, Any] = {}
+#: (agent, account, session id) -> (record path, resolved at, monotonic).
+_paths: dict[tuple, tuple[Path, float]] = {}
+#: One read of a pane at a time: the sweep and a probe can overlap.
+_lock = threading.Lock()
 
 
 def _key(term: Any) -> tuple:
@@ -107,7 +121,7 @@ def transition(agent: str, row: dict) -> tuple[str, float] | None:
             state = {
                 "task_started": "working", "user_message": "working",
                 "task_complete": "completed", "turn_aborted": "stopped",
-            }.get(ptype)
+            }.get(str(ptype))
             if ptype == "task_complete" and payload.get("error"):
                 state = "failed"
             return (state, at) if state else None
@@ -153,84 +167,193 @@ def transition(agent: str, row: dict) -> tuple[str, float] | None:
     return None
 
 
-def _tail_rows(path: Path, size: int) -> Iterator[dict | None]:
-    """The records at the end of a transcript; None for a line that is no JSON.
+def _rows_of(lines: Iterable[bytes]) -> Iterator[dict | None]:
+    """The records in ``lines``; None for a line that is no JSON."""
+    for raw in lines:
+        try:
+            row = json.loads(raw)
+        except (ValueError, UnicodeDecodeError):
+            # a half-written last line is expected while the writer runs
+            yield None
+            continue
+        if isinstance(row, dict):
+            yield row
 
-    A bounded tail is enough: tool progress keeps a task working even when its
-    start marker lies outside the window. No marker -> unknown.
-    """
-    with path.open("rb") as handle:
-        if size > MAX_TAIL_BYTES:
-            handle.seek(size - MAX_TAIL_BYTES)
-            handle.readline()
-        for raw in handle:
-            try:
-                row = json.loads(raw)
-            except (ValueError, UnicodeDecodeError):
-                # a half-written last line is expected while the writer runs
-                yield None
-                continue
-            if isinstance(row, dict):
-                yield row
+
+class _Fold:
+    """The lifecycle evidence a transcript's records add up to, fed row by row."""
+
+    def __init__(self, agent: str, submitted_at: float) -> None:
+        self.agent = agent
+        self.submitted_at = submitted_at
+        self.change: tuple[str, float] | None = None
+        self.before = ""
+        self.waits: ClaudeWaits | None = None
+        # A marker stamped ahead of this machine's clock was passed over. A
+        # read from scratch may count it once the clock has caught up, so the
+        # next change to the file is read from scratch, as before increments.
+        self.ahead = False
+        if agent == "claude":
+            from .claude_waits import ClaudeWaits as Waits
+
+            self.waits = Waits()
+
+    def feed(self, row: dict | None) -> None:
+        if row is None:
+            # The writer may not have completed its last JSON line.
+            self.change, self.before = None, ""
+            return
+        if self.waits is not None:
+            self.waits.feed(row)
+        # Timing bookkeeping must not turn a cancellation or an unanswered
+        # question into a successful turn boundary.
+        timing = self.agent == "claude" and row.get("subtype") == "turn_duration"
+        state = self.change[0] if self.change else "unknown"
+        if timing and row.get("type") == "system" and state in _UNSETTLED:
+            return
+        change = transition(self.agent, row)
+        if not change:
+            return
+        if change[1] > time.time():
+            self.ahead = True
+        if not 0 < change[1] <= time.time():
+            return
+        if change[1] >= self.submitted_at:
+            self.change = change
+        elif not (timing and self.before in _UNSETTLED):
+            self.before = change[0]
+
+    def evidence(self, now: float) -> Evidence:
+        """A snapshot that later rows fed to this fold cannot change."""
+        result = Evidence(*self.change, checked_at=now) if self.change else Evidence(checked_at=now)
+        return replace(result, before=self.before, waits=copy.deepcopy(self.waits))
 
 
 def _fold(
     agent: str, rows: Iterable[dict | None], submitted_at: float, now: float
 ) -> Evidence:
     """The lifecycle evidence a transcript's records add up to."""
-    result = Evidence(checked_at=now)
-    before = ""
-    waits: ClaudeWaits | None = None
-    if agent == "claude":
-        from .claude_waits import ClaudeWaits as Waits
-
-        waits = Waits()
+    fold = _Fold(agent, submitted_at)
     for row in rows:
-        if row is None:
-            result, before = Evidence(checked_at=now), ""
-            continue  # The writer may not have completed its last JSON line.
-        if waits is not None:
-            waits.feed(row)
-        # Timing bookkeeping must not turn a cancellation or an unanswered
-        # question into a successful turn boundary.
-        timing = agent == "claude" and row.get("subtype") == "turn_duration"
-        if timing and row.get("type") == "system" and result.state in _UNSETTLED:
-            continue
-        change = transition(agent, row)
-        if not change or not 0 < change[1] <= time.time():
-            continue
-        if change[1] >= submitted_at:
-            result = Evidence(*change, checked_at=now)
-        elif not (timing and before in _UNSETTLED):
-            before = change[0]
-    return replace(result, before=before, waits=waits)
+        fold.feed(row)
+    return fold.evidence(now)
+
+
+class _Tail:
+    """One transcript read up to ``offset``, and what its whole lines add up to.
+
+    The first read starts :data:`MAX_TAIL_BYTES` before the end, as a bounded
+    tail is enough: tool progress keeps a task working even when its start
+    marker lies outside the window. Later reads feed only the lines appended
+    since, so a pane that writes a line costs that line, not the whole tail.
+    """
+
+    def __init__(self, agent: str, submitted_at: float, path: Path, stat: os.stat_result) -> None:
+        self.fold = _Fold(agent, submitted_at)
+        self.path = str(path)
+        self.identity = (stat.st_dev, stat.st_ino)
+        self.offset = max(0, stat.st_size - MAX_TAIL_BYTES)
+        # A tail that starts inside a line skips to the next whole one.
+        self.aligned = self.offset == 0
+        self.signature: tuple[str, int, int] | None = None
+        self.result = Evidence()
+
+    def continues(self, path: Path, stat: os.stat_result) -> bool:
+        """Can the bytes on disk now be read on from where this read stopped?
+
+        No for another file, a file that shrank or was replaced (rotated), one
+        rewritten in place at the same size, or more new bytes than a fresh
+        tail would read; each of those is read from scratch.
+        """
+        if self.signature is None:
+            return True
+        return (
+            str(path) == self.path
+            and (stat.st_dev, stat.st_ino) == self.identity
+            and self.signature[2] < stat.st_size
+            and self.offset <= stat.st_size
+            and stat.st_size - self.offset <= MAX_TAIL_BYTES
+            and not self.fold.ahead
+        )
+
+    def advance(self, path: Path, stat: os.stat_result, now: float) -> Evidence:
+        size = stat.st_size
+        with path.open("rb") as handle:
+            handle.seek(self.offset)
+            data = handle.read(max(0, size - self.offset))
+        if not self.aligned:
+            cut = data.find(b"\n")
+            if cut < 0:
+                self.offset += len(data)
+                data = b""
+            else:
+                self.offset += cut + 1
+                data = data[cut + 1 :]
+                self.aligned = True
+        end = data.rfind(b"\n") + 1
+        whole, fragment = data[:end], data[end:]
+        for row in _rows_of(whole.split(b"\n")[:-1]):
+            self.fold.feed(row)
+        self.offset += end
+        if fragment:
+            # The last line is not finished yet. It counts as it reads now (a
+            # half-written record makes the reading unknown) but is not
+            # consumed: the next read takes it whole.
+            probe = copy.deepcopy(self.fold)
+            for row in _rows_of([fragment]):
+                probe.feed(row)
+            self.result = probe.evidence(now)
+        else:
+            self.result = self.fold.evidence(now)
+        self.signature = (str(path), stat.st_mtime_ns, size)
+        return self.result
+
+
+def _path(agent: str, account: Any, session_id: str, submitted_at: Any) -> Path | None:
+    """The session's record, resolved once per :data:`PATH_TTL_S`, not per prompt."""
+    from .session import account_home
+
+    ident = (agent, account, session_id)
+    moment = time.monotonic()
+    cached = _paths.get(ident)
+    if cached is not None and 0 <= moment - cached[1] < PATH_TTL_S:
+        return cached[0]
+    path = agent_transcript.locate(
+        agent, session_id, account_home(agent, account), epoch=submitted_at
+    )
+    if path is None:
+        _paths.pop(ident, None)
+    else:
+        _paths[ident] = (path, moment)
+    return path
 
 
 def _read(key: tuple, now: float) -> Evidence:
-    from .session import account_home
-
     agent, account, session_id, _, _, submitted_at, remote = key
-    resolver = {
-        "codex": agent_transcript._codex_file, "claude": agent_transcript._claude_file,
-    }.get(agent)
-    if remote or not session_id or resolver is None:
+    if remote or not session_id or agent not in _LAYOUTS:
         return Evidence(checked_at=now)
-    try:
-        cached = _files.get(key)
-        path = Path(cached[0][0]) if cached else resolver(session_id, account_home(agent, account))
-        if path is None:
+    with _lock:
+        try:
+            path = _path(agent, account, session_id, submitted_at)
+            if path is None:
+                _files.pop(key, None)
+                return Evidence(checked_at=now)
+            stat = path.stat()
+            tail = _files.get(key)
+            if isinstance(tail, _Tail) and tail.signature == (
+                str(path), stat.st_mtime_ns, stat.st_size
+            ):
+                return replace(tail.result, checked_at=now)
+            if not isinstance(tail, _Tail) or not tail.continues(path, stat):
+                tail = _Tail(agent, float(submitted_at or 0), path, stat)
+            result = tail.advance(path, stat, now)
+            _files[key] = tail
+            return result
+        except (OSError, ValueError, TypeError):
+            _files.pop(key, None)
+            _paths.pop((agent, account, session_id), None)
+            logger.opt(exception=True).debug("Agent task lifecycle record unavailable")
             return Evidence(checked_at=now)
-        stat = path.stat()
-        signature = (str(path), stat.st_mtime_ns, stat.st_size)
-        if cached and cached[0] == signature:
-            return replace(cached[1], checked_at=now)
-        result = _fold(agent, _tail_rows(path, stat.st_size), float(submitted_at or 0), now)
-        _files[key] = (signature, result)
-        return result
-    except (OSError, ValueError, TypeError):
-        _files.pop(key, None)
-        logger.opt(exception=True).debug("Agent task lifecycle record unavailable")
-        return Evidence(checked_at=now)
 
 
 async def refresh(registry: Any) -> None:
@@ -246,7 +369,11 @@ async def refresh(registry: Any) -> None:
     _readings.update({key: value for key, value in readings.items() if key in alive})
     for key in list(_files):
         if key not in alive:
-            del _files[key]
+            _files.pop(key, None)
+    sessions = {key[:3] for key in alive}
+    for ident in list(_paths):
+        if ident not in sessions:
+            _paths.pop(ident, None)
 
 
 async def probe(term: Any) -> Evidence:
@@ -262,3 +389,5 @@ async def probe(term: Any) -> Evidence:
 def reset() -> None:
     _readings.clear()
     _files.clear()
+    _paths.clear()
+    agent_transcript.forget_misses()

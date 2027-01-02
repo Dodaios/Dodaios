@@ -72,11 +72,17 @@ class ChatControls:
         self.locks: dict[str, asyncio.Lock] = {}
         self._closed = False
 
-    def state(self, sid: str) -> ChatControlState:
+    def _stored_state(self, sid: str) -> ChatControlState:
         session = self.service.store.get_session(sid)
         if session is None:
             raise ValueError("Session not found")
         state = self.store.get(sid)
+        state.permission_mode = session.permission_mode
+        state.mode = "plan" if session.permission_mode in ("plan", "read-only") else "build"
+        return state
+
+    def state(self, sid: str) -> ChatControlState:
+        state = self._stored_state(sid)
         if state.revision == 0 and not state.last_request:
             events = self.service.store.list_events(sid)
             messages = [e for e in events if e["kind"] == "user_message"]
@@ -94,8 +100,6 @@ class ChatControls:
                     )
                 else:
                     state.last_status = "interrupted"
-        state.permission_mode = session.permission_mode
-        state.mode = "plan" if session.permission_mode in ("plan", "read-only") else "build"
         return state
 
     def catalog(self, sid: str | None = None) -> dict[str, Any]:
@@ -118,6 +122,9 @@ class ChatControls:
 
     async def publish(self, state: ChatControlState) -> None:
         self.store.save(state)
+        await self._post_state(state)
+
+    async def _post_state(self, state: ChatControlState) -> None:
         await self.service.post_notice(
             state.session_id,
             {
@@ -237,6 +244,7 @@ class ChatControls:
                 state.previous_permission = session.permission_mode
             await self._mode(sid, "plan", state)
             if arguments or attachments:
+                user_plan_text = arguments
                 arguments = (
                     arguments
                     or "Read the attached materials and prepare a plan without making changes."
@@ -245,7 +253,11 @@ class ChatControls:
                 await self.publish(state)
                 return {
                     "turn_id": await self._send(
-                        sid, arguments, attachments=attachments, control_owned=True
+                        sid,
+                        arguments,
+                        attachments=attachments,
+                        control_owned=True,
+                        language_text=user_plan_text,
                     )
                 }
             return {}
@@ -264,6 +276,7 @@ class ChatControls:
                         sid,
                         "Implement the agreed plan. Preserve its constraints.\n\n" + state.plan,
                         control_owned=True,
+                        language_text="",
                     )
                 }
             return {}
@@ -295,6 +308,7 @@ class ChatControls:
                     "Continue the interrupted task from its existing progress; "
                     "do not repeat completed actions.\n\n" + state.last_request,
                     control_owned=True,
+                    language_text=state.last_request,
                 )
             }
         if command == "find":
@@ -384,6 +398,7 @@ class ChatControls:
                 "proves each done), then start the first ready sub-goals with the usual "
                 "tools and link their job ids. Say briefly what you set up.",
                 control_owned=True,
+                language_text=arguments,
             )
         }
 
@@ -391,13 +406,17 @@ class ChatControls:
         if self.service.is_running(sid) or sid in self.jobs:
             raise ValueError("The chat is working; use /stop first")
 
-    async def _send(self, sid: str, text: str, **kwargs: Any) -> str:
+    async def _send(
+        self, sid: str, text: str, *, language_text: str | None = None, **kwargs: Any
+    ) -> str:
         if kwargs.get("direct_user", True):
             state = self.state(sid)
             state.last_request, state.last_status = text, "running"
-            # Keep the stored language the conversation's, turn by turn, so a
-            # later send never inherits one an older command left behind.
-            state.output_language = _chat_language(state.output_language, text)
+            # Keep the stored language the conversation's, turn by turn, using
+            # only user-authored text so English command boilerplate never flips it.
+            sample = text if language_text is None else language_text
+            if sample:
+                state.output_language = _chat_language(state.output_language, sample)
             self.store.save(state)
             origin = _command_origin.get()
             if origin:
@@ -549,22 +568,25 @@ class ChatControls:
         return {"result": completed[-1].output}
 
     async def user_message(self, sid: str, text: str) -> int | None:
-        state = self.state(sid)
+        # This message replaces the previous request and status. Reconstructing
+        # them from a full transcript would just discard the work immediately.
+        state = await asyncio.to_thread(self._stored_state, sid)
         if state.goal and state.goal.native_pending and state.goal.status != "active":
             await self._clear_saved_native(sid)
-            state = self.state(sid)
+            state = await asyncio.to_thread(self._stored_state, sid)
         active = state.goal is not None and state.goal.status == "active"
         if self.service.is_running(sid) and not active:
             return None
         if active:
             await self.pause(sid, "User is steering the task")
-            state = self.state(sid)
+            state = await asyncio.to_thread(self._stored_state, sid)
             if state.goal is not None:
                 state.goal.status = "active"
         state.last_request = text
         state.last_status = "running"
-        self.store.save(state)
-        return state.revision
+        state.output_language = _chat_language(state.output_language, text)
+        saved = await asyncio.to_thread(self.store.save_if_current, state)
+        return state.revision if saved else None
 
     async def message_rejected(self, sid: str, text: str, revision: int) -> None:
         """Close a control status when validation rejects a message before its turn.
@@ -612,27 +634,31 @@ class ChatControls:
     async def turn_completed(
         self, sid: str, turn_id: str, text: str, direct_user: bool, read_only: bool
     ) -> None:
-        state = self.state(sid)
-        terminal = [
-            e
-            for e in self.service.store.list_events(sid)
-            if e["kind"] == "turn_finished" and e["payload"].get("turn_id") == turn_id
-        ]
-        status = terminal[-1]["payload"].get("status") if terminal else "error"
+        state = await asyncio.to_thread(self._stored_state, sid)
+        terminal = await asyncio.to_thread(self.service.store.turn_terminal, sid, turn_id)
+        status = terminal["payload"].get("status") if terminal else "error"
+        if self.service.is_running(sid):
+            # The next turn can already own the session after these reads.
+            return
         if direct_user:
             state.last_status = (
                 "done" if status == "done" else "interrupted" if status == "cancelled" else "failed"
             )
-            self.store.save(state)
+            if not await asyncio.to_thread(self.store.save_if_current, state):
+                return
         if state.mode == "plan" and not read_only and status == "done":
+            events = await asyncio.to_thread(
+                self.service.store.list_events_of, sid, ("assistant_text",)
+            )
             answers = [
                 str(e["payload"].get("text") or "")
-                for e in self.service.store.list_events(sid)
-                if e["kind"] == "assistant_text" and e["payload"].get("turn_id") == turn_id
+                for e in events if e["payload"].get("turn_id") == turn_id
             ]
             if answers:
                 state.plan = "\n".join(answers)
-                await self.publish(state)
+                if not await asyncio.to_thread(self.store.save_if_current, state):
+                    return
+                await self._post_state(state)
         if direct_user and state.goal and state.goal.status == "active" and sid not in self.jobs:
             self.start(sid)
 
@@ -707,9 +733,9 @@ class ChatControls:
                     control_owned=True,
                 )
                 await self.service.wait_turn(sid)
-                finished = [
-                    e for e in self.service.store.list_events(sid) if e["kind"] == "turn_finished"
-                ]
+                finished = await asyncio.to_thread(
+                    self.service.store.list_events_of, sid, ("turn_finished",)
+                )
                 if not finished or finished[-1]["payload"].get("status") != "done":
                     raise ValueError("Attachments could not be read; they were kept for /continue")
                 self.store.save_inputs(sid, [])
@@ -742,8 +768,8 @@ class ChatControls:
                 if self.service.is_running(sid):
                     await self.service.wait_turn(sid)
                     continue
-                events = self.service.store.list_events(sid)
-                after = events[-1]["seq"] if events else 0
+                # One indexed seek on a read connection, not the whole history.
+                after = self.service.store.last_seq(sid)
                 task = (
                     "Work toward this goal and show verifiable evidence of progress:\n"
                     + state.goal.objective
@@ -757,7 +783,9 @@ class ChatControls:
                     background_update = ""
                 await self._send(sid, task, direct_user=False, control_owned=True)
                 await self.service.wait_turn(sid)
-                events = self.service.store.list_events(sid, after_seq=after)
+                events = await asyncio.to_thread(
+                    self.service.store.list_events, sid, after_seq=after
+                )
                 state = self.state(sid)
                 if state.goal is None or state.goal.id != goal_id or state.goal.status != "active":
                     return
@@ -832,7 +860,12 @@ class ChatControls:
         try:
             ready = [
                 event
-                for event in self.service.store.list_events(sid, after_seq=after)
+                for event in await asyncio.to_thread(
+                    self.service.store.list_events_of,
+                    sid,
+                    ("agent_message", "notice"),
+                    after_seq=after,
+                )
                 if relevant(event)
             ]
             if ready:

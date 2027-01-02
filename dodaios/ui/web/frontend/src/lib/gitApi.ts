@@ -48,6 +48,7 @@ export interface GitRepoInfo {
   git_available: boolean;
   gh_available: boolean;
   is_repo: boolean;
+  local_only?: boolean;
   root: string;
   main_root: string;
   is_worktree: boolean;
@@ -73,6 +74,7 @@ export interface GitRepoInfo {
   changes: GitChange[];
   suggested_branch: string;
   worktree_dir: string;
+  github_repo?: string;
 }
 
 /** What a workspace or agent should do with git before it starts. */
@@ -181,10 +183,14 @@ export function deleteBranch(
 /** Open a pull request for the workspace's current branch, or for `branch`. */
 export function openBranchPullRequest(
   workspaceId: string,
-  options: { title?: string; draft?: boolean; branch?: string } = {},
+  options: { title?: string; body?: string; draft?: boolean; branch?: string } = {},
 ): Promise<{ url: string }> {
   return post("/branch/pull-request", {
-    workspace_id: workspaceId, branch: options.branch ?? "", title: options.title ?? "", draft: options.draft ?? false,
+    workspace_id: workspaceId,
+    branch: options.branch ?? "",
+    title: options.title ?? "",
+    body: options.body ?? "",
+    draft: options.draft ?? false,
   });
 }
 
@@ -192,8 +198,31 @@ export function fetchRemotes(folder: string): Promise<{ ok: boolean }> {
   return post("/fetch", { folder });
 }
 
-export function openPullRequest(folder: string, options: { title?: string; draft?: boolean } = {}): Promise<{ url: string }> {
-  return post("/pull-request", { folder, title: options.title ?? "", draft: options.draft ?? false });
+export interface GeneratedPullRequestCopy {
+  ok: boolean;
+  title: string;
+  body: string;
+  used_ai: boolean;
+}
+
+export function generatePullRequestCopy(
+  folder: string,
+  branch = "",
+  base = "",
+): Promise<GeneratedPullRequestCopy> {
+  return post<GeneratedPullRequestCopy>("/pull-request/generate", { folder, branch, base });
+}
+
+export function openPullRequest(
+  folder: string,
+  options: { title?: string; body?: string; draft?: boolean } = {},
+): Promise<{ url: string }> {
+  return post("/pull-request", {
+    folder,
+    title: options.title ?? "",
+    body: options.body ?? "",
+    draft: options.draft ?? false,
+  });
 }
 
 export function mergeBack(folder: string, into = ""): Promise<{ commit: string }> {
@@ -247,6 +276,39 @@ export interface GitHubClone {
 /** Bring `owner/name` onto this computer (or find the clone made earlier). Can take minutes. */
 export function cloneGitHubRepo(repo: string): Promise<GitHubClone> {
   return post<GitHubClone>("/github/clone", { repo });
+}
+
+export function startProject(source: "new" | "url", value: string): Promise<{ folder: string }> {
+  return post("/projects", { source, value });
+}
+
+export interface PlaygroundProject {
+  folder: string;
+  name: string;
+  starter_prompt: string;
+}
+
+/** Create or open the offline Dodaios Playground repository. */
+export function openPlayground(reset = false): Promise<PlaygroundProject> {
+  return post<PlaygroundProject>("/playground", { reset });
+}
+
+export interface GitHubBranches {
+  connected: boolean;
+  repo: string;
+  default_branch: string;
+  branches: string[];
+  reason?: string;
+}
+
+/** Remote branches of `owner/name` on GitHub without requiring a local clone. */
+export async function fetchGitHubBranches(
+  repo: string,
+  signal?: AbortSignal,
+): Promise<GitHubBranches> {
+  const res = await fetch(`${BASE}/github/branches?repo=${encodeURIComponent(repo)}`, { signal });
+  if (!res.ok) throw await failure(res);
+  return (await res.json()) as GitHubBranches;
 }
 
 /** The plan that changes nothing: run in the folder as it is. */

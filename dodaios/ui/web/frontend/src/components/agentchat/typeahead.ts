@@ -12,8 +12,6 @@
  */
 
 import type { NodeType } from "@/components/nodes/nodeModel";
-import { choiceTag } from "./composerChips";
-import { browseToolRows } from "./browseToolRows";
 import type { ToolChoice } from "./toolChoices";
 
 export interface TypeaheadItem {
@@ -21,6 +19,8 @@ export interface TypeaheadItem {
   value: string;
   label: string;
   hint: string;
+  /** Only for descriptions supplied by Dodaios itself. */
+  localize_hint?: boolean;
   /** skill | command | agent | file | folder */
   kind: string;
   /** cli | project | account | plugins | jarvis | agents | teammates | files | tool:<category> */
@@ -93,6 +93,16 @@ export function applyPick(
   return { text: next, caret: token.start + inserted.length };
 }
 
+/** The same local wording is visible and searchable. Keep custom and plugin descriptions intact. */
+export function itemHint(item: TypeaheadItem, t: (key: string) => string): string {
+  if (item.localize_hint && item.group === "cli" && item.kind === "command") {
+    const key = `ide_command_menu.${item.value}`;
+    const hint = t(key);
+    return hint === key ? item.hint : hint;
+  }
+  return item.hint;
+}
+
 /**
  * A name that starts with the query first, then an alias that does, then a
  * name that contains it, then a description that does.
@@ -101,7 +111,9 @@ export function applyPick(
  * the start of a name only, and a description counts from three letters up,
  * because two letters sit inside almost every description.
  */
-export function filterItems(items: readonly TypeaheadItem[], query: string): TypeaheadItem[] {
+export function filterItems(
+  items: readonly TypeaheadItem[], query: string, t?: (key: string) => string,
+): TypeaheadItem[] {
   const q = query.trim().toLowerCase();
   if (!q) return [...items];
   const ranked: { score: number; index: number; item: TypeaheadItem }[] = [];
@@ -113,12 +125,51 @@ export function filterItems(items: readonly TypeaheadItem[], query: string): Typ
     else if (item.aliases?.some((alias) => alias.toLowerCase().startsWith(q))) score = 1;
     else if (q.length < 2) return;
     else if (value.includes(q) || label.includes(q)) score = 2;
-    else if (q.length >= 3 && item.hint.toLowerCase().includes(q)) score = 3;
+    else if (q.length >= 3 && (item.hint.toLowerCase().includes(q) || (t && itemHint(item, t).toLowerCase().includes(q)))) score = 3;
     else return;
     ranked.push({ score, index, item });
   });
   ranked.sort((a, b) => a.score - b.score || a.index - b.index);
   return ranked.map((r) => r.item);
+}
+
+function isSubsequence(needle: string, haystack: string): boolean {
+  let i = 0;
+  for (let j = 0; j < haystack.length && i < needle.length; j += 1) {
+    if (haystack[j] === needle[i]) i += 1;
+  }
+  return i === needle.length;
+}
+
+/**
+ * Client-side filter for `@` mentions (agents + files/folders), matching the
+ * backend's ranking so cached snapshots filter instantaneously on keystrokes.
+ */
+export function filterMentionItems(items: readonly TypeaheadItem[], query: string): TypeaheadItem[] {
+  const q = query.trim().toLowerCase().replace(/\\/g, "/");
+  if (!q) return [...items];
+  const nonFiles: TypeaheadItem[] = [];
+  const files: TypeaheadItem[] = [];
+  for (const item of items) {
+    if (item.kind === "file" || item.kind === "folder") files.push(item);
+    else nonFiles.push(item);
+  }
+  const matchedNonFiles = filterItems(nonFiles, q);
+  const rankedFiles: { score: number; index: number; item: TypeaheadItem }[] = [];
+  const checkSubseq = q.length >= 3;
+  files.forEach((item, index) => {
+    const name = item.label.replace(/\/$/, "").toLowerCase();
+    const path = item.value.toLowerCase();
+    let score: number;
+    if (name.startsWith(q)) score = 0;
+    else if (name.includes(q)) score = 1;
+    else if (path.includes(q)) score = 2;
+    else if (checkSubseq && isSubsequence(q, name)) score = 3;
+    else return;
+    rankedFiles.push({ score, index, item });
+  });
+  rankedFiles.sort((a, b) => a.score - b.score || a.index - b.index);
+  return [...matchedNonFiles, ...rankedFiles.map((r) => r.item)];
 }
 
 /** A stretch of the composer's text, in characters. */
@@ -205,22 +256,6 @@ export function sentCommandSpan(text: string): TokenSpan | null {
   const command = /^(\s*)\/[A-Za-z0-9][\w:.-]*(?=\s|$)/.exec(text);
   if (!command) return null;
   return { start: command[1].length, end: command[0].length };
-}
-
-/**
- * Catalog rows (`/api/agent-chat/tools`) as `@` rows, in the Add menu's order
- * and with its rules: connectors, not the skills behind them, and nothing
- * disconnected until someone types a name.
- */
-export function toolTypeaheadItems(rows: readonly ToolChoice[], query: string): TypeaheadItem[] {
-  return browseToolRows([...rows], query).map((row) => ({
-    value: choiceTag(row),
-    label: row.label,
-    hint: row.description,
-    kind: "tool",
-    group: `tool:${row.category}`,
-    choice: row,
-  }));
 }
 
 /** Triggers whose list is read once and filtered here; `@` asks the backend per keystroke. */

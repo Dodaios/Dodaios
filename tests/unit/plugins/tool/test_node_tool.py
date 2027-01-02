@@ -126,6 +126,22 @@ def _tool(tmp_path: Path) -> tuple[NodeTool, NodeStore]:
     return NodeTool(store=store), store
 
 
+@pytest.fixture
+def reads_gaps(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The stand-in types say which blocks are empty, as the real types do."""
+    from dataclasses import replace
+
+    def empty_blocks(spec: dict[str, Any]) -> list[str]:
+        blocks = enumerate(spec["blocks"], start=1)
+        return [f"block {n}" for n, block in blocks if not block["text"]]
+
+    monkeypatch.setattr(
+        kinds,
+        "_KINDS",
+        {name: replace(_kind(name), gaps=empty_blocks) for name in ("docs", "sheets")},
+    )
+
+
 # ------------------------------------------------------------------- guide
 
 
@@ -643,3 +659,94 @@ async def test_a_missing_picture_file_is_refused_with_its_reason(tmp_path: Path,
     )
     assert not result.success and "gone.png" in result.error
     assert "absolute path" in result.error and store.list_nodes() == []
+
+
+# ------------------------------------------------------------ what is still empty
+
+SKELETON: dict[str, Any] = {"blocks": [{"text": "Opening"}, {"text": ""}, {"text": ""}]}
+
+
+async def test_a_skeleton_is_not_a_finished_job_and_each_write_names_what_is_left(
+    tmp_path: Path, cards, ledger, reads_gaps
+) -> None:
+    tool, store = _tool(tmp_path)
+    ctx = _ctx(tool_origin="agent-chat")
+    made = await tool.execute(
+        {"operation": "create", "type": "docs", "title": "Release note", "spec": SKELETON}, ctx
+    )
+    assert made.success, made.error
+    (node,) = store.list_nodes()
+    # The skeleton is to be filled, not looked at and handed over.
+    assert "Still empty: block 2, block 3." in made.output
+    assert "operation 'look'" not in made.output
+    (job,) = ledger.recent(owner_session="lead-1")
+    assert job.state == "blocked" and job.summary == "Unfinished, still empty: block 2, block 3."
+
+    first = await tool.execute(
+        {
+            "operation": "update",
+            "node": node.id,
+            "changes": [{"op": "set", "path": "/blocks/1/text", "value": "Second"}],
+        },
+        ctx,
+    )
+    assert "Still empty: block 3." in first.output
+    assert ledger.get(job.id).state == "blocked"
+
+    last = await tool.execute(
+        {
+            "operation": "update",
+            "node": node.id,
+            "changes": [{"op": "set", "path": "/blocks/2/text", "value": "Third"}],
+        },
+        ctx,
+    )
+    # The write that fills the last place ends the job and asks for the look.
+    assert "Nothing is left empty." in last.output and "'look'" in last.output
+    assert "Still empty" not in last.output
+    done = ledger.get(job.id)
+    assert (done.state, done.summary) == ("done", "Node of type docs.")
+
+    # A later revision of a complete node is told nothing more.
+    again = await tool.execute(
+        {
+            "operation": "update",
+            "node": node.id,
+            "changes": [{"op": "set", "path": "/blocks/0/text", "value": "A better opening"}],
+        },
+        ctx,
+    )
+    assert "Nothing is left empty" not in again.output and "Still empty" not in again.output
+
+
+async def test_list_and_get_name_what_an_assistant_left_empty(
+    tmp_path: Path, cards, reads_gaps
+) -> None:
+    tool, store = _tool(tmp_path)
+    await tool.execute(
+        {"operation": "create", "type": "docs", "title": "Release note", "spec": SKELETON}, _ctx()
+    )
+    mine = store.create(type="docs", title="My notes", spec=SKELETON)
+
+    listed = await tool.execute({"operation": "list"}, _ctx())
+    by_title = {entry["title"]: entry for entry in listed.output}
+
+    assert by_title["Release note"]["still_empty"] == ["block 2", "block 3"]
+    # The person's own node with empty places is theirs: nothing to finish for them.
+    assert "still_empty" not in by_title["My notes"]
+    got = await tool.execute({"operation": "get", "node": mine.id}, _ctx())
+    assert "still_empty" not in json.loads(got.output)
+
+
+async def test_a_look_at_a_node_with_empty_places_says_so_first(
+    tmp_path: Path, cards, reads_gaps, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    tool, store = _tool(tmp_path)
+    node = store.create(type="docs", title="Release note", spec=SKELETON)
+    monkeypatch.setattr(node_tool, "look", lambda node, html, slides=None: (["aGk="], "The page."))
+
+    seen = await tool.execute({"operation": "look", "node": node.id}, _ctx())
+
+    assert seen.success, seen.error
+    assert seen.output.startswith("Still empty: block 2, block 3.")
+    assert "The page." in seen.output

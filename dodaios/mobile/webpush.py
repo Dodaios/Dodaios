@@ -36,6 +36,8 @@ log = logging.getLogger(__name__)
 
 #: Who the push service may contact about this sender; no real mailbox is needed.
 VAPID_SUBJECT = "mailto:owner@localhost"
+#: Keyring slot holding the VAPID private key PEM (never left in plaintext on disk).
+VAPID_PRIVATE_KEY_SECRET = "mobile_vapid_private_key"  # noqa: S105 — a slot name, not a secret
 #: Web push limits a payload to 4096 bytes including the encryption overhead.
 MAX_PAYLOAD_BYTES = 3800
 _RECORD_SIZE = 4096
@@ -50,47 +52,35 @@ def b64url_decode(text: str) -> bytes:
     return base64.urlsafe_b64decode(text + "=" * (-len(text) % 4))
 
 
-class VapidKeys:
-    """The sender key pair, generated on first use and kept in the data dir."""
+def _parse_pem_key(pem: str) -> ec.EllipticCurvePrivateKey | None:
+    try:
+        key = serialization.load_pem_private_key(pem.encode("ascii"), password=None)
+    except (ValueError, TypeError):
+        log.warning("mobile push: the VAPID key is damaged; a new key is generated")
+        return None
+    return key if isinstance(key, ec.EllipticCurvePrivateKey) else None
 
-    def __init__(self, path: Path | None = None) -> None:
+
+def _encode_pem_key(key: ec.EllipticCurvePrivateKey) -> str:
+    return key.private_bytes(
+        serialization.Encoding.PEM,
+        serialization.PrivateFormat.PKCS8,
+        serialization.NoEncryption(),
+    ).decode("ascii")
+
+
+class VapidKeys:
+    """The sender key pair, stored in the OS keyring (with 0600 file fallback)."""
+
+    def __init__(self, path: Path | None = None, *, use_keyring: bool | None = None) -> None:
         self.path = path or user_data_dir() / "mobile" / "vapid.json"
+        self._use_keyring = (path is None) if use_keyring is None else use_keyring
         self._lock = threading.Lock()
         self._private: ec.EllipticCurvePrivateKey | None = None
 
-    def _load(self) -> ec.EllipticCurvePrivateKey | None:
-        try:
-            raw = json.loads(self.path.read_text(encoding="utf-8"))
-        except FileNotFoundError:  # no key yet: generated below
-            return None
-        except (ValueError, OSError):
-            log.warning("mobile push: the VAPID key file is unreadable; a new key is generated")
-            return None
-        pem = str(raw.get("private_key_pem") or "")
-        if not pem:
-            return None
-        try:
-            key = serialization.load_pem_private_key(pem.encode("ascii"), password=None)
-        except (ValueError, TypeError):
-            log.warning("mobile push: the VAPID key is damaged; a new key is generated")
-            return None
-        return key if isinstance(key, ec.EllipticCurvePrivateKey) else None
-
-    def _store(self, key: ec.EllipticCurvePrivateKey) -> None:
+    def _write_json(self, payload: dict[str, Any]) -> None:
         self.path.parent.mkdir(parents=True, exist_ok=True)
-        pem = key.private_bytes(
-            serialization.Encoding.PEM,
-            serialization.PrivateFormat.PKCS8,
-            serialization.NoEncryption(),
-        ).decode("ascii")
-        body = json.dumps(
-            {
-                "private_key_pem": pem,
-                "public_key": b64url(_raw_public(key.public_key())),
-                "created_at": time.time(),
-            },
-            indent=2,
-        )
+        body = json.dumps(payload, indent=2)
         fd, name = tempfile.mkstemp(prefix=".vapid-", dir=self.path.parent)
         try:
             with os.fdopen(fd, "w", encoding="utf-8") as handle:
@@ -107,6 +97,75 @@ class VapidKeys:
                 pass
             raise
 
+    def _load_file(self) -> tuple[ec.EllipticCurvePrivateKey | None, str | None, float | None]:
+        try:
+            raw = json.loads(self.path.read_text(encoding="utf-8"))
+        except FileNotFoundError:  # no key yet: generated below
+            return None, None, None
+        except (ValueError, OSError):
+            log.warning("mobile push: the VAPID key file is unreadable; a new key is generated")
+            return None, None, None
+        pem = str(raw.get("private_key_pem") or "")
+        if not pem:
+            return None, None, None
+        created = raw.get("created_at")
+        created_at = float(created) if isinstance(created, (int, float)) else None
+        return _parse_pem_key(pem), pem, created_at
+
+    def _load(self) -> ec.EllipticCurvePrivateKey | None:
+        if self._use_keyring:
+            from dodaios.core.config import get_secret, set_secret
+
+            secret_pem = get_secret(VAPID_PRIVATE_KEY_SECRET)
+            if secret_pem:
+                key = _parse_pem_key(secret_pem)
+                if key is not None:
+                    return key
+            legacy_key, legacy_pem, created_at = self._load_file()
+            if legacy_key is not None and legacy_pem:
+                if set_secret(VAPID_PRIVATE_KEY_SECRET, legacy_pem):
+                    try:
+                        self._write_json(
+                            {
+                                "public_key": b64url(_raw_public(legacy_key.public_key())),
+                                "created_at": created_at or time.time(),
+                                "storage": "keyring",
+                            }
+                        )
+                    except OSError as exc:
+                        log.warning(
+                            "mobile push: migrated VAPID key to keyring but could not scrub %s: %s",
+                            self.path,
+                            exc,
+                        )
+                    else:
+                        log.info("mobile push: migrated VAPID private key to keyring")
+                return legacy_key
+            return None
+        key, _pem, _created = self._load_file()
+        return key
+
+    def _store(self, key: ec.EllipticCurvePrivateKey) -> None:
+        pem = _encode_pem_key(key)
+        public = b64url(_raw_public(key.public_key()))
+        now = time.time()
+        if self._use_keyring:
+            from dodaios.core.config import set_secret
+
+            if set_secret(VAPID_PRIVATE_KEY_SECRET, pem):
+                try:
+                    self._write_json(
+                        {"public_key": public, "created_at": now, "storage": "keyring"}
+                    )
+                except OSError as exc:
+                    log.warning("mobile push: could not write public VAPID metadata: %s", exc)
+                return
+            log.warning(
+                "mobile push: keyring storage unavailable; falling back to 0600 key file %s",
+                self.path,
+            )
+        self._write_json({"private_key_pem": pem, "public_key": public, "created_at": now})
+
     def private_key(self) -> ec.EllipticCurvePrivateKey:
         with self._lock:
             if self._private is None:
@@ -114,7 +173,7 @@ class VapidKeys:
                 if key is None:
                     key = ec.generate_private_key(ec.SECP256R1())
                     self._store(key)
-                    log.info("mobile push: generated a VAPID key pair in %s", self.path.parent)
+                    log.info("mobile push: generated a VAPID key pair")
                 self._private = key
             return self._private
 
@@ -197,10 +256,16 @@ class WebPushSender:
 
     def _client(self) -> Any:
         if self._pool is None:
+            from dodaios.core.http_guard import public_only_async
             from dodaios.core.http_pool import HttpClientPool
 
             self._pool = HttpClientPool(
-                timeout_s=15, client_kwargs={"follow_redirects": False, "trust_env": False}
+                timeout_s=15,
+                client_kwargs={
+                    "follow_redirects": False,
+                    "trust_env": False,
+                    **public_only_async(schemes=("https",)),
+                },
             )
         return self._pool.client()
 
@@ -239,6 +304,7 @@ class WebPushSender:
 
 __all__ = [
     "MAX_PAYLOAD_BYTES",
+    "VAPID_PRIVATE_KEY_SECRET",
     "VAPID_SUBJECT",
     "VapidKeys",
     "WebPushSender",

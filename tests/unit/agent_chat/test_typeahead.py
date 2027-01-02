@@ -268,6 +268,48 @@ def test_a_checkout_lists_what_git_would_show(folder: Path):
     assert paths.index("src/") < paths.index("src/main.py")
 
 
+@pytest.mark.skipif(shutil.which("git") is None, reason="git is not installed")
+def test_ignored_files_join_the_listing_only_when_asked(folder: Path):
+    subprocess.run(["git", "init", "-q"], cwd=folder, check=True)
+    (folder / ".gitignore").write_text("*.db\n", encoding="utf-8")
+    (folder / "data").mkdir()
+    (folder / "data" / "agent_chat.db").write_bytes(b"x")
+
+    assert [i.value for i in typeahead.file_suggestions(folder, "agent_chat.db")] == []
+    wider = [
+        i.value
+        for i in typeahead.file_suggestions(folder, "agent_chat.db", include_ignored=True)
+    ]
+    assert wider == ["data/agent_chat.db"]
+
+
+def test_ignored_lookup_keeps_only_this_instances_data_dir(
+    folder: Path, monkeypatch: pytest.MonkeyPatch
+):
+    """``data/`` and ``data-dev/`` are both ignored runtime state; the sibling
+    instance's database is not a file this app can mean by a bare name."""
+    (folder / "dodaios" / "core").mkdir(parents=True)
+    (folder / "dodaios" / "core" / "instance.py").write_text("", encoding="utf-8")
+    for name in ("data", "data-dev"):
+        (folder / name).mkdir()
+        (folder / name / "agent_chat.db").write_bytes(b"x")
+
+    monkeypatch.delenv("JARVIS_INSTANCE", raising=False)
+    values = [
+        i.value
+        for i in typeahead.file_suggestions(folder, "agent_chat.db", include_ignored=True)
+    ]
+    assert values == ["data/agent_chat.db"]
+
+    typeahead.forget_folder(folder)
+    monkeypatch.setenv("JARVIS_INSTANCE", "dev")
+    values = [
+        i.value
+        for i in typeahead.file_suggestions(folder, "agent_chat.db", include_ignored=True)
+    ]
+    assert values == ["data-dev/agent_chat.db"]
+
+
 def test_the_walk_is_cached_per_folder(folder: Path, monkeypatch: pytest.MonkeyPatch):
     (folder / "a.txt").write_text("x", encoding="utf-8")
     assert [i.value for i in typeahead.file_suggestions(folder, "")] == ["a.txt"]
@@ -368,8 +410,8 @@ def test_typeahead_route_resolves_the_seat_and_reads_the_folder(
         ).json()
         assert seen == [("claude-api", "agent")]
         assert body["trigger"] == "/"
-        # ``/btw`` is Dodaios' own side question (``aside``), listed first.
-        assert [i["value"] for i in body["items"]] == ["btw", "deploy"]
+        # ``/btw`` and ``/handover`` are Dodaios' own coding-thread commands, listed first.
+        assert [i["value"] for i in body["items"]] == ["btw", "handover", "deploy"]
 
         # A folder that does not exist is a 400, not a walk of nothing.
         res = client.get(

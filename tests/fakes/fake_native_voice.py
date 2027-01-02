@@ -125,7 +125,7 @@ class FakeNativeProvider:
     async def open_session(self, cfg: Any) -> FakeNativeConnection:
         self.opened_with.append(cfg)
         self.connection = FakeNativeConnection(
-            creates_responses_automatically=self._creates, model=str(cfg.model or "")
+            creates_responses_automatically=self._creates, model=str(cfg.model or "provider-default")
         )
         return self.connection
 

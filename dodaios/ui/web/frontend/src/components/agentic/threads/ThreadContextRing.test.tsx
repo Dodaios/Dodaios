@@ -78,4 +78,69 @@ describe("ThreadContextRing", () => {
     fireEvent.click(ring);
     await waitFor(() => expect(screen.queryByTestId("thread-context-details")).toBeNull());
   });
+
+  it("shows a clean summary without an unavailable error when a runner has no breakdown", async () => {
+    fetchMock.mockResolvedValue({
+      ok: true,
+      json: async () => ({
+        supported: true,
+        breakdown_supported: false,
+        reading: { used: 180_000, window: 1_000_000, model: "gemini-4-neon" },
+        breakdown: null,
+      }),
+    });
+    render(<ThreadContextRing sessionId="s-agy" live={undefined} running={false} className="" />);
+    const ring = await screen.findByTestId("thread-context-ring");
+    expect(ring.getAttribute("data-percent")).toBe("18");
+    fireEvent.click(ring);
+    const details = await screen.findByTestId("thread-context-details");
+    expect(details.textContent).toContain("180k of 1M tokens");
+    expect(details.textContent).not.toContain("unavailable");
+    // Does not trigger a redundant detail=true probe once breakdown_supported is false.
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+
+  it("shows summary and bar cleanly without probing /context when breakdown is unsupported", async () => {
+    render(
+      <ThreadContextRing
+        sessionId="s-agy"
+        live={{ used: 256_000, window: 512_000, model: "gemini-4-neon" }}
+        running={false}
+        breakdownSupported={false}
+        className=""
+      />,
+    );
+    const ring = screen.getByTestId("thread-context-ring");
+    expect(ring.getAttribute("data-percent")).toBe("50");
+    fireEvent.click(ring);
+    const details = await screen.findByTestId("thread-context-details");
+    expect(screen.getByTestId("thread-context-summary").textContent).toContain("256k of 512k tokens");
+    expect(details.textContent).not.toContain("unavailable");
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it("refreshes from the CLI record when a stored live reading exceeds the window", async () => {
+    const fetchMock = vi.fn(async () => new Response(JSON.stringify({
+      supported: true,
+      breakdown_supported: false,
+      reading: { used: 332_152, window: 512_000, model: "gemini-4-neon" },
+      breakdown: null,
+    }), { status: 200 }));
+    vi.stubGlobal("fetch", fetchMock);
+
+    render(
+      <ThreadContextRing
+        sessionId="s-agy-corrupt"
+        live={{ used: 2_302_535, window: 1_048_576, model: "gemini-4-neon" }}
+        running={false}
+        breakdownSupported={false}
+        className=""
+      />,
+    );
+    const ring = await screen.findByTestId("thread-context-ring");
+    expect(ring.getAttribute("data-percent")).toBe("65");
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    fireEvent.click(ring);
+    expect(screen.getByTestId("thread-context-summary").textContent).toContain("332k of 512k tokens");
+  });
 });

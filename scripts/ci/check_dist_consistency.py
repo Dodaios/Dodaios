@@ -108,17 +108,27 @@ def _refs_in(blob: str) -> set[str]:
     return names
 
 
+def _entry_htmls(files: set[str]) -> list[str]:
+    """Every HTML entry document in the shipped bundle (desktop + mobile)."""
+    entries = sorted(
+        path for path in files if path.startswith(f"{DIST}/") and path.endswith(".html")
+    )
+    if ENTRY_HTML in files and ENTRY_HTML not in entries:
+        entries.insert(0, ENTRY_HTML)
+    return entries or [ENTRY_HTML]
+
+
 def _walk(
     files: set[str], read: Callable[[str], str]
 ) -> tuple[set[str], dict[str, str]]:
-    """Walk the chunk graph from the entry document.
+    """Walk the chunk graph from every HTML entry document.
 
     Returns the reachable files and the strictly referenced files that are
     absent (path -> first referrer). ``read`` raises on an unreadable file.
     """
     missing: dict[str, str] = {}
     visited: set[str] = set()
-    queue: deque[str] = deque([ENTRY_HTML])
+    queue: deque[str] = deque(_entry_htmls(files))
     while queue:
         path = queue.popleft()
         if path in visited:

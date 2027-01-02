@@ -369,6 +369,6 @@ def _insert_into_registry(registry: Any, tool: MCPToolAdapter) -> None:
         registry[tool.name] = tool  # type: ignore[index]
         return
     raise TypeError(
-        f"tool_registry vom Typ {type(registry).__name__} bietet weder "
-        "register()/add() noch __setitem__"
+        f"tool_registry of type {type(registry).__name__} provides neither "
+        "register()/add() nor __setitem__"
     )

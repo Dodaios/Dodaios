@@ -37,7 +37,8 @@ beforeEach(() => {
       const url = String(input);
       const method = (init?.method ?? "GET").toUpperCase();
       calls.push({ url, method, body: init?.body ? JSON.parse(String(init.body)) : null });
-      const list = () => ({ platforms: [{ platform: "claude", display_name: "Claude Code", active_account: "claude:two", accounts }] });
+      const platform = accounts[0]?.platform ?? "claude";
+      const list = () => ({ platforms: [{ platform, display_name: platform, active_account: platform === "devin" ? accounts[0]?.id : "claude:two", accounts }] });
       let body: unknown = {};
       if (url.startsWith("/api/agent-accounts/usage")) {
         body = {
@@ -95,5 +96,39 @@ describe("SubscriptionAccounts", () => {
   it("stays away for a CLI with a single login", () => {
     const { container } = render(<SubscriptionAccounts kind="antigravity" />);
     expect(container.innerHTML).toBe("");
+  });
+
+  it("shows Devin's one shared account and asks before signing in", async () => {
+    accounts = [account("devin:default", "Devin", "devin@example.com", { platform: "devin", connected: false })];
+    render(<SubscriptionAccounts kind="devin" />);
+    const row = await screen.findByTestId("subscription-account-row-devin:default");
+    expect(row.textContent).toContain("devin@example.com");
+    expect(screen.queryByTestId("subscription-account-add")).toBeNull();
+    fireEvent.click(within(row).getByRole("button", { name: /devin@example.com/i }));
+    fireEvent.click(within(row).getByText("agent_accounts.sign_in"));
+    expect(screen.getByText("devin.account_shared")).toBeTruthy();
+    expect(calls.some((call) => call.url.includes("/login-flow"))).toBe(false);
+    fireEvent.click(screen.getByText("devin.account_continue"));
+    await waitFor(() => expect(calls.some((call) => call.url === "/api/agent-accounts/devin%3Adefault/login-flow")).toBe(true));
+  });
+
+  it("dispatches jarvis:subscription-changed when switching active or removing a seat", async () => {
+    const events: Event[] = [];
+    const listener = (event: Event) => events.push(event);
+    window.addEventListener("jarvis:subscription-changed", listener);
+    try {
+      render(<SubscriptionAccounts kind="claude_cli" />);
+      const first = await screen.findByTestId("subscription-account-row-claude:default");
+      fireEvent.click(within(first).getByRole("button"));
+      fireEvent.click(await within(first).findByRole("button", { name: "providers_page.account_use" }));
+      await waitFor(() => expect(events).toHaveLength(1));
+
+      const second = screen.getByTestId("subscription-account-row-claude:two");
+      fireEvent.click(within(second).getByRole("button"));
+      fireEvent.click(await within(second).findByRole("button", { name: "agent_accounts.remove" }));
+      await waitFor(() => expect(events).toHaveLength(2));
+    } finally {
+      window.removeEventListener("jarvis:subscription-changed", listener);
+    }
   });
 });

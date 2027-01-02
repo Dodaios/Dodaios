@@ -116,7 +116,6 @@
     "pr": {
       "link": "Pull request #{number}",
       "draft": "draft",
-      "ready": "ready to merge",
       "checks": "Checks: {checks}",
       "check": {
         "success": "passed",
@@ -128,7 +127,8 @@
         "pending": "still running",
         "running": "still running",
         "none": "none"
-      }
+      },
+      "ready": "ready to merge"
     },
     "local": {
       "note": "Not on GitHub. The work waits on the local branch"
@@ -203,19 +203,22 @@
       "sent": "{name} is reading the project. New proposals appear here."
     },
     "idea": {
+      "label": "Your idea for this project",
+      "placeholder": "Describe an idea for this project…",
+      "added": "Your idea is on the list.",
+      "send": "Add the proposal",
       "open": "Add my own idea",
       "title_label": "What should be done?",
       "title_placeholder": "One line, for example: the export button does nothing on an empty list",
       "prompt_label": "The order for the coding agent",
       "prompt_placeholder": "Say what should be different afterwards. Plain words are enough.",
-      "send": "Add the proposal",
       "cancel": "Cancel",
       "missing": "Write a line for the title and a few words for the order."
     },
     "building": {
-      "title": "In work",
       "empty": "Nothing is being built. An approved proposal starts within a few minutes.",
-      "empty_paused": "Nothing is being built. Everything is paused."
+      "empty_paused": "Nothing is being built. Everything is paused.",
+      "title": "In work"
     },
     "loop": {
       "title": "Where the work stands",
@@ -256,11 +259,115 @@
         "review": "Review"
       }
     },
+    "charter": {
+      "open": "Charter",
+      "title": "Charter",
+      "back": "Back to the work",
+      "loading": "Reading the charter",
+      "working": "Working on it",
+      "state": {
+        "none": "No charter yet",
+        "draft": "A draft waits for you",
+        "confirmed": "In force",
+        "amendment": "Changes wait for you"
+      },
+      "force": {
+        "draft": "nothing in force until you confirm it",
+        "amendment": "the confirmed charter stays in force until then"
+      },
+      "at": {
+        "drafted": "drafted {when}",
+        "changed": "changed {when}",
+        "confirmed": "confirmed {when}",
+        "folio": "drafted {when}",
+        "person": "written {when}"
+      },
+      "line": {
+        "in_force": "In force",
+        "waits": "Waits for you"
+      },
+      "lists": "The lists of the charter",
+      "all": "All",
+      "back_to_list": "Back to the charter",
+      "passage": {
+        "folio": "The passage it rests on",
+        "person": "The passage it was first drafted from"
+      },
+      "add_list": "The list the line goes to",
+      "added": "Added to {what}. It waits for your confirmation.",
+      "full": "{what} holds {n} lines, the most one list can hold. Remove one first.",
+      "draft": "Draft it from the project's files",
+      "redraft": "Read the files again",
+      "confirm": "Confirm the charter",
+      "confirm_changes": "Confirm the changes",
+      "discard": "Discard the draft",
+      "discard_changes": "Discard the changes",
+      "kept": "{n} of {total} drafted lines kept",
+      "missing": "Not found in this project: {what}.",
+      "missing_kind": {
+        "readme": "a README",
+        "docs_index": "an index of the docs",
+        "decisions": "decision records",
+        "instructions": "instruction files for coding agents"
+      },
+      "section": {
+        "audience": {
+          "title": "Who it is for",
+          "short": "Audience",
+          "hint": "The people this project is made for."
+        },
+        "jobs": {
+          "title": "Jobs it takes off people",
+          "short": "Jobs",
+          "hint": "What someone gets done with it, in their own words."
+        },
+        "principles": {
+          "title": "What it stands for",
+          "short": "Principles",
+          "hint": "What the project holds to when a choice is hard."
+        },
+        "limits": {
+          "title": "Hard limits",
+          "short": "Hard limits",
+          "hint": "One sentence each, so that a proposal can be checked against it. No proposal may cross one."
+        },
+        "not": {
+          "title": "What it deliberately is not",
+          "short": "Is not",
+          "hint": "What the project leaves out on purpose."
+        }
+      },
+      "empty": "No line yet.",
+      "yours": "Your line",
+      "change": {
+        "new": "New",
+        "changed": "Changed"
+      },
+      "removed": "Would be removed",
+      "edit": "Reword",
+      "edit_label": "Reword a line in: {what}",
+      "remove": "Remove",
+      "save": "Save",
+      "cancel": "Cancel",
+      "add": "Add the line",
+      "add_label": "A line of your own for: {what}",
+      "error": {
+        "load": "The charter could not be read. {detail}",
+        "charter_changed": "The charter changed since you read it. Look at it once more, then decide.",
+        "charter_no_model": "No subscription or local model is free for this right now. Nothing was billed. Try again later, or write the lines yourself.",
+        "charter_no_answer": "The model gave no usable answer. Try again, or write the lines yourself.",
+        "charter_empty": "A charter needs at least one line.",
+        "charter_nothing_waits": "Nothing waits for your confirmation.",
+        "charter_first_visit": "Confirm first which projects {name} looks after.",
+        "charter_no_revision": "This project has no commit that could be read.",
+        "charter_no_project": "This project is no longer in the library."
+      }
+    },
     "chronicle": {
       "title": "History",
       "empty": "Finished and abandoned work is recorded here, the newest first.",
-      "more": "Show {n} older entries",
-      "declined": "The agent changed nothing and said why:"
+      "declined": "The agent changed nothing and said why:",
+      "more": "Show {n} older entries"
     },
     "visual": {
       "agent": "The coding agent that built it",
@@ -300,16 +407,23 @@
     "inbox": {
       "label": "Work in {project}",
       "needs": "Needs you",
-      "next": "Up next",
       "learned": "Learned",
+      "local_branch": "Local branch",
+      "needs_empty": "Nothing needs you right now.",
+      "back": "All entries",
+      "work": "Pull requests",
+      "ideas": "Ideas",
+      "kinds": "Kind of work",
+      "all_kinds": "All",
+      "view_all": "View all",
+      "view_fewer": "Show fewer",
+      "kind_empty": "Nothing of this kind of work here yet.",
+      "next": "Up next",
       "learned_row": "Checks and lessons",
       "learned_meta": "{checks} checks, {lessons} lessons",
       "review_meta": "Waiting for your review",
-      "local_branch": "Local branch",
       "queued_meta": "Approved, waiting for a coding agent",
-      "needs_empty": "Nothing needs you right now.",
       "select": "Choose an entry on the left to read it here.",
-      "back": "All entries",
       "goals_meta": "{open} open, {done} judged",
       "record_meta": "{n} finished runs counted"
     },
@@ -323,29 +437,26 @@
       "discarded": "discarded"
     },
     "checks": {
-      "title": "Checks and lessons",
-      "checks": "Checks",
-      "empty": "When a mistake comes back, {name} writes a check for it. The checks appear here.",
       "when": "applies: {trigger}",
       "tally": "passed {passes}, failed {fails}",
       "origin": "from: {origin}",
-      "archived": "archived"
-    },
-    "lessons": {
-      "title": "Lessons",
-      "empty": "What {name} learns from work that failed or had to be changed is written here."
+      "archived": "archived",
+      "title": "Checks and lessons",
+      "checks": "Checks",
+      "empty": "When a mistake comes back, {name} writes a check for it. The checks appear here."
     },
     "goals": {
       "title": "Goals {name} set itself",
-      "about": "{name} writes these goals from its own record. A goal is judged once its runs are in, with the numbers, and its target is never changed afterwards.",
-      "empty": "No goal yet. {name} sets the first one the next time it looks at this project.",
       "baseline_none": "When it was set, no such run had finished here.",
       "set": "set {when}",
       "judged": "judged {when}",
       "state": {
         "open": "open",
         "met": "met",
-        "missed": "missed"
+        "missed": "missed",
+        "met_at_a_cost": "met at a cost",
+        "given_up": "given up",
+        "superseded": "replaced"
       },
       "level": {
         "name": "Reach level {next}",
@@ -368,12 +479,16 @@
         "progress": "{counted} of {span} runs so far, with a median of {value}.",
         "progress_none": "{counted} of {span} runs so far.",
         "result": "The median over {counted} runs was {value}."
-      }
+      },
+      "row": {
+        "runs": "{counted} of {span} runs",
+        "proposals": "{counted} of {span} proposals"
+      },
+      "about": "{name} writes these goals from its own record. A goal is judged once its runs are in, with the numbers, and its target is never changed afterwards.",
+      "empty": "No goal yet. {name} sets the first one the next time it looks at this project."
     },
     "record": {
       "title": "What it knows about its work",
-      "cells": "By kind of work",
-      "empty": "No run has come to an end here yet, so there is nothing to count.",
       "run_one": "1 run",
       "runs": "{n} runs",
       "outcome": {
@@ -390,17 +505,99 @@
         "same": "No change: {recent} of the last {of} runs merged unchanged, {before} of the {of} before."
       },
       "nudges": "follow-up orders per run, median: {value}",
-      "mastered": "mastered",
       "mastered_title": "At least four of its last five runs were merged unchanged. {name} starts other kinds of work first.",
       "sources": "Where the proposals come from",
-      "sources_empty": "No proposal has been written here yet.",
       "source": {
+        "proposed": "proposed: {n}",
         "started": "started: {n}",
         "declined": "declined by the agent: {n}",
         "discarded": "discarded by you: {n}",
-        "merged": "merged: {n}"
+        "merged": "merged: {n}",
+        "row": "{n} of {total} started"
       },
-      "rest": "Resting since {since}: its last {n} proposals were declined or discarded (declined: {declined}, discarded: {discarded}). Until {until} {name} starts none of its proposals by itself. You can still approve them."
+      "rest": "Resting since {since}: its last {n} proposals were declined or discarded (declined: {declined}, discarded: {discarded}). Until {until} {name} starts none of its proposals by itself. You can still approve them.",
+      "state": {
+        "unknown": "No run yet",
+        "too_few": "Too few runs",
+        "learning": "Learning",
+        "mastered": "Mastered",
+        "losing": "Losing ground",
+        "resting": "Resting"
+      },
+      "state_few": "Too few runs: {settled} of {needed}",
+      "mark": {
+        "clean": "Merged unchanged",
+        "corrected": "Merged after you changed it",
+        "closed": "Closed or rejected",
+        "failed": "Failed",
+        "declined": "Declined by the agent"
+      },
+      "standing": {
+        "losing": "Losing ground: its recent runs went worse than the ones before.",
+        "resting": "Resting: {name} starts none of this work by itself for now."
+      },
+      "last_one": "Its last run",
+      "last": "Its last {n} runs, the newest first",
+      "cells": "By kind of work",
+      "empty": "No run has come to an end here yet, so there is nothing to count.",
+      "mastered": "mastered",
+      "sources_empty": "No proposal has been written here yet."
+    },
+    "research": {
+      "scope": "Scoping the question",
+      "title": "Investigations",
+      "inspect": "Checking the project",
+      "sources": "Reading sources",
+      "compare": "Comparing approaches",
+      "verify": "Checking the evidence",
+      "ready": "Ready for a build slot",
+      "building": "Following the build",
+      "closed": "Investigation closed",
+      "measured": "Impact measured",
+      "unknown": "Evidence inconclusive",
+      "references": "Evidence",
+      "unread": "Sources that could not be read",
+      "capacity": "Research is waiting for free capacity.",
+      "retry": "Research will retry when capacity returns."
+    },
+    "row": {
+      "pr": "#{number}",
+      "created": "created {when}",
+      "updated": "updated {when}",
+      "state": {
+        "open": "Open",
+        "pending": "Checks still running",
+        "failing": "Checks failed",
+        "building": "In work",
+        "merged": "Merged",
+        "failed": "Failed",
+        "idea": "Idea",
+        "queued": "Approved",
+        "check": "Check",
+        "lesson": "Lesson"
+      }
+    },
+    "local_pr": {
+      "tabs_label": "Local pull request sections",
+      "tab_conversation": "Conversation",
+      "tab_commits": "Commits",
+      "tab_files": "Files changed",
+      "no_description": "No summary was written for this change.",
+      "ready_to_merge": "Ready to merge into the local branch.",
+      "view_files": "View files changed",
+      "commits_empty": "No commits are listed for this branch yet.",
+      "filter_files": "Filter files...",
+      "viewed_progress": "{done} / {total} viewed",
+      "diff_mode": "Diff layout",
+      "diff_unified": "Unified",
+      "diff_split": "Split",
+      "collapse_all": "Collapse all",
+      "expand_all": "Expand all",
+      "viewed": "Viewed"
+    },
+    "lessons": {
+      "title": "Lessons",
+      "empty": "What {name} learns from work that failed or had to be changed is written here."
     }
   }
 }

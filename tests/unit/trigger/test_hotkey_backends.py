@@ -217,6 +217,37 @@ def test_global_backend_toggle_ends_on_the_first_lifted_key(fake_gh):
     assert rows["control + alt + l"] == [handler, handler, False]
 
 
+@pytest.mark.parametrize("hold", [True, False])
+async def test_windows_dictation_stops_on_first_lift_or_second_down(fake_gh, monkeypatch, hold):
+    import asyncio
+
+    from dodaios.trigger import hotkey
+    from dodaios.trigger.backends.global_hotkeys import GlobalHotkeysBackend
+
+    monkeypatch.setattr(hotkey, "make_hotkey_backend", GlobalHotkeysBackend)
+    monkeypatch.setattr(hotkey, "synthetic_input_recent", lambda: False)
+    trigger = hotkey.HotkeyTrigger(
+        {"dictate": ["f6+f7"], "dictate_toggle": ["f8"]},
+        push_to_talk={"dictate"} if hold else set(),
+    )
+    async with trigger:
+        rows = {row[0]: row[1:] for call in fake_gh.register_calls for row in call}
+        assert rows["f6 + f7"][2] is True
+        assert rows["f8"][2] is True
+        for key in ("f6+f7", "f8"):
+            fake_gh.fire_press(key)
+            fake_gh.fire_release(key)
+            fake_gh.fire_press(key)
+            fake_gh.fire_release(key)
+        await asyncio.sleep(0)
+        edges = []
+        while not trigger._queue.empty():
+            edges.append(trigger._queue.get_nowait())
+        expected = ["dictate_press", "dictate_release"] if hold else ["dictate"]
+        assert edges == expected * 2 + ["dictate_toggle"] * 2
+        assert all(edge.observed_ns > 0 for edge in edges)
+
+
 def test_global_backend_unregister_removes_by_string(fake_gh):
     """REGRESSION: unregister must pass combo STRINGS, never the rows."""
     from dodaios.trigger.backends.global_hotkeys import GlobalHotkeysBackend

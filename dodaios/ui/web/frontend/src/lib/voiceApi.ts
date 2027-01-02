@@ -23,8 +23,18 @@ export interface VoiceHangupAnswer {
  */
 export type VoiceRequestError = Error & { status: number };
 
-async function post<T>(path: string): Promise<T> {
-  const res = await fetch(path, { method: "POST", cache: "no-store" });
+export interface VoiceCallBinding {
+  sessionId: string | null;
+  voiceSessionId?: string | null;
+}
+
+async function post<T>(path: string, body?: unknown): Promise<T> {
+  const init: RequestInit = { method: "POST", cache: "no-store" };
+  if (body !== undefined) {
+    init.headers = { "Content-Type": "application/json" };
+    init.body = JSON.stringify(body);
+  }
+  const res = await fetch(path, init);
   if (!res.ok) {
     let detail = "";
     try {
@@ -42,8 +52,14 @@ async function post<T>(path: string): Promise<T> {
 }
 
 /** Start a voice conversation — the click-shaped wake word. */
-export function requestVoiceCall(): Promise<VoiceCallAnswer> {
-  return post<VoiceCallAnswer>("/api/voice/call");
+export function requestVoiceCall(binding?: VoiceCallBinding): Promise<VoiceCallAnswer> {
+  return binding
+    ? post<VoiceCallAnswer>("/api/voice/call", {
+        bind: true,
+        session_id: binding.sessionId,
+        voice_session_id: binding.voiceSessionId ?? null,
+      })
+    : post<VoiceCallAnswer>("/api/voice/call");
 }
 
 /** End the running voice conversation — same contract as the hangup key. */

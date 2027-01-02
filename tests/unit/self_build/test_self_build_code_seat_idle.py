@@ -394,7 +394,10 @@ def test_git_calls_survive_deep_windows_paths(monkeypatch: pytest.MonkeyPatch) -
     monkeypatch.setattr(gitcmd, "run", run)
     assert builder.collect("/w", "dodaios/issue-1-x", "abc", "fix: x") == ["calc.py"]
     assert all(
-        argv[:5] == ["git", "-c", "core.quotepath=off", "-c", "core.longpaths=true"]
+        argv[0] == "git"
+        and "core.quotePath=false" in argv
+        and "core.longpaths=true" in argv
+        and "core.fsmonitor=false" in argv
         for argv in seen
     )
     diff = next(argv for argv in seen if "--name-only" in argv)

@@ -1,6 +1,15 @@
 import { create } from "zustand";
 import { browserPlaybackIsActive } from "@/lib/voiceOutputLevel";
-import type { MessageRole } from "@/types/messages";
+import type { ChatMessage } from "./chatMessage";
+import {
+  applyEventTopicPatch,
+  deriveEventTopicSlots,
+  EMPTY_EVENT_TOPIC_SLOTS,
+  needsTopicSlotSync,
+  type EventItem,
+  type EventTopicSlots,
+} from "./eventTopics";
+export type { EventItem } from "./eventTopics";
 import type { CliConnectCoach, PendingTerminalCommand } from "./terminalCoach";
 import { readCachedAssistantName } from "@/lib/assistantNameCache";
 import { reuseHistoryRows } from "@/lib/historyRequests";
@@ -11,6 +20,8 @@ import {
   type ThinkingStep,
   type ThinkingTraceSnapshot,
 } from "@/lib/thinkingSteps";
+
+export type { ChatMessage };
 
 /** The typed chat's reply while it is still being written. */
 export interface LiveReply {
@@ -58,6 +69,7 @@ export type SectionId =
   | "chats"
   | "agents"
   | "skills"
+  | "code-review"
   | "plugins"
   | "docs"
   | "mcps"
@@ -87,13 +99,13 @@ export type SectionId =
   // Call / Hang up, the dictation keys (listed) and a key tester. A
   // Settings-hub page.
   | "shortcuts"
-  // My Pets: which pet the app draws as the assistant, and custom pets from
-  // a sprite sheet (docs/pets.md). A Settings-hub page.
-  | "pets"
   // Designs: the person's own colours and moving backgrounds, made by
   // talking to Dodaios, and the way back to the standard look
   // (docs/designs.md). A Settings-hub page.
   | "designs"
+  // My Pets: which pet the app draws as the assistant, and custom pets from
+  // a sprite sheet (docs/pets.md). A Settings-hub page.
+  | "pets"
   // Phone: pair a phone with the companion app, its notifications and the
   // owner-only WhatsApp channel (docs/mobile-companion.md). A Settings-hub page.
   | "phone"
@@ -124,6 +136,9 @@ export type SectionId =
   // plugins and skills — browsable and installable in one place instead of
   // scattered across unrelated sections.
   | "marketplace"
+  // The learning book: everything the assistant learned and changed by itself,
+  // from all four learning loops, in one shape (docs/learning-book.md).
+  | "learning-book"
   // Built for you: everything Dodaios built on its own initiative (the
   // self-building loop, docs/self-build.md) — why, how it was checked, what it
   // cost — with keep, undo and the loop's pause in one place.
@@ -139,12 +154,20 @@ export type SectionId =
   | "factory"
   // Trust & privacy: what runs without asking (standing rules, revocable),
   // what is known and where it goes. A Settings-hub page.
-  | "trust";
+  | "trust"
+  // Work summary: every front the person left open — threads, teams,
+  // conversations, panes, routine runs — grouped by front state, with
+  // Concluir/Reabrir and Resume (docs/features/work-resume/spec.md).
+  | "work-resume"
+  // Command Center: the work ledger briefing, idea-to-project intake and
+  // staged memory proposals in one section.
+  | "command-center";
 
 export const SECTION_IDS = [
   "chats",
   "agents",
   "skills",
+  "code-review",
   "plugins",
   "docs",
   "mcps",
@@ -184,11 +207,14 @@ export const SECTION_IDS = [
   "chat-workspace",
   "agentic-ide-classic",
   "marketplace",
+  "learning-book",
   "self-build",
   "self-improvement",
   "folio",
   "factory",
   "trust",
+  "work-resume",
+  "command-center",
 ] as const satisfies readonly SectionId[];
 
 export function isSectionId(value: unknown): value is SectionId {
@@ -264,66 +290,9 @@ export function soloWindowFromSearch(search: string): boolean {
   return new URLSearchParams(search).get("solo") === "1";
 }
 
-export const SECTION_LABELS: Record<SectionId, string> = {
-  chats: "Chats",
-  agents: "Agents",
-  skills: "Skills",
-  plugins: "Plugins",
-  docs: "Docs",
-  mcps: "MCPs",
-  sessions: "Transcription",
-  costs: "Spend",
-  clis: "CLIs",
-  "cli-test-hub": "CLI Test Hub",
-  board: "Board",
-  languages: "Languages",
-  profile: "Profile",
-  memory: "Notes",
-  apikeys: "API Keys",
-  computers: "Computers",
-  settings: "Settings",
-  telephony: "Telephony",
-  "telephony-setup": "Telephony setup",
-  socials: "Socials",
-  taskbar: "Taskbar",
-  feedback: "Feedback",
-  "agent-instructions": "Assistant",
-  appshots: "Appshots",
-  shortcuts: "Keyboard shortcuts",
-  pets: "My Pets",
-  designs: "Designs",
-  phone: "Phone",
-  notifications: "Notifications",
-  dictionary: "Dictionary",
-  dictation: "Dictation",
-  // Plain English, deliberately NOT the "{name} Voice" brand: these labels are
-  // read back by the voice-navigation toast, which does not interpolate the
-  // assistant name. Naming the sub-section is also the more useful readback.
-  "voice-shortcuts": "Voice Shortcuts",
-  "voice-language": "Dictation Language",
-  "voice-api-keys": "Voice Input Keys",
-  visualization: "Nodes",
-  "agentic-ide": "Agentic IDE",
-  "chat-workspace": "Chat",
-  "agentic-ide-classic": "Terminal grid",
-  marketplace: "Marketplace",
-  "self-build": "Built for you",
-  "self-improvement": "Self-improvement",
-  folio: "Folio",
-  factory: "Factory",
-  trust: "Trust and privacy",
-};
+export { SECTION_LABELS } from "./sectionLabels";
 // The i18n keys of the labels live beside this file: one table, moved out to keep this module in bounds.
 export { SECTION_LABEL_KEYS } from "./sectionLabelKeys";
-
-export interface EventItem {
-  id: string;
-  name: string;
-  layer?: string;
-  ts: number;
-  trace_id?: string;
-  payload?: unknown;
-}
 
 export interface Toast {
   id: string;
@@ -375,23 +344,6 @@ export interface PushToastOptions {
   action?: ToastAction;
   /** How long the toast stays, in ms. Default: 3.5 s, or 12 s for a saved file. */
   ttlMs?: number;
-}
-
-export interface ChatMessage {
-  attachments?: import("@/components/agentchat/reduce").UserAttachment[];
-  id: string;
-  role: MessageRole;
-  content: string;
-  ts: number;
-  thread_id?: string;
-  /**
-   * The reasoning trace behind a stored assistant reply (replayed from the
-   * backend's record when a conversation is opened). Live replies carry
-   * theirs in `thinkingTraces` instead; this travels with a loaded message
-   * so every surface that seeds itself from the list — the voice lane, the
-   * chat column — can show the steps without a second lookup.
-   */
-  trace?: ThinkingTraceSnapshot;
 }
 
 // Mirror of dodaios/state/conversation_constants.py (5-layer anti-drift: this
@@ -457,9 +409,10 @@ export interface CodingModeState {
   workspace: string;
 }
 
-interface EventStore {
+interface EventStore extends EventTopicSlots {
   events: EventItem[];
   voiceState: VoiceState;
+  browserVoiceSession: { provider: string; model: string } | null;
   // The desktop window connects in ~1s, but the voice feature warms up ~20s in
   // the background (wake/STT/VAD model load). False until the backend announces
   // readiness (VoiceBootStatus WS event / GET /api/voice/status seed) — drives
@@ -542,16 +495,7 @@ interface EventStore {
   // changes how the assistant answers on EVERY screen, so any surface may need
   // to reflect it. Kept in sync by useCodingMode(), called once in App.tsx.
   codingMode: CodingModeState;
-  // How the assistant refers to itself (resolved name: derived from the wake
-  // phrase with its prefix stripped, else the neutral "Assistant" default —
-  // [persona].name was removed 2026-06-20). Seeded once at app start by
-  // useAssistantNameSeed and refreshed on a wake-word save, so the
-  // header wordmark + every assistant byline follow the configured identity.
-  // The initial value is read SYNCHRONOUSLY from the localStorage cache (the
-  // last resolved name) so the user's own name paints instantly at boot with no
-  // added latency; it falls back to the neutral "Assistant" — NEVER a
-  // trademarked placeholder like "Jarvis" — only on the very first run before
-  // any name has been cached. See src/lib/assistantNameCache.ts.
+  // The assistant name is independent of the wake phrase.
   assistantName: string;
   // The dictation a microphone button of THIS window started. A dictation
   // started by the global keyboard shortcut is not tracked here: the phase
@@ -559,11 +503,15 @@ interface EventStore {
   // ``transcribing`` from Stop until the text (or the reason there is none)
   // is here.
   dictationPhase: DictationPhase;
+  /** Hardware lifecycle shared with shortcut and settings recordings. */
+  dictationCapture: "idle" | "starting" | "recording" | "transcribing";
   // The composer whose microphone button started it (its instance id).
   dictationOwner: string | null;
   // The last finished dictation that is meant for a composer. Composers watch
   // ``seq`` and take the result that carries their id, or no id at all.
   dictationResult: DictationResult;
+  // Live streaming transcript while ``dictationPhase === "recording"``.
+  dictationLive: DictationLive;
   pendingTerminalCommand: PendingTerminalCommand | null;
   cliConnectCoach: CliConnectCoach | null;
   // When the user installs a CLI from within ClisView (clicking
@@ -572,7 +520,7 @@ interface EventStore {
   // (POST /check + toast). One-shot: reset to null after verify.
   pendingInstallCliName: string | null;
   pushEvent: (e: EventItem) => void;
-  setVoice: (v: VoiceState) => void;
+  setVoice: (v: VoiceState, session?: { provider: string; model: string }) => void;
   setVoiceReady: (ready: boolean) => void;
   setConnected: (c: boolean) => void;
   setWarming: (warming: boolean) => void;
@@ -613,6 +561,8 @@ interface EventStore {
   setAssistantName: (name: string) => void;
   /** A composer's microphone button was pressed: the phase becomes ``recording``. */
   beginDictation: (owner: string) => void;
+  /** Update the live streaming transcript while recording. */
+  updateDictationLive: (committed: string, interim: string) => void;
   /** The microphone closed: ``recording`` becomes ``transcribing``. Nothing in any other phase. */
   markDictationTranscribing: () => void;
   /** Publish how the dictation ended for the composer that owns it, then go idle. */
@@ -641,6 +591,15 @@ export interface DictationResult {
   text: string;
   outcome: DictationOutcome;
 }
+
+export interface DictationLive {
+  /** Stable words agreed upon so far while speaking. */
+  committed: string;
+  /** Provisional trailing words currently being spoken. */
+  interim: string;
+}
+
+const EMPTY_DICTATION_LIVE: DictationLive = { committed: "", interim: "" };
 
 /**
  * How long a dictation may stay in ``transcribing`` before it is finished as
@@ -696,7 +655,9 @@ function scheduleToastExpiry(
 
 export const useEventStore = create<EventStore>((set, get) => ({
   events: [],
+  ...EMPTY_EVENT_TOPIC_SLOTS,
   voiceState: "idle",
+  browserVoiceSession: null,
   voiceReady: false,
   connected: false,
   wsWarming: true,
@@ -726,8 +687,10 @@ export const useEventStore = create<EventStore>((set, get) => ({
   brainModel: "",
   assistantName: readCachedAssistantName(),
   dictationPhase: "idle",
+  dictationCapture: "idle",
   dictationOwner: null,
   dictationResult: { seq: 0, owner: null, text: "", outcome: "empty" },
+  dictationLive: EMPTY_DICTATION_LIVE,
   pendingTerminalCommand: null,
   cliConnectCoach: null,
   pendingInstallCliName: null,
@@ -736,17 +699,21 @@ export const useEventStore = create<EventStore>((set, get) => ({
     set((state) => {
       const next = [e, ...state.events];
       if (next.length > MAX_EVENTS) next.length = MAX_EVENTS;
-      return { events: next };
+      const patch: Partial<EventStore> = { events: next };
+      return applyEventTopicPatch(patch, e);
     }),
 
-  setVoice: (v) => set({
+  setVoice: (v, session) => set({
+    ...(v === "idle" || v === "error" || v === "connecting"
+      ? { browserVoiceSession: null }
+      : session ? { browserVoiceSession: session } : {}),
     voiceState: browserPlaybackIsActive() && ["thinking", "listening", "speaking"].includes(v)
       ? "speaking" : v,
   }),
   setVoiceReady: (ready) => set({ voiceReady: ready }),
   setConnected: (c) => set({ connected: c }),
   setWarming: (warming) => set({ wsWarming: warming }),
-  clearEvents: () => set({ events: [] }),
+  clearEvents: () => set({ events: [], ...EMPTY_EVENT_TOPIC_SLOTS }),
   setActiveSection: (s) => set({ activeSection: landingSection(s) }),
 
   requestVisual: (target = "latest") =>
@@ -945,7 +912,23 @@ export const useEventStore = create<EventStore>((set, get) => ({
 
   beginDictation: (owner) => {
     clearDictationWatchdog();
-    set({ dictationPhase: "recording", dictationOwner: owner });
+    set({
+      dictationPhase: "recording",
+      dictationCapture: "starting",
+      dictationOwner: owner,
+      dictationLive: EMPTY_DICTATION_LIVE,
+    });
+  },
+  updateDictationLive: (committed, interim) => {
+    const state = get();
+    if (state.dictationPhase !== "recording") return;
+    if (
+      state.dictationLive.committed === committed &&
+      state.dictationLive.interim === interim
+    ) {
+      return;
+    }
+    set({ dictationLive: { committed, interim } });
   },
   markDictationTranscribing: () => {
     if (get().dictationPhase !== "recording") return;
@@ -969,11 +952,18 @@ export const useEventStore = create<EventStore>((set, get) => ({
       },
       dictationPhase: "idle",
       dictationOwner: null,
+      dictationLive: EMPTY_DICTATION_LIVE,
+      dictationCapture: "idle",
     }));
   },
   resetDictation: () => {
     clearDictationWatchdog();
-    set({ dictationPhase: "idle", dictationOwner: null });
+    set({
+      dictationPhase: "idle",
+      dictationOwner: null,
+      dictationLive: EMPTY_DICTATION_LIVE,
+      dictationCapture: "idle",
+    });
   },
 
   setPendingTerminalCommand: (cmd) => set({ pendingTerminalCommand: cmd }),
@@ -982,3 +972,15 @@ export const useEventStore = create<EventStore>((set, get) => ({
 
   setPendingInstallCliName: (name) => set({ pendingInstallCliName: name }),
 }));
+
+// Keep targeted topic slots synchronized when callers (e.g. unit tests) replace
+// `events` directly via `useEventStore.setState({ events: [...] })` instead of
+// going through `pushEvent`. Production `pushEvent` updates slots in O(1) via
+// the internal `set` closure and never pays this scan.
+const _rawSetState = useEventStore.setState;
+useEventStore.setState = ((partial: Parameters<typeof _rawSetState>[0], replace?: boolean) => {
+  if (needsTopicSlotSync(partial)) {
+    return _rawSetState({ ...partial, ...deriveEventTopicSlots(partial.events) }, replace as never);
+  }
+  return _rawSetState(partial, replace as never);
+}) as typeof _rawSetState;

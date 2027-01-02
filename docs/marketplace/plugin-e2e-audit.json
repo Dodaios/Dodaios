@@ -7,7 +7,7 @@
     {
       "plugin_id": "github",
       "result": "BLOCKED",
-      "config_fingerprint": "a71ee6394d4ded1499db960cd11418bf363908f11466d9e610163878a5441823",
+      "config_fingerprint": "867b9ffa370918a1856bd0f8097af871e69eb1e2a979c535d5eaa28dd906c6cf",
       "initial_state": "existing_connection_retained",
       "evidence": {
         "ui": {
@@ -56,7 +56,7 @@
     {
       "plugin_id": "vercel",
       "result": "BLOCKED",
-      "config_fingerprint": "24a46754a460caabb4d85ce100f07060a45f85b6789091d1dacf25dbf3edb52b",
+      "config_fingerprint": "d7edd8858f64f6978e2ce2f0309f426338f0a02d1fc32eade3eaa8f5653bfdfd",
       "initial_state": "connect_attempt",
       "evidence": {
         "ui": {
@@ -105,7 +105,7 @@
     {
       "plugin_id": "supabase",
       "result": "BLOCKED",
-      "config_fingerprint": "bed867ef032939784a684d575f9cf6c05f26234766ae149b3b2326ce1f9f1018",
+      "config_fingerprint": "9861bf003ee025c270f3bbf5efd6f7f0cfc5778a02c95f1ad90eb261231ad06f",
       "initial_state": "connect_attempt",
       "evidence": {
         "ui": {
@@ -303,7 +303,7 @@
     {
       "plugin_id": "stripe",
       "result": "BLOCKED",
-      "config_fingerprint": "ac2b1be944d4ff4e0c63aa95c506210e0b9f351b99fc9e7a535aa815ec634c50",
+      "config_fingerprint": "5bc778d164bc95e0cc79d4dd3d27a4d7f2d4b13e2aed07babe7506f552c976c1",
       "initial_state": "connect_attempt",
       "evidence": {
         "ui": {
@@ -352,12 +352,12 @@
     {
       "plugin_id": "cloudflare",
       "result": "BLOCKED",
-      "config_fingerprint": "a4a53bf9e203bbb2698ded52413376c0621af7eca3f305a4d413e7938fe2d842",
+      "config_fingerprint": "aba313f3662e487cc848bf243019d3ba97f0c1f6c5d641bb93d9d8a4fc38bfca",
       "initial_state": "existing_connection_retained",
       "evidence": {
         "ui": {
           "status": "PASS",
-          "detail": "Existing connection retained; Reconnect reached official workers-observability approval page for Personal Jarvis; private cloud resource access requires approval.",
+          "detail": "Existing connection retained; Reconnect reached official workers-observability approval page for Personal Jarvis; private cloud resource access requires approval. On 2026-12-09 discovery_url was updated to /.well-known/oauth-protected-resource/mcp after Cloudflare retired /sse and verified HTTP 200 via DCR discovery canary.",
           "reference": "docs/marketplace/plugin-auth-audit.md#audit-matrix"
         },
         "browser": {
@@ -402,7 +402,7 @@
     {
       "plugin_id": "discord",
       "result": "BLOCKED",
-      "config_fingerprint": "60c55d3c28c3e0d894bf8e74bd516de64c36e2099923e4179f83c765a60604ff",
+      "config_fingerprint": "39195fd1220a79b9e4fde5b5690c8a17965e902a93eb9c21c5b23bb031301776",
       "initial_state": "connect_attempt",
       "evidence": {
         "ui": {
@@ -455,7 +455,7 @@
     {
       "plugin_id": "telegram",
       "result": "BLOCKED",
-      "config_fingerprint": "91c398318bb47d6742fd3dc38bb0ab7d228902ddbac384d4048c1299ddec146b",
+      "config_fingerprint": "9707547fae4678f2628cbf5a41c8235578a025e2a7c00a0b33cd324ac89acdd5",
       "initial_state": "existing_connection_retained",
       "evidence": {
         "ui": {
@@ -1045,7 +1045,7 @@
     {
       "plugin_id": "home_assistant",
       "result": "BLOCKED",
-      "config_fingerprint": "d94b7e20d18902dff6ed6a02a7731455aed590bd78acc5f2ec5e0f6d3ea9d984",
+      "config_fingerprint": "1d2305bcc99bc18b25b224a6dc47c5ea128592df669f5c007d36841c164e7df3",
       "initial_state": "connect_attempt",
       "evidence": {
         "ui": {
@@ -1682,7 +1682,7 @@
     {
       "plugin_id": "gitlab",
       "result": "BLOCKED",
-      "config_fingerprint": "d42fd973539c25d088bee4c547360719577a0a614ad8335ea21c1b4837a8c265",
+      "config_fingerprint": "e28b0f0f2f50309d5190cb3f66cec602d593736e7addc567f7a4b7450035c49a",
       "initial_state": "connect_attempt",
       "evidence": {
         "ui": {
@@ -1731,7 +1731,7 @@
     {
       "plugin_id": "agentmail",
       "result": "BLOCKED",
-      "config_fingerprint": "30b91e464fec4fee94334fbe1abf4a993c08600eef3b9be24ad72a2875ff834b",
+      "config_fingerprint": "fba63d85d8f82eea625cb8c56b1db81c7d68a05d0a5c832d788cf364b85ba37d",
       "initial_state": "connect_attempt",
       "evidence": {
         "ui": {
@@ -1882,7 +1882,7 @@
     {
       "plugin_id": "meta",
       "result": "BLOCKED",
-      "config_fingerprint": "6e3ac480076fa13d6a0e90500308404b558a2cb0b8deb722a324eba0f8008048",
+      "config_fingerprint": "26e26d9910fdfa38790619c78c640e0c3eed78bb42c5e62de9ef3b913ad8cfef",
       "initial_state": "connect_attempt",
       "evidence": {
         "ui": {
@@ -1980,7 +1980,7 @@
     {
       "plugin_id": "hubspot",
       "result": "BLOCKED",
-      "config_fingerprint": "7a9f9067b33b02a86ee94e53def88d6f8c7a1102c28f83177fa81912fc0669b4",
+      "config_fingerprint": "e28af9eb76e273d65ff122801ff4b96f9f4d5c14023dd97c46ec3f43f7d90e1d",
       "initial_state": "connect_attempt",
       "evidence": {
         "ui": {
@@ -2269,7 +2269,7 @@
     {
       "plugin_id": "figma",
       "result": "BLOCKED",
-      "config_fingerprint": "d8ff5ecdffad01389f6e9c216fa2d77082cc6d6233ecdd70fc3d02c69f7a078e",
+      "config_fingerprint": "28ee25e70c10bd545b1de0de08c1c5b087a0548c7102271102967617ebb0d641",
       "initial_state": "connect_attempt",
       "evidence": {
         "ui": {

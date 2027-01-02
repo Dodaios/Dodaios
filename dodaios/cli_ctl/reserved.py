@@ -37,7 +37,6 @@ RESERVED_CONTROL_NAMES: frozenset[str] = frozenset(
         "permissions",
         "board",
         "workflows",
-        "conductor",
         "contacts",
         "friends",
         "socials",

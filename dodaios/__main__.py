@@ -43,7 +43,7 @@ if len(sys.argv) == 3 and sys.argv[1] == "--audio-device-probe":
 # what a source install spawns; a frozen executable has no ``-m``, so it is
 # re-entered with this private flag instead (see relauncher.RELAUNCHER_FLAG).
 if len(sys.argv) >= 2 and sys.argv[1] == "--relauncher":
-    from dodaios.ui.relauncher import main as _relauncher_main
+    from dodaios.desktop_shell.relauncher import main as _relauncher_main
 
     raise SystemExit(_relauncher_main(sys.argv[2:]))
 
@@ -62,6 +62,13 @@ if len(sys.argv) >= 2 and sys.argv[1] == "--turn-host":
 
     raise SystemExit(_turn_host_main(sys.argv[2:]))
 
+# The status reader's evidence worker of a frozen build, same reason
+# (see agentic_ide.evidence_worker.FROZEN_FLAG). It ends with the app.
+if len(sys.argv) >= 2 and sys.argv[1] == "--evidence-worker":
+    from dodaios.agentic_ide.evidence_worker import main as _evidence_worker_main
+
+    raise SystemExit(_evidence_worker_main(sys.argv[2:]))
+
 # A frozen build is no Python: a stored plugin command such as
 # ``<this exe> -m dodaios.plugins.tool.connected_server youtube_studio`` would
 # start a second app window instead of the server, and the plugin showed no
@@ -79,6 +86,12 @@ if sys.argv[1:] == ["--vault-guard-hook"]:
     from dodaios.credential_broker.vault_guard import main as _vault_guard_main
 
     raise SystemExit(_vault_guard_main())
+
+# Stdio-to-HTTP MCP bridge for local Claude Code sessions (see mcp.stdio_bridge.FROZEN_FLAG).
+if len(sys.argv) >= 2 and sys.argv[1] == "--mcp-stdio-bridge":
+    from dodaios.mcp.stdio_bridge import main as _mcp_stdio_bridge_main
+
+    raise SystemExit(_mcp_stdio_bridge_main(sys.argv[2:]))
 
 # Windows Terminal defaults to cp1252 — which breaks Unicode (box-drawing,
 # emojis, ✓/✗). Force utf-8 before printing anything.
@@ -163,18 +176,11 @@ def _build_parser() -> argparse.ArgumentParser:
              "Used by the installer so the first launch has nothing left to fetch.",
     )
     parser.add_argument(
-        "--prefetch-all-wake-languages",
-        action="store_true",
-        dest="prefetch_all_wake_languages",
-        help="With --prefetch, cache wake models for every supported onboarding "
-             "language. Used by the full desktop installer.",
-    )
-    parser.add_argument(
         "--verify-models",
         action="store_true",
         dest="verify_models",
         help="Check which voice models are actually on disk and print a per-model "
-             "report (wake word, end-of-speech, custom-wake, local speech), then "
+             "report (wake word, end-of-speech, local speech), then "
              "exit. Read-only; exits non-zero when a required model is missing.",
     )
     parser.add_argument(
@@ -648,9 +654,7 @@ def main(argv: list[str] | None = None) -> int:
     if args.prefetch:
         from dodaios.setup.prefetch import prefetch_all
 
-        return prefetch_all(
-            all_wake_languages=bool(args.prefetch_all_wake_languages),
-        )
+        return prefetch_all()
     if args.verify_models:
         from dodaios.setup.model_report import (
             format_report,
@@ -741,7 +745,7 @@ def _should_detach_from_terminal(
     return True
 
 
-#: Mirrors ``dodaios.ui.relauncher.DESKTOP_SPAWN_ENV_VAR``, read here without
+#: Mirrors ``dodaios.desktop_shell.relauncher.DESKTOP_SPAWN_ENV_VAR``, read here without
 #: importing the relauncher on the way to every launch.
 _DESKTOP_SPAWN_ENV_VAR = "JARVIS_DESKTOP_SPAWNED"
 
@@ -781,7 +785,7 @@ def _windows_console(stream: object) -> bool:
 def _launch_detached() -> int:
     """Start the desktop app in the background and hand the prompt back."""
     from dodaios.cli_ctl.discovery import discover
-    from dodaios.ui.relauncher import launch_desktop_detached
+    from dodaios.desktop_shell.relauncher import launch_desktop_detached
 
     running = discover() is not None
     try:
@@ -800,7 +804,7 @@ def _launch_detached() -> int:
 def _missing_desktop_dependency() -> str | None:
     """Explain a missing window toolkit, or ``None`` when the desktop can run.
 
-    The base install is deliberately window-less (``pip install personal-jarvis``
+    The base install is deliberately window-less (``pip install dodaios``
     ships the server; the window lives in the ``[full]`` extra), so an arbitrary
     downloader typing ``jarvis`` can legitimately have no pywebview. Without
     this check they get a bare ``ModuleNotFoundError`` traceback — and under
@@ -814,7 +818,7 @@ def _missing_desktop_dependency() -> str | None:
         return None
     return (
         "The desktop window needs pywebview, which this install does not have.\n"
-        "  Install it:  pip install 'personal-jarvis[full]'\n"
+        "  Install it:  pip install 'dodaios[full]'\n"
         f"  Or run without a window:  {main_command()} serve"
     )
 

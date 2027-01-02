@@ -270,6 +270,14 @@ async def report_ui_stall(report: UiStallReport) -> dict[str, Any]:
     return {"ok": True}
 
 
+@router.get("/dist-freshness", summary="Frontend dist bundle freshness against frontend/src")
+def dist_freshness() -> dict[str, Any]:
+    """Compare newest ``frontend/src`` mtime against ``dist/index.html``."""
+    from dodaios.ui.web.dist_freshness import check_dist_freshness
+
+    return check_dist_freshness().to_dict()
+
+
 @router.get("/event-loop-lag")
 async def event_loop_lag() -> dict[str, Any]:
     """Measure scheduling lag of the serving loop.
@@ -277,8 +285,12 @@ async def event_loop_lag() -> dict[str, Any]:
     Sleeps 0 four times and reports how long each round-trip through the
     ready queue took. A healthy idle loop yields microseconds; a loop being
     spammed by a rescheduling callback (the busy-loop signature) shows
-    consistently elevated lag.
+    consistently elevated lag. ``recent`` is what the off-loop lag probe
+    measured over the last two minutes (``dodaios.core.loop_watchdog``), or
+    None where no watchdog runs.
     """
+    from dodaios.core import loop_watchdog
+
     lags_ms: list[float] = []
     for _ in range(4):
         # On Python 3.12/Windows loop.time() can have 15.625 ms resolution,
@@ -286,7 +298,7 @@ async def event_loop_lag() -> dict[str, Any]:
         t0 = perf_counter_ns()
         await asyncio.sleep(0)
         lags_ms.append((perf_counter_ns() - t0) / 1_000_000.0)
-    return {"lags_ms": lags_ms, "max_ms": max(lags_ms)}
+    return {"lags_ms": lags_ms, "max_ms": max(lags_ms), "recent": loop_watchdog.lag_snapshot()}
 
 
 __all__ = ["router"]

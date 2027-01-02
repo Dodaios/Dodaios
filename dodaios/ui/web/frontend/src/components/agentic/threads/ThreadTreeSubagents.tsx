@@ -4,6 +4,7 @@ import { cn } from "@/lib/utils";
 import { fill, useT } from "@/i18n";
 import type { SubagentRow } from "@/store/threadSubagents";
 import { SubagentMark } from "./ThreadSubagents";
+import { useSubagentIntent } from "./useSubagentDiscovery";
 
 /**
  * The open thread's sub-agents in the sidebar, listed under the thread as
@@ -43,6 +44,7 @@ export function ThreadTreeSubagents({ rows, openId, threadTitle, onOpen }: {
 }) {
   const t = useT();
   const [all, setAll] = useState(false);
+  const warm = useSubagentIntent(rows[0]?.prepare);
   if (rows.length === 0) return null;
   const shown = visibleSubagentRows(rows, openId, all);
   const hidden = rows.length - shown.length;
@@ -53,7 +55,7 @@ export function ThreadTreeSubagents({ rows, openId, threadTitle, onOpen }: {
       const depth = Math.min(row.depth, MAX_DEPTH);
       const running = row.status === "running";
       return <button key={row.id} type="button" aria-current={selected ? "page" : undefined}
-        onClick={() => onOpen(row.id)} title={[row.title, row.agentType, row.model].filter(Boolean).join(" · ")}
+        {...warm(row.threadId)} onClick={() => onOpen(row.id)} title={[row.title, row.agentType, row.model].filter(Boolean).join(" · ")}
         data-testid="thread-tree-subagent" data-status={row.status}
         style={{ paddingLeft: 32 + depth * INDENT }}
         className={cn(
@@ -63,8 +65,20 @@ export function ThreadTreeSubagents({ rows, openId, threadTitle, onOpen }: {
         {depth > 0 && <span aria-hidden style={{ left: 32 + (depth - 1) * INDENT + 6 }}
           className="pointer-events-none absolute top-0 h-1/2 w-2 rounded-bl-md border-b border-l border-border" />}
         <SubagentMark status={row.status} waiting={row.waiting} />
-        {/* The sidebar is narrow: the name gets the room, the agent type is in the tooltip. */}
+        {/* The sidebar is narrow: the name gets the room, the status sits quietly on the right. */}
         <span className={cn("min-w-0 flex-1 truncate", running && !row.waiting && !selected && "live-tool-shine")}>{row.title}</span>
+        <span data-testid="thread-tree-subagent-status" className={cn(
+          "shrink-0 text-[10.5px] font-normal",
+          row.waiting && running && "text-warning",
+          !row.waiting && running && "text-foreground-secondary",
+          row.status === "done" && "text-success/80",
+          row.status === "failed" && "text-destructive/80",
+          row.status === "stopped" && "text-muted-foreground/70",
+        )}>
+          {row.waiting && running
+            ? t("ide_threads.waiting_approval")
+            : t(`ide_threads.sub_status_${row.status}`)}
+        </span>
       </button>;
     })}
     {hidden > 0 || (all && rows.length > FOLDED_ROWS + 1)

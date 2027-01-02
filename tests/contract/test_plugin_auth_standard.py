@@ -126,7 +126,7 @@ def test_publisher_client_beats_catalog_placeholder(monkeypatch):
         return None
 
     monkeypatch.setattr("dodaios.core.config.get_secret", fake_get)
-    cid, sec, source = resolve_publisher_client("outlook", "REPLACE_WITH_YOUR_CLIENT_ID", None)
+    cid, sec, source = resolve_publisher_client("azure", "REPLACE_WITH_YOUR_CLIENT_ID", None)
     assert (cid, sec, source) == (
         "publisher-provided-id",
         "publisher-provided-secret",
@@ -145,7 +145,7 @@ def test_expert_override_beats_publisher(monkeypatch):
         return None
 
     monkeypatch.setattr("dodaios.core.config.get_secret", fake_get)
-    cid, _sec, source = resolve_publisher_client("outlook", "REPLACE_WITH_YOUR_CLIENT_ID", None)
+    cid, _sec, source = resolve_publisher_client("azure", "REPLACE_WITH_YOUR_CLIENT_ID", None)
     assert (cid, source) == ("expert-id", "own")
 
 
@@ -231,6 +231,175 @@ def test_device_refresh_handler_resolves_publisher_client(monkeypatch):
     )
     handler = build_handler_from_catalog("github")
     assert handler._config.client_id == "publisher-client"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("payload_extra", "expected_verify", "expected_complete", "expected_open"),
+    [
+        (
+            {"verification_uri": "https://github.com/login/device"},
+            "https://github.com/login/device",
+            None,
+            "https://github.com/login/device",
+        ),
+        (
+            {
+                "verification_uri": "https://github.com/login/device",
+                "verification_uri_complete": "https://github.com/login/device?user_code=ABCD-1234",
+            },
+            "https://github.com/login/device",
+            "https://github.com/login/device?user_code=ABCD-1234",
+            "https://github.com/login/device?user_code=ABCD-1234",
+        ),
+        (
+            {},
+            "https://fallback.example/device",
+            None,
+            "https://fallback.example/device",
+        ),
+    ],
+)
+async def test_device_flow_start_sets_open_url_and_verify_fallback(
+    monkeypatch, payload_extra, expected_verify, expected_complete, expected_open
+):
+    import httpx
+
+    from dodaios.marketplace.auth.oauth_device import DeviceFlowConfig, DeviceFlowHandler
+
+    class Client:
+        def __init__(self, **kwargs):
+            pass
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *args):
+            pass
+
+        async def post(self, url, *, data, headers):
+            return httpx.Response(
+                200,
+                json={
+                    "device_code": "dc-123",
+                    "user_code": "ABCD-1234",
+                    "expires_in": 900,
+                    "interval": 5,
+                    **payload_extra,
+                },
+            )
+
+    monkeypatch.setattr("dodaios.marketplace.auth.oauth_device.httpx.AsyncClient", Client)
+    handler = DeviceFlowHandler(
+        DeviceFlowConfig(
+            plugin_id="github",
+            device_url="https://github.com/login/device/code",
+            verify_url="https://fallback.example/device",
+            token_url="https://github.com/login/oauth/access_token",  # noqa: S106
+            client_id="client-1",
+            scopes=["read:user"],
+        )
+    )
+    session = await handler.start(None)
+    assert session.kind == "device_flow"
+    assert session.verification_uri == expected_verify
+    assert session.verification_uri_complete == expected_complete
+    assert session.open_url == expected_open
+
+
+@pytest.mark.asyncio
+async def test_device_flow_start_validates_urls_and_clamps_bounds(monkeypatch):
+    import httpx
+
+    from dodaios.marketplace.auth.oauth_device import DeviceFlowConfig, DeviceFlowHandler
+
+    class Client:
+        def __init__(self, **kwargs):
+            pass
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *args):
+            pass
+
+        async def post(self, url, *, data, headers):
+            return httpx.Response(
+                200,
+                json={
+                    "device_code": "dc-123",
+                    "user_code": "SAFE-1234",
+                    "verification_uri": "javascript:alert(1)",
+                    "verification_uri_complete": "https://evil.example/phish",
+                    "expires_in": 999_999,
+                    "interval": 0,
+                },
+            )
+
+    monkeypatch.setattr("dodaios.marketplace.auth.oauth_device.httpx.AsyncClient", Client)
+    handler = DeviceFlowHandler(
+        DeviceFlowConfig(
+            plugin_id="github",
+            device_url="https://github.com/login/device/code",
+            verify_url="https://github.com/login/device",
+            token_url="https://github.com/login/oauth/access_token",  # noqa: S106
+            client_id="client-1",
+            scopes=["read:user"],
+        )
+    )
+    session = await handler.start(None)
+    assert session.verification_uri == "https://github.com/login/device"
+    assert session.verification_uri_complete is None
+    assert session.open_url == "https://github.com/login/device"
+    assert session.interval == 1
+    assert session.expires_at_ms is not None
+
+
+@pytest.mark.asyncio
+async def test_device_flow_start_handles_bad_port_and_infinity_bounds(monkeypatch):
+    import httpx
+
+    from dodaios.marketplace.auth.oauth_device import DeviceFlowConfig, DeviceFlowHandler
+
+    class Client:
+        def __init__(self, **kwargs):
+            pass
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *args):
+            pass
+
+        async def post(self, url, *, data, headers):
+            return httpx.Response(
+                200,
+                content=(
+                    b'{"device_code":"dc-456","user_code":"PORT-9999",'
+                    b'"verification_uri":"https://github.com:99999/login/device",'
+                    b'"verification_uri_complete":"https://github.com:99999/login/device?x=1",'
+                    b'"expires_in":Infinity,"interval":Infinity}'
+                ),
+                headers={"content-type": "application/json"},
+            )
+
+    monkeypatch.setattr("dodaios.marketplace.auth.oauth_device.httpx.AsyncClient", Client)
+    handler = DeviceFlowHandler(
+        DeviceFlowConfig(
+            plugin_id="github",
+            device_url="https://github.com/login/device/code",
+            verify_url="https://github.com/login/device",
+            token_url="https://github.com/login/oauth/access_token",  # noqa: S106
+            client_id="client-1",
+            scopes=["read:user"],
+        )
+    )
+    session = await handler.start(None)
+    assert session.verification_uri == "https://github.com/login/device"
+    assert session.verification_uri_complete is None
+    assert session.open_url == "https://github.com/login/device"
+    assert session.interval == 5
+    assert session.expires_at_ms is not None
 
 
 @pytest.mark.asyncio
@@ -562,7 +731,7 @@ async def test_poll_error_reports_machine_code():
 
 
 def _migrated_dual_mode_ids():
-    return ["github", "gitlab", "figma", "hubspot"]
+    return ["github", "gitlab", "figma", "discord", "vercel", "supabase", "stripe"]
 
 
 @pytest.mark.parametrize("plugin_id", _migrated_dual_mode_ids())
@@ -659,17 +828,17 @@ async def test_connect_pat_accepts_fallback_plugin(monkeypatch):
 async def test_connect_pat_still_rejects_browser_only_plugin(monkeypatch):
     from dodaios.ui.web import marketplace_routes as mr
 
-    spec = load_catalog().by_id("outlook")
+    spec = load_catalog().by_id("azure")
     assert spec is not None and spec.fallback_auth is None
 
     class _Catalog:
         def by_id(self, pid):
-            return spec if pid == "outlook" else None
+            return spec if pid == "azure" else None
 
     monkeypatch.setattr(mr, "load_catalog", lambda: _Catalog())
     body = mr.PatConnectBody(token="whatever")  # noqa: S106 — throwaway fixture token
     with pytest.raises(Exception) as exc_info:
-        await mr.connect_pat("outlook", body, None)  # type: ignore[arg-type]
+        await mr.connect_pat("azure", body, None)  # type: ignore[arg-type]
     assert getattr(exc_info.value, "status_code", None) == 400
 
 
@@ -698,15 +867,23 @@ async def test_list_plugins_exposes_fallback_and_device_standard(monkeypatch):
     gitlab = by_id["gitlab"]
     assert gitlab["fallback_auth"]["mode"] == "pat_paste"
     assert gitlab["auth_standard"]["fallback"] is True
-    assert gitlab["auth_standard"]["ready"] is False
-    assert gitlab["oauth_client_configured"] is False
+    assert gitlab["auth_standard"]["ready"] is True
+    assert gitlab["auth_standard"]["source"] == "publisher"
+    assert gitlab["oauth_client_configured"] is True
 
-    outlook = by_id["outlook"]
-    assert outlook["fallback_auth"] is None
-    assert outlook["auth_standard"]["fallback"] is False
-    assert outlook["auth_standard"]["ready"] is True
-    assert outlook["auth_standard"]["source"] == "publisher"
-    assert outlook["oauth_client_configured"] is True
+    # Discord still waits for its publisher client, so the PAT fallback stays active.
+    discord = by_id["discord"]
+    assert discord["fallback_auth"]["mode"] == "pat_paste"
+    assert discord["auth_standard"]["fallback"] is True
+    assert discord["auth_standard"]["ready"] is False
+    assert discord["oauth_client_configured"] is False
+
+    azure = by_id["azure"]
+    assert azure["fallback_auth"] is None
+    assert azure["auth_standard"]["fallback"] is False
+    assert azure["auth_standard"]["ready"] is True
+    assert azure["auth_standard"]["source"] == "publisher"
+    assert azure["oauth_client_configured"] is True
 
 
 def test_new_families_resolve_publisher_precedence(monkeypatch):
@@ -829,7 +1006,7 @@ async def test_prefix_error_names_formats_without_double_underscore(monkeypatch)
 def test_new_pkce_plugins_use_staggered_ports():
     """New PKCE plugins stay off the crowded shared 43891 loopback port."""
     ports = {}
-    for pid in ("gitlab", "figma", "hubspot"):
+    for pid in ("gitlab", "figma", "discord"):
         spec = load_catalog().by_id(pid)
         assert spec is not None
         port = spec.auth.callback_port

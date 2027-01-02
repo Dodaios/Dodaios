@@ -1,5 +1,11 @@
 # Agent runtimes: Hermes and OpenClaw
 
+**Status:** named agents are no longer part of the product (2026-11-11). Their
+page is gone, and every start archives all agents except the assistant
+(`dodaios/society/retirement.py`). The runtimes below are still in the code,
+the API and the CI lane, but the app offers no way to keep an agent on them.
+The ACP client also runs Devin's coding threads (see "Why ACP").
+
 A society agent runs on one of three runtimes:
 
 | Runtime | What executes a turn | Default |
@@ -238,6 +244,13 @@ capabilities are read from the `initialize` answer, not from version strings.
 answering `session/request_permission` from the chat's approval card. History
 replayed during `session/load` is swallowed because the chat already shows it.
 
+The same client runs Devin's coding threads
+(`dodaios/agent_chat/runner_cli/devin.py`, `devin acp`). For a thread it sets
+the access mode and the model before the prompt (`session/set_mode`,
+`session/set_config_option`), and it also passes on sub-agents
+(`subagent_started`, `subagent_finished`), the agent's to-do list and the
+command list the agent reports.
+
 ## Turns, folders and approvals (both runtimes)
 
 - **One turn at a time per folder.** A runtime's config is written per turn,
@@ -259,7 +272,7 @@ replayed during `session/load` is swallowed because the chat already shows it.
   | Runner | Ask | Always ask | How it is enforced |
   | --- | --- | --- | --- |
   | Dodaios runtime (brain) | yes | yes | The Dodaios tool gate (`society/approvals.decide`): reads run, everything else shows the card; Always ask shows it for every call. |
-  | Claude Code seat (`claude-cli`, `glm-cli`) | yes | no | `--permission-mode default`, prompts answered on the chat card (`--permission-prompt-tool stdio`), plus ask rules for this process only (`--settings`, `runner_cli.claude_ask_settings`) for `Edit`, `Write`, `MultiEdit`, `NotebookEdit`, `Bash` and `PowerShell`. Claude Code checks deny, then ask, then allow rules across all settings sources, so the allow list in the person's own `~/.claude/settings.json` can no longer skip the card (checked on Claude Code 2.1.310 against a local mock endpoint: without the ask rules `Write`, `PowerShell` and `Bash` ran with no prompt, with them each one asked); their deny rules still apply and their files are never edited. Reads of Dodaios' own tools (`readOnlyHint`) are answered without a card (`runner_cli.dodaios_read_free`), and a call that an earlier "Always allow" in the same process covers is answered by the runner (a shell prefix rule never covers a chained, piped or redirected command line). Bypass is unchanged. |
+  | Claude Code seat (`claude-cli`, `glm-cli`) | yes | no | `--permission-mode default`, prompts answered on the chat card (`--permission-prompt-tool stdio`). The seat adds no ask rules of its own: the allow and deny lists in the person's own `~/.claude/settings.json` apply as in a terminal, so a tool allowed there runs without a card. Their files are never edited. Reads of Dodaios' own tools (`readOnlyHint`) are answered without a card (`runner_cli.dodaios_read_free`), and a call that an earlier "Always allow" in the same process covers is answered by the runner (a shell prefix rule never covers a chained, piped or redirected command line). Bypass is unchanged. |
   | Codex seat (`codex-cli`) | yes | yes | The seat runs with `--ignore-user-config --ignore-rules`, a read-only sandbox, `approval_policy="never"` and its shell, plugins, apps and browser disabled, so the person's `~/.codex/config.toml` cannot widen it and its only hands are the Dodaios tools, gated like the Dodaios runtime. |
   | Hermes | yes | no | The runtime's config is written per turn (`approvals.mode: manual`) and every request comes over ACP to the chat card. |
   | OpenClaw | yes | yes | Exec asks over ACP (`tools.exec.mode: ask`). OpenClaw relays no other approval, so Dodaios' gate plugin (`agent_runtimes/openclaw_gate.py`, loaded from the agent's folder) holds every `write`, `edit` and `apply_patch` call in a `before_tool_call` hook and asks Dodaios (`POST /api/control/runtime/native-approval`, `native_gate.py`); the chat's running turn answers from its stance like an ACP request. Typing into a running command (`process` with `write`, `send-keys`, `submit` or `paste`) asks the same way, since an allowed interactive shell would otherwise run every later command unasked; its other actions run freely. In Always ask the hook asks for `read`, `ls`, `grep`, `find`, `web_search` and `web_fetch` too, and "allow always" allows one call. The plugin's config never depends on the stance, so a stance change never restarts the Gateway. Tools that would wait for an answer only OpenClaw's own UI can give (`ask_user`, `openclaw`) or drive this desktop (`computer`, `terminal`) are denied. |
@@ -322,7 +335,8 @@ replayed during `session/load` is swallowed because the chat already shows it.
   may finish its own setup first); afterwards the model must say something
   within 5 minutes. The counter resets on every ACP frame and pauses while a
   tool runs or an approval card is open. A stalled turn ends with a plain
-  reason instead of holding the agent's folder for the full hour.
+  reason instead of holding the agent's folder for the full hour. A Devin
+  thread runs without the idle limit (`idle_limit=False`).
 - **Incomplete answers say so.** `stopReason` `max_tokens`,
   `max_turn_requests` or `cancelled` without any text is the turn's error;
   with text the answer stands and a `stop_reason` notice marks it incomplete.
@@ -502,7 +516,7 @@ replayed during `session/load` is swallowed because the chat already shows it.
 - **Config Dodaios writes** (`openclaw.json`, only long-stable keys):
   `gateway.{mode,port,bind,auth}`, `models.providers.<id>` for the agent's
   model, `agents.defaults.{model.primary,workspace,heartbeat.every:"0m"}`,
-  `session.reset.mode:"none"`, `mcp.servers.jarvis`, `tools.deny` for native
+  `session.reset.mode:"none"`, `mcp.servers.dodaios`, `tools.deny` for native
   tools that duplicate Dodaios features (automations, messaging, the browser)
   or serve OpenClaw's own apps (skill workshop, themes, dashboards, mobile
   UI, progress cards, presence, portal, TTS, plugin management; their

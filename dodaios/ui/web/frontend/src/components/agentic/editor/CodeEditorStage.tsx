@@ -3,6 +3,7 @@ import { Fragment, Suspense, lazy, useEffect, useMemo, useRef, useState, type CS
 import { useShallow } from "zustand/react/shallow";
 import {
   AlertTriangle,
+  BookOpen,
   ChevronRight,
   Code2,
   Columns2,
@@ -29,13 +30,14 @@ import { FileTypeIcon } from "@/components/agentic/sidePanel/explorer/FileTypeIc
 import { absoluteWorkspacePath } from "@/components/agentic/sidePanel/explorer/explorerApi";
 import { ThreadMenuHeading, ThreadMenuItem, ThreadMenuSeparator, ThreadPopover } from "@/components/agentic/threads/ThreadPopover";
 import { isOutsidePath } from "./editorApi";
-import { checkDisk, discardFile, languageName, reopenWithEncoding, revertFile, saveAll, saveFile, setLineEnding } from "./editorModels";
+import { checkDisk, discardFile, languageName, reopenWithEncoding, revertFile, saveFile, setLineEnding } from "./editorModels";
 import { ENCODINGS, encodingLabel, encodingOptionLabel } from "./encodings";
 import { QuickOpen } from "./QuickOpen";
 import { restoreWorkspace } from "./editorPersistence";
-import { SEARCH_FOCUS_EVENT } from "@/components/agentic/sidePanel/search/SearchPanel";
 import { useIdeSidePanelStore } from "@/store/ideSidePanel";
 import { renderKindOf } from "./fileKinds";
+import { useEditorPreview } from "./useEditorPreview";
+import { useEditorShortcuts } from "./useEditorShortcuts";
 
 const EditorSurface = lazy(() => import("./EditorSurface"));
 
@@ -138,17 +140,7 @@ export function CodeEditorStage({
   // The tab being dragged, and where it would land if dropped now.
   const [dragKey, setDragKey] = useState<string | null>(null);
   const [dropHint, setDropHint] = useState<DropHint | null>(null);
-  // Tabs whose Markdown, HTML or SVG is shown rendered (Ctrl+Shift+V).
-  const [rendered, setRendered] = useState<ReadonlySet<string>>(() => new Set());
-  const toggleRendered = (key: string) =>
-    setRendered((current) => {
-      const next = new Set(current);
-      if (next.has(key)) next.delete(key);
-      else next.add(key);
-      return next;
-    });
-  const toggleRenderedRef = useRef(toggleRendered);
-  toggleRenderedRef.current = toggleRendered;
+  const { rendered, toggleRendered, openPreviewToSide, showSourceFor, jumpToSourceLine } = useEditorPreview(workspaceId);
   // Tabs read in follow mode: the file continues over several columns.
   const [following, setFollowing] = useState<ReadonlySet<string>>(() => new Set());
   const toggleFollowing = (key: string) =>
@@ -214,68 +206,7 @@ export function CodeEditorStage({
     else setPending({ keys, fileKeys });
   };
 
-  const requestCloseRef = useRef(requestClose);
-  requestCloseRef.current = requestClose;
-
-  useEffect(() => {
-    const onKey = (event: KeyboardEvent) => {
-      if (!workspaceId || !(event.ctrlKey || event.metaKey) || event.altKey) return;
-      if (!isSectionOnScreen("agentic-ide")) return;
-      const target = event.target instanceof HTMLElement ? event.target : null;
-      // A terminal keeps every Ctrl key for its shell (Ctrl+P, Ctrl+W, …).
-      if (target?.closest(".xterm")) return;
-      const key = event.key.toLowerCase();
-      const state = useCodeEditorStore.getState();
-      if (key === "p" && !event.shiftKey) {
-        // A text field outside the editor (a rename box, the chat composer)
-        // keeps its keys; the editor's own text area does not count as one.
-        const field = target?.closest("input, textarea, [contenteditable='true']");
-        if (field && !stage.current?.contains(field)) return;
-        event.preventDefault();
-        event.stopPropagation();
-        state.setQuickOpen(true);
-        return;
-      }
-      if (key === "f" && event.shiftKey) {
-        // Search in all files lives in the side panel, like the explorer.
-        event.preventDefault();
-        event.stopPropagation();
-        useIdeSidePanelStore.getState().openTab("search");
-        window.setTimeout(() => window.dispatchEvent(new Event(SEARCH_FOCUS_EVENT)), 0);
-        return;
-      }
-      const host = stage.current;
-      if (!state.visible || !host) return;
-      if (target && target !== document.body && !host.contains(target)) return;
-      const own = tabsOf(state, workspaceId);
-      // Keys go to the group that has the keyboard.
-      const current = own.find((tab) => tab.key === state.active[workspaceId]) ?? own[own.length - 1];
-      if (!current) return;
-      const handled = () => {
-        event.preventDefault();
-        event.stopPropagation();
-      };
-      if (key === "s") {
-        handled();
-        if (event.shiftKey) void saveAll(workspaceId);
-        else void saveFile(current.fileKey);
-      } else if (key === "w" && !event.shiftKey) {
-        handled();
-        requestCloseRef.current([current.key]);
-      } else if (key === "tab" || key === "pagedown" || key === "pageup") {
-        handled();
-        state.cycle(workspaceId, event.shiftKey || key === "pageup" ? -1 : 1);
-      } else if (key === "t" && event.shiftKey) {
-        handled();
-        state.reopenClosed(workspaceId);
-      } else if (key === "v" && event.shiftKey && current.mode === "edit" && renderKindOf(current.path)) {
-        handled();
-        toggleRenderedRef.current(current.key);
-      }
-    };
-    window.addEventListener("keydown", onKey, true);
-    return () => window.removeEventListener("keydown", onKey, true);
-  }, [workspaceId]);
+  useEditorShortcuts(workspaceId, stage, { requestClose, toggleRendered, openPreviewToSide, showSourceFor });
 
   // Notice an agent's edit to the open files: on a timer and when the window regains focus.
   const watchedFileKeys = shown ? [...new Set(groups.flatMap((group) => (group.active ? [group.active.fileKey] : [])))].join("\n") : "";
@@ -478,8 +409,16 @@ export function CodeEditorStage({
                 >
                   {active && <span className={cn("absolute inset-x-0 top-0 h-px", group.focused ? "bg-primary" : "bg-muted-foreground/50")} aria-hidden />}
                   {marker === position && <span className="pointer-events-none absolute inset-y-1 left-0 z-10 w-0.5 rounded bg-primary" aria-hidden />}
-                  {tab.mode === "diff" ? <FileDiff className="h-3.5 w-3.5 shrink-0 text-muted-foreground" aria-hidden /> : <FileTypeIcon path={tab.path} />}
-                  <span className={cn("truncate", tab.preview && "italic", file?.deleted && "line-through decoration-destructive/70")}>{name}</span>
+                  {tab.mode === "diff" ? (
+                    <FileDiff className="h-3.5 w-3.5 shrink-0 text-muted-foreground" aria-hidden />
+                  ) : tab.mode === "rendered" ? (
+                    <Eye className="h-3.5 w-3.5 shrink-0 text-primary/80" aria-hidden />
+                  ) : (
+                    <FileTypeIcon path={tab.path} />
+                  )}
+                  <span className={cn("truncate", tab.preview && "italic", file?.deleted && "line-through decoration-destructive/70")}>
+                    {tab.mode === "rendered" ? fill(t("code_editor.preview_tab_title"), { file: name }) : name}
+                  </span>
                   {(duplicateNames.get(name) ?? 0) > 1 && folder && <span className="shrink-0 truncate text-[11px] text-muted-foreground">{folder}</span>}
                   <button
                     type="button"
@@ -541,11 +480,31 @@ export function CodeEditorStage({
             {shownTab.mode === "diff" && <span className="ml-1.5 shrink-0 rounded bg-secondary px-1.5 py-px text-[11px]">{diffBases[shownTab.fileKey]?.label ?? t("code_editor.diff_badge")}</span>}
           </nav>
           {shownTab.mode === "edit" && shownFile?.status === "ready" && renderKindOf(shownTab.path) && (
+            <>
+              <ActionButton
+                onClick={() => toggleRendered(shownTab.key)}
+                icon={rendered.has(shownTab.key) ? <Code2 className="h-3.5 w-3.5" aria-hidden /> : <Eye className="h-3.5 w-3.5" aria-hidden />}
+                label={rendered.has(shownTab.key) ? t("code_editor.show_source") : t("code_editor.preview")}
+                hint="Ctrl+Shift+V"
+                testId="code-editor-preview-toggle"
+                wide
+              />
+              <ActionButton
+                onClick={() => openPreviewToSide(shownTab)}
+                icon={<BookOpen className="h-3.5 w-3.5" aria-hidden />}
+                label={t("code_editor.open_preview_side")}
+                hint="Ctrl+K V"
+                testId="code-editor-preview-side"
+              />
+            </>
+          )}
+          {shownTab.mode === "rendered" && shownFile?.status === "ready" && renderKindOf(shownTab.path) && (
             <ActionButton
-              onClick={() => toggleRendered(shownTab.key)}
-              icon={rendered.has(shownTab.key) ? <Code2 className="h-3.5 w-3.5" aria-hidden /> : <Eye className="h-3.5 w-3.5" aria-hidden />}
-              label={rendered.has(shownTab.key) ? t("code_editor.show_source") : t("code_editor.preview")}
+              onClick={() => showSourceFor(shownTab)}
+              icon={<Code2 className="h-3.5 w-3.5" aria-hidden />}
+              label={t("code_editor.show_source")}
               hint="Ctrl+Shift+V"
+              testId="code-editor-show-source"
               wide
             />
           )}
@@ -612,6 +571,7 @@ export function CodeEditorStage({
               focused={group.focused}
               secondary={groups.length > 1}
               onOpenExternally={openExternally}
+              onJumpToSource={jumpToSourceLine}
             />
           </Suspense>
           {/* While a tab is dragged, the text area takes the drop: its middle
@@ -744,6 +704,34 @@ export function CodeEditorStage({
             <ThreadMenuItem icon={<span aria-hidden />} label={t("code_editor.menu.close_saved")} onSelect={() => { setMenu(null); requestClose(tabs.filter((tab) => tab.group === menu.group && !files[tab.fileKey]?.dirty).map((tab) => tab.key)); }} />
             <ThreadMenuItem icon={<span aria-hidden />} label={t("code_editor.menu.close_all")} onSelect={() => { setMenu(null); requestClose(tabs.filter((tab) => tab.group === menu.group).map((tab) => tab.key)); }} />
             <ThreadMenuSeparator />
+            {renderKindOf(menu.path) && (
+              <>
+                <ThreadMenuItem
+                  icon={menu.mode === "rendered" || rendered.has(menu.key) ? <Code2 className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
+                  label={menu.mode === "rendered" || rendered.has(menu.key) ? t("code_editor.show_source") : t("code_editor.preview")}
+                  hint="Ctrl+Shift+V"
+                  onSelect={() => {
+                    const picked = menu;
+                    setMenu(null);
+                    if (picked.mode === "rendered") showSourceFor(picked);
+                    else toggleRendered(picked.key);
+                  }}
+                />
+                {menu.mode !== "rendered" && (
+                  <ThreadMenuItem
+                    icon={<BookOpen className="h-4 w-4" />}
+                    label={t("code_editor.open_preview_side")}
+                    hint="Ctrl+K V"
+                    onSelect={() => {
+                      const picked = menu;
+                      setMenu(null);
+                      openPreviewToSide(picked);
+                    }}
+                  />
+                )}
+                <ThreadMenuSeparator />
+              </>
+            )}
             <ThreadMenuItem icon={<Columns2 className="h-4 w-4" />} label={t("code_editor.split_right")} onSelect={() => { setMenu(null); store.splitRight(menu.key); }} />
             <ThreadMenuSeparator />
             <ThreadMenuItem icon={<Copy className="h-4 w-4" />} label={t("code_editor.menu.copy_path")} onSelect={() => { setMenu(null); copyText(absolute(menu.path)); }} />

@@ -59,9 +59,27 @@ def keys() -> frozenset[str]:
     return frozenset(_catalog(DEFAULT_LOCALE))
 
 
-def _raw(key: str, lang: object) -> Any:
-    value = _catalog(phrase_locale(lang)).get(key)
+def _is_missing_or_empty(value: Any) -> bool:
     if value is None:
+        return True
+    if isinstance(value, str):
+        return not value.strip()
+    if isinstance(value, list):
+        return not [item for item in value if isinstance(item, str) and item.strip()]
+    return False
+
+
+def _raw(key: str, lang: object) -> Any:
+    locale = phrase_locale(lang)
+    value = _catalog(locale).get(key)
+    if _is_missing_or_empty(value):
+        if locale != DEFAULT_LOCALE and value is not None:
+            log.warning(
+                "i18n: empty phrase %r in locale %r; falling back to %s",
+                key,
+                locale,
+                DEFAULT_LOCALE,
+            )
         value = _catalog(DEFAULT_LOCALE).get(key)
     if value is None:
         raise KeyError(f"unknown phrase key {key!r}")
@@ -71,7 +89,17 @@ def _raw(key: str, lang: object) -> Any:
 def variants(key: str, lang: object) -> tuple[str, ...]:
     """All variants of *key* in *lang* (English when it has none)."""
     value = _raw(key, lang)
-    return tuple(value) if isinstance(value, list) else (str(value),)
+    if isinstance(value, list):
+        cleaned = tuple(str(item) for item in value if isinstance(item, str) and item.strip())
+        if cleaned:
+            return cleaned
+        fallback = _catalog(DEFAULT_LOCALE).get(key)
+        if isinstance(fallback, list):
+            return tuple(str(item) for item in fallback)
+        if fallback is not None:
+            return (str(fallback),)
+        return ("",)
+    return (str(value),)
 
 
 def t(key: str, lang: object, /, index: int = 0, **fields: object) -> str:
@@ -82,7 +110,32 @@ def t(key: str, lang: object, /, index: int = 0, **fields: object) -> str:
     """
     options = variants(key, lang)
     text = options[index % len(options)]
-    return text.format(**fields) if fields else text
+    if not fields:
+        return text
+    try:
+        return text.format(**fields)
+    except (KeyError, ValueError, IndexError) as exc:
+        locale = phrase_locale(lang)
+        log.warning(
+            "i18n: format failed for key %r in locale %r (%s); trying %s",
+            key,
+            locale,
+            exc,
+            DEFAULT_LOCALE,
+        )
+        if locale != DEFAULT_LOCALE:
+            default_options = variants(key, DEFAULT_LOCALE)
+            default_text = default_options[index % len(default_options)]
+            try:
+                return default_text.format(**fields)
+            except (KeyError, ValueError, IndexError) as fallback_exc:
+                log.warning(
+                    "i18n: fallback format failed for key %r (%s); returning template",
+                    key,
+                    fallback_exc,
+                )
+                return default_text
+        return text
 
 
 def table(key: str) -> dict[str, str]:

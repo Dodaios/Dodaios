@@ -92,11 +92,14 @@ class AtspiTreeSource:
         # Test seam for the bus gate: returns True when the AT-SPI bus is
         # reachable. Defaults to the real lazy ``getDesktop(0)`` probe.
         bus_check: Callable[[], bool] | None = None,
+        # Depth ladder override: ``None`` keeps the default (6, 5, 4) ladder.
+        depth_ladder: tuple[int, ...] | None = None,
     ) -> None:
         self._max_nodes = max_nodes
         self._interesting_roles = interesting_roles
         self._min_overlap = min_on_screen_overlap
         self._monitor_bounds = monitor_bounds
+        self._depth_ladder = depth_ladder or _DEPTH_RETRY_LADDER
         self._traverser = traverser
         self._bus_check = bus_check
         self._closed = False
@@ -134,11 +137,11 @@ class AtspiTreeSource:
             monitor_bounds = (0, 0, 1920, 1080)
 
         nodes_before = 0
-        depth_used = _DEPTH_RETRY_LADDER[0]
+        depth_used = self._depth_ladder[0]
         pruned: list[RawNode] = []
         window_title = ""
         active_pid = 0
-        for depth in _DEPTH_RETRY_LADDER:
+        for depth in self._depth_ladder:
             if cancel_token is not None and cancel_token.is_cancelled():
                 raise RuntimeError(f"cancelled: {cancel_token.reason}")
             traverse_fn = self._traverser or self._traverse_via_pyatspi

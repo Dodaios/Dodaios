@@ -7,9 +7,12 @@ Persisted as JSON in `data/core_memory.json`.
 from __future__ import annotations
 
 import json
+import logging
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
+
+log = logging.getLogger(__name__)
 
 CORE_MEMORY_FILENAME = "core_memory.json"
 
@@ -24,13 +27,13 @@ def default_core_memory() -> dict[str, Any]:
         # No "name": the assistant's name is the user's wake word, which the
         # identity card renders; a stored name here would contradict it.
         "persona": {
-            "role": "Voice-gesteuerter Meta-Orchestrator",
-            "style": "hilfsbereit, präzise, auf Deutsch",  # i18n-allow
+            "role": "Voice-controlled meta-orchestrator",
+            "style": "helpful, concise, clear",
         },
         "user_facts": {},
         "preferences": {
             "confirmation_fatigue": "low",
-            "language_default": "de",
+            "language_default": "auto",
             "voice": "Algieba",
         },
         "current_projects": {},
@@ -57,9 +60,15 @@ class CoreMemory:
         else:
             try:
                 data = json.loads(p.read_text(encoding="utf-8"))
-            except json.JSONDecodeError:
+            except json.JSONDecodeError as exc:
                 # Corrupt file — backup, then use defaults
                 backup = p.with_suffix(".corrupted.json")
+                log.warning(
+                    "core_memory: corrupt JSON in %s (%s); backing up to %s and resetting",
+                    p.name,
+                    type(exc).__name__,
+                    backup.name,
+                )
                 p.rename(backup)
                 data = default_core_memory()
                 p.write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
@@ -80,9 +89,13 @@ class CoreMemory:
             return
         try:
             self._data = json.loads(self.path.read_text(encoding="utf-8"))
-        except json.JSONDecodeError:
+        except json.JSONDecodeError as exc:
             # Corrupt — stay on last-known-good instead of overwriting.
-            pass
+            log.warning(
+                "core_memory: corrupt JSON on reload of %s (%s); keeping previous state",
+                self.path.name,
+                type(exc).__name__,
+            )
 
     # ------------------------------------------------------------------
     # Access

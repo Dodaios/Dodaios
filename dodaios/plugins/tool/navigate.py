@@ -95,12 +95,23 @@ KNOWN: frozenset[str] = frozenset(
         # Trust & privacy: what runs without asking, what is known and where
         # it goes. A Settings-hub page.
         "trust",
+        # Work summary: every open front grouped by what it needs.
+        "work-resume",
+        # Code Review: the reviews of the coding threads' pull requests.
+        "code-review",
+        # Learning book: what all four learning loops learned, in one shape.
+        "learning-book",
+        # Command Center: the work briefing, project intake and memory proposals.
+        "command-center",
     }
 )
 
 # Natural-language aliases (DE + EN) → canonical id. The router usually passes an
 # id from the schema enum; this is the safety net for spoken labels/synonyms.
 _ALIASES: dict[str, str] = {
+    "code review": "code-review",
+    "learning book": "learning-book",
+    "command center": "command-center",
     # Retired inspection links open the saved conversation archive.
     "run_inspector": "sessions",
     # Agentic IDE — the spoken forms people reach for. "agentic" is a mouthful

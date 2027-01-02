@@ -36,7 +36,7 @@ from tests.unit.cu.test_engine_loop import (
 # Re-exported by assignment so pytest finds the shared fixture in this module.
 patched = _base.patched
 
-_TASK = SimpleNamespace(prompt="open the thing", env={}, timeout_s=60)
+_TASK = SimpleNamespace(prompt="inspect the thing", env={}, timeout_s=60)
 
 
 class _Token:
@@ -648,7 +648,7 @@ async def _trace(patched, monkeypatch, replies, *, failures=None, token_cancel_a
 
 GOLDEN: dict[str, list[str]] = {
     "click_type_key_done": [
-        "out[0]:[cu] Start (v2): open the thing",
+        "out[0]:[cu] Start (v2): inspect the thing",
         "cancel_check",
         "list_monitors",
         "capture_stable_frame",
@@ -687,7 +687,7 @@ GOLDEN: dict[str, list[str]] = {
         "out[0F]:[cu] done (verified: hello is in the box)",
     ],
     "failed_type": [
-        "out[0]:[cu] Start (v2): open the thing",
+        "out[0]:[cu] Start (v2): inspect the thing",
         "cancel_check",
         "list_monitors",
         "capture_stable_frame",
@@ -711,7 +711,7 @@ GOLDEN: dict[str, list[str]] = {
         "out[5F]:[cu] fail at step-2: no focus",
     ],
     "zoom_refine": [
-        "out[0]:[cu] Start (v2): open the thing",
+        "out[0]:[cu] Start (v2): inspect the thing",
         "cancel_check",
         "list_monitors",
         "capture_stable_frame",
@@ -750,7 +750,7 @@ GOLDEN: dict[str, list[str]] = {
         "out[5F]:[cu] fail at step-2: icon dead",
     ],
     "every_kind": [
-        "out[0]:[cu] Start (v2): open the thing",
+        "out[0]:[cu] Start (v2): inspect the thing",
         "cancel_check",
         "list_monitors",
         "capture_stable_frame",
@@ -836,7 +836,7 @@ GOLDEN: dict[str, list[str]] = {
         "out[5F]:[cu] fail at step-7: enough",
     ],
     "cancel_polls": [
-        "out[0]:[cu] Start (v2): open the thing",
+        "out[0]:[cu] Start (v2): inspect the thing",
         "cancel_check",
         "list_monitors",
         "capture_stable_frame",
@@ -858,7 +858,7 @@ GOLDEN: dict[str, list[str]] = {
         "out[130F]:[cu] cancelled",
     ],
     "observe_retry": [
-        "out[0]:[cu] Start (v2): open the thing",
+        "out[0]:[cu] Start (v2): inspect the thing",
         "cancel_check",
         "list_monitors",
         "capture_stable_frame",

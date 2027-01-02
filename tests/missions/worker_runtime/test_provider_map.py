@@ -11,15 +11,14 @@ from dodaios.missions.worker_runtime.provider_map import (
     JARVIS_TO_WORKER_SLUG,
     MAPPINGS,
     WORKER_SLUG_TO_JARVIS,
-    ProviderMapping,
-    NoWorkerSlugMappingError,
     NoJarvisFromWorkerSlugError,
+    NoWorkerSlugMappingError,
+    ProviderMapping,
     env_vars_for,
     to_jarvis_from_worker_slug,
     to_worker_slug,
     validate_configured_providers,
 )
-
 
 # --- Forward-Mapping (jarvis -> worker slug) ---
 
@@ -208,6 +207,7 @@ def test_ad6_table_is_complete() -> None:
         "openai",
         "openrouter",
         "litellm",
+        "omniroute",
         "grok",
         "nvidia",
         "vertex",
@@ -216,8 +216,7 @@ def test_ad6_table_is_complete() -> None:
     }
     actual = {m.jarvis for m in MAPPINGS}
     assert actual == expected_jarvis_slugs, (
-        "AD-6 Amendment table drifted — please keep docs/jarvis-agents-bridge.md "
-        "and MAPPINGS in sync."
+        "Provider mapping table drifted from the API worker provider set."
     )
 
 

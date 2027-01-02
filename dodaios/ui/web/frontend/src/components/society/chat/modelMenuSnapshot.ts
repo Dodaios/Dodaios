@@ -6,7 +6,21 @@ import type { SocietyProviderRow } from "@/lib/societyApi";
 export const MODEL_MENU_SNAPSHOT_KEY = "jarvis.society.model-menu.v1";
 const MAX_BYTES = 2_000_000;
 const text = z.string().max(1024);
-const model = z.object({ id: text, label: text, efforts: z.array(text).optional(), note: text.optional() });
+const pricing = z.object({
+  billing: z.enum(["api", "subscription", "free", "local"]),
+  input_per_mtok: z.number().finite().nonnegative().nullable().optional(),
+  output_per_mtok: z.number().finite().nonnegative().nullable().optional(),
+  cost_tier: z.enum(["free", "low", "medium", "high", "premium"]).nullable().optional(),
+});
+const useCase = z.enum(["thinking", "coding", "everyday", "fast"]);
+const model = z.object({
+  id: text,
+  label: text,
+  efforts: z.array(text).optional(),
+  note: text.optional(),
+  pricing: pricing.nullable().optional(),
+  use_case: useCase.nullable().optional(),
+});
 const snapshotSchema = z.object({
   version: z.literal(1), savedAt: z.number().finite().positive(),
   catalog: z.object({

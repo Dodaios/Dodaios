@@ -137,7 +137,11 @@ class MissionVoiceListener:
             )
 
         if isinstance(payload, MissionFailed):
-            return self._readback.render_failed(reason=payload.reason, language=lang)
+            return self._readback.render_failed(
+                reason=payload.reason,
+                error_class=payload.error_class,
+                language=lang,
+            )
 
         if isinstance(payload, MissionTimedOut):
             return self._readback.render_timeout(language=lang)

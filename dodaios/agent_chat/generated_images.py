@@ -8,6 +8,7 @@ in the event log, no private local paths in URLs, and no new serving endpoint.
 
 from __future__ import annotations
 
+import base64
 import hashlib
 import os
 import tempfile
@@ -30,7 +31,8 @@ class GeneratedImage:
 
 
 def collect_generated_images(
-    *, codex_home: Path, thread_id: str, since: float, outputs_root: Path
+    *, codex_home: Path, thread_id: str, since: float, outputs_root: Path,
+    delivered_images: set[bytes] | None = None,
 ) -> list[GeneratedImage]:
     """Archive this turn's completed PNG files, leaving source files untouched.
 
@@ -63,6 +65,8 @@ def collect_generated_images(
             data = handle.read(MAX_IMAGE_BYTES + 1)
         if len(data) > MAX_IMAGE_BYTES or not data.startswith(PNG_SIGNATURE):
             raise ValueError("Generated image is not a supported PNG or exceeds 16 MiB")
+        if delivered_images and hashlib.sha256(base64.b64encode(data)).digest() in delivered_images:
+            continue
         # Stable across recovery/replay, distinct even when two threads produce
         # identical pixels. Never use a provider-controlled filename as a URL.
         identity = hashlib.sha256(thread.encode() + image.name.encode() + data).hexdigest()[:20]

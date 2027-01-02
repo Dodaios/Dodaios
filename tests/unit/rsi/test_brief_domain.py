@@ -126,28 +126,31 @@ def test_the_wording_in_effect_is_the_one_the_message_carries() -> None:
     assert dodaios_harness.BRIEF_LINE in shipped
 
 
-def test_every_wording_keeps_what_no_domain_measures() -> None:
+def test_every_non_empty_wording_keeps_safety_and_shipping_invariants() -> None:
     texts = dodaios_harness.BRIEF_LINE_WORDINGS
-    assert texts[0] == dodaios_harness.BRIEF_LINE and len(texts) == 3
-    rest = "in English unless their brief wishes name another language"
-    for text in texts:
-        tail = text[text.index(rest) :]
-        assert tail == texts[0][texts[0].index(rest) :]  # word for word
+    assert texts[0] == dodaios_harness.BRIEF_LINE and len(texts) == 4
+    assert texts[3] == ""  # off: lets RSI test dropping the per-message brief line
+    for text in texts[:3]:
         assert "no payments" in text and "agent-briefs-set" in text
-    assert all(a not in b for a in texts for b in texts if a is not b)
+    assert all(a not in b for a in texts[:3] for b in texts[:3] if a is not b)
+    assert "options.prepare" not in texts[0]
+    assert "options.prepare" in texts[1]
     assert "options.prepare" not in texts[2]
     param = params.INDEX.by_name(WORDING)
     assert (param.default, param.low, param.high) == (0, 0, len(texts) - 1)
     assert param.domains == ("brief",)
 
 
-def test_a_recorded_message_takes_another_wording_and_a_message_without_one_has_no_place() -> None:
+def test_a_recorded_message_takes_another_wording_and_can_drop_and_restore_it() -> None:
     shipped = dodaios_harness.lead_message(
         "Fix it", continuation=False, brief=dodaios_harness.brief_line
     )
     lean = lines.apply(shipped, {WORDING: 2})
     assert lean is not None and dodaios_harness.BRIEF_LINE_NO_LOOK in lean
     assert lines.apply(lean, {WORDING: 0}) == shipped
+    dropped = lines.apply(shipped, {WORDING: 3})
+    assert dropped is not None and dodaios_harness.BRIEF_LINE not in dropped
+    assert lines.apply(dropped, {WORDING: 0}) == shipped
     bare = {FIRST: False}  # only the wording is asked about here
     assert lines.apply("/project list", {**bare, WORDING: 0}) == "/project list"  # no change
     assert lines.apply("/project list", {**bare, WORDING: 1}) is None
@@ -214,7 +217,9 @@ def test_only_a_call_of_the_apps_own_server_is_ever_answered(tmp_path: Path) -> 
     served = _Served(lambda tool, args: "ANSWER", tmp_path)
     assert served.answer("mcp__dodaios__Grep", {"pattern": "x"})
     assert not served.answer("Grep", {"pattern": "x"})  # the CLI's own tool: the CLI runs it
-    assert not served.answer("mcp__dodaios__run_shell", {"command": "dir"})  # does more than read
+    # The shell is answered with the replay's own text (``replay_tools.NO_SHELL``); it never runs.
+    assert served.answer("mcp__dodaios__run_shell", {"command": "dir"})
+    assert not served.answer("mcp__dodaios__send_email", {"to": "x"})  # does more than read
 
 
 def test_without_a_server_answer_the_kit_request_is_the_move_and_refused(tmp_path: Path) -> None:
@@ -460,8 +465,8 @@ def test_the_shared_budget_stops_both_domains(tmp_path: Path) -> None:
 
 
 def test_only_the_lines_a_domain_can_see_are_offered_there() -> None:
-    assert lines.alternatives(WORDING, 0) == [1, 2]
-    assert lines.alternatives(WORDING, 1) == [2]  # back to the shipped wording is an undo
+    assert lines.alternatives(WORDING, 0) == [1, 2, 3]
+    assert lines.alternatives(WORDING, 1) == [2, 3]  # back to the shipped wording is an undo
     assert lines.alternatives(FIRST, True) == [False] and lines.alternatives(FIRST, False) == []
     tried: list[dict[str, Any]] = []
 
@@ -470,7 +475,7 @@ def test_only_the_lines_a_domain_can_see_are_offered_there() -> None:
         return Trial(0.5, 100.0, 12)
 
     LineLearner().propose({WORDING: 0}, try_values)
-    assert tried == [{}, {WORDING: 1}, {WORDING: 2}]
+    assert tried == [{}, {WORDING: 1}, {WORDING: 2}, {WORDING: 3}]
     tried.clear()
     LineLearner().propose({FIRST: True}, try_values)
     assert tried == [{}, {FIRST: False}]
@@ -549,7 +554,7 @@ def test_a_harmless_change_that_shortens_briefs_is_let_in_as_good_and_cheaper(br
     (change,) = box.registry.learned()
     assert change.state is State.TRIAL and change.author == nights.LINES
     assert len(lead.calls) == len(set(lead.calls))  # nothing paid for twice
-    assert {wording for _, wording in lead.calls} <= {0, 1, 2}
+    assert {wording for _, wording in lead.calls} <= {0, 1, 2, 3}
     box.registry.rollback(change.id, "owner")
     assert params.get(WORDING) == 0
 
@@ -823,3 +828,45 @@ def test_the_kit_is_the_apps_answer_at_the_commit_and_writes_nothing(
     assert [p["path"] for p in kit["starting_points"]] == ["app/flicker.py"]
     assert "pytest -q" in kit["project_checks"]
     assert counted == [False]  # the glossary was read without raising a use counter
+
+
+# ----------------------------------------------------------- the lead's shell
+
+
+class ShellFirst(Briefs):
+    """A lead that reaches for the shell before it briefs, as the person's own turns often do."""
+
+    def __call__(self, lead: LeadInput, platform: Platform, serve: Any = None) -> Move:
+        found = serve("run_shell", {"command": "git log -5"}) if serve is not None else None
+        self.answers.append(found)
+        if found is None:
+            return Move(tool="run_shell", args={"command": "git log -5"}, model="opus")
+        return super().__call__(lead, platform, serve)
+
+
+def test_the_shell_is_answered_with_a_refusal_and_the_lead_goes_on_to_brief(
+    tmp_path: Path,
+) -> None:
+    lead = ShellFirst(Move(tool="delegate", args={"task": "Start in app/mod0.py"}, model="opus"))
+    found = brief_replay.run(_task(), _world(lead, tmp_path))
+    assert lead.answers[0] == (replay_tools.NO_SHELL, True)  # nothing ran: an error text
+    assert not found.void, found.detail
+    assert found.calls == 3  # the shell answer, the kit, the brief
+    assert found.detail.startswith("after the kit and 1 look-up")
+
+
+def test_the_shell_answer_is_paid_for_and_counts_against_the_replays_answers(
+    tmp_path: Path,
+) -> None:
+    budget = Budget(2)  # the replay itself and the shell answer; none left for the kit
+    lead = ShellFirst(Move(tool="delegate", args={"task": "Start in app/mod0.py"}, model="opus"))
+    found = brief_replay.run(_task(), _world(lead, tmp_path, budget=budget))
+    assert lead.answers[0] == (replay_tools.NO_SHELL, True)
+    assert budget.calls == 2
+    assert found.void.startswith("budget")
+
+
+def test_the_tool_server_and_the_first_move_replay_still_never_run_the_shell() -> None:
+    assert replay_tools.served("run_shell", {"command": "rm -rf /"})  # answered, never run
+    assert replay_tools.NO_SHELL.startswith("Not run")
+    assert not replay_tools.served("send_email", {})

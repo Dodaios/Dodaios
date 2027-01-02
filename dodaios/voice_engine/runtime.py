@@ -26,6 +26,8 @@ Progress = Callable[[str, float], None]
 SELFTEST_PHRASES = {
     "de": "Hallo, ich bin bereit.",  # i18n-allow: German readiness phrase
     "en": "Hello, I am ready.",
+    "es": "Hola, estoy listo.",
+    "pt": "Olá, estou pronto.",  # i18n-allow: Portuguese readiness phrase
 }
 
 
@@ -108,8 +110,11 @@ def build_models(config: RuntimeConfig, progress: Progress) -> tuple[EngineModel
             voice_kind[language] = "piper"
 
     def tts_for(language: str) -> Any:
-        if language in voices:
-            return voices[language]
+        key = str(language or "").strip().lower().replace("_", "-").split("-", 1)[0]
+        if key in voices:
+            return voices[key]
+        if "en" in voices:
+            return voices["en"]
         return voices[config.languages[0]]
 
     progress("llm", 0.8)

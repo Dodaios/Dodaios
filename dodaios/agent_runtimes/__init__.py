@@ -46,8 +46,11 @@ def started_drivers() -> list[Any]:
 
 async def stop_all() -> None:
     """Stop every runtime's background processes (app shutdown)."""
+    from dodaios.agent_runtimes.acp import shutdown_warm_acp_pool
+
     for found in started_drivers():
         await found.stop()
+    await shutdown_warm_acp_pool()
 
 
 __all__ = ["RUNNER_RUNTIMES", "RUNTIME_NAMES", "driver", "started_drivers", "stop_all"]

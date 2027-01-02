@@ -43,6 +43,8 @@ KNOWN_SECRET_KEYS: frozenset[str] = frozenset(
         "socials_node_privkey",
         # dodaios.computers.identity.PRIVATE_KEY_SECRET
         "computers_ssh_private_key",
+        # dodaios.mobile.webpush.VAPID_PRIVATE_KEY_SECRET
+        "mobile_vapid_private_key",
         # dodaios.ui.web.telephony_routes
         "twilio_auth_token",
         # dodaios.core.config (team proxy credential)

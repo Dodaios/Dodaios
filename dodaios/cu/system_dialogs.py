@@ -94,6 +94,14 @@ _PRIVACY_PANE_TITLE_TOKENS: Final[tuple[str, ...]] = (
     "herramientas de desarrollo",  # i18n-allow: macOS pane title
     "contactos",  # i18n-allow: macOS pane title
     "localización",  # i18n-allow: macOS pane title
+    "privacidade",  # i18n-allow: macOS pane title
+    "acessibilidade",  # i18n-allow: macOS pane title
+    "gravação de ecrã",  # i18n-allow: macOS pane title
+    "gravação de tela",  # i18n-allow: macOS pane title
+    "câmara",  # i18n-allow: macOS pane title
+    "ficheiros e pastas",  # i18n-allow: macOS pane title
+    "ferramentas de programação",  # i18n-allow: macOS pane title
+    "serviços de localização",  # i18n-allow: macOS pane title
 )
 
 #: Windows that sit above everything but are never a consent dialog and must not

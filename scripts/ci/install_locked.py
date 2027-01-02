@@ -16,8 +16,8 @@ exactly the locked set instead:
    does (``scripts/native_crypto_index.py``).
 3. The project itself is added as an editable install without dependencies.
 4. ``--with`` installs extra test tools (``pytest`` ...) for jobs that keep a
-   slim base install. Their versions, and every dependency they pull, are
-   constrained to the lock; a tool that is not in the lock is refused.
+   slim base install. Their versions, hashes, and every dependency they pull
+   are constrained to the lock; a tool that is not in the lock is refused.
 5. ``--tools-only`` skips step 2 for the light jobs (static gates, the
    jarvisctl import smoke) that deliberately avoid the heavy base install:
    the project goes in without dependencies and only the ``--with`` packages
@@ -48,7 +48,7 @@ sys.path.insert(0, str(ROOT))
 from dodaios.core.process_utils import NO_WINDOW_CREATIONFLAGS  # noqa: E402
 from scripts.native_crypto_index import pip_options  # noqa: E402
 
-_PINNED = re.compile(r"^([A-Za-z0-9][A-Za-z0-9._-]*)==", re.MULTILINE)
+_PINNED = re.compile(r"^([A-Za-z0-9][A-Za-z0-9._-]*)==([^\s\\;]+)", re.MULTILINE)
 
 
 def _canonical(name: str) -> str:
@@ -75,7 +75,7 @@ def export_command(
         "--quiet",
     )
     if all_extras:
-        command += ["--all-extras", "--no-hashes"]
+        command += ["--all-extras"]
     for extra in extras:
         command += ["--extra", extra]
     return command
@@ -103,22 +103,62 @@ def install_commands(
         )
     elif not tools:
         raise ValueError("a tools-only install needs at least one tool")
-    commands.append(_uv(python, "pip", "install", "--python", python, "--no-deps", "-e", str(ROOT)))
+    commands.append(
+        _uv(
+            python,
+            "--preview-features",
+            "build-dependency-hashes",
+            "pip",
+            "install",
+            "--python",
+            python,
+            "--no-deps",
+            "--build-constraint",
+            str(ROOT / "scripts" / "ci" / "requirements-python-build.txt"),
+            "--require-build-hashes",
+            "-e",
+            str(ROOT),
+        )
+    )
     if tools:
         if constraints is None:
             raise ValueError("test tools need the lock as constraints")
         commands.append(
-            _uv(python, "pip", "install", "--python", python, "-c", str(constraints))
+            _uv(
+                python,
+                "pip",
+                "install",
+                "--python",
+                python,
+                "--require-hashes",
+                "-c",
+                str(constraints),
+            )
             + list(find_links)
             + list(tools)
         )
     return commands
 
 
+def pinned_tool_requirements(
+    tools: Sequence[str], constraints_text: str
+) -> tuple[list[str], list[str]]:
+    """Exact ``tool==version`` requirements, plus tools the lock does not pin."""
+    pinned = {_canonical(name): version for name, version in _PINNED.findall(constraints_text)}
+    requirements = []
+    missing = []
+    for tool in tools:
+        version = pinned.get(_canonical(tool))
+        if version is None:
+            missing.append(tool)
+        else:
+            requirements.append(f"{tool}=={version}")
+    return requirements, missing
+
+
 def unlocked_tools(tools: Sequence[str], constraints_text: str) -> list[str]:
     """Tools the lock does not pin; installing them would resolve fresh."""
-    pinned = {_canonical(name) for name in _PINNED.findall(constraints_text)}
-    return [tool for tool in tools if _canonical(tool) not in pinned]
+    return pinned_tool_requirements(tools, constraints_text)[1]
 
 
 def _run(command: list[str], dry_run: bool) -> None:
@@ -159,6 +199,7 @@ def main(argv: Sequence[str] | None = None) -> int:
 
     python = sys.executable
     find_links = pip_options()
+    tools = list(args.tools)
     with tempfile.TemporaryDirectory(prefix="locked-install-") as tmp:
         locked = Path(tmp) / "locked.txt"
         constraints = Path(tmp) / "constraints.txt" if args.tools else None
@@ -167,7 +208,9 @@ def main(argv: Sequence[str] | None = None) -> int:
         if constraints is not None:
             _run(export_command(python, constraints, all_extras=True), args.dry_run)
             if not args.dry_run:
-                missing = unlocked_tools(args.tools, constraints.read_text(encoding="utf-8"))
+                tools, missing = pinned_tool_requirements(
+                    args.tools, constraints.read_text(encoding="utf-8")
+                )
                 if missing:
                     print(f"error: not pinned by uv.lock: {', '.join(missing)}", file=sys.stderr)
                     return 1
@@ -175,7 +218,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             python,
             locked,
             find_links=find_links,
-            tools=args.tools,
+            tools=tools,
             constraints=constraints,
             base=not args.tools_only,
         ):

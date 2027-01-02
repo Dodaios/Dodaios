@@ -35,12 +35,17 @@ WORDS: dict[str, Any] = {
         "reject non-essential cookies", "reject non essential cookies",
         "decline all", "decline all cookies", "decline optional cookies",
         "deny all", "refuse all", "refuse all cookies",
+        "rechazar todo", "rechazar todas", "rechazar todas las cookies",
+        "rejeitar tudo", "rejeitar todos", "rejeitar todos os cookies",
+        "recusar tudo", "recusar todos", "recusar todos os cookies",
     ],
     "necessary": [
-        r"\b(nur|only)\b.{0,30}\b(notwendig|erforderlich|essenziell|essentiell"  # i18n-allow
-        r"|necessary|essential|required)",
-        r"\b(notwendig|erforderlich|essenziell|essentiell"  # i18n-allow: label pattern
-        r"|necessary|essential|required)\w*\b.{0,20}\b(nur|only)\b",
+        r"\b(nur|only|solo|sólo|apenas|só)\b.{0,30}\b("  # i18n-allow
+        r"notwendig|erforderlich|essenziell|essentiell|"  # i18n-allow
+        r"necessary|essential|required|necesarias|esenciales|necessários|essenciais)",
+        r"\b(notwendig|erforderlich|essenziell|essentiell|"  # i18n-allow
+        r"necessary|essential|required|necesarias|esenciales|"
+        r"necessários|essenciais)\w*\b.{0,20}\b(nur|only|solo|sólo|apenas|só)\b",  # i18n-allow
     ],
     "without": [
         "weiter ohne einwilligung", "ohne einwilligung fortfahren",  # i18n-allow: button labels
@@ -50,27 +55,41 @@ WORDS: dict[str, Any] = {
         "nicht einwilligen",  # i18n-allow: button label
         "continue without accepting", "continue without agreeing", "continue without consent",
         "do not consent", "i do not accept", "i do not agree", "do not accept",
+        "continuar sin aceptar", "seguir sin aceptar", "no consiento", "no acepto",
+        "continuar sem aceitar", "prosseguir sem aceitar", "não aceito", "nao aceito",
     ],
     "plain": [
         "ablehnen", "nicht zustimmen", "nicht einverstanden", "verweigern",  # i18n-allow: labels
         "reject", "decline", "deny", "refuse", "disagree", "i disagree",
+        "rechazar", "rejeitar", "recusar",
     ],
     # An accepting label never counts, unless it also says "not" or "without".
-    "accept": "akzept|zustimm|accept|agree|allow|erlaub|einverstanden",  # i18n-allow: pattern
-    "negation": "nicht|not|without|ohne|ablehnen|reject|decline",  # i18n-allow: pattern
+    "accept": (
+        "akzept|zustimm|accept|agree|allow|erlaub|einverstanden|"  # i18n-allow
+        "acept|aceit|permitir"
+    ),
+    "negation": (
+        "nicht|not|without|ohne|ablehnen|reject|decline|"  # i18n-allow
+        "sin|sem|rechaz|rejeit|recus|não|nao|\\bno\\b"  # i18n-allow
+    ),
     # "Refuse and subscribe", "Pur-Abo": a pay-or-consent wall's refusal is a sale.
     "paywall": (
-        r"abonn|\babo\b|\bpur\b|subscri|kaufen|\bbuy\b|bezahl|\bpay\b"  # i18n-allow
-        r"|anmelden|log ?in|sign ?in|registrier|register"  # i18n-allow: label pattern
+        r"abonn|\babo\b|\bpur\b|subscri|suscrib|kaufen|\bbuy\b|comprar|"  # i18n-allow
+        r"bezahl|\bpay\b|pagar|anmelden|log ?in|sign ?in|"  # i18n-allow
+        r"registrier|register|iniciar sesi|iniciar sess"  # i18n-allow
     ),
     # Marks of a consent banner container (ids, classes, labels).
     "context": (
-        "cookie|consent|gdpr|dsgvo|privacy|datenschutz|einwilligung"  # i18n-allow: markers
+        "cookie|consent|gdpr|dsgvo|rgpd|privacy|privacidad|privacidade|"  # i18n-allow
+        "datenschutz|einwilligung"  # i18n-allow
         "|cmpbox|cmpwrapper|cmp-container|didomi|onetrust|usercentrics|sp_message|truste"
         "|cybot|qc-cmp|borlabs|klaro|cky-|cmplz|iubenda|osano|tcf"
     ),
     # A banner talks about cookies or tracking; a sign-in "consent" screen does not.
-    "topic": "cookie|tracking|werbe|advertis|partner|tcf|personalisiert|personalized|personalised",
+    "topic": (
+        "cookie|tracking|werbe|advertis|partner|tcf|personalisiert|"  # i18n-allow
+        "personalized|personalised|publicidad|publicidade|rastre"
+    ),
     # Whole pages that are a consent wall (Google's redirect target and CMP frames).
     "consent_host": (
         r"^(consent\.(google|youtube)\.[a-z.]+|consent\.yahoo\.com|guce\.[a-z.]+"

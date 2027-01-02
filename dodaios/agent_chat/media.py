@@ -11,6 +11,10 @@ self-contained HTML page: a local ``.html`` file linked with image syntax
 (``![title](page.html)``) is archived like a picture, and the chat draws it
 in its sandboxed visual frame. A page is never picked up from a mention, a
 plain link or a tool result, only from that explicit "show this".
+
+A coding thread also shows an explicit reference into another worktree of
+the same git repository (:func:`worktree_roots`): an agent often works in a
+sibling checkout of the thread's folder.
 """
 
 from __future__ import annotations
@@ -18,6 +22,7 @@ from __future__ import annotations
 import base64
 import binascii
 import hashlib
+import io
 import json
 import os
 import re
@@ -204,6 +209,77 @@ def temp_roots() -> tuple[Path, ...]:
     return tuple(roots)
 
 
+def _gitdir_pointer(dot_git_file: Path) -> Path:
+    """The folder a ``.git`` file (``gitdir: <path>``) points at, resolved."""
+    with dot_git_file.open(encoding="utf-8", errors="replace") as handle:
+        line = handle.readline().strip()
+    if not line.startswith("gitdir:"):
+        raise ValueError("not a gitdir pointer")
+    target = Path(line[len("gitdir:") :].strip())
+    if not target.is_absolute():
+        target = dot_git_file.parent / target
+    return target.resolve(strict=True)
+
+
+def _git_common_dir(start: Path) -> Path | None:
+    """The shared ``.git`` folder of the repository ``start`` lies in, or None."""
+    for candidate in (start, *start.parents):
+        dot_git = candidate / ".git"
+        try:
+            if dot_git.is_dir():
+                return dot_git.resolve(strict=True) if (dot_git / "HEAD").is_file() else None
+            if dot_git.is_file():
+                gitdir = _gitdir_pointer(dot_git)
+                common = gitdir / "commondir"
+                if common.is_file():
+                    raw = Path(common.read_text(encoding="utf-8", errors="replace").strip())
+                    resolved = (raw if raw.is_absolute() else gitdir / raw).resolve(strict=True)
+                    return resolved if resolved.is_dir() else None
+                return gitdir if gitdir.is_dir() else None
+        except (OSError, ValueError):  # an unreadable or broken .git: no repository to widen to
+            return None
+    return None
+
+
+def worktree_roots(cwd: Path) -> tuple[Path, ...]:
+    """Every checkout of the git repository ``cwd`` belongs to, resolved.
+
+    Read from the files git keeps (no process). A linked worktree counts only
+    when its own ``.git`` file points back at the entry that names it, so a
+    forged entry cannot widen the boundary to an arbitrary folder.
+    """
+    try:
+        start = cwd.expanduser().resolve(strict=True)
+    except OSError:  # the thread's folder is gone: nothing beside it to show
+        return ()
+    common = _git_common_dir(start)
+    if common is None:
+        return ()
+    roots: list[Path] = []
+    if common.name == ".git" and (common / "HEAD").is_file():
+        roots.append(common.parent)
+    worktrees = common / "worktrees"
+    try:
+        entries = sorted(worktrees.iterdir()) if worktrees.is_dir() else []
+    except OSError:  # an unreadable worktrees folder lists no linked checkouts
+        entries = []
+    for entry in entries:
+        try:
+            pointer = entry / "gitdir"
+            raw = Path(pointer.read_text(encoding="utf-8", errors="replace").strip())
+            dot_git = (raw if raw.is_absolute() else entry / raw).resolve(strict=True)
+            if dot_git.name != ".git" or not dot_git.is_file():
+                continue
+            if _gitdir_pointer(dot_git) != entry.resolve(strict=True):
+                continue
+            root = dot_git.parent
+        except (OSError, ValueError):  # a pruned or broken worktree entry is skipped
+            continue
+        if root not in roots:
+            roots.append(root)
+    return tuple(roots)
+
+
 def display_url(url: str, mime: str) -> str:
     if media_type(url):
         return url
@@ -248,7 +324,12 @@ class MediaNormalizer:
         prose: bool = True,
         binary_only: bool = False,
         extra_roots: Sequence[Path] = (),
+        allow_worktrees: bool = False,
     ) -> None:
+        # ``allow_worktrees`` lets an explicit reference name a file in another
+        # checkout of the same repository (a coding thread's sibling worktree).
+        self.allow_worktrees = allow_worktrees
+        self._worktree_roots: tuple[Path, ...] | None = None
         # ``prose`` scans free text for mentioned files. Only the agent's own
         # words get that; tool output is full of paths and URLs it merely saw.
         self.prose = prose
@@ -262,6 +343,7 @@ class MediaNormalizer:
         self.outputs_root = outputs_root.resolve()
         self.scope = scope
         self.receipts: dict[str, str] = {}
+        self.archived: set[str] = set()
         self.errors: list[str] = []
         self._resolved: dict[str, str] = {}
 
@@ -305,13 +387,49 @@ class MediaNormalizer:
             name = "media" + suffix
             os.replace(staged, files / name)
             write_marker(run, kind="chat_media", title="Chat media")
-        return (
+        url = (
             f"/api/outputs/{run.name}/files/tasks/chat/artifacts/files/{name}"
             "/download?disposition=inline"
         )
+        self.archived.add(url)
+        return url
+
+    def preview_images(self, text: str) -> str:
+        """Import only explicit, content-addressed review PNGs for this checkout."""
+        from dodaios.core.preview_screens import preview_cache_root, read
+
+        root = preview_cache_root(self.cwd) / "screens"
+
+        def replace(match: re.Match[str]) -> str:
+            if not match[1].startswith("!"):
+                return match[0]
+            file = Path(match[2].removeprefix("<").removesuffix(">"))
+            if file.parent.parent != root or file.suffix != ".png":
+                return match[0]
+            try:
+                if file.resolve(strict=True) != file:
+                    return match[0]
+                data = read(root.parent, file.parent.name, file.stem)
+                url = self._archive(io.BytesIO(data), ".png")
+            except (ImportError, OSError, RuntimeError, ValueError) as exc:
+                # Leave the reference intact for the ordinary delivery error.
+                self.errors.append(str(exc))
+                return match[0]
+            return f"{match[1]}<{url}>)"
+
+        parts = re.split(r"(```[\s\S]*?```)", text)
+        for i in range(0, len(parts), 2):
+            parts[i] = _LINK.sub(replace, parts[i])
+        return "".join(parts)
 
     def _inside(self, file: Path) -> bool:
-        return any(file.is_relative_to(root) for root in self.roots)
+        if any(file.is_relative_to(root) for root in self.roots):
+            return True
+        if not self.allow_worktrees:
+            return False
+        if self._worktree_roots is None:
+            self._worktree_roots = worktree_roots(self.cwd)
+        return any(file.is_relative_to(root) for root in self._worktree_roots)
 
     def reference(self, raw: str, hint: str = "", *, page: bool = False) -> str:
         """``raw`` as an address the chat can load, or ``raw`` itself.
@@ -334,8 +452,6 @@ class MediaNormalizer:
                     MAX_INLINE_BYTES * 4 // 3 + 4
                 ):
                     raise ValueError("Unsupported or oversized inline media")
-                import io
-
                 data = base64.b64decode(encoded, validate=True)
                 if len(data) > MAX_INLINE_BYTES:
                     raise ValueError("Inline media exceeds the import limit")
@@ -545,6 +661,53 @@ class MediaNormalizer:
         return value
 
 
+def _image_activity_receipts(
+    result: list[dict[str, Any]], normalizer: MediaNormalizer, activity: str | None
+) -> None:
+    if not activity:
+        return
+    images = [
+        url for url, mime in normalizer.receipts.items()
+        if url in normalizer.archived and mime.startswith("image/")
+    ]
+    if images:
+        result[0]["payload"]["image_urls"] = images
+    if activity == "inspect":
+        normalizer.receipts.clear()
+
+
+def _tool_media_mode(
+    kind: str, payload: dict[str, Any], tool_name: str
+) -> tuple[bool, bool, str | None]:
+    looked = kind == "tool_result" and is_inspection_tool(tool_name)
+    activity = payload.get("image_mode") if kind == "tool_result" else None
+    capture = activity == "inspect" or (looked and is_capture_tool(tool_name))
+    return looked, capture, activity
+
+
+def has_preview_image(event: dict[str, Any]) -> bool:
+    payload = event.get("payload")
+    if event.get("kind") != "assistant_text" or not isinstance(payload, dict):
+        return False
+    text = payload.get("text")
+    return isinstance(text, str) and ".cache" in text and "screens" in text and "![" in text
+
+
+def restore_preview_images(session: Any, events: list[dict[str, Any]]) -> None:
+    """Repair old local review links in the outgoing snapshot only."""
+    for event in events:
+        if not has_preview_image(event):
+            continue
+        payload = event["payload"]
+        text = payload["text"]
+        from dodaios.core.paths import repo_root, resolve_outputs_root
+
+        media = MediaNormalizer(
+            Path(session.cwd), resolve_outputs_root(repo_root()), session.session_id
+        )
+        payload["text"] = media.preview_images(text)
+
+
 def normalize_media_event(
     event: dict[str, Any],
     *,
@@ -553,6 +716,9 @@ def normalize_media_event(
     scope: str,
     tool_name: str = "",
     extra_roots: Sequence[Path] = (),
+    allow_worktrees: bool = False,
+    prose_images: bool = True,
+    preview_images: bool = False,
 ) -> list[dict[str, Any]]:
     kind = event.get("kind")
     payload = event.get("payload") or {}
@@ -561,17 +727,17 @@ def normalize_media_event(
     tool_name = tool_name or str(payload.get("name") or "")
     # A tool that only looked at something shows nothing, except the picture a
     # capture tool returned itself: the screenshot the agent just took.
-    looked = kind == "tool_result" and is_inspection_tool(tool_name)
-    capture = looked and is_capture_tool(tool_name)
+    looked, capture, activity = _tool_media_mode(kind, payload, tool_name)
     if looked and not capture:
         return [event]
     normalizer = MediaNormalizer(
         cwd,
         outputs_root,
         scope,
-        prose=kind != "tool_result",
+        prose=prose_images and kind != "tool_result",
         binary_only=capture,
         extra_roots=extra_roots,
+        allow_worktrees=allow_worktrees,
     )
     if kind == "user_message":
         from dodaios.agentic_ide.drops import dereference
@@ -608,6 +774,8 @@ def normalize_media_event(
         return result
     field = "text" if kind == "assistant_text" else "output"
     value = payload.get(field, "")
+    if preview_images and kind == "assistant_text" and isinstance(value, str) and ".cache" in value:
+        value = normalizer.preview_images(value)
     if isinstance(value, str):
         try:
             parsed = json.loads(value) if value.lstrip().startswith(("{", "[")) else None
@@ -631,6 +799,7 @@ def normalize_media_event(
     else:
         rewritten = json.dumps(normalizer.structured(value, scan_text=True), ensure_ascii=False)
     result = [{**event, "payload": {**payload, field: rewritten}}]
+    _image_activity_receipts(result, normalizer, activity)
     # Explicit Markdown in assistant prose is already rendered in place.
     inline = (
         set(re.findall(r"\]\(<?([^)>]+)>?\)", rewritten)) if kind == "assistant_text" else set()

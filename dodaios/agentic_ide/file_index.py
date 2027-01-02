@@ -5,7 +5,7 @@ agent works far better when the prompt *points* at files — Claude Code's ``@``
 reference and Codex's file mentions both pull a file into context immediately,
 which is the difference between "find the wake word code" (three tool calls of
 searching) and "here it is" (zero). A person speaking cannot dictate
-``dodaios/plugins/wake/vosk_kws_provider.py``; they say "the Vosk wake thing".
+``dodaios/plugins/wake/dodaios_provider.py``; they say "the wake detector".
 This module closes that gap.
 
 Design constraints that shaped it:
@@ -414,6 +414,8 @@ class FileIndex:
         fit the request — and choose. Built from the cached walk, no extra
         disk. Bounded so a 1 s Flash call can read it.
         """
+        from dodaios.briefs.repo_reader import shareable
+
         if not self.entries:
             return ""
         wanted = tokenize(text)
@@ -455,7 +457,11 @@ class FileIndex:
                 ),
             )
             header = f"{dirname}/" if dirname else "./"
-            shown = files_sorted[:cap]
+            # The index also serves the person's own file picker. Only the
+            # model-facing view needs to omit private paths.
+            shown = [entry for entry in files_sorted[:cap] if shareable(entry.rel)]
+            if not shown:
+                continue
             names = [item.rel.rsplit("/", 1)[-1] for item in shown]
             extra = len(files) - len(shown)
             line = f"{header}  {'  '.join(names)}"
@@ -622,11 +628,18 @@ def _git_paths(base: Path) -> list[str] | None:
     git = shutil.which("git")
     if not git:
         return None
+    from dodaios.core.git_safe import safe_git_env, safe_git_prefix
     from dodaios.core.process_utils import NO_WINDOW_CREATIONFLAGS
 
+    env = safe_git_env()
+    env.update(GIT_OPTIONAL_LOCKS="0", GIT_NO_LAZY_FETCH="1", GIT_ALLOW_PROTOCOL="")
+    for key in ("GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_OBJECT_DIRECTORY"):
+        env.pop(key, None)
     try:
         proc = subprocess.run(
-            [git, "-C", str(base), "ls-files", "-z", "--cached", "--others", "--exclude-standard"],
+            [git, *safe_git_prefix()[1:], "-C", str(base), "ls-files", "-z",
+             "--cached", "--others", "--exclude-standard"],
+            env=env,
             capture_output=True,
             timeout=_GIT_TIMEOUT_S,
             creationflags=NO_WINDOW_CREATIONFLAGS,
@@ -752,6 +765,7 @@ def build_index(root: str | Path) -> FileIndex:
 # from ITS tree — a shared slot would hand the agent in one workspace the file
 # list of another. Small on purpose: entries are dropped when their workspace
 # closes, so this never grows into a stale index of every folder ever browsed.
+_CACHE_MAX_WORKSPACES = 16
 _CACHE: dict[str, FileIndex] = {}
 _BUILDING: set[str] = set()
 _LOCK = threading.Lock()
@@ -759,34 +773,65 @@ _LOCK = threading.Lock()
 
 def cached_index(root: str | Path) -> FileIndex | None:
     """The index for ``root`` if it is already built, else ``None``."""
+    key = str(Path(root).expanduser())
     with _LOCK:
-        return _CACHE.get(str(Path(root).expanduser()))
+        entry = _CACHE.get(key)
+        if entry is not None:
+            # Refresh LRU insertion order so active workspaces stay resident.
+            _CACHE[key] = _CACHE.pop(key)
+        return entry
+
+
+def _claim(key: str) -> bool:
+    """Mark ``key`` as being built; False when it is built or building already."""
+    with _LOCK:
+        if key in _CACHE or key in _BUILDING:
+            return False
+        _BUILDING.add(key)
+        return True
+
+
+def _build_and_keep(key: str) -> None:
+    try:
+        built = build_index(key)
+    except Exception:  # noqa: BLE001 - an index is a convenience, never fatal
+        built = FileIndex(root=key)
+    with _LOCK:
+        _CACHE.pop(key, None)
+        _CACHE[key] = built
+        while len(_CACHE) > _CACHE_MAX_WORKSPACES:
+            _CACHE.pop(next(iter(_CACHE)), None)
+        _BUILDING.discard(key)
 
 
 def prime_index(root: str | Path) -> None:
     """Build the index for ``root`` in the background, once.
 
-    Called when a workspace opens so the first spoken instruction already has
-    file suggestions available. Never raises and never blocks the caller — a
-    failed or slow build degrades to "no suggestions", which costs the agent one
-    extra search and nothing else.
+    Called when a look-up needs an index that is not there yet, so the next
+    look-up has it. Never raises and never blocks the caller — a failed or slow
+    build degrades to "no suggestions", which costs the agent one extra search
+    and nothing else.
     """
     key = str(Path(root).expanduser())
-    with _LOCK:
-        if key in _CACHE or key in _BUILDING:
-            return
-        _BUILDING.add(key)
+    if not _claim(key):
+        return
+    threading.Thread(
+        target=_build_and_keep, args=(key,), name="agentic-ide-file-index", daemon=True
+    ).start()
 
-    def _run() -> None:
-        try:
-            built = build_index(key)
-        except Exception:  # noqa: BLE001 - an index is a convenience, never fatal
-            built = FileIndex(root=key)
-        with _LOCK:
-            _CACHE[key] = built
-            _BUILDING.discard(key)
 
-    threading.Thread(target=_run, name="agentic-ide-file-index", daemon=True).start()
+def build_index_now(root: str | Path) -> None:
+    """Build the index for ``root`` in the calling thread, once; return when it is kept.
+
+    For the boot queue (``dodaios/core/boot_queue.py``), which walks the open
+    workspaces one after the other from a worker thread: a walk that ends
+    before the next one starts is the whole point. A build already in flight
+    elsewhere is left to finish on its own. Never raises.
+    """
+    key = str(Path(root).expanduser())
+    if not _claim(key):
+        return
+    _build_and_keep(key)
 
 
 def forget_index(root: str | Path) -> None:
@@ -813,6 +858,7 @@ def reset_cache() -> None:
 __all__ = [
     "FileIndex",
     "build_index",
+    "build_index_now",
     "cached_index",
     "forget_index",
     "index_from_listing",

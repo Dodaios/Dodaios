@@ -1,6 +1,6 @@
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useQueryClient } from "@tanstack/react-query";
-import { Check, Loader2, Pause, Play, Send, ShieldAlert, Square, Trash2, X } from "lucide-react";
+import { Check, Loader2, Pause, Play, Send, Share2, ShieldAlert, Square, Trash2, X } from "lucide-react";
 import { fill, useT } from "@/i18n";
 import type { IdeProject } from "@/lib/agenticIdeApi";
 import {
@@ -23,11 +23,15 @@ import { TEAM_DRAFT, useIdeThreadsStore } from "@/store/ideThreads";
 import { stepsDone } from "./board";
 import { buildGraph, withShortNames, YOU } from "./teamGraph";
 import { TeamSide, tabKey, type RoomTab } from "./TeamSide";
+import { WinterComposerHat } from "@/components/designs/WinterComposerHat";
 import type { RoomNames } from "./TeamStory";
 import { TeamThreadDraft } from "./TeamThreadDraft";
+import { ComposerQuoteStrip } from "../ComposerQuoteStrip";
+import { formatQuotedMessage, NO_QUOTES, openSideChatWithQuote, teamQuoteKey, useComposerQuotesStore } from "../threadQuotes";
 
 // The canvas brings its graph library along; it loads with the first team room opened.
 const TeamCanvas = lazy(() => import("./TeamCanvas"));
+const ShareRunDialog = lazy(() => import("../ShareRunDialog").then((m) => ({ default: m.ShareRunDialog })));
 
 /** Side by side from this width of the room; stacked below it. */
 const SPLIT_MIN = 980;
@@ -70,14 +74,27 @@ function OpenTeamThread({ teamId, project, onScreen }: { teamId: string; project
   const [text, setText] = useState("");
   const [busy, setBusy] = useState(false);
   const [confirmDelete, setConfirmDelete] = useState(false);
+  const [shareOpen, setShareOpen] = useState(false);
   const remembered = rememberedTabs.get(teamId);
   const [tab, setTabState] = useState<RoomTab>(remembered?.tab ?? { kind: "story" });
   const [following, setFollowing] = useState(remembered?.following ?? true);
   const [edge, setEdge] = useState<string | null>(null);
   const [wide, setWide] = useState(true);
   const room = useRef<HTMLDivElement | null>(null);
+  const messageInput = useRef<HTMLTextAreaElement | null>(null);
+  const quoteKey = teamQuoteKey(teamId);
+  const quotes = useComposerQuotesStore((state) => state.byTarget[quoteKey] ?? NO_QUOTES);
+  const quoteFocusNonce = useComposerQuotesStore((state) => state.focusNonce[quoteKey] ?? 0);
+  const lastQuoteFocus = useRef(quoteFocusNonce);
 
   useEffect(() => { rememberedTabs.set(teamId, { tab, following }); }, [teamId, tab, following]);
+
+  useEffect(() => {
+    if (quoteFocusNonce === lastQuoteFocus.current) return;
+    lastQuoteFocus.current = quoteFocusNonce;
+    const frame = requestAnimationFrame(() => messageInput.current?.focus());
+    return () => cancelAnimationFrame(frame);
+  }, [quoteFocusNonce]);
 
   // The room lays itself out by its own width, not the window's.
   useEffect(() => {
@@ -91,6 +108,10 @@ function OpenTeamThread({ teamId, project, onScreen }: { teamId: string; project
 
   const graph = useMemo(() => (thread ? buildGraph(thread) : { nodes: [], edges: [] }), [thread]);
   const agentByProvider = useMemo(() => new Map((seats?.seats ?? []).map((seat) => [seat.provider, seat.agent])), [seats]);
+  const seatLabels = useMemo(
+    () => Object.fromEntries((seats?.seats ?? []).map((seat) => [seat.provider, seat.label])),
+    [seats],
+  );
   const members = thread?.members;
   const names = useMemo<RoomNames>(() => {
     const byId = new Map((members ?? []).map((member) => [member.member_id, member]));
@@ -135,12 +156,16 @@ function OpenTeamThread({ teamId, project, onScreen }: { teamId: string; project
   const command = (name: TeamCommand) => void run(() => commandTeamThread(teamId, name));
   const send = async () => {
     const message = text.trim();
-    if (!message || busy) return;
-    if (await run(() => messageTeamThread(teamId, message))) setText("");
+    if ((!message && quotes.length === 0) || busy) return;
+    const takenQuotes = useComposerQuotesStore.getState().takeQuotes(quoteKey);
+    const outgoing = formatQuotedMessage(takenQuotes, message);
+    if (await run(() => messageTeamThread(teamId, outgoing))) setText("");
+    else useComposerQuotesStore.getState().restoreQuotes(quoteKey, takenQuotes);
   };
   const remove = async () => {
     if (await run(() => deleteTeamThread(teamId))) {
       rememberedTabs.delete(teamId);
+      useComposerQuotesStore.getState().clearTarget(quoteKey);
       useIdeThreadsStore.getState().newThread(project.id);
     }
   };
@@ -185,6 +210,9 @@ function OpenTeamThread({ teamId, project, onScreen }: { teamId: string; project
           <h1 className="truncate text-[15px] font-medium leading-6 text-foreground" title={thread.task}>{thread.title}</h1>
         </div>
         <StateLabel state={thread.state} />
+        <IconButton label={t("ide_threads.share_run.action")} onClick={() => setShareOpen(true)} testId="team-header-share-run">
+          <Share2 className="h-3.5 w-3.5" />
+        </IconButton>
         {thread.state === "running" && <>
           <IconButton label={t("team_threads.pause")} onClick={() => command("pause")} disabled={busy}><Pause className="h-3.5 w-3.5" /></IconButton>
           <IconButton label={t("team_threads.stop")} onClick={() => command("stop")} disabled={busy}><Square className="h-3.5 w-3.5" /></IconButton>
@@ -216,6 +244,8 @@ function OpenTeamThread({ teamId, project, onScreen }: { teamId: string; project
       <div className={cn("flex min-h-0 min-w-0 flex-col", wide ? "w-[clamp(380px,44%,640px)] shrink-0 border-l border-border" : "flex-1")}>
         <TeamSide thread={thread} graph={graph} names={names} folder={thread.cwd || project.path}
           tab={tab} onTab={pick} following={following} edge={edge} onCloseEdge={closeEdge} onOpenFull={openFull}
+          onQuote={!over ? (selectedText) => { useComposerQuotesStore.getState().addQuote(quoteKey, selectedText); } : undefined}
+          onAskSideChat={(selectedText) => { openSideChatWithQuote(selectedText); }}
           onFollow={() => { setEdge(null); setFollowing(!following); }} />
       </div>
     </div>
@@ -245,24 +275,41 @@ function OpenTeamThread({ teamId, project, onScreen }: { teamId: string; project
           {fill(t(`team_threads.reason.${thread.reason || "error"}`), { note: thread.note, rounds: 0 })}
         </p>}
         {!over && <form onSubmit={(event) => { event.preventDefault(); void send(); }}
-          className="flex items-end gap-1 rounded-[20px] border border-border bg-secondary px-2 py-1 focus-within:border-border-strong">
-          <textarea value={text} rows={1} onChange={(event) => setText(event.target.value)}
-            onKeyDown={(event) => {
-              if (event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing) {
-                event.preventDefault();
-                void send();
-              }
-            }}
-            aria-label={t("team_threads.message")} placeholder={t(disagreement ? "team_threads.message_decide" : "team_threads.message")}
-            data-testid="team-thread-message"
-            className="max-h-[160px] min-h-8 flex-1 resize-none bg-transparent px-2 py-1.5 text-sm text-foreground outline-none placeholder:text-muted-foreground" />
-          <button type="submit" disabled={busy || !text.trim()} aria-label={t("team_threads.send")} title={t("team_threads.send")}
-            className="mb-0.5 flex h-7 w-7 items-center justify-center rounded-full bg-primary text-primary-foreground disabled:opacity-40">
-            <Send className="h-3.5 w-3.5" aria-hidden />
-          </button>
+          data-winter-composer="true"
+          className="relative flex flex-col gap-1.5 rounded-[20px] border border-border bg-secondary px-2 py-1.5 focus-within:border-border-strong">
+          <WinterComposerHat size="sm" />
+          {quotes.length > 0 && <ComposerQuoteStrip quotes={quotes} onRemove={(id) => useComposerQuotesStore.getState().removeQuote(quoteKey, id)} className="px-1 pt-0.5" />}
+          <div className="flex items-end gap-1">
+            <textarea ref={messageInput} value={text} rows={1} onChange={(event) => setText(event.target.value)}
+              onKeyDown={(event) => {
+                if (event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing) {
+                  event.preventDefault();
+                  void send();
+                }
+              }}
+              aria-label={t("team_threads.message")} placeholder={t(disagreement ? "team_threads.message_decide" : "team_threads.message")}
+              data-testid="team-thread-message"
+              className="max-h-[160px] min-h-8 flex-1 resize-none bg-transparent px-2 py-1.5 text-sm text-foreground outline-none placeholder:text-muted-foreground" />
+            <button type="submit" disabled={busy || (!text.trim() && quotes.length === 0)} aria-label={t("team_threads.send")} title={t("team_threads.send")}
+              className="mb-0.5 flex h-7 w-7 items-center justify-center rounded-full bg-primary text-primary-foreground disabled:opacity-40">
+              <Send className="h-3.5 w-3.5" aria-hidden />
+            </button>
+          </div>
         </form>}
       </div>
     </footer>
+    {shareOpen && <Suspense fallback={null}>
+      <ShareRunDialog
+        open={shareOpen}
+        onOpenChange={setShareOpen}
+        target={{
+          kind: "team",
+          thread,
+          folder: thread.cwd || project.path,
+          seatLabels,
+        }}
+      />
+    </Suspense>}
   </div>;
 }
 
@@ -282,8 +329,8 @@ function StateLabel({ state }: { state: TeamThread["state"] }) {
   </span>;
 }
 
-function IconButton({ label, onClick, disabled, children }: { label: string; onClick: () => void; disabled?: boolean; children: ReactNode }) {
-  return <button type="button" aria-label={label} title={label} onClick={onClick} disabled={disabled}
+function IconButton({ label, onClick, disabled, testId, children }: { label: string; onClick: () => void; disabled?: boolean; testId?: string; children: ReactNode }) {
+  return <button type="button" aria-label={label} title={label} onClick={onClick} disabled={disabled} data-testid={testId}
     className="rounded-md p-1.5 text-muted-foreground hover:bg-secondary hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-40">
     {children}
   </button>;

@@ -17,10 +17,11 @@ way around:
 
 **Reusable checks.** A ``CHECK:`` command that passed is stored as a
 *candidate* with the area it covered (the common path prefix of the change).
-When that change is merged, the candidate becomes *active*: every later
+When a change it passed is merged, the candidate becomes *active*: every later
 change in that area is judged with it before anything else, so a mistake a
-check caught once is caught again without anyone remembering it. A check that
-keeps failing on changes that were merged anyway is archived.
+check caught once is caught again without anyone remembering it. The run that
+first named it need not be that run (:func:`proved`). A check is archived by
+the failure that puts its failures :data:`ARCHIVE_AFTER_FAILS` above its passes.
 
 A stored command is run without a shell, and only when it starts with a known
 test or lint runner and holds no shell syntax (:func:`safe`). It was written
@@ -49,7 +50,9 @@ MAX_HARVEST: Final[int] = 4
 ARCHIVE_AFTER_FAILS: Final[int] = 3
 
 _CHECK_LINE: Final[re.Pattern[str]] = re.compile(r"(?m)^\s*(?:[-*]\s*)?CHECK:\s*`?([^`\n]+?)`?\s*$")
-_SHELL: Final[re.Pattern[str]] = re.compile(r"[;&|<>`$\n\r]|\.\.[\\/]")
+_SHELL: Final[re.Pattern[str]] = re.compile(r"[;&|<>`$\n\r%!^()]|\.\.[\\/]")
+#: The line :func:`run_command` writes for a command that passed.
+_PASSED: Final[re.Pattern[str]] = re.compile(r"^`(?P<command>.+)` passed in \d+ s$")
 _HEADS: Final[frozenset[str]] = frozenset(
     {
         "python",
@@ -75,6 +78,9 @@ _HEADS: Final[frozenset[str]] = frozenset(
         "bundle",
         "rake",
     }
+)
+_SAFE_PYTHON_MODULES: Final[frozenset[str]] = frozenset(
+    {"pytest", "unittest", "ruff", "mypy", "py_compile", "compileall"}
 )
 _FORBIDDEN_ARGS: Final[frozenset[str]] = frozenset(
     {"-c", "-e", "--eval", "exec", "publish", "deploy", "install", "add", "push", "login"}
@@ -102,9 +108,17 @@ def safe(command: str) -> bool:
     # somebody's own binary, not the runner the name stands for.
     if any(mark in argv[0] for mark in ("/", "\\", ":")):
         return False
-    if argv[0].lower().removesuffix(".exe").removesuffix(".cmd") not in _HEADS:
+    head = argv[0].lower().removesuffix(".exe").removesuffix(".cmd")
+    if head not in _HEADS:
         return False
-    return not any(arg.lower() in _FORBIDDEN_ARGS for arg in argv[1:])
+    if any(arg.lower() in _FORBIDDEN_ARGS for arg in argv[1:]):
+        return False
+    if head in _PYTHONS:
+        # Only allow `-m <approved_test_or_lint_module> ...` so an untrusted
+        # CHECK line cannot run arbitrary scripts or modules via `python`.
+        if len(argv) < 3 or argv[1] != "-m" or argv[2].lower() not in _SAFE_PYTHON_MODULES:
+            return False
+    return True
 
 
 def harvest(summary: str) -> list[str]:
@@ -117,6 +131,13 @@ def harvest(summary: str) -> list[str]:
         if len(found) >= MAX_HARVEST:
             break
     return found
+
+
+def proved(summary: str, detail: str) -> list[str]:
+    """The ``CHECK:`` commands of ``summary`` that passed on the change, read from the
+    judge's ``detail``: the candidates a merge of this change keeps."""
+    passed = {found.group("command") for found in map(_PASSED.match, detail.splitlines()) if found}
+    return [command for command in harvest(summary) if commands.shown(split(command)) in passed]
 
 
 def area(changed: list[str]) -> str:
@@ -136,12 +157,8 @@ def applies(check: Check, changed: list[str]) -> bool:
 
 
 def _python(worktree: Path) -> str:
-    """The interpreter a ``python ...`` command runs on: the project's venv, else ours."""
-    for name in _VENVS:
-        for sub in ("Scripts/python.exe", "bin/python"):
-            candidate = worktree / name / sub
-            if candidate.is_file():
-                return str(candidate)
+    """Return the trusted host interpreter; never execute an agent-writable worktree venv."""
+    _ = worktree
     return sys.executable
 
 

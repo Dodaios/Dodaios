@@ -57,4 +57,38 @@ describe("useRestartApp", () => {
     });
     expect(fetchMock).toHaveBeenLastCalledWith("/api/settings/restart-app?force=true", { method: "POST" });
   });
+
+  it("requires two taps before posting when confirmBeforeRestart is enabled and disarms after timeout", async () => {
+    vi.useFakeTimers();
+    try {
+      const fetchMock = stubRestart(200);
+      const { result } = renderHook(() =>
+        useRestartApp({ confirmBeforeRestart: true, confirmWindowMs: 3000 }),
+      );
+
+      expect(result.current.confirmArmed).toBe(false);
+      await act(async () => {
+        await result.current.restart();
+      });
+      expect(result.current.confirmArmed).toBe(true);
+      expect(fetchMock).not.toHaveBeenCalled();
+
+      act(() => {
+        vi.advanceTimersByTime(3000);
+      });
+      expect(result.current.confirmArmed).toBe(false);
+
+      await act(async () => {
+        await result.current.restart();
+      });
+      expect(result.current.confirmArmed).toBe(true);
+      await act(async () => {
+        await result.current.restart();
+      });
+      expect(fetchMock).toHaveBeenCalledTimes(1);
+      expect(fetchMock).toHaveBeenLastCalledWith("/api/settings/restart-app", { method: "POST" });
+    } finally {
+      vi.useRealTimers();
+    }
+  });
 });

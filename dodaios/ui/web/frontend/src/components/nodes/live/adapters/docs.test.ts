@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { blocksBefore, blocksOf, diffBlocks, editedSpan, rememberBlocks } from "../../editors/docs/liveBlocks";
-import { LivePlayer, schedule, unitsFor, type PresenceElements, type UnitMotion } from "../playback";
+import { LIVE_TIMING, LivePlayer, schedule, unitsFor, type PresenceElements, type UnitMotion } from "../playback";
 import { groupEnds, textWriting } from "../writing";
 import { docsReveal } from "./docs";
 
@@ -63,9 +63,14 @@ describe("the docs steps", () => {
     expect(stepsFor(root, false)).toEqual([{ target: { changed: true } }]);
   });
 
-  it("opened mid-build, every block fades in", () => {
+  it("opened mid-build, every block plays in; with highlights support paragraphs write at the caret", () => {
     const { root } = page("<h2>A</h2><p>B</p>");
     expect(stepsFor(root, true).map((s) => "element" in s.target)).toEqual([true, true]);
+
+    vi.stubGlobal("CSS", { highlights: new Map() });
+    vi.stubGlobal("Highlight", class {});
+    const rich = stepsFor(root, true);
+    expect(rich.every((s) => s.motion !== undefined)).toBe(true);
   });
 
   it("gives each new block its own step; pictures get a skeleton, paragraphs and list items write in", () => {
@@ -140,10 +145,10 @@ describe("the schedule", () => {
     durationMs, steps: 1, prepare() {}, start() {}, advance() {}, finish() {},
   });
 
-  it("keeps a long paragraph inside the per-batch budget by compressing, not truncating", () => {
-    const units = [{ elements: [], motion: motion(40 * 55) }, { elements: [] }, { elements: [], motion: motion(40 * 55) }];
+  it("keeps a long paragraph inside the per-batch motion budget by compressing, not truncating", () => {
+    const units = [{ elements: [], motion: motion(4_000) }, { elements: [] }, { elements: [], motion: motion(4_000) }];
     const { starts, lengths } = schedule(units);
-    expect(starts[2] + lengths[2] + 220).toBeLessThanOrEqual(3000);
+    expect(starts[2] + lengths[2] + 220).toBeLessThanOrEqual(LIVE_TIMING.maxMotionBatchMs);
     expect(starts).toEqual([...starts].sort((a, b) => a - b));
   });
 

@@ -69,6 +69,10 @@ def disable_cli_tools(plan: Any, runner: str, *, keep_session: bool = False) -> 
         ):
             argv += ["--disable", feature]
     elif runner in ("agy-cli", "grok-cli", "opencode-cli", "cursor-cli"):
+        if runner == "agy-cli" and plan.acp is not None:
+            if plan.acp.mode != "plan" or not plan.acp.auto_deny:
+                raise ValueError("The verifier requires native read-only mode")
+            return
         # These runners expose native plan mode, but not a tool-free print option.
         flag = {
             "agy-cli": "--mode",
@@ -165,8 +169,8 @@ class NativeClaudeGoal:
         self.cleanup_done = False
         from .control_eval import evaluate_goal
 
-        events = service.store.list_events(session.session_id)
-        after = events[-1]["seq"] if events else 0
+        # One indexed seek on a read connection, not the whole history.
+        after = service.store.last_seq(session.session_id)
         try:
             # Claude recognizes its native command at offset zero, including print mode.
             await service.controls._send(
@@ -177,7 +181,9 @@ class NativeClaudeGoal:
                 native_goal=True,
             )
             await service.wait_turn(session.session_id)
-            events = service.store.list_events(session.session_id, after_seq=after)
+            events = await asyncio.to_thread(
+                service.store.list_events, session.session_id, after_seq=after
+            )
             finished = [e for e in events if e["kind"] == "turn_finished"]
             if not finished or finished[-1]["payload"].get("status") != "done":
                 from dodaios.core.redact import redact_secrets
@@ -449,8 +455,8 @@ class NativeCodexGoal:
 
     async def run_goal(self, service: Any, session: Any, objective: str) -> dict[str, Any]:
         self.cleanup_done = False
-        previous = service.store.list_events(session.session_id)
-        after = previous[-1]["seq"] if previous else 0
+        # One indexed seek on a read connection, not the whole history.
+        after = service.store.last_seq(session.session_id)
         self.outcome = {
             "status": "blocked",
             "reason": "Native goal did not return a verdict",
@@ -464,7 +470,9 @@ class NativeCodexGoal:
             control_runner=self._run,
         )
         await service.wait_turn(session.session_id)
-        events = service.store.list_events(session.session_id, after_seq=after)
+        events = await asyncio.to_thread(
+            service.store.list_events, session.session_id, after_seq=after
+        )
         if self.outcome["status"] == "complete":
             from .control_eval import evaluate_goal
 
@@ -489,8 +497,8 @@ class NativeCodexGoal:
 
     async def _run(self, handle: Any, objective: str) -> str | None:
         started_at = time.monotonic()
+        from .dodaios_harness import apply_env, build_identity, codex_config_args
         from .events import make_event
-        from .dodaios_harness import build_identity, codex_config_args
         from .runner_cli import (
             ACCOUNT_OVERRIDE,
             _account_env,
@@ -503,7 +511,7 @@ class NativeCodexGoal:
         session = handle.session
         token = ACCOUNT_OVERRIDE.set(session.account_id or "")
         try:
-            env = _account_env("codex")
+            env = apply_env(_account_env("codex"))
         finally:
             ACCOUNT_OVERRIDE.reset(token)
         argv = [*codex_argv_prefix(), "app-server", *codex_config_args(session.session_id)]

@@ -1,8 +1,6 @@
 ﻿"""Unit tests for TIER_DEFAULTS_BY_PROVIDER, _resolve_tier_model, and get_tier_default_model."""
 from __future__ import annotations
 
-import pytest
-
 from dodaios.brain.manager import (
     TIER_DEFAULTS_BY_PROVIDER,
     _resolve_tier_model,
@@ -29,7 +27,7 @@ class TestTierDefaultsCatalog:
         for provider, model in TIER_DEFAULTS_BY_PROVIDER["router"].items():
             if provider in LOCAL_PROVIDERS:
                 continue  # empty by design: plugin-side model discovery
-            if provider == "litellm":
+            if provider in {"litellm", "omniroute"}:
                 continue  # proxy aliases are the user's; the plugin lists them
             if provider == "openrouter":
                 continue  # deliberate free-model default; not a fast-tier slug
@@ -47,8 +45,9 @@ class TestTierDefaultsCatalog:
                 # is the only broadly available tool-capable model and serves
                 # both tiers deliberately (see TIER_DEFAULTS_BY_PROVIDER).
                 continue
-            assert any(tag in model.lower() for tag in ("haiku", "flash", "mini", "fast", "chat", "small")), \
-                f"{provider}: {model} does not look like a fast tier"
+            assert any(
+                tag in model.lower() for tag in ("haiku", "flash", "mini", "fast", "chat", "small")
+            ), f"{provider}: {model} does not look like a fast tier"
 
     def test_sub_models_look_frontier(self):
         from dodaios.brain.app_control import LOCAL_PROVIDERS
@@ -56,7 +55,7 @@ class TestTierDefaultsCatalog:
         for provider, model in TIER_DEFAULTS_BY_PROVIDER["deep"].items():
             if provider in LOCAL_PROVIDERS:
                 continue  # empty by design: plugin-side model discovery
-            if provider == "litellm":
+            if provider in {"litellm", "omniroute"}:
                 continue  # proxy aliases are the user's; the plugin lists them
             if provider == "openrouter":
                 continue  # deliberate free-model default; not a frontier slug
@@ -85,7 +84,7 @@ class TestTierDefaultsCatalog:
 
         for tier, providers in TIER_DEFAULTS_BY_PROVIDER.items():
             for provider, model in providers.items():
-                if provider in LOCAL_PROVIDERS or provider == "litellm":
+                if provider in LOCAL_PROVIDERS or provider in {"litellm", "omniroute"}:
                     # Empty by design: the plugin discovers a model (a local
                     # server's first download, or the LiteLLM proxy's first alias).
                     continue
@@ -94,7 +93,10 @@ class TestTierDefaultsCatalog:
 
 class TestResolveTierModel:
     def test_explicit_model_wins(self):
-        assert _resolve_tier_model("router", "gemini", "custom-gemini-model") == "custom-gemini-model"
+        assert (
+            _resolve_tier_model("router", "gemini", "custom-gemini-model")
+            == "custom-gemini-model"
+        )
 
     def test_falls_back_to_default_when_none(self):
         assert _resolve_tier_model("router", "claude-api", None) == "claude-haiku-4-5-20251001"
