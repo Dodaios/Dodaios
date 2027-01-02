@@ -240,7 +240,9 @@ async def test_the_bridge_never_blocks_the_executors_publish(tmp_path: Path):
 async def test_accept_edits_waves_writes_through_but_cards_commands(tmp_path: Path):
     executor, bridge, _ = _stack()
     card = _Card("deny")
-    bridge.arm(REF, _grant(card, "accept-edits"))
+    grant = _grant(card, "accept-edits")
+    grant.cwd = tmp_path
+    bridge.arm(REF, grant)
     tools = ft.folder_tools(tmp_path)
 
     written = await executor.execute(
@@ -318,7 +320,7 @@ async def test_require_approval_overrides_remembered_grants_in_every_stance(tmp_
         executor, bridge, _ = _stack()
         card = _Card("deny")
         grant = _grant(card, stance, {"RunCommand"})
-        grant.pre_approved.add("RunCommand")
+        grant.pre_approved.append(("RunCommand", None))
         grant.force_ask = lambda _name, _args: True
         bridge.arm(REF, grant)
 

@@ -16,6 +16,7 @@ from uuid import uuid4
 
 from dodaios.core.http_pool import HttpClientPool
 from dodaios.core.protocols import BrainDelta, BrainRequest
+from dodaios.core.redact import redact_error
 from dodaios.live import subscription_voice_status as voice_status
 from dodaios.live.subscription_auth import SubscriptionAuthError, SubscriptionCredentials
 
@@ -134,10 +135,6 @@ def _reset_after(error: dict[str, Any]) -> str | None:
     return None
 
 
-#: Key- and token-shaped strings masked in a logged backend failure.
-_SECRET = re.compile(
-    r"(sk-[A-Za-z0-9_\-]{6,}|[Bb]earer\s+[A-Za-z0-9._\-]{10,}|eyJ[A-Za-z0-9._\-]{20,})"
-)
 _MAX_DETAIL_CHARS = 300
 
 
@@ -166,7 +163,7 @@ def _stream_failure(kind: str, event: dict[str, Any]) -> SubscriptionReasoningEr
     if not code and (kind == "response.incomplete" or response.get("status") == "incomplete"):
         code = "max_output_tokens" if reason == "max_output_tokens" else "incomplete"
     message = error.get("message") if isinstance(error.get("message"), str) else ""
-    message = _SECRET.sub("[redacted]", " ".join(message.split()))[:_MAX_DETAIL_CHARS]
+    message = redact_error(" ".join(message.split()))[:_MAX_DETAIL_CHARS]
     shown_code = code if _SAFE_CODE.fullmatch(code) else ("unsafe" if code else "none")
     detail = f"event={kind} code={shown_code}"
     if isinstance(reason, str) and _SAFE_CODE.fullmatch(reason):
@@ -382,7 +379,10 @@ class SubscriptionReasoning:
         tools: list[dict[str, Any]],
         reasoning_effort: str = "",
         voice_speed: Literal["standard", "fast"] | None = None,
+        before_send: Callable[[], None] = lambda: None,
     ) -> AsyncIterator[dict[str, Any]]:
+        """The response events. ``before_send`` runs right before each request and
+        raises to keep it from going out."""
         import httpx
 
         if not model.strip():
@@ -428,6 +428,7 @@ class SubscriptionReasoning:
         body.update(tier)
         for attempt in range(2):
             credentials = await self._credentials(force_refresh=bool(attempt))
+            before_send()
             try:
                 async with self._pool.client().stream(
                     "POST",

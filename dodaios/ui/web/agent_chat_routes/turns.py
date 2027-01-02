@@ -76,11 +76,11 @@ async def preload_model(body: PreloadBody) -> dict[str, Any]:
 
 @router.post(
     "/sessions/{session_id}/warm",
-    summary="Get a Hermes or OpenClaw agent ready before the next message",
+    summary="Load a chat's local model before the next message",
     description=(
-        "Starts the agent's runtime process and opens its conversation in the "
-        "background, so the message that follows answers without a start-up wait. "
-        "Makes no model call. A no-op for every other chat."
+        "Loads the chat's local model (Ollama) into memory in the background, so the "
+        "message that follows answers without a load wait. Makes no model call. A "
+        "no-op for every other chat."
     ),
 )
 async def warm_session(session_id: str, request: Request) -> dict[str, Any]:
@@ -88,27 +88,7 @@ async def warm_session(session_id: str, request: Request) -> dict[str, Any]:
     session = await _r._session_or_bound_agent_chat(svc, session_id)
     if session is None:
         raise HTTPException(status_code=404, detail="session not found")
-    if session.surface != "society" or not session.runtime:
-        return {"warming": _r._preload_local_model(session), "session_id": session_id}
-    running = _r._WARMING.get(session_id)
-    if running is None and not svc.is_running(session_id):
-        from dodaios.agent_chat.runner_acp import warm_session as warm
-
-        task = asyncio.create_task(
-            warm(session, svc.store), name=f"agent-runtime-warm-{session_id}"
-        )
-        _r._WARMING[session_id] = task
-
-        def done(finished: asyncio.Task[bool]) -> None:
-            _r._WARMING.pop(session_id, None)
-            if not finished.cancelled() and finished.exception() is not None:
-                _r.log.warning(
-                    "agent chat %s: runtime warm-up failed: %s", session_id, finished.exception()
-                )
-
-        task.add_done_callback(done)
-        running = task
-    return {"warming": running is not None, "session_id": session_id}
+    return {"warming": _r._preload_local_model(session), "session_id": session_id}
 
 
 @router.post(

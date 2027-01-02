@@ -29,6 +29,18 @@ const card = (resolved = "", data: Record<string, unknown> = {}): NoticeItem => 
   resolved,
 });
 
+it("shows every argument of a waiting call on a line of its own", () => {
+  const detail = "to: anna@work.example\ncc: b@work.example\nbody: Dear Anna,\nthe report.";
+  render(<ApprovalRequestCard item={card("", { label: "", browser: false, where: "gmail", detail })} />);
+  const shown = screen.getByTestId("approval-request-detail");
+  expect(shown.textContent).toBe(detail);
+  expect(shown.className).toContain("whitespace-pre-wrap");
+  // Each line hangs: what wraps is indented, so a long value never opens a line like "to: …".
+  const lines = [...shown.children];
+  expect(lines).toHaveLength(4);
+  expect(lines.every((line) => line.className.includes("pl-4 -indent-4"))).toBe(true);
+});
+
 it("names the click, the site and what the page says, and a yes answers the row", async () => {
   const fetchMock = vi.fn(async () => ({ ok: true, json: async () => ({}) }) as Response);
   vi.stubGlobal("fetch", fetchMock);
@@ -109,7 +121,7 @@ it("a click in the first moment after the card appears answers nothing", () => {
   expect(fetchMock).not.toHaveBeenCalled();
 });
 
-it("money says it asks in every mode, Bypass too", () => {
+it("money says it asks every time, and that only Bypass asks nothing", () => {
   render(<ApprovalRequestCard item={card("", { label: "Place your order", severity: "confirm", step_kind: "buy" })} />);
   const root = screen.getByTestId("approval-request-card");
   expect(root.dataset.severity).toBe("confirm");

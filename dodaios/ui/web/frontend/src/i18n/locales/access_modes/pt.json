@@ -1,0 +1,15 @@
+{
+  "access_modes": {
+    "everything": "Tudo é executado sem perguntar. Também paga, apaga de vez e escreve para pessoas novas sem perguntar.",
+    "claude": "Nada pergunta. Também paga, apaga de vez e escreve para pessoas novas sem perguntar. Use numa pasta que você possa perder.",
+    "codex": "Sem sandbox e sem aprovações. Também paga, apaga de vez e escreve para pessoas novas sem perguntar. O agente pode mexer em qualquer coisa neste computador.",
+    "opencode": "Concede todas as permissões que as regras do OpenCode não negam expressamente. Também paga, apaga de vez e escreve para pessoas novas sem perguntar.",
+    "kimi": "O Kimi trabalha por conta própria. As ferramentas são executadas sem perguntar. Também paga, apaga de vez e escreve para pessoas novas sem perguntar.",
+    "custom": "Executa o comando da sua CLI como está escrito. Essa CLI decide o que pode fazer. Também paga, apaga de vez e escreve para pessoas novas sem perguntar.",
+    "dsh": "As configurações do próprio DeepSeek Harness decidem o que é executado. Nada pergunta. Também paga, apaga de vez e escreve para pessoas novas sem perguntar.",
+    "cursor": "Acesso total às ferramentas. No chat, as edições são aplicadas sem perguntar. Também paga, apaga de vez e escreve para pessoas novas sem perguntar.",
+    "devin": "Nada pergunta. Também paga, apaga de vez e escreve para pessoas novas sem perguntar. O que as regras do Devin da sua organização perguntariam é respondido com sim.",
+    "assistant": "Nada pergunta. Também paga, apaga de vez e escreve para pessoas novas sem perguntar. Ações bloqueadas continuam bloqueadas.",
+    "team": "Nada pergunta. Também paga, apaga de vez e escreve para pessoas novas sem perguntar. Os bloqueios do Dodaios, as capacidades negadas e os limites das credenciais continuam valendo; as ferramentas próprias de uma CLI usam os controles dessa CLI."
+  }
+}

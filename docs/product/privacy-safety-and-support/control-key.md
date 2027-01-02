@@ -113,7 +113,7 @@ session that is already signed in.
 1. In the **Control Key** card, select **Choose my own key**.
 2. Enter the same value in **New Control Key** and **Repeat new Control Key**.
    Use 12 to 128 characters. Only letters, digits, `.`, `_`, `~`, and `-` are
-   accepted; spaces are not accepted.
+   accepted, with at least one letter or digit; spaces are not accepted.
 3. Select **Set this key**.
 
 The new value becomes active immediately. The previous value can no longer
@@ -122,8 +122,12 @@ device, and agent that stored the previous value. Existing browser sessions
 remain signed in.
 
 If neither the operating-system credential store nor the restricted file
-fallback accepts the new value, Dodaios reports an error and keeps the previous
-key active.
+fallback accepts the new value, or a store that is read first keeps the old
+one, Dodaios reports an error and keeps the previous key active.
+
+On a server that was started with the key in `DODAIOS_CONTROL_API_KEY`, a key set
+in the app replaces that value for good, also after a restart. To go back to the
+variable, give it a value it has not had before.
 
 ## Generate a New Random Key
 
@@ -221,7 +225,7 @@ starts use the app's stable identity.
 | No lock screen appears on the Dodaios computer | The local browser bypass is on by default | Turn on **Ask for the key in the browser** if this is a shared computer |
 | The lock screen rejects the key | The key was replaced, regenerated, or copied incorrectly | Use an existing desktop or browser session to copy the current value, then try again |
 | A CLI or agent starts returning `401` | Its stored key is no longer current, or it did not send one Bearer header | Use the hidden `dodaios auth login` prompt for that target and retry once |
-| **Control key replacement failed** appears | Neither available credential store accepted the replacement | Check host storage access and retry; the previous key remains active |
+| **Control key replacement failed** appears | No credential store accepted the replacement, or one kept the old key | Check host storage access and retry; the previous key remains active |
 | `.control_api_key` does not exist on a headless host | The current credential resolver is using the OS store or `credentials.json` instead | Use the same-host CLI or authenticated reveal endpoint; do not assume the compatibility file exists |
 
 ## Next Steps

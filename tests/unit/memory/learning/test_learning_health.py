@@ -86,8 +86,36 @@ def test_the_review_seat_is_the_lead_chat_seat(tmp_path: Path, monkeypatch) -> N
 def test_without_a_lead_session_the_agents_selection_is_the_fallback(monkeypatch) -> None:
     from dodaios.society import runtime
 
-    monkeypatch.setattr(runtime, "current_runtime", lambda: None)
+    chat = SimpleNamespace(store=AgentChatStore(":memory:"))  # read, and no conversation in it
+    monkeypatch.setattr(
+        runtime, "current_runtime", lambda: SimpleNamespace(chat_service=lambda: chat)
+    )
     assert jarvis_seat(_config(worker="openai")).provider == "openai"
+
+
+@pytest.mark.parametrize("state", ["society not started", "damaged"])
+def test_an_unread_lead_conversation_never_moves_to_the_agents_provider(
+    tmp_path: Path, monkeypatch, state: str
+) -> None:
+    from dodaios.society import runtime
+    from dodaios.society.seat_brain import SeatUnavailable
+
+    config = _config(worker="openai")
+    config.memory.data_dir = str(tmp_path)
+    monkeypatch.setattr(runtime, "current_runtime", lambda: None)
+    assert jarvis_seat(config).provider == "openai"  # a new install: no conversation yet
+    store = AgentChatStore(tmp_path / "agent_chat.db")
+    lead = store.create_session(
+        provider="ollama", model="llama3", effort="", cwd="", surface="jarvis"
+    )
+    store.set_lead_session_id(lead.session_id)
+    store.close()
+    if state == "damaged":
+        (tmp_path / "agent_chat.db").write_bytes(b"damaged " * 500)
+        with pytest.raises(SeatUnavailable):
+            jarvis_seat(config)
+    else:
+        assert jarvis_seat(config).provider == "ollama"
 
 
 # -- classifying failures --------------------------------------------------
@@ -254,22 +282,6 @@ class _FailingBrain:
             CAUSE_USAGE_LIMIT,
         ),
         (RuntimeError("Not logged in. Please run /login sk-leak-login"), CAUSE_LOGGED_OUT),
-        (
-            __import__("dodaios.agent_runtimes.provider_errors", fromlist=["ProviderRefusal"])
-            .ProviderRefusal(
-                __import__("dodaios.agent_runtimes.provider_errors", fromlist=["Refusal"])
-                .Refusal(429, "usage_limit", "plan allowance used up")
-            ),
-            CAUSE_USAGE_LIMIT,
-        ),
-        (
-            __import__("dodaios.agent_runtimes.provider_errors", fromlist=["ProviderRefusal"])
-            .ProviderRefusal(
-                __import__("dodaios.agent_runtimes.provider_errors", fromlist=["Refusal"])
-                .Refusal(402, "billing", "no credits left")
-            ),
-            CAUSE_BILLING,
-        ),
         (RuntimeError("temporary overload sk-leak-transient"), CAUSE_TRANSIENT),
     ],
 )

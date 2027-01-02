@@ -29,6 +29,13 @@ SshErrorKind = Literal[
     "unreachable", "timeout", "auth", "host_key_changed", "host_key_unverified", "protocol"
 ]
 
+HOST_KEY_CHANGED = (
+    "The server's identity changed since the last connection. If you "
+    "reinstalled it, confirm the new identity; otherwise do not connect."
+)
+
+SshErrorKind = Literal["unreachable", "timeout", "auth", "host_key_changed", "protocol"]
+
 #: A busy machine (measured: a loaded Windows box) needed more than 12 s to log in.
 CONNECT_TIMEOUT_S = 20.0
 #: Keepalive probes: a silent connection counts as dead after about 45 s.
@@ -145,17 +152,30 @@ def _password_probe(offered: list[bool]) -> Any:
     return _Probe
 
 
+def _one_key_client(key: Any) -> Any:
+    """An SSH client that offers ``key`` once, and nothing else.
+
+    Not ``client_keys``: with keys given there asyncssh also asks the SSH agent,
+    on Windows even with ``agent_path=None``, and offers the agent's keys first.
+    """
+    import asyncssh
+
+    unused = [key]
+
+    class _OneKey(asyncssh.SSHClient):
+        def public_key_auth_requested(self) -> Any:
+            return unused.pop() if unused else None
+
+    return _OneKey
+
+
 def _classify(exc: BaseException) -> SshError:
     import asyncssh
 
     if isinstance(exc, SshError):
         return exc
     if isinstance(exc, asyncssh.HostKeyNotVerifiable):
-        return SshError(
-            "host_key_changed",
-            "The server's identity changed since the last connection. If you "
-            "reinstalled it, confirm the new identity; otherwise do not connect.",
-        )
+        return SshError("host_key_changed", HOST_KEY_CHANGED)
     if isinstance(exc, asyncssh.PermissionDenied):
         return SshError("auth", "The server refused the login.")
     if isinstance(exc, (TimeoutError, asyncio.TimeoutError)):
@@ -239,7 +259,8 @@ async def open_session(target: SshTarget, *, timeout_s: float = CONNECT_TIMEOUT_
         "known_hosts": known_hosts,
         "agent_path": None,
         "config": [],
-        "client_keys": [target.client_key] if target.client_key is not None else None,
+        "client_keys": None,
+        "gss_host": None,  # no Kerberos ticket of the person signed in here
         "password": target.password,
         "connect_timeout": timeout_s,
         "login_timeout": timeout_s,
@@ -251,6 +272,8 @@ async def open_session(target: SshTarget, *, timeout_s: float = CONNECT_TIMEOUT_
     }
     if target.client_key is None:
         options["preferred_auth"] = "password,keyboard-interactive"
+    else:
+        options["client_factory"] = _one_key_client(target.client_key)
     offered: list[bool] = []
     if target.use_this_pc:
         own = [target.client_key] if target.client_key is not None else []
@@ -269,6 +292,13 @@ async def open_session(target: SshTarget, *, timeout_s: float = CONNECT_TIMEOUT_
     except BaseException as exc:
         if isinstance(exc, asyncio.CancelledError):
             raise
+        if (
+            target.host_key
+            and isinstance(exc, asyncssh.KeyExchangeFailed)
+            and "server host key" in str(exc)
+        ):
+            # Only the pinned key's type was asked for, and this server has none.
+            exc = asyncssh.HostKeyNotVerifiable(str(exc))
         error = _classify(exc)
         if target.use_this_pc:
             error.password_offered = bool(offered)

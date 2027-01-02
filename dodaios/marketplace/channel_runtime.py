@@ -22,6 +22,18 @@ from dodaios.core.config import load_config
 log = logging.getLogger(__name__)
 
 
+async def apply_waiting_changes(app_state: Any) -> None:
+    """Apply what was changed while the channels were still starting.
+
+    The web app answers before every channel is logged in, and each channel starts
+    with the config the app read at its own start: without this, one that was
+    disconnected meanwhile would go on reading and answering.
+    """
+    waiting: set[str] = getattr(app_state, "channel_changes_waiting", None) or set()
+    while waiting:
+        await apply_channel_live(app_state, waiting.pop())
+
+
 async def apply_channel_live(app_state: Any, name: str) -> bool:
     """Reload channel ``name`` against current config. Returns True if applied live.
 
@@ -31,6 +43,9 @@ async def apply_channel_live(app_state: Any, name: str) -> bool:
     """
     manager = getattr(app_state, "channel_manager", None)
     if manager is None:
+        if app_state is not None:
+            waiting = getattr(app_state, "channel_changes_waiting", None)
+            app_state.channel_changes_waiting = {*(waiting or ()), name}
         log.info(
             "channel '%s' config persisted; no live ChannelManager — applies on next start",
             name,

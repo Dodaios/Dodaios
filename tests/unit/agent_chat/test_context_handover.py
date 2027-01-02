@@ -23,7 +23,6 @@ from dodaios.agent_chat.runner_cli.drive import _Outcome
 from dodaios.agent_chat.runner_cli.plans import _PLANNERS
 from dodaios.agent_chat.service import AgentChatService
 from dodaios.agent_chat.store import AgentChatStore
-from dodaios.agent_runtimes import RUNNER_RUNTIMES
 from dodaios.ui.web import agent_chat_routes
 
 
@@ -208,7 +207,7 @@ def test_build_handover_remote_omits_local_temp_path():
 
 
 def test_runner_capability_covers_all_planners_acp_and_api():
-    all_runners = set(_PLANNERS) | set(RUNNER_RUNTIMES) | {"api", "brain"}
+    all_runners = set(_PLANNERS) | {"api", "brain"}
     for runner in sorted(all_runners):
         cap = context_handover.capability_for_runner(runner)
         assert cap["supported"] is True

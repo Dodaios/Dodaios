@@ -8,8 +8,6 @@ bundle notices and the frozen distribution's licenses/components.json.
 Adapted code and icons retain the licenses in NOTICE, third_party/ and the frontend notices.
 Speech server 0.2.12 (speech-to-speech on PyPI, Apache-2.0). Local patches adjust
 manual response control and voice language selection. No upstream endorsement is implied.
-KayKit Character Pack: Adventurers 1.0, Kay Lousberg, CC0-1.0. Modified rigs, clips and
-meshes are documented under frontend/src/assets/society/figures/SOURCES.md.
 CC0 artwork collections include Simple Icons, gilbarbara/logos and Poly Haven.
 Trademarks remain with their owners. No permission for unrelated use is implied.
 The Creative Commons texts below include terms under review for models.
@@ -838,7 +836,7 @@ https://polyhaven.com/a/boulder_01
 https://polyhaven.com/license
 surfaces.json records the individual sources and SHA-256 digests.
 
-Package records SHA256 4e8dcae29b8354052aae3b0da208e58f73c9e4a169f847800c94e78ef64ddddc
+Package records SHA256 24de4e6279906463548b285faf1f84b7ec8aea31e477b840ff4bb4b3fdfd2505
 ======== SHA256 0028aa4763a8a0b09ca4c68d585263474cf9aaa6ec69ffbef3a31a9eccdd3b91
 pypi:oauthlib@3.3.1
 --------
@@ -56557,8 +56555,11 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 
 ======== SHA256 9b1f50aae6267f9d5e0ceb6775ee86450262c25ec7c0573e151fe5d3f18a4700
 pypi:pyside6-addons@6.11.2
+pypi:pyside6-addons@6.9.3
 pypi:pyside6-essentials@6.11.2
+pypi:pyside6-essentials@6.9.3
 pypi:shiboken6@6.11.2
+pypi:shiboken6@6.9.3
 --------
 Licensees holding valid commercial Qt licenses may use this software in
 accordance with the the terms contained in a written agreement between

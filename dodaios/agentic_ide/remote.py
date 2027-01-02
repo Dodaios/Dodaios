@@ -10,10 +10,12 @@ Three things travel when a pane moves to a VPS ("offload") or comes back:
    the server does not have yet. On the server it lands checked out on the
    same branch with the edits back as uncommitted changes.
    A folder without git travels as a tarball (heavy build folders skipped).
-   Either way, a file that looks like a secret (``.env``, private keys) or
-   is over :data:`MAX_FILE_BYTES` stays here unless it is already committed
-   — the server may be rented or shared, and a key the user forgot to
-   ignore must not land there by accident.
+   Either way, a file with a name that ``secret_paths`` lists (``.env``,
+   private keys) or over :data:`MAX_FILE_BYTES` stays here unless it is
+   already committed — the server may be rented or shared, and a key the user
+   forgot to ignore should not land there. A secret under any other name
+   travels: only names are judged. Of a committed secret file the
+   server gets the committed version, never what was filled in here.
 2. **The conversation.** Claude Code and Codex keep a transcript per
    conversation id; that file is copied into the matching place on the other
    side, so the agent continues with ``--resume`` instead of starting blind.
@@ -31,6 +33,7 @@ from __future__ import annotations
 
 import asyncio
 import hashlib
+import io
 import logging
 import os
 import re
@@ -41,16 +44,23 @@ import tarfile
 import tempfile
 import time
 import uuid
-from collections.abc import Awaitable, Callable, Mapping
+from collections.abc import Awaitable, Callable, Iterable, Mapping
 from dataclasses import dataclass, field
+from functools import cache
 from pathlib import Path, PurePosixPath
 from typing import TypeVar
 
 from dodaios.computers.remote_terminal import SshPtyPool
+from dodaios.core.git_safe import (
+    NO_HOOKS,
+    leave_out,
+    passive_git,
+    person_git_prefix,
+    unchecked_edits,
+    unchecked_files,
+)
 from dodaios.core.process_utils import NO_WINDOW_CREATIONFLAGS
 
-from .secret_paths import SECRET_PATTERNS as SECRET_PATTERNS
-from .secret_paths import SECRET_TEMPLATES as SECRET_TEMPLATES
 from .secret_paths import is_secret_name as is_secret_name
 
 log = logging.getLogger(__name__)
@@ -61,6 +71,7 @@ MAX_TARBALL_BYTES = 300 * 1024 * 1024
 #: A new (uncommitted) file bigger than this stays on this machine.
 MAX_FILE_BYTES = 50 * 1024 * 1024
 _SKIP_DIRS = {"node_modules", ".venv", "venv", "__pycache__", ".cache", ".mypy_cache", ".next"}
+_JUNCTION = 0xA0000003  # IO_REPARSE_TAG_MOUNT_POINT
 _IDENTITY_ENV = {
     "GIT_AUTHOR_NAME": "Dodaios",
     "GIT_AUTHOR_EMAIL": "jarvis@localhost",
@@ -132,7 +143,9 @@ class Placement:
     remote_folder: str
     #: The snapshot commit the server was given (git folders only).
     offload_snapshot: str | None
-    #: New files that were NOT sent (secrets, oversized), relative paths.
+    #: Files whose text here was NOT sent (secrets, oversized, behind a filter only
+    #: this repository defines, links of a folder without git), relative paths. A
+    #: committed version did travel.
     left_behind: tuple[str, ...] = field(default=())
 
 
@@ -142,7 +155,8 @@ def left_behind_note(paths: tuple[str, ...] | list[str]) -> str:
         return ""
     shown = ", ".join(sorted(paths)[:5])
     more = f" and {len(paths) - 5} more" if len(paths) > 5 else ""
-    return f"Not copied (secrets or over 50 MB): {shown}{more}."
+    why = "secrets, links, over 50 MB, or behind a Git filter only this project defines"
+    return f"Not copied ({why}): {shown}{more}."
 
 
 # ---------------------------------------------------------------------------
@@ -151,14 +165,29 @@ def left_behind_note(paths: tuple[str, ...] | list[str]) -> str:
 
 
 def _git_bytes(
-    cwd: Path, *args: str, env: dict[str, str] | None = None, stdin: bytes | None = None
+    cwd: Path,
+    *args: str,
+    env: dict[str, str] | None = None,
+    stdin: bytes | None = None,
+    person: bool = False,
 ) -> bytes:
-    """Run git and return its stdout exactly as written (a patch, NUL lists)."""
-    merged = {**os.environ, **(env or {})}
+    """Run git and return its stdout exactly as written (a patch, NUL lists).
+
+    It starts nothing the repository names, unless ``person`` asks for its filters and
+    its connection: to write the person's files, or to pack what a partial clone lacks.
+    """
+    child: Mapping[str, str] | None = None
+    if person:
+        argv = [*person_git_prefix(hooks=False), *args]
+    else:
+        try:
+            argv, child = passive_git(cwd, args, env=env)
+        except subprocess.SubprocessError as exc:
+            raise MoveError(f"git {args[0]} failed: {exc}") from exc
     result = subprocess.run(  # noqa: S603 — fixed git argv, no shell
-        ["git", *args],  # noqa: S607
+        argv,
         cwd=str(cwd),
-        env=merged,
+        env=child,
         input=stdin,
         capture_output=True,
         creationflags=NO_WINDOW_CREATIONFLAGS,
@@ -171,9 +200,14 @@ def _git_bytes(
 
 
 def _git(
-    cwd: Path, *args: str, env: dict[str, str] | None = None, stdin: bytes | None = None
+    cwd: Path,
+    *args: str,
+    env: dict[str, str] | None = None,
+    stdin: bytes | None = None,
+    person: bool = False,
 ) -> str:
-    return _git_bytes(cwd, *args, env=env, stdin=stdin).decode("utf-8", "replace").strip()
+    done = _git_bytes(cwd, *args, env=env, stdin=stdin, person=person)
+    return done.decode("utf-8", "replace").strip()
 
 
 def git_toplevel(folder: Path) -> Path | None:
@@ -201,13 +235,18 @@ def _branch(top: Path) -> str | None:
     return name or None
 
 
-def _stage_working_tree(top: Path, head: str | None, index: Path) -> tuple[str, list[str]]:
+def _stage_working_tree(
+    top: Path, head: str | None, index: Path, theirs: str | None = None
+) -> tuple[str, list[str]]:
     """Stage the working tree into the private ``index``; return (tree, left behind).
 
     Seeded from a copy of the user's own index, so ``git add -A`` only has to
     look at what changed (a fresh index re-hashes every file — seconds on a
     large repo). New files that look like secrets or are too large are taken
-    back out again; a file already committed keeps its committed version.
+    back out again; a secret file already committed keeps its committed version. So
+    does one behind a filter only this repository defines: its text here is what that
+    filter keeps out of the repository. What the server holds of such files
+    (``theirs``, a commit) stays as it is there.
     """
     env = {"GIT_INDEX_FILE": str(index)}
     own_index = Path(_git(top, "rev-parse", "--git-path", "index"))
@@ -238,7 +277,52 @@ def _stage_working_tree(top: Path, head: str | None, index: Path) -> tuple[str, 
             )
     elif head:
         _git(top, "read-tree", head, env=env)
-    _git(top, "add", "-A", env=env)
+    try:
+        # Asked with the private index, which forgot what is marked "assume unchanged".
+        unchecked = unchecked_files(top, env=env)
+        edits = unchecked_edits(top, unchecked, env=env)
+        shown = leave_out(top, unchecked, env)
+        by_list = ("--pathspec-from-file=-", "--pathspec-file-nul") if shown else ()
+        _git(top, "add", "-A", *by_list, env=env, stdin=os.fsencode("\0".join(shown)))
+    except subprocess.SubprocessError as exc:
+        raise MoveError(f"git could not list this folder's files: {exc}") from exc
+    held = _take_secrets_and_large_out(top, head, env, theirs)
+    if theirs and edits:
+        _keep_theirs_behind_a_filter(top, head, env, theirs, edits)
+    return _git(top, "write-tree", env=env), sorted({*held, *edits})
+
+
+def _changed_from(top: Path, commit: str, env: dict[str, str]) -> set[str]:
+    """The paths whose content in the private index is not the one in ``commit``."""
+    listed = _git_bytes(
+        top, "diff", "--cached", "--no-renames", "--name-only", "-z", commit, env=env
+    )
+    return set(listed.decode("utf-8", "surrogateescape").split("\0"))
+
+
+def _take_version_of(top: Path, commit: str | None, paths: list[str], env: dict[str, str]) -> None:
+    """Give the private index what ``commit`` has at ``paths``, a folder of that name too."""
+    if commit and paths:
+        # Read whole and picked from here: thousands of names do not fit a command line.
+        wanted = {path.encode("utf-8", "surrogateescape") for path in paths}
+        entries: list[bytes] = []
+        for entry in _git_bytes(top, "ls-tree", "-r", "-z", commit).split(b"\0"):
+            path = entry.partition(b"\t")[2]
+            while path and path not in wanted:
+                path = path.rpartition(b"/")[0]
+            if path:
+                entries.append(entry + b"\0")
+        _git_bytes(top, "update-index", "-z", "--index-info", env=env, stdin=b"".join(entries))
+
+
+def _take_secrets_and_large_out(
+    top: Path, head: str | None, env: dict[str, str], theirs: str | None
+) -> list[str]:
+    """Undo in the private index what must stay here; the paths whose local state does.
+
+    A file the agent made on the server came back with its turn. Taken out again it would
+    count as new there after every later turn, and none of them would fit here.
+    """
     if head:
         listed = _git_bytes(
             # --no-renames: with diff.renames=copies a new .env copied from a
@@ -247,25 +331,32 @@ def _stage_working_tree(top: Path, head: str | None, index: Path) -> tuple[str, 
             "diff",
             "--cached",
             "--no-renames",
-            "--name-only",
+            "--name-status",
             "-z",
-            "--diff-filter=A",
+            "--diff-filter=AMT",
             head,
             env=env,
         )
+        fields = listed.decode("utf-8", "surrogateescape").split("\0")
+        changed = list(zip(fields[1::2], fields[0::2], strict=False))
     else:
         listed = _git_bytes(top, "ls-files", "-z", env=env)
-    added = [path for path in listed.decode("utf-8", "surrogateescape").split("\0") if path]
+        changed = [(path, "A") for path in listed.decode("utf-8", "surrogateescape").split("\0")]
+    if theirs:
+        changed_here = _changed_from(top, theirs, env)
+        changed = [row for row in changed if row[0] in changed_here]
     held: list[str] = []
-    for path in added:
-        if is_secret_name(path):
-            held.append(path)
-            continue
-        try:
-            if (top / path).stat().st_size > MAX_FILE_BYTES:
-                held.append(path)
-        except OSError:  # vanished since git listed it: nothing to send or hold
-            continue
+    committed: list[str] = []
+    for path, status in changed:
+        if path and is_secret_name(path):
+            (held if status == "A" else committed).append(path)
+        elif path and status == "A":
+            try:
+                if (top / path).stat().st_size > MAX_FILE_BYTES:
+                    held.append(path)
+            except OSError:  # vanished since git listed it: nothing to send or hold
+                continue
+    _take_version_of(top, head, committed, env)
     if held:
         _git_bytes(
             top,
@@ -276,7 +367,24 @@ def _stage_working_tree(top: Path, head: str | None, index: Path) -> tuple[str, 
             env=env,
             stdin="\0".join(held).encode("utf-8", "surrogateescape") + b"\0",
         )
-    return _git(top, "write-tree", env=env), held
+        _take_version_of(top, theirs, held, env)  # what it has already stays there
+    return [*held, *committed]
+
+
+def _keep_theirs_behind_a_filter(
+    top: Path, head: str | None, env: dict[str, str], theirs: str, edits: Iterable[str]
+) -> None:
+    """Leave the server its version of the ``edits``, unless this folder staged another since.
+
+    An agent's work on such a file came back, and nothing here can say it is the same. The
+    older version would undo it there, and a new file would be in the way of every turn.
+    """
+    try:
+        base = _git(top, "merge-base", head, theirs) if head else ""
+    except MoveError:  # no commit in common, so nothing to compare with
+        base = ""
+    staged = _changed_from(top, base, env) if base else set()
+    _take_version_of(top, theirs, [name for name in edits if name not in staged], env)
 
 
 def snapshot_commit(top: Path, message: str) -> tuple[str, str, list[str]]:
@@ -291,9 +399,11 @@ def snapshot_commit(top: Path, message: str) -> tuple[str, str, list[str]]:
     return commit, tree, held
 
 
-def _commit_working_tree(top: Path, head: str | None, message: str) -> tuple[str, str, list[str]]:
+def _commit_working_tree(
+    top: Path, head: str | None, message: str, theirs: str | None = None
+) -> tuple[str, str, list[str]]:
     with tempfile.TemporaryDirectory(prefix="jarvis-snap-") as tmp:
-        tree, held = _stage_working_tree(top, head, Path(tmp) / "index")
+        tree, held = _stage_working_tree(top, head, Path(tmp) / "index", theirs)
     parents = ["-p", head] if head else []
     commit = _git(top, "commit-tree", tree, *parents, "-m", message, env=_IDENTITY_ENV)
     return commit, tree, held
@@ -309,7 +419,7 @@ class _Snapshot:
     branch: str | None
 
 
-def _snapshot(top: Path) -> _Snapshot:
+def _snapshot(top: Path, theirs: str | None = None) -> _Snapshot:
     """:func:`snapshot_commit` for a copy, with HEAD and its branch read once.
 
     They used to be asked again right after the snapshot (and once more for
@@ -318,15 +428,15 @@ def _snapshot(top: Path) -> _Snapshot:
     """
     head = _head(top)
     branch = _branch(top)
-    commit, _tree, held = _commit_working_tree(top, head, "jarvis: offload snapshot")
+    commit, _tree, held = _commit_working_tree(top, head, "jarvis: offload snapshot", theirs)
     return _Snapshot(commit=commit, held=held, head=head, branch=branch)
 
 
-def working_tree_id(top: Path) -> str:
+def working_tree_id(top: Path, theirs: str | None = None) -> str:
     """The tree id the working tree would commit to right now (same filter)."""
     head = _head(top)
     with tempfile.TemporaryDirectory(prefix="jarvis-tree-") as tmp:
-        tree, _held = _stage_working_tree(top, head, Path(tmp) / "index")
+        tree, _held = _stage_working_tree(top, head, Path(tmp) / "index", theirs)
     return tree
 
 
@@ -369,6 +479,14 @@ def remote_folder_for(home: str, local_folder: Path, *, thread_id: str = "") -> 
 # code: up
 # ---------------------------------------------------------------------------
 
+
+#: Put before each script for the server: its copy's hooks and ``core.fsmonitor`` stay off,
+#: as :func:`safe_git_prefix` does here. The copy's filters run: skipping one also needs
+#: what ``unchecked_files`` finds out, and nothing on the server can ask it.
+SERVER_GIT = (
+    f"git() {{ command git -c 'core.hooksPath={NO_HOOKS}' -c core.fsmonitor=false "
+    '-c protocol.ext.allow=never "$@"; }\n'
+)
 
 #: On the server: the commit whose files the server and this computer last had
 #: in common, either the snapshot it was given or the work it handed back.
@@ -522,6 +640,7 @@ command -v git >/dev/null 2>&1 || {{ echo no-git; exit 0; }}
 mkdir -p {sync} 2>/dev/null || true
 DEST={dest}
 if [ -n "$DEST" ] && cd "$DEST" 2>/dev/null && [ -e .git ]; then
+  git rev-parse -q --verify {synced} || true
   git for-each-ref --format='%(objectname)' refs/heads refs/jarvis 2>/dev/null || true
 fi
 echo probed
@@ -531,11 +650,14 @@ echo probed
 async def _probe(pool: SshPtyPool, sync_dir: str, remote_folder: str | None) -> list[str]:
     """Check the server has git, and the commits the copy at ``remote_folder`` holds.
 
-    Each commit once: every copy adds a ref, mostly to the same few commits,
-    and each one listed used to cost a git process here.
+    The one its files were last in step with comes first. Each commit once: every
+    copy adds a ref, mostly to the same few commits, and each one listed used to
+    cost a git process here.
     """
     code, out, _err = await pool.run(
-        _PROBE.format(sync=shlex.quote(sync_dir), dest=shlex.quote(remote_folder or "")),
+        _PROBE.format(
+            sync=shlex.quote(sync_dir), dest=shlex.quote(remote_folder or ""), synced=SYNCED_REF
+        ),
         timeout_s=30,
     )
     if "no-git" in out.split():
@@ -580,14 +702,15 @@ def public_fetch_url(url: str) -> str | None:
 
     SSH remotes become HTTPS (the server has no key of this computer's), and
     a user or token written into the address is dropped: it is this
-    computer's secret, and the server may be rented or shared. A path on
-    this computer means nothing there.
+    computer's secret, and the server may be rented or shared. The user part
+    ends at the last ``@`` before the path. A path on this computer means
+    nothing there.
     """
     url = url.strip()
     scp = _SCP_URL.match(url)
     if scp and "\\" not in url and not re.match(r"^[A-Za-z]:", url):
         return f"https://{scp.group('host')}/{scp.group('path').lstrip('/')}"
-    match = re.match(r"^(?P<scheme>https?|ssh|git)://(?:[^@/]*@)?(?P<rest>[^\s]+)$", url)
+    match = re.match(r"^(?P<scheme>https?|ssh|git)://(?:[^/\s]*@)?(?P<rest>[^\s?#]+)", url)
     if not match:
         return None
     rest = match.group("rest")
@@ -707,10 +830,20 @@ async def _upload(pool: SshPtyPool, local: Path, remote: str) -> None:
 
 
 async def _download(pool: SshPtyPool, remote: str, local: Path) -> None:
+    """Fetch ``remote`` as a new regular file that takes the place of ``local``.
+
+    A link on the server is read there, never made again here, and a link that
+    lies at ``local`` is replaced, never written through.
+    """
     remote = await pool.sftp_path(remote)
     session = await pool.connection()
-    async with session.conn.start_sftp_client() as sftp:
-        await sftp.get(remote, str(local))
+    part = local.with_name(f".{uuid.uuid4().hex}.part")
+    try:
+        async with session.conn.start_sftp_client() as sftp:
+            await sftp.get(remote, str(part), follow_symlinks=True)
+        await asyncio.to_thread(os.replace, part, local)
+    finally:
+        part.unlink(missing_ok=True)
 
 
 def _folder_in_copy(remote_top: str, local_folder: Path, top: Path) -> str:
@@ -759,6 +892,8 @@ async def push_code(
     snapshot, known = await _together(
         asyncio.to_thread(_snapshot, top), _probe(pool, sync_dir, remote_top)
     )
+    if snapshot.held and known and (await asyncio.to_thread(_commits_here, top, known[:1]))[0]:
+        snapshot = await asyncio.to_thread(_snapshot, top, known[0])
     if not known:
         # A first copy: the server fetches what is already pushed itself.
         seeded = await _seed_from_upstream(pool, top, remote_top, progress, snapshot)
@@ -771,7 +906,7 @@ async def push_code(
         )
         for local, remote in outgoing.files:
             await _upload(pool, local, remote)
-    script = _APPLY.format(
+    script = SERVER_GIT + _APPLY.format(
         dest=shlex.quote(remote_top),
         bundle=shlex.quote(outgoing.sent),
         ref=shlex.quote(ref),
@@ -851,7 +986,12 @@ def _outgoing(
         # untracked files again (123 MB for one project, not one byte changed).
         revs = "".join(f"{rev}\n" for rev in [ref, *(f"^{sha}" for sha in [*shared, *trees])])
         try:
-            _git(top, "bundle", "create", str(bundle), "--stdin", stdin=revs.encode("ascii"))
+            _git(
+                top,
+                *("bundle", "create", str(bundle), "--stdin"),
+                stdin=revs.encode("ascii"),
+                person=True,
+            )
             return _Outgoing(files=[(bundle, remote_bundle)], sent=remote_bundle)
         except MoveError as exc:
             if len(snap) != 40:
@@ -870,6 +1010,7 @@ def _outgoing(
         "-q",
         str(folder / "pack"),
         stdin=f"{snap}\n".encode("ascii"),
+        person=True,
     ).split()
     # More than one when the user's git caps the size of a pack.
     if not names or not all(re.fullmatch(r"[0-9a-f]{40,64}", name) for name in names):
@@ -890,39 +1031,96 @@ def _outgoing(
     return _Outgoing(files=files, sent=remote_stem)
 
 
-def _tar_plan(folder: Path) -> tuple[int, list[str]]:
-    """Walk ``folder`` as the tarball will: (bytes to send, files held back)."""
+def _tar_plan(folder: Path) -> int:
+    """How many bytes the tarball of ``folder`` will hold, before anything is packed."""
     total = 0
-    held: list[str] = []
     for root, dirs, files in os.walk(folder):
         dirs[:] = [d for d in dirs if d not in _SKIP_DIRS]
         for name in files:
             path = Path(root) / name
-            relative = path.relative_to(folder).as_posix()
             try:
                 size = path.stat().st_size
             except OSError:  # vanished or unreadable mid-walk: skip that one file
                 continue
-            if is_secret_name(name) or size > MAX_FILE_BYTES:
-                held.append(relative)
-                continue
-            total += size
-    return total, held
+            if size <= MAX_FILE_BYTES and not is_secret_name(path.relative_to(folder).as_posix()):
+                total += size
+    return total
 
 
-def _tar_filter(held: set[str]) -> object:
-    def keep(info: tarfile.TarInfo) -> tarfile.TarInfo | None:
-        if info.issym() or info.islnk():
-            return None
+#: The parts of a clone's settings that say nothing about how a person signs in.
+_PLAIN_GIT_SETTINGS = re.compile(r"\s*\[(?:branch|core|extensions|remote|submodule|user)\b", re.I)
+_SIGN_IN_SETTING = re.compile(
+    r"(?:^|\])\s*[\w-]*(?:askpass|command|header|helper|key|pass|proxy|token)[\w-]*\s*=", re.I
+)
+
+
+def _public_git_config(text: str) -> str:
+    """A clone's settings without its credentials: the user part of an address goes, and so
+    does every section that can hold a header, a helper or another address with a token."""
+    kept: list[str] = []
+    plain = False
+    for line in text.replace("\\\n", "").splitlines():
+        if line.lstrip().startswith("["):
+            plain = bool(_PLAIN_GIT_SETTINGS.match(line))
+        if plain and not _SIGN_IN_SETTING.search(line):
+            kept.append(line)
+    return _public_addresses("\n".join(kept) + "\n")
+
+
+def _public_addresses(text: str) -> str:
+    """``text`` with every address in it cut as :func:`public_fetch_url` cuts one."""
+    text = re.sub(r"://[^/\n]*@", "://", text)
+    return re.sub(r"(://[^\s?#\"]*)[?#][^\s\"]*", r"\1", text)
+
+
+def _pack_folder(folder: Path, archive: Path) -> list[str]:
+    """Write ``folder`` to ``archive``; returns the files that stay here.
+
+    Each file is judged when it is packed, so one that appears after the folder was
+    measured is judged too.
+    """
+    held: list[str] = []
+
+    @cache
+    def in_git_store(place: Path) -> bool:  # a mirror clone or a store of its own has any name
+        inside = place.name.endswith(".git") or all(
+            (place / part).exists() for part in ("HEAD", "objects", "refs")
+        )
+        return inside or (place != folder and in_git_store(place.parent))
+
+    def add(tar: tarfile.TarFile, info: tarfile.TarInfo) -> tarfile.TarInfo | None:
         parts = PurePosixPath(info.name).parts
-        if any(part in _SKIP_DIRS for part in parts):
+        relative = "/".join(parts)
+        path = folder / relative
+        # A branch may be called fix/credentials or fix/venv.
+        branch = "refs" in parts[:-1] and in_git_store(path.parent)
+        if not branch and any(part in _SKIP_DIRS for part in parts):
             return None
-        relative = PurePosixPath(*parts).as_posix() if parts else ""
-        if info.isfile() and relative in held:
+        # A Windows junction is a link too, though ``lstat`` calls it a directory.
+        junction = getattr(path.lstat(), "st_reparse_tag", 0) == _JUNCTION
+        secret = not info.isdir() and not branch and is_secret_name(relative)
+        if info.issym() or junction or secret:
+            held.append(relative)
+            return None
+        if info.islnk():  # a second name of a file: its bytes travel under both
+            info.type, info.linkname, info.size = tarfile.REGTYPE, "", path.stat().st_size
+        if info.size > MAX_FILE_BYTES:
+            held.append(relative)
+            return None
+        clean = _public_git_config if path.name in ("config", "config.worktree") else None
+        if "logs" in parts[:-1] or path.name == "FETCH_HEAD":  # where a pull's address is kept
+            clean = _public_addresses
+        if info.isreg() and clean and in_git_store(path.parent):
+            data = clean(path.read_text("utf-8", "surrogateescape"))
+            raw = data.encode("utf-8", "surrogateescape")
+            info.size = len(raw)
+            tar.addfile(info, io.BytesIO(raw))
             return None
         return info
 
-    return keep
+    with tarfile.open(archive, "w:gz") as tar:
+        tar.add(str(folder), arcname=".", filter=lambda info: add(tar, info))
+    return held
 
 
 async def _push_tarball(
@@ -930,20 +1128,15 @@ async def _push_tarball(
 ) -> list[str]:
     """Copy a folder without git; returns the files that stayed here."""
     await _tell(progress, "send")
-    size, held = await asyncio.to_thread(_tar_plan, folder)
+    folder = await asyncio.to_thread(folder.resolve)  # packed as it is, a link would be empty
+    size = await asyncio.to_thread(_tar_plan, folder)
     if size > MAX_TARBALL_BYTES:
         # Measured before anything is packed: building a 5 GB archive only to
         # refuse it cost minutes and the disk space for the archive.
         raise MoveError("This folder is too large to copy without git (over 300 MB).")
     with tempfile.TemporaryDirectory(prefix="jarvis-tar-") as tmp:
         archive = Path(tmp) / "folder.tar.gz"
-        keep = _tar_filter(set(held))
-
-        def build() -> None:
-            with tarfile.open(archive, "w:gz") as tar:
-                tar.add(str(folder), arcname=".", filter=keep)  # type: ignore[arg-type]
-
-        await asyncio.to_thread(build)
+        held = await asyncio.to_thread(_pack_folder, folder, archive)
         home = await pool.home()
         archive_name = f"{uuid.uuid4().hex[:12]}.tar.gz"
         sync_dir = f"{home}/{SYNC_DIR}"
@@ -1054,7 +1247,7 @@ async def pull_code(
     transfer = uuid.uuid4().hex[:12]
     ref = f"refs/jarvis/return/{transfer}"
     remote_bundle = f"{home}/{SYNC_DIR}/{transfer}.bundle"
-    script = _PACK.format(
+    script = SERVER_GIT + _PACK.format(
         dest=shlex.quote(remote_top),
         ref=shlex.quote(ref),
         sync=shlex.quote(f"{home}/{SYNC_DIR}"),
@@ -1072,7 +1265,9 @@ async def pull_code(
     with tempfile.TemporaryDirectory(prefix="jarvis-return-") as tmp:
         bundle = Path(tmp) / "return.bundle"
         await _download(pool, remote_bundle, bundle)
-        await asyncio.to_thread(_git, top, "fetch", "-q", str(bundle), f"{ref}:{ref}")
+        # Not ``fetch``: it runs hooks and collects garbage.
+        await asyncio.to_thread(_git, top, "bundle", "unbundle", str(bundle), person=True)
+        await asyncio.to_thread(_git, top, "update-ref", ref, remote_snap)
     # The work is in this repository now (under ``ref``), whatever happens to
     # it next, so the server may count it as handed back.
     # Do not advance the remote marker before the work has a durable local
@@ -1083,7 +1278,7 @@ async def pull_code(
         outcome = await _apply_workspace_work(top, offload_snapshot, remote_snap, computer_name)
     try:
         status, _, _ = await pool.run(
-            f"rm -f {shlex.quote(remote_bundle)}; cd {shlex.quote(remote_top)} && "
+            f"{SERVER_GIT}rm -f {shlex.quote(remote_bundle)}; cd {shlex.quote(remote_top)} && "
             f"git update-ref {SYNCED_REF} {remote_snap} {shlex.quote(offload_snapshot)}",
             timeout_s=30,
         )
@@ -1094,13 +1289,36 @@ async def pull_code(
     return outcome
 
 
+def _apply(top: Path, base: str, work: str, patch: bytes) -> None:
+    """Apply all of ``patch`` (``base`` to ``work``) to the folder, or none of it.
+
+    Git removes every file it rewrites before it notices a file where the patch has a
+    folder, or a folder where it has a file, and then stops without them.
+    """
+    listed = _git_bytes(top, "diff", "--no-renames", "--name-status", "-z", base, work)
+    fields = listed.decode("utf-8", "surrogateescape").split("\0")
+    changes = list(zip(fields[::2], fields[1::2], strict=False))
+    added = [name for how, name in changes if how == "A"]
+    folders = {str(folder) for name in added for folder in PurePosixPath(name).parents}
+    in_the_way = {folder for folder in folders if (top / folder).is_file()}
+    for place in (top / name for name in added):
+        # Git replaces an empty folder, so even a link or an empty folder in it is in the way.
+        for path in place.rglob("*") if place.is_dir() and not place.is_symlink() else ():
+            if path.is_symlink() or not path.is_dir() or not any(path.iterdir()):
+                in_the_way.add(path.relative_to(top).as_posix())
+    in_the_way.difference_update(name for how, name in changes if how == "D")
+    if in_the_way:
+        raise MoveError(f"{min(in_the_way)} is in the way of the server's work.")
+    _git(top, "apply", "--whitespace=nowarn", stdin=patch, person=True)
+
+
 async def _apply_workspace_work(
     top: Path, offload_snapshot: str, remote_snap: str, computer_name: str
 ) -> Return:
     branch = await asyncio.to_thread(_free_branch, top, f"jarvis/{_slug(computer_name)}")
     await asyncio.to_thread(_git, top, "branch", branch, remote_snap)
     offload_tree = await asyncio.to_thread(_git, top, "rev-parse", f"{offload_snapshot}^{{tree}}")
-    current_tree = await asyncio.to_thread(working_tree_id, top)
+    current_tree = await asyncio.to_thread(working_tree_id, top, offload_snapshot)
     if current_tree != offload_tree:
         return Return(
             branch=branch,
@@ -1117,7 +1335,7 @@ async def _apply_workspace_work(
     )
     if patch.strip():
         try:
-            await asyncio.to_thread(_git, top, "apply", "--whitespace=nowarn", stdin=patch)
+            await asyncio.to_thread(_apply, top, offload_snapshot, remote_snap, patch)
         except MoveError as exc:
             # The failure is returned to the caller, which shows it to the user.
             return Return(branch=branch, applied=False, message=f"{exc} The work is on {branch}.")
@@ -1134,7 +1352,7 @@ async def _apply_turn_work(top: Path, base: str, work: str, computer_name: str) 
     if not patch.strip():
         return Return(branch=None, applied=False, message="", changed=False)
     try:
-        await asyncio.to_thread(_git, top, "apply", "--whitespace=nowarn", stdin=patch)
+        await asyncio.to_thread(_apply, top, base, work, patch)
     except MoveError:
         # The patch met an edit made here meanwhile. Git applied none of it.
         branch = await asyncio.to_thread(_free_branch, top, f"jarvis/{_slug(computer_name)}")
@@ -1283,7 +1501,9 @@ async def pull_conversation(
         relative = out.strip()
         if code != 0 or not relative:
             return False
-        if not re.fullmatch(r"sessions/\d{4}/\d{2}/\d{2}/rollout-[A-Za-z0-9._-]+\.jsonl", relative):
+        # The server names the file: only one of the conversation asked for is taken.
+        own = rf"sessions/\d{{4}}/\d\d/\d\d/rollout-[\w.-]*{re.escape(conversation_id)}\.jsonl"
+        if not re.fullmatch(own, relative, re.ASCII):
             return False
         codex_root = _codex_home(home).resolve()
         candidate = (codex_root / relative).resolve()

@@ -202,8 +202,14 @@ def _win_query_element_at_point(x: int, y: int) -> PointerElement | None:
 
 
 def _win_value(raw: Any) -> str:
-    """Best-effort read of the UIA Value.Value property (id 30045)."""
+    """Best-effort read of the UIA Value.Value property (id 30045).
+
+    Never of a password field, nor of a control that does not say whether it
+    is one: the same rule as the tree walk (``uia_tree``).
+    """
     try:
+        if raw.CurrentIsPassword:
+            return ""
         val = raw.GetCurrentPropertyValue(30045)  # UIA_ValueValuePropertyId
         if val is None:
             return ""
@@ -263,7 +269,13 @@ def _ax_query_element_at_point(x: int, y: int) -> PointerElement | None:
 
     role = _attr("AXRole")
     name = _attr("AXTitle") or _attr("AXDescription")
-    value = _attr("AXValue")
+    from dodaios.vision.ax_tree import ax_is_secure  # noqa: PLC0415
+
+    try:
+        subrole = AXUIElementCopyAttributeValue(elem, "AXSubrole", None)
+    except Exception:  # broad-except: pyobjc raises any type; an unreadable state is unknown
+        subrole = (-1, None)
+    value = _attr("AXValue") if ax_is_secure(role, subrole) is False else ""
     try:
         err_f, val_f = AXUIElementCopyAttributeValue(elem, "AXFocused", None)
         focused: bool | None = bool(val_f) if err_f == 0 else None

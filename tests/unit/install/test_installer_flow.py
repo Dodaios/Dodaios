@@ -1,9 +1,12 @@
 """Installer flow: no wizard, explanatory steps, launch is the LAST action."""
 import importlib.util
 import re
+import tomllib
 from pathlib import Path
 
 import pytest
+from packaging.requirements import Requirement
+from packaging.utils import canonicalize_name
 
 REPO = Path(__file__).resolve().parents[3]
 _spec = importlib.util.spec_from_file_location("installer", REPO / "install" / "installer.py")
@@ -139,10 +142,10 @@ def test_update_run_is_detected(monkeypatch, tmp_path) -> None:
 
 
 def test_default_pip_plan_installs_full_extra(capsys) -> None:
-    """Design 2026-07-07: the one advertised install path installs .[full]."""
+    """Design 2026-07-07: the one advertised install path installs [full], from its lockfile."""
     installer.step_pip_install(with_desktop=True, with_voice_local=False, dry_run=True)
     out = capsys.readouterr().out
-    assert ".[full]" in out
+    assert "-r requirements-full.txt" in out
     assert ".[desktop]" not in out
     assert ".[local-voice]" not in out
 
@@ -151,36 +154,17 @@ def test_headless_pip_plan_stays_base_floor(capsys) -> None:
     """--headless keeps the torch-free base floor: no extras at all."""
     installer.step_pip_install(with_desktop=False, with_voice_local=False, dry_run=True)
     out = capsys.readouterr().out
+    assert "requirements-full.txt" not in out
     assert ".[full]" not in out
     assert ".[desktop]" not in out
 
 
-def test_native_crypto_index_reaches_the_installer_profile(monkeypatch) -> None:
+@pytest.mark.parametrize("name", ["requirements.txt", "requirements-full.txt"])
+def test_lockfile_carries_the_native_crypto_source(name: str) -> None:
+    """Each lockfile the installer uses names the scoped source itself."""
     from scripts import native_crypto_index
 
-    options = native_crypto_index.pip_options("darwin", "x86_64")
-    monkeypatch.setattr(native_crypto_index, "pip_options", lambda: options)
-    commands = []
-
-    def capture(command, **_kwargs):
-        commands.append(command)
-        return 0
-
-    monkeypatch.setattr(installer, "run_quiet", capture)
-    monkeypatch.setattr(installer, "dependency_check_passes", lambda *_a, **_k: True)
-    monkeypatch.setattr(installer, "repair_distribution_metadata", lambda **_kwargs: True)
-    installer.step_pip_install(with_desktop=True, with_voice_local=False, dry_run=False)
-    command = next(
-        command for command in commands if ".[full]" in command and "--no-deps" not in command
-    )
-    assert command[command.index("--find-links") + 1] == native_crypto_index.wheel_links_url()
-
-
-def test_lockfile_carries_the_native_crypto_source() -> None:
-    """Both profiles install requirements.txt, which names the scoped source itself."""
-    from scripts import native_crypto_index
-
-    lockfile = (REPO / "requirements.txt").read_text(encoding="utf-8")
+    lockfile = (REPO / name).read_text(encoding="utf-8")
     assert f"--find-links {native_crypto_index.wheel_links_url()}" in lockfile
 
 
@@ -200,9 +184,78 @@ def test_runtime_dependencies_come_from_the_hashed_lockfile(monkeypatch, desktop
     installer.step_pip_install(with_desktop=desktop, with_voice_local=False, dry_run=False)
     pip = [str(installer.venv_python()), "-m", "pip"]
     tails = [command[len(pip):] for command in commands]
-    assert ["install", "--require-hashes", "-r", "requirements.txt"] in tails
-    # The only unpinned install of the checkout itself is the entry-point one.
-    assert [tail for tail in tails if "." in tail] == [["install", "-e", ".", "--no-deps"]]
+    lockfile = ["--no-build-isolation", "-r", "requirements.txt"]
+    assert ["install", "--require-hashes", *lockfile] in tails
+    # The only unpinned install is the checkout itself. An isolated build of it would
+    # fetch setuptools and wheel from PyPI without a hash.
+    unpinned = [tail for tail in tails if "install" in tail and "--require-hashes" not in tail]
+    assert unpinned == [["install", "-e", ".", "--no-deps", "--no-build-isolation"]]
+
+
+def _pins(lockfile: str) -> dict[str, set[str]]:
+    found: dict[str, set[str]] = {}
+    text = (REPO / lockfile).read_text(encoding="utf-8")
+    for line in re.findall(r"^[A-Za-z0-9][^\n]*==[^\n]*", text, re.M):
+        pin = Requirement(line.rstrip(" \\"))
+        found.setdefault(canonicalize_name(pin.name), set()).add(str(pin.specifier))
+    return found
+
+
+def _packages_of_the_full_extra() -> set[str]:
+    project = tomllib.loads((REPO / "pyproject.toml").read_text(encoding="utf-8"))["project"]
+    wanted, queue = set(), ["full"]
+    while queue:
+        for item in map(Requirement, project["optional-dependencies"][queue.pop()]):
+            if item.name == project["name"]:
+                queue += item.extras
+            else:
+                wanted.add(canonicalize_name(item.name))
+    return wanted
+
+
+def test_the_full_lockfile_covers_the_extra_at_the_base_pins() -> None:
+    """Otherwise the [full] step would change, or miss, what the app needs."""
+    base, full = _pins("requirements.txt"), _pins("requirements-full.txt")
+    assert _packages_of_the_full_extra() - full.keys() == set()
+    moved = {name for name in base if name not in full or not full[name] <= base[name]}
+    assert moved <= {"onnxruntime"}  # an Intel Mac has no wheel of the base version
+    assert _pins("install/requirements-bootstrap.txt")["packaging"] <= base["packaging"]
+
+
+def test_a_lockfile_other_than_the_verified_one_is_never_installed(
+    monkeypatch, tmp_path
+) -> None:
+    """install-verify names the file it checked; the checkout's has to be the same."""
+    checkout, verified = tmp_path / "checkout", tmp_path / "verified.txt"
+    checkout.mkdir()
+    verified.write_bytes(b"safe==1.0 --hash=sha256:11\n")
+    lockfile = checkout / "requirements.txt"
+    lockfile.write_bytes(b"safe==1.0 --hash=sha256:11\r\n")  # Git on Windows
+    commands: list[list[str]] = []
+    monkeypatch.setattr(installer, "repo_root", lambda: checkout)
+    monkeypatch.setattr(installer, "run_quiet", lambda cmd, **_kw: commands.append(cmd) or 0)
+    monkeypatch.setattr(installer, "installed_legacy_distributions", lambda: ())
+    monkeypatch.setattr(installer, "repair_distribution_metadata", lambda **_kw: True)
+    monkeypatch.setattr(installer, "dependency_check_passes", lambda *_a, **_k: True)
+    monkeypatch.setenv("JARVIS_AUTHENTICATED_REQUIREMENTS", str(verified))
+    monkeypatch.setenv("JARVIS_INSTALL_STARTED_AT", "1")  # the shell stage started this run
+    profile = {"with_desktop": False, "with_voice_local": False, "dry_run": False}
+
+    installer.step_pip_install(**profile)
+    assert commands
+    commands.clear()
+    lockfile.write_bytes(b"canary==6.6.6 --hash=sha256:00\n")
+    with pytest.raises(SystemExit):
+        installer.step_pip_install(**profile)
+    verified.unlink()
+    with pytest.raises(SystemExit):
+        installer.step_pip_install(**profile)
+    assert commands == []
+
+    # The app of that verified install updates itself: another release, another lockfile.
+    monkeypatch.delenv("JARVIS_INSTALL_STARTED_AT")
+    installer.step_pip_install(**profile)
+    assert commands
 
 
 @pytest.mark.parametrize("update", [False, True])
@@ -285,7 +338,7 @@ def test_macos_fresh_install_ci_exercises_advertised_full_profile() -> None:
 
 def test_full_profile_failure_stops_desktop_install(monkeypatch) -> None:
     # The failed install is retried once, then the install stops.
-    results = iter([0, 0, 1, 1])
+    results = iter([0, 0, 0, 1, 1])
     monkeypatch.setattr(installer, "run_quiet", lambda *args, **kwargs: next(results))
     monkeypatch.setattr(installer, "PIP_RETRY_PAUSE_S", 0.0)
 
@@ -299,7 +352,7 @@ def test_full_profile_failure_stops_desktop_install(monkeypatch) -> None:
 
 def test_a_transient_pip_failure_is_retried_once(monkeypatch, capsys) -> None:
     labels: list[str] = []
-    results = iter([0, 1, 0, 0])
+    results = iter([0, 0, 1, 0, 0])
 
     def run(cmd, *, label, **_kwargs):
         labels.append(label)
@@ -312,7 +365,7 @@ def test_a_transient_pip_failure_is_retried_once(monkeypatch, capsys) -> None:
     monkeypatch.setattr(installer, "PIP_RETRY_PAUSE_S", 0.0)
 
     installer.step_pip_install(with_desktop=True, with_voice_local=False, dry_run=False)
-    assert labels[1] + " (retry)" == labels[2]
+    assert labels[2] + " (retry)" == labels[3]
     assert "retrying once" in capsys.readouterr().out
 
 
@@ -431,7 +484,7 @@ def test_linux_gui_gets_full_profile_and_app_menu_registration(
     out = capsys.readouterr().out
 
     assert rc == 0
-    assert ".[full]" in out
+    assert "requirements-full.txt" in out
     assert "repair desktop-shell registration" in out
     # The arrow is the terminal's: "→", or "->" where only ASCII shows.
     assert re.search(r'App menu (→|->) "Dodaios"', out)

@@ -12,9 +12,10 @@ the user data folder:
   subscription.
 - ``hidden_models`` — per provider id, model ids left out of the pickers.
 
-``disabled`` and ``api_only`` narrow the agents' surface only
-(``surface="society"``): the coding panes and the front page's chat keep
-every seat they had. ``hidden_models`` narrows every model picker — the
+``disabled`` narrows every model picker (the agents', the Dodaios chat's,
+and the Agentic IDE's) so a provider switched off on the API Keys page is no
+longer offered anywhere. ``api_only`` narrows the agents' surface only
+(``surface="society"``). ``hidden_models`` narrows every model picker — the
 agents', the threads', the coding panes' and the front page's — because a
 model switched off on the API Keys page is one the person does not want to
 scroll past anywhere. A hidden model still runs when a session already sits

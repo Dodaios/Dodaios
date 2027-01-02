@@ -25,8 +25,17 @@ from pathlib import Path
 from typing import Any, Literal, get_args, get_origin
 
 import yaml
-from pydantic import AliasChoices, BaseModel, ConfigDict, Field, field_validator
+from pydantic import (
+    AliasChoices,
+    BaseModel,
+    ConfigDict,
+    Field,
+    ValidationInfo,
+    field_serializer,
+    field_validator,
+)
 
+from . import credential_file
 from .ack_brain_config import AckBrainConfig
 from .branding import KEYRING_SERVICE_NAME, LEGACY_KEYRING_SERVICE_NAMES
 from .coding_thread_config import CodingThreadConfig
@@ -42,6 +51,9 @@ from .pet_defaults import DEFAULT_PET_ID
 from .protocols import RiskTier
 from .speech_config import SUBTITLE_LANGUAGE_CHOICES as SUBTITLE_LANGUAGE_CHOICES
 from .speech_config import SpeechConfig
+from .provider_failover_config import ProviderFailoverConfigMixin
+from .redact import hold_secret
+from .secret_slots import note_saved_name
 
 # Pure stdlib: the wake-engine enum + the default phrase (single source of truth).
 from .wake_constants import DEFAULT_WAKE_PHRASE, WAKE_ENGINES
@@ -89,7 +101,6 @@ def log_data_dir_once(log: Any = None) -> bool:
     )
     return True
 
-ASSETS_DIR = PROJECT_ROOT / "assets"
 
 # Guards _resolve_writable_data_dir()'s lazy probe (separate from config_writer's _WRITE_LOCK).
 _data_dir_lock = threading.Lock()
@@ -649,6 +660,26 @@ class OllamaModelOptions(BaseModel):
         return None
 
 
+#: Self-hosted cards that work without a key: a login in the server URL is the only way
+#: the app has to reach such a server behind one.
+KEYLESS_SERVERS = frozenset({"ollama", "local-openai", "local-realtime"})
+
+
+def _without_login(url: str, provider: str = "") -> str:
+    """``url`` without a user name and password: a credential comes from the store alone.
+
+    An HTTP client would send them instead of the stored key.
+    """
+    if provider in KEYLESS_SERVERS:
+        return url
+    plain = re.sub(r"^([^/?#]*://)[^/?#]*@", r"\1", url)
+    if plain != url:
+        logging.getLogger(__name__).warning(
+            "A server URL in the config carries a login, which is ignored. Save the key in the app."
+        )
+    return plain
+
+
 class BrainProviderConfig(BaseModel):
     model_config = ConfigDict(extra="allow", populate_by_name=True)
 
@@ -703,7 +734,6 @@ class BrainProviderConfig(BaseModel):
 
 class BrainPolicyConfig(BaseModel):
     use_routing_model_for_intent: bool = True
-    prompt_cache_heartbeat_seconds: int = 240
     voice_switch_patterns: list[str] = Field(
         default_factory=lambda: ["wechsel auf", "switch to", "wechsle zu"]
     )
@@ -1291,6 +1321,15 @@ class BrainConfig(BaseModel):
     openrouter_zero_data_retention: bool = False
     openrouter_fallback_models: list[str] = Field(default_factory=list)
 
+    @field_validator("providers")
+    @classmethod
+    def _keys_from_the_store_alone(
+        cls, value: dict[str, BrainProviderConfig]
+    ) -> dict[str, BrainProviderConfig]:
+        for name, provider in value.items():
+            provider.base_url = provider.base_url and _without_login(provider.base_url, name)
+        return value
+
     @field_validator("proactivity", mode="before")
     @classmethod
     def _known_proactivity(cls, value: object) -> str:
@@ -1388,7 +1427,8 @@ class SafetyBlacklistConfig(BaseModel):
 
 
 class SafetyConfig(BaseModel):
-    # App-owned executions run without permission prompts unless the person selects Ask.
+    # App-owned executions run without permission prompts unless the person selects Ask:
+    # payments, final deletes and first messages too (docs/risky-actions.md).
     approval_mode: Literal["bypass", "ask"] = "bypass"
     #: Permission mode a NEW Society agent starts with; a child agent is never looser than its
     #: creator.
@@ -1750,6 +1790,11 @@ class SecurityConfig(BaseModel):
 
     admin_password_hash: str = ""
 
+    @field_serializer("admin_password_hash")
+    def _keep_the_hash(self, _value: str) -> str:
+        """Every dump of the config is made to be shown; none carries the hash."""
+        return ""
+
 
 class TelegramConfig(BaseModel):
     """Telegram channel. Token: Credential Manager; owner: local config or environment."""
@@ -1789,6 +1834,7 @@ class DiscordConfig(BaseModel):
     """Discord channel (needs the Message Content Intent). Token: Credential Manager.
 
     Empty ``allowed_user_ids`` replies to nobody; ``pair_on_first_dm`` lets the first DM claim it.
+    The first id is the owner; the others get a conversation of their own.
     """
 
     enabled: bool = False
@@ -1838,15 +1884,6 @@ CHANNEL_SECRET_CANDIDATES: dict[str, tuple[tuple[str, str], ...]] = {
 }
 
 
-class BoardFederationConfig(BaseModel):
-    """Board backend federation (``board-backend/README.md``); keys live in the vault."""
-
-    enabled: bool = False
-    backend_url: str = ""  # e.g. "https://board.example.com"
-    sync_interval_s: int = 60
-    display_name: str = ""  # empty → user_data_dir owner
-
-
 class BoardBioConfig(BaseModel):
     """Profile generator knobs. No model default on purpose: ``board/bio_brain.py`` picks one."""
 
@@ -1861,7 +1898,6 @@ class BoardBioConfig(BaseModel):
 class BoardConfig(BaseModel):
     """Container for all board subsystems."""
 
-    federation: BoardFederationConfig = Field(default_factory=BoardFederationConfig)
     bio: BoardBioConfig = Field(default_factory=BoardBioConfig)
 
 
@@ -1897,8 +1933,7 @@ class ScreenContextConfig(BaseModel):
     #: Seconds an unconsumed capture stays in memory (also dropped on first use).
     ttl_s: float = 120.0
 
-    #: Seconds the deck previews the last picture (separate in-memory copy,
-    #: ``screen_context/last_frame.py``; served by ``GET /api/deck/frame``). 0 = off.
+    #: Seconds the Appshots page and card keep a picture in memory (``appshot/store.py``). 0 = off.
     deck_preview_s: float = 120.0
 
     #: OCR for windows with no accessibility text; needs a local OCR engine (base install stays
@@ -1929,6 +1964,8 @@ class AppshotConfig(BaseModel):
     recording_fps: Literal[30, 60, 120] = 60
     recording_bitrate_mbps: int = Field(default=12, ge=1, le=100, strict=True)
     recording_system_audio: bool = False
+    #: The app's own microphone ([audio].input_device), mixed into the recording.
+    recording_microphone: bool = True
 
     #: ``auto``: the running voice call, else the next message; ``message``; ``voice``.
     target: Literal["auto", "message", "voice"] = "auto"
@@ -2076,68 +2113,6 @@ class LatencyConfig(BaseModel):
     enabled: bool = True
     log_jsonl: bool = False
     log_path: str = "state/latency_log.jsonl"
-
-
-class ReviewRubricConfig(BaseModel):
-    """A review rubric: the criteria the reviewer works through for a task class."""
-
-    items: list[str] = Field(default_factory=list, min_length=1)
-
-
-def _default_rubrics() -> dict[str, ReviewRubricConfig]:
-    """Default rubrics from plan §6.4."""
-    return {
-        "default": ReviewRubricConfig(
-            items=[
-                "task_completion",
-                "tool_output_fidelity",
-                "completeness",
-                "voice_friendliness",
-                "tool_use_efficiency",
-            ]
-        ),
-        "code_generation": ReviewRubricConfig(
-            items=[
-                "task_completion",
-                "no_stub_code",
-                "tests_pass_locally",
-                "no_secret_leakage",
-                "voice_friendliness",
-            ]
-        ),
-        "skill_authoring": ReviewRubricConfig(
-            items=[
-                "frontmatter_valid",
-                "trigger_keywords_unique",
-                "instructions_actionable",
-                "no_malicious_bash",
-            ]
-        ),
-        "research": ReviewRubricConfig(
-            items=[
-                "task_completion",
-                "factual_accuracy",
-                "source_citation",
-                "voice_friendliness",
-            ]
-        ),
-    }
-
-
-class ReviewConfig(BaseModel):
-    """``[review]`` quality-gate config. Not self-mod-writable (plan §AD-1): sets cost/latency."""
-
-    enabled: bool = True
-    max_iterations: int = Field(default=3, ge=1, le=5)
-    hard_ceiling: int = Field(default=5, ge=1, le=5)
-    worker_model: str = "sonnet"
-    reviewer_model: str = "opus"
-    reviewer_provider: str = "claude-subscription"
-    output_dir: str = "data/review/runs"
-    audit_log: str = "data/review.log"
-    gc_after_days: int = Field(default=30, ge=1)
-    default_rubric: str = "default"
-    rubrics: dict[str, ReviewRubricConfig] = Field(default_factory=_default_rubrics)
 
 
 class WikiIntegrationConfig(BaseModel):
@@ -2588,6 +2563,11 @@ class TeamProxyConfig(BaseModel):
     local_providers: list[str] = Field(default_factory=list)
     model_config = {"extra": "allow"}
 
+    @field_validator("url")
+    @classmethod
+    def _token_from_the_store_alone(cls, value: str | None) -> str | None:
+        return value and _without_login(value)
+
 
 class Phase6SafetyConfig(BaseModel):
     """``[phase6.safety]``: mission-worker safety knobs (ADR-0031). ``extra="allow"`` (AP-16)."""
@@ -2939,8 +2919,6 @@ class JarvisConfig(BaseModel):
     # Low-latency local-action gate. Hidden tools only; never exposed in the
     # router LLM schema.
     local_action: LocalActionConfig = Field(default_factory=LocalActionConfig)
-    # Phase 8.4 — review pipeline configuration.
-    review: ReviewConfig = Field(default_factory=ReviewConfig)
     # Phase 6 — mission subsystem ([phase6.safety] typed; rest raw, AP-16).
     phase6: Phase6Config = Field(default_factory=Phase6Config)
     # [missions] — paid API fallback switch for missions (capacity policy).
@@ -2977,6 +2955,8 @@ class JarvisConfig(BaseModel):
 #: ``load_config`` runs from many sites, some on the event loop; re-parsing a
 #: large TOML there can stall the loop for seconds when GC pressure is high.
 _TOML_CACHE: dict[Path, tuple[tuple[int, int], dict[str, Any]]] = {}
+_CONFIG_CACHE: dict[Any, tuple[Path | None, tuple[int, int] | None, JarvisConfig]] = {}
+_DOTENV_CACHE: dict[Path, tuple[tuple[int, int] | None, dict[str, str]]] = {}
 _TOML_CACHE_LOCK = threading.Lock()
 
 
@@ -2992,8 +2972,11 @@ def _copy_toml_data(value: Any) -> Any:
 def clear_config_cache() -> None:
     """Forget everything derived from the config file, including the route cache."""
     with _TOML_CACHE_LOCK:
-        _TOML_CACHE.clear()
-        _ENDPOINT_ROUTE_CACHE.clear()
+        for cache in (_TOML_CACHE, _CONFIG_CACHE, _DOTENV_CACHE, _ENDPOINT_ROUTE_CACHE):
+            cache.clear()
+    credential_file.clear_cache()
+    with _SECRET_REVISION_LOCK:
+        pass  # secret cache replaced by credential_file cache
 
 
 def _load_toml(path: Path) -> dict[str, Any]:
@@ -3467,8 +3450,9 @@ def add_secret_change_listener(listener: Any) -> None:
             _SECRET_CHANGE_LISTENERS.append(listener)
 
 
-def _mark_secret_changed(key: str) -> None:
+def _mark_secret_changed(key: str, value: str | None = None) -> None:
     global _SECRET_GENERATION
+    hold_secret(key, value)  # masked in every log from now on, the old value for ten minutes
     with _SECRET_REVISION_LOCK:
         _SECRET_REVISIONS[key] = _SECRET_REVISIONS.get(key, 0) + 1
         _SECRET_GENERATION += 1
@@ -3478,23 +3462,19 @@ def _mark_secret_changed(key: str) -> None:
             listener(key)
         except Exception:  # noqa: BLE001 — the credential IS saved; a follower failing must not undo that
             logging.getLogger(__name__).warning(
-                "secret-change listener %r failed for slot %s",
+                "secret-change listener %r failed",
                 getattr(listener, "__qualname__", listener),
-                key,
                 exc_info=True,
             )
 
 
-# Serializes _FileCredStore load-mutate-save across in-process writers; there
-# is no cross-process lock.
 _FILE_CRED_STORE_LOCK = threading.Lock()
-
-
-class _FileCredStore:
-    """Minimal 0600 JSON credential store keyed by ``(service, username)``."""
+class _FileCredStore(credential_file.CredentialFile):
+    """The credential file at ``path``, by default the one in the writable data folder."""
 
     def __init__(self, path: Path | None = None) -> None:
         self._explicit = path
+        super().__init__(self._file)
 
     def _file(self) -> Path:
         p = (
@@ -3901,8 +3881,8 @@ def get_secret(key: str, env_fallback: str | None = None) -> str | None:
     # beats only the stale OS copy.
     if platform_val and not file_val:
         return platform_val
-
-    if env_fallback and (val := os.environ.get(env_fallback)):
+    # A variable filled from a file often ends in its line break, which no key has.
+    if env_fallback and (val := os.environ.get(env_fallback, "").strip()):
         return val
 
     # Development fallback: .env file; the DODAIOS_ spelling wins over JARVIS_.
@@ -4203,13 +4183,15 @@ def _endpoint_route_from_mapping(
     url = team_map.get("url")
     local = team_map.get("local_providers") or ()
     if team_map.get("enabled") and url and provider_id not in local:
-        return _EndpointRoute(base_url=f"{str(url).rstrip('/')}/p/{provider_id}", via_proxy=True)
+        proxy = _without_login(str(url)).rstrip("/")
+        return _EndpointRoute(base_url=f"{proxy}/p/{provider_id}", via_proxy=True)
     brain = data.get("brain")
     providers = brain.get("providers") if isinstance(brain, dict) else None
     prov = providers.get(provider_id) if isinstance(providers, dict) else None
     override = prov.get("base_url") if isinstance(prov, dict) else None
     return _EndpointRoute(
-        base_url=override or vendor_default_base_url, via_proxy=False
+        base_url=_without_login(str(override or ""), provider_id) or vendor_default_base_url,
+        via_proxy=False,
     )
 
 
@@ -4218,14 +4200,9 @@ def _cached_endpoint_route(
     vendor_default_base_url: str | None,
 ) -> _EndpointRoute:
     """The routing decision, keyed on the config file identity (``clear_config_cache`` drops it)."""
-    identity: tuple[int, int] | None = None
     path = resolve_config_path()
-    try:
-        info = path.stat()
-        identity = (info.st_mtime_ns, info.st_size)
-    except OSError:
-        identity = None
-
+    st = path.stat() if path.exists() else None
+    identity = (st.st_mtime_ns, st.st_size) if st else None
     key = (identity, provider_id, vendor_default_base_url)
     if identity is not None:
         cached = _ENDPOINT_ROUTE_CACHE.get(key)
@@ -4317,28 +4294,28 @@ def set_secret(key: str, value: str) -> bool:
                     except Exception:  # noqa: BLE001
                         return False
         _refresh_legacy_copies(key, value)
-        _mark_secret_changed(key)
+        _mark_secret_changed(key, value)
+        note_saved_name(_resolve_writable_data_dir(), key)
         return True
     except Exception as exc:  # noqa: BLE001
-        # A reachable-but-unusable OS keyring (e.g. a locked Linux Secret Service)
-        # raises even though _ensure_keyring_backend saw a viable backend. Degrade
-        # to the 0600 file store and retry once, so in-app key save never 500s and
-        # the credential actually persists (recoverable in-app, AGENTS.md).
+        # A reachable-but-unusable OS keyring (e.g. a locked Linux Secret Service):
+        # degrade to the 0600 file store once, so a key saved in the app persists.
         if _install_file_cred_backend(f"keyring write failed: {type(exc).__name__}"):
             try:
                 import keyring
 
                 keyring.set_password(KEYRING_SERVICE, key, value)
                 _refresh_legacy_copies(key, value)
-                _mark_secret_changed(key)
+                _mark_secret_changed(key, value)
+                note_saved_name(_resolve_writable_data_dir(), key)
                 return True
             except Exception:  # noqa: BLE001
                 return False
         return False
 
 
-def _delete_secret_in(service: str, key: str) -> tuple[bool, bool]:
-    """Delete ``key`` under one service: ``(nothing is left there, a store confirmed it)``."""
+def _delete_slot_in(service: str, key: str) -> tuple[bool, bool, Path | str | None]:
+    """Delete ``key`` under one service: ``(nothing is left, a store said so, one in the way)``."""
     # Keep the newer file copy when deletion from the retained platform store fails.
     retained_backend = _PLATFORM_KEYRING_BACKEND
     if _FILE_BACKEND_ACTIVE and _is_platform_keyring_backend(retained_backend):
@@ -4350,9 +4327,9 @@ def _delete_secret_in(service: str, key: str) -> tuple[bool, bool]:
             except PasswordDeleteError:
                 pass
             if retained_backend.get_password(service, key) is not None:  # type: ignore[union-attr]
-                return False, False
+                return False, False, credential_file.OS_STORE
         except Exception:  # noqa: BLE001
-            return False, False
+            return False, False, credential_file.OS_STORE
 
     keyring_ok = False
     try:
@@ -4361,11 +4338,11 @@ def _delete_secret_in(service: str, key: str) -> tuple[bool, bool]:
 
         try:
             keyring.delete_password(service, key)
-        except PasswordDeleteError:
+        except (PasswordDeleteError, credential_file.UnreadableCredentialFile):
             # Every backend we rely on raises this specifically when the
             # entry is already absent (e.g. the Windows Credential Manager
-            # backend; the file-fallback backend's delete is idempotent and
-            # never raises at all) — "nothing to delete" is itself a success.
+            # backend) — "nothing to delete" is itself a success. The file
+            # fallback raises only for a file it cannot read, reported below.
             pass
         # Some backends report success without deleting; read back to confirm.
         keyring_ok = keyring.get_password(service, key) is None
@@ -4381,17 +4358,26 @@ def _delete_secret_in(service: str, key: str) -> tuple[bool, bool]:
     if not keyring_ok and not _FILE_BACKEND_ACTIVE:
         # The fallback is authoritative when both copies exist; keep it until the
         # platform deletion is confirmed, or the stale credential resurfaces.
-        return False, False
+        return False, False, credential_file.OS_STORE
 
-    file_ok = False
-    try:
-        store = _FileCredStore()
-        if store.get(service, key) is not None:
-            store.delete(service, key)
-        file_ok = store.get(service, key) is None
-    except Exception:  # noqa: BLE001, S110
-        pass
-    return keyring_ok and file_ok, keyring_ok or file_ok
+    file_ok, in_the_way = credential_file.delete_entry(_file_cred_stores(), service, key)
+    return keyring_ok and file_ok, keyring_ok or file_ok, in_the_way
+
+
+def _file_cred_stores() -> list[_FileCredStore]:
+    """The file store, the one it left while that folder was not writable, their kept copies."""
+    stores = [_FileCredStore()]
+    left = DATA_DIR / "credentials.json"
+    # A file this account cannot read there is another one's, and no key Dodaios could use.
+    if not os.environ.get("JARVIS_DATA_DIR", "").strip() and os.access(left, os.R_OK):
+        stores.append(_FileCredStore(left))
+    return stores + [_FileCredStore(kept) for store in stores for kept in store.kept_aside()]
+
+
+def unreadable_credential_file() -> Path | None:
+    """A credential file nobody can read, or one that cannot change and kept a deleted key."""
+    services = (KEYRING_SERVICE, *LEGACY_KEYRING_SERVICES)
+    return credential_file.leftover(_file_cred_stores(), services)
 
 
 def delete_secret(key: str, *, env_fallback: str | None = None) -> bool:
@@ -4399,12 +4385,16 @@ def delete_secret(key: str, *, env_fallback: str | None = None) -> bool:
     from dodaios.core.secret_environment import delete_secret_environment
 
     _ensure_keyring_backend()
-    results = [_delete_secret_in(svc, key) for svc in (KEYRING_SERVICE, *LEGACY_KEYRING_SERVICES)]
-    gone = all(absent for absent, _ in results)
-    gone = gone and delete_secret_environment(key, PROJECT_ROOT / ".env", env_fallback)
-    if any(confirmed for _absent, confirmed in results):
+    results = [_delete_slot_in(svc, key) for svc in (KEYRING_SERVICE, *LEGACY_KEYRING_SERVICES)]
+    gone = all(absent for absent, *_ in results)
+    # First a store that still has the key in use, then one that may hold a copy.
+    results.sort(key=lambda result: result[0])
+    in_the_way = next((store for _absent, _confirmed, store in results if store), None)
+    if gone and not delete_secret_environment(key, PROJECT_ROOT / ".env", env_fallback):
+        gone, in_the_way = False, PROJECT_ROOT / ".env"
+    if any(confirmed for _absent, confirmed, _store in results):
         _mark_secret_changed(key)
-    return gone
+    return credential_file.deletion_verified(key, gone, in_the_way)
 
 
 # ----------------------------------------------------------------------

@@ -649,6 +649,20 @@ _REFUSED_CHAT_SUFFIXES = frozenset(
         ".out",
         ".csh",
         ".fish",
+        ".appinstaller",
+        ".appcontent-ms",
+        ".grp",
+        ".hlp",
+        ".mpkg",
+        ".msu",
+        ".potm",
+        ".ppkg",
+        ".ppsm",
+        ".shb",
+        ".shs",
+        ".sldm",
+        ".xlsb",
+        ".xltm",
     }
 )
 
@@ -673,7 +687,9 @@ def is_program_like(path: Path) -> bool:
     raw = str(path)
     if raw.startswith(("\\\\", "//")):
         return True
-    suffix = path.suffix.lower()
+    # As Windows reads a name: ``.bat`` is a batch file, and so is ``a.bat. ``.
+    _, dot, ending = path.name.rstrip(". ").rpartition(".")
+    suffix = f"{dot}{ending}".lower() if dot else ""
     if suffix in _REFUSED_CHAT_SUFFIXES or suffix in {".app", ".pkg"}:
         return True
     try:

@@ -12,7 +12,8 @@ command locally before landing work::
     python scripts/ci/run_gates.py --only agents-md,privacy
 
 ``--pr`` adds the gates that judge a diff against its merge base (no new
-German, unrelated history). ``--base`` feeds the diff-scoped privacy scan.
+German, documentation that follows the code, unrelated history). ``--base``
+feeds the diff-scoped privacy scan.
 """
 
 from __future__ import annotations
@@ -58,12 +59,14 @@ def _gates(base: str) -> list[Gate]:
         Gate("dead-config-switches", ((PY, ci + "check_config_switches_wired.py"),)),
         Gate("silent-exceptions", ((PY, ci + "check_silent_exception_handlers.py"),)),
         Gate("async-routes", ((PY, ci + "check_async_routes.py"),)),
+        Gate("git-calls", ((PY, ci + "check_git_calls.py"),)),
         Gate("file-size", ((PY, ci + "check_file_size.py"),)),
         Gate("function-size", ((PY, ci + "check_function_size.py"),)),
         Gate("broad-except", ((PY, ci + "check_broad_except.py"),)),
         Gate("type-ignore", ((PY, ci + "check_type_ignore.py"),)),
         Gate("source-text-tests", ((PY, ci + "check_source_text_tests.py"),)),
         Gate("frontend-escapes", ((PY, ci + "check_frontend_escapes.py"),)),
+        Gate("ui-state", ((PY, ci + "check_ui_state.py"),)),
         Gate("duplicates", ((PY, ci + "check_duplicates.py"),)),
         Gate("layers", ((PY, ci + "check_layers.py"),)),
         Gate("package-interfaces", ((PY, ci + "check_package_interfaces.py"),)),
@@ -86,6 +89,12 @@ def _gates(base: str) -> list[Gate]:
             ((PY, ci + "folio_mutation_check.py", *(("--base", base) if base else ())),),
         ),
         Gate("no-new-german", ((PY, ci + "check_no_new_german.py", base),), pr_only=True),
+        Gate(
+            "docs-follow-code",
+            ((PY, ci + "check_docs_follow_code.py", "--base", base),),
+            pr_only=True,
+            needs_base=True,
+        ),
         Gate(
             "history",
             (("git", "merge-base", base, "HEAD"),),

@@ -478,6 +478,9 @@ async def _run_call(pipe: Any) -> str:  # noqa: C901 - one call's whole life, ke
                 return pl.HANGUP_HOTKEY
             if voice_stop in done:
                 hung_up = True
+                from dodaios.harness.computer_use_context import cancel_active_cu
+
+                cancel_active_cu("voice_hangup")  # like every other way to hang up
                 return HANGUP_VOICE_PATTERN
             # Without a microphone the call would go on in silence.
             await report("audio_unavailable")

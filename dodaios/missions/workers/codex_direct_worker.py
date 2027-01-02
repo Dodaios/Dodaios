@@ -46,6 +46,8 @@ from contextlib import suppress
 from pathlib import Path
 from typing import Any, ClassVar, Literal
 
+from dodaios.core.redact import redact_bytes
+
 from .capabilities import WorkerCapabilityInventory
 from .process_utils import create_worker_subprocess, resolve_node_executable
 from .stream_consumer import (
@@ -753,7 +755,7 @@ class CodexDirectWorker:
                 # forensics file is complete up to the very last line no
                 # matter how this coroutine ends.
                 with stdout_log.open("ab") as stream_fh:
-                    stream_fh.write(raw)
+                    stream_fh.write(redact_bytes(raw, labels=False))
             except OSError as exc:
                 logger.warning(
                     "CodexDirectWorker: stream.jsonl append failed: %s",
@@ -859,7 +861,7 @@ class CodexDirectWorker:
             stderr_bytes = stderr_bytes + joiner + timeout_message.encode("utf-8")
         if stderr_bytes:
             try:
-                stderr_log.write_bytes(stderr_bytes)
+                stderr_log.write_bytes(redact_bytes(stderr_bytes))
             except OSError as exc:
                 logger.warning("CodexDirectWorker: stderr.log write failed: %s", exc)
 

@@ -71,6 +71,8 @@ class Deferred:
     args: dict[str, Any]
     summary: str
     option_kinds: frozenset[str] | None = None
+    #: A switch of the chat to Bypass answers it, as it does the chat's other open cards.
+    bypass_answers: bool = False
 
 
 class DeferredApprovals:
@@ -79,7 +81,8 @@ class DeferredApprovals:
     def __init__(self, service: Any) -> None:
         self._service = service
         self._deferred: dict[str, Deferred] = {}
-        #: ``(session_id, call_key) -> expires monotonic``
+        #: ``(session_id, call_key) -> expires at``, on the wall clock: the monotonic
+        #: one stands still while the computer sleeps.
         self._grants: dict[tuple[str, str], float] = {}
         self._tasks: set[asyncio.Task[None]] = set()
 
@@ -116,11 +119,11 @@ class DeferredApprovals:
 
     def grant_once(self, session_id: str, name: str, args: dict[str, Any]) -> None:
         """Record a one-shot grant for an already-confirmed outbound draft call."""
-        self._grants[(session_id, call_key(name, args))] = time.monotonic() + GRANT_TTL_S
+        self._grants[(session_id, call_key(name, args))] = time.time() + GRANT_TTL_S
 
     def take_grant(self, session_id: str, name: str, args: dict[str, Any]) -> bool:
         """Whether this exact call was approved on a card that had been set aside."""
-        now = time.monotonic()
+        now = time.time()
         self._grants = {k: v for k, v in self._grants.items() if v > now}
         return self._grants.pop((session_id, call_key(name, args)), None) is not None
 
@@ -168,7 +171,7 @@ class DeferredApprovals:
             if not approved:
                 return
             self._grants[(item.session_id, call_key(item.name, new_args))] = (
-                time.monotonic() + GRANT_TTL_S
+                time.time() + GRANT_TTL_S
             )
             await self._continue(item, new_args, changed)
         except Exception:  # noqa: BLE001 — the card is answered; the failure is logged
@@ -179,6 +182,8 @@ class DeferredApprovals:
         self, item: Deferred, args: dict[str, Any], changed: dict[str, dict[str, str]]
     ) -> None:
         """Start the turn that runs the approved call once the chat has room for it."""
+        from dodaios.safety.bypass import asks_first
+
         from .approval_preview import edits_note
         from .send_queue import has_waiting
         from .service import NoSuchSession, SessionBusy
@@ -193,12 +198,15 @@ class DeferredApprovals:
             f"{body}\n{note}]"
         )
         label = item.summary or item.name
+        # The yes is to this call; whatever else that turn does asks as the first one did.
+        order = await asyncio.to_thread(svc.turn_order, item.session_id, item.turn_id)
         while True:
             if not svc.is_running(item.session_id) and not has_waiting(svc, item.session_id):
                 try:
-                    await svc.send(
-                        item.session_id, prompt, display_text=label, background_result=True
-                    )
+                    with asks_first(order):
+                        await svc.send(
+                            item.session_id, prompt, display_text=label, background_result=True
+                        )
                 except SessionBusy:
                     pass  # another turn took the seat first; try again shortly
                 except NoSuchSession:  # the chat was deleted: nothing left to continue

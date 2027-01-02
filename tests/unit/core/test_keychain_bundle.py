@@ -16,7 +16,7 @@ import os
 import sys
 
 import pytest
-from keyring.errors import PasswordDeleteError
+from keyring.errors import PasswordDeleteError, PasswordSetError
 
 from dodaios.core.keychain_bundle import (
     VAULT_ACCOUNT,
@@ -476,6 +476,28 @@ def test_mutations_refresh_from_store_so_concurrent_writes_survive(
         "the second writer must refresh-load before mutating, not overwrite "
         "the vault with its stale process-local snapshot"
     )
+
+
+def test_what_the_store_refused_is_not_read_back_as_stored() -> None:
+    """Whoever saves a key asks for it again to know that it is there."""
+
+    class Refuses(FakeInnerBackend):
+        def set_password(self, service: str, key: str, value: str) -> None:
+            raise PasswordSetError("refused")
+
+    cli, inner = FakeSecurityCli(), Refuses()
+    cli.items[(SERVICE, VAULT_ACCOUNT)] = _b64({"key": "old"})
+    backend = DarwinBundleKeyringBackend(inner, cli=cli)  # type: ignore[arg-type]
+    cli.fail_writes = True
+    with pytest.raises(PasswordSetError):
+        backend.set_password(SERVICE, "key", "new")
+    assert backend.get_password(SERVICE, "key") == "old"
+    with pytest.raises(PasswordSetError):
+        backend.delete_password(SERVICE, "key")
+    assert backend.get_password(SERVICE, "key") == "old"
+    cli.fail_writes = False
+    backend.set_password(SERVICE, "key", "new")
+    assert backend.get_password(SERVICE, "key") == "new"
 
 
 def test_ensure_keyring_backend_wires_the_cli_store_on_darwin(

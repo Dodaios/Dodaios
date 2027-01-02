@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import asyncio
 import importlib.util
+import os
 import re
 from dataclasses import replace
 from pathlib import Path
@@ -28,6 +29,7 @@ from pydantic import BaseModel, Field
 
 from dodaios.core.admin_password import check_admin_pass
 from dodaios.core.paths import user_skills_dir
+from dodaios.core.route_safety import ASSISTANT_CALL_HEADER
 from dodaios.core.swr_cache import SwrCache
 from dodaios.core.uploads import UploadRejected, stage_upload
 from dodaios.skills.builtin import BUILTIN_SKILL_NAMES
@@ -37,12 +39,13 @@ from dodaios.skills.origin import RECEIPT_NAME, read_origin
 from dodaios.skills.schema import RESOURCE_KINDS, Skill, SkillLifecycleState
 from dodaios.ui.web.error_text import internal_error
 from dodaios.ui.web.upload_intake import (
+    UploadRoute,
     read_upload_entries,
     upload_http_error,
     upload_limits,
 )
 
-router = APIRouter(prefix="/api/skills", tags=["skills"])
+router = APIRouter(prefix="/api/skills", tags=["skills"], route_class=UploadRoute)
 
 
 def _require_optional_module(module: str, feature: str) -> None:
@@ -404,13 +407,16 @@ async def create_skill(body: SkillCreateBody, request: Request) -> dict[str, Any
     """Creates a new user skill and returns the full detail representation.
 
     Collisions (name == built-in or name == an existing skill) are rejected
-    with 409. A slug violation or invalid frontmatter → 400.
+    with 409. A slug violation or invalid frontmatter → 400. What the person
+    writes in the app's own form is usable at once; from any other caller it is
+    an agent's skill: gated, and a draft until the person switches it on.
     """
     from dodaios.skills.authoring import (
         SkillAuthoringError,
         SkillAuthoringService,
         SkillCreateRequest,
     )
+    from dodaios.ui.web.control_auth import person_at_window
 
     reg = _require_registry(request)
     bus = getattr(request.app.state, "bus", None)
@@ -428,6 +434,7 @@ async def create_skill(body: SkillCreateBody, request: Request) -> dict[str, Any
         source_url=body.source_url,
         docs_url=body.docs_url,
         author=body.author,
+        state=None if person_at_window(request) else "draft",
     )
     try:
         created = await service.create(req)
@@ -662,7 +669,19 @@ def _safe_import_target(name: str) -> Path:
             status_code=400,
             detail=f"Skill name {name!r} resolves outside the skills directory.",
         )
+    if os.path.lexists(target / "SKILL.md"):
+        # The registry is keyed by the name a skill gives itself; the folder
+        # is a second name. A file that is already there is never replaced.
+        raise HTTPException(
+            status_code=409,
+            detail=f"A skill folder named '{name}' already exists.",
+        )
     return target
+
+
+def _takes_builtin_name(name: str) -> bool:
+    """Also in another case: on Windows and macOS that is the built-in's folder."""
+    return name.casefold() in {builtin.casefold() for builtin in BUILTIN_SKILL_NAMES}
 
 
 def _extract_import_url(value: str) -> str:
@@ -733,7 +752,7 @@ async def import_skill(body: SkillImportBody, request: Request) -> dict[str, Any
         raise HTTPException(status_code=400, detail=str(exc)) from exc
 
     name = parsed.name
-    if name in BUILTIN_SKILL_NAMES:
+    if _takes_builtin_name(name):
         raise HTTPException(
             status_code=409,
             detail=f"'{name}' is a built-in skill name and cannot be imported.",
@@ -750,13 +769,6 @@ async def import_skill(body: SkillImportBody, request: Request) -> dict[str, Any
 
     target_dir = _safe_import_target(name)
     target_file = target_dir / "SKILL.md"
-    if target_file.exists():
-        # The registry is keyed by the name a skill gives itself; the folder
-        # is a second name. A file that is already there is never replaced.
-        raise HTTPException(
-            status_code=409,
-            detail=f"A skill folder named '{name}' already exists.",
-        )
     target_dir.mkdir(parents=True, exist_ok=True)
     tmp_file = target_file.with_suffix(".md.tmp")
     try:
@@ -770,11 +782,13 @@ async def import_skill(body: SkillImportBody, request: Request) -> dict[str, Any
         ) from exc
 
     installed = parse_skill(target_file)
-    reg._skills[name] = installed  # type: ignore[attr-defined]
+    reg.put(installed, name)
     return _skill_to_detail(installed)
 
 
-def _import_skill_folder(path_str: str, reg: Any) -> tuple[str, list[str]]:
+def _import_skill_folder(
+    path_str: str, reg: Any, *, by_assistant: bool = False
+) -> tuple[str, list[str]]:
     """Sync body of the local import: validate, lint, copy. Raises HTTPException.
 
     Runs in a worker thread (``asyncio.to_thread``) — every step here is
@@ -812,7 +826,7 @@ def _import_skill_folder(path_str: str, reg: Any) -> tuple[str, list[str]]:
         )
 
     name = parsed.name
-    if name in BUILTIN_SKILL_NAMES:
+    if _takes_builtin_name(name):
         raise HTTPException(
             status_code=409,
             detail=f"'{name}' is a built-in skill name and cannot be imported.",
@@ -832,12 +846,10 @@ def _import_skill_folder(path_str: str, reg: Any) -> tuple[str, list[str]]:
         lint_findings = list(safe_lint_skill_body(parsed.body))
     except Exception:  # noqa: BLE001 — a missing lint module must not block import
         lint_findings = []
-    if lint_findings:
-        from dodaios.skills.registry import _rewrite_state_in_frontmatter
+    if lint_findings or by_assistant:
+        from dodaios.skills.registry import as_draft
 
-        content = _rewrite_state_in_frontmatter(
-            content, SkillLifecycleState.DRAFT.value
-        )
+        content = as_draft(content)
 
     target_dir = _safe_import_target(name)
     try:
@@ -873,12 +885,16 @@ async def import_skill_from_path(
     VALIDATED, the loader's normal rule) — EXCEPT when the safety lint that
     guards draft promotion finds disallowed calls in the body; then the copy
     is stamped DRAFT and the findings are returned, so review stays a human
-    act exactly where it has teeth. Bundle folders (references/, scripts/,
+    act exactly where it has teeth. A folder the assistant names was not chosen
+    by the person: it lands as a DRAFT too. Bundle folders (references/, scripts/,
     assets/, agents/) are copied along.
     """
     reg = _require_registry(request)
     name, lint_findings = await asyncio.to_thread(
-        _import_skill_folder, body.path, reg
+        _import_skill_folder,
+        body.path,
+        reg,
+        by_assistant=ASSISTANT_CALL_HEADER in request.headers,
     )
 
     # A real reload (not a dict insert): bumps the registry generation so the
@@ -888,7 +904,7 @@ async def import_skill_from_path(
         await reg.reload()
     except Exception:  # noqa: BLE001 — fall back to the minimal insert
         installed = parse_skill(user_skills_dir() / name / "SKILL.md")
-        reg._skills[name] = installed  # type: ignore[attr-defined]
+        reg.put(installed, name)
 
     detail = _skill_to_detail(reg.get(name))
     detail["lint_findings"] = lint_findings
@@ -973,7 +989,7 @@ def _describe_staged_skill(folder: Path, reg: Any) -> dict[str, Any]:
         }
 
     name = parsed.name
-    if name in BUILTIN_SKILL_NAMES:
+    if _takes_builtin_name(name):
         problems.append(f"'{name}' is a built-in skill name and cannot be imported.")
     else:
         try:
@@ -982,11 +998,11 @@ def _describe_staged_skill(folder: Path, reg: Any) -> dict[str, Any]:
             pass
         else:
             problems.append(f"Skill '{name}' already exists.")
-    if not _IMPORT_NAME_RE.match(name or ""):
-        problems.append(
-            f"Skill name {name!r} is not a valid slug "
-            "(letters, digits, '-', '_'; max 64 chars)."
-        )
+    if not problems:
+        try:
+            _safe_import_target(name)
+        except HTTPException as exc:  # the refusal is one of the problems the preview lists
+            problems.append(str(exc.detail))
 
     lint_findings: list[str] = []
     try:
@@ -1101,7 +1117,7 @@ async def upload_skill(
         await reg.reload()
     except Exception:  # noqa: BLE001 — fall back to the minimal insert
         installed = parse_skill(user_skills_dir() / name / "SKILL.md")
-        reg._skills[name] = installed  # type: ignore[attr-defined]
+        reg.put(installed, name)
 
     detail = _skill_to_detail(reg.get(name))
     detail["lint_findings"] = lint_findings
@@ -1453,7 +1469,7 @@ def _delete_user_skill(reg: Any, name: str) -> None:
 
 # NB: registered BEFORE ``/{name}`` so a ``POST /bulk-delete`` is never captured
 # by a path-param route that would treat "bulk-delete" as a skill name.
-@router.post("/bulk-delete")
+@router.post("/bulk-delete", openapi_extra={"x-jarvis-dangerous": True})
 def bulk_delete_skills(
     body: SkillBulkDeleteBody, request: Request
 ) -> dict[str, Any]:
@@ -1517,8 +1533,25 @@ def update_skill(
     # half-written intermediate state.
     target: Path = skill.path
     tmp = target.with_suffix(target.suffix + ".tmp")
+    content = body.content
+    if skill.state == SkillLifecycleState.DRAFT:
+        # Saving is not switching on: that goes through the safety lint (``promote``).
+        # A file that was only unreadable comes back on once it reads and passes.
+        from dodaios.skills.registry import as_draft, lint_skill_text, was_on
+
+        broken = bool(skill.error) or skill.frontmatter is None
+        if not (broken and was_on(target)) or lint_skill_text(content):
+            content = as_draft(content)
     try:
-        tmp.write_text(body.content, encoding="utf-8")
+        tmp.write_text(content, encoding="utf-8")
+        # The name in the text is what the registry files the skill under: one
+        # that is taken would put this text in the other skill's place.
+        claimed = parse_skill(tmp).name
+        if claimed != name and (_takes_builtin_name(claimed) or claimed in reg._skills):
+            tmp.unlink()
+            raise HTTPException(
+                status_code=409, detail=f"Another skill is already called '{claimed}'."
+            )
         tmp.replace(target)
     except OSError as exc:
         raise HTTPException(
@@ -1527,22 +1560,32 @@ def update_skill(
 
     # Re-parse immediately + replace in the registry, so the response shows the
     # new state (the watchdog hot-reload does the same afterward, but async).
-    updated = parse_skill(target)
-    reg._skills[name] = updated  # type: ignore[attr-defined]
+    # The person's saved on/off choice stands, as after a reload.
+    updated = reg._apply_state_overrides([parse_skill(target)])[0]
+    reg.put(updated, name)
     return _skill_to_detail(updated)
 
 
-@router.post("/{name}/enable")
+@router.post(
+    "/{name}/enable",
+    summary="Turn a skill on",
+    # Not an app action (``app_actions.catalog``): the command asks outside Bypass.
+    openapi_extra={
+        "x-jarvis-exclude": True,
+        "x-jarvis-instead": "skill-enable: it asks the person where your chat asks. Without that "
+        "tool, tell the person to turn it on under Skills.",
+    },
+)
 def enable_skill(name: str, request: Request) -> dict[str, Any]:
     return _flip_state(request, name, SkillLifecycleState.ACTIVE)
 
 
-@router.post("/{name}/disable")
+@router.post("/{name}/disable", summary="Turn a skill off")
 def disable_skill(name: str, request: Request) -> dict[str, Any]:
     return _flip_state(request, name, SkillLifecycleState.DISABLED)
 
 
-@router.post("/reload")
+@router.post("/reload", summary="Read the skill files again")
 async def reload_registry(request: Request) -> dict[str, Any]:
     reg = _require_registry(request)
     await reg.reload()
@@ -1681,7 +1724,7 @@ def _flip_state(
         return _skill_to_summary(skill)
 
     updated = replace(skill, state=new_state)
-    reg._skills[name] = updated  # type: ignore[attr-defined]
+    reg.put(updated, name)
 
     # Persist the choice to the sidecar so it survives a reload/restart — the
     # in-memory flip above is wiped by every hot-reload (that was the old bug).
@@ -1846,7 +1889,8 @@ async def search_catalog(
     }
 
 
-@router.post("/catalog/install")
+# A file from any address the caller names: asks like the marketplace install.
+@router.post("/catalog/install", openapi_extra={"x-jarvis-dangerous": True})
 async def install_from_catalog(
     body: SkillInstallBody, request: Request
 ) -> dict[str, Any]:

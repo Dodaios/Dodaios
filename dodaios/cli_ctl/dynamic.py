@@ -190,11 +190,13 @@ def build_api_group(spec: dict[str, Any], runner: Runner) -> click.Group:
     """Return a Click `api` group: one sub-group per tag, command per op.
 
     Run by the assistant's CLI tool, it leaves out every operation the app keeps
-    from the assistant (``client.kept_from_assistant`` and ``x-jarvis-exclude``),
-    so its help never offers one. The client refuses such a call anyway.
+    from the assistant (``app_actions.catalog.is_kept``), so its help never offers
+    one. The app refuses such a call anyway.
     """
-    from dodaios.cli_ctl.client import for_assistant, kept_from_assistant
+    from dodaios.app_actions.catalog import is_kept
+    from dodaios.cli_ctl.client import for_assistant
 
+    components = (spec.get("components") or {}).get("schemas") or {}
     assistant = for_assistant()
     root = click.Group("api", help="Auto-generated command per live API endpoint.")
     by_tag: dict[str, click.Group] = {}
@@ -204,7 +206,7 @@ def build_api_group(spec: dict[str, Any], runner: Runner) -> click.Group:
         for method, op in item.items():
             if method.lower() not in _HTTP_METHODS or not isinstance(op, dict):
                 continue
-            if assistant and (op.get("x-jarvis-exclude") or kept_from_assistant(path)):
+            if assistant and is_kept(method.upper(), path, op, components):
                 continue
             tag = (op.get("tags") or ["default"])[0]
             sub = by_tag.setdefault(

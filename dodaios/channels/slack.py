@@ -56,8 +56,10 @@ from dodaios.channels.base import (
     ChannelMedia,
     ChannelMessage,
     ChannelSession,
+    pairing_seconds_left,
+    sent_in_pairing_window,
 )
-from dodaios.channels.chat_text import readable_text
+from dodaios.channels.chat_text import message_text, readable_text, request_text
 from dodaios.channels.manager import (
     ChannelContext,
     ChannelStartError,
@@ -221,6 +223,7 @@ class SlackChannel:
         # instance is built (see FIRST_CONTACT_PAIRING_WINDOW_S).
         self._pairing_closes_at = time.monotonic() + FIRST_CONTACT_PAIRING_WINDOW_S
         self._pairing_closed_logged = False
+        self._pairing_opened_at = time.time()
         #: Whether the channel runs (``enabled`` and both keys accepted).
         self.active = False
         #: Whether the Socket Mode link is up right now.
@@ -261,12 +264,15 @@ class SlackChannel:
             self.active
             and not self._cfg.allowed_user_ids
             and self._cfg.pair_on_first_dm
-            and time.monotonic() <= self._pairing_closes_at
+            and self._pairing_left() >= 0
         )
 
     @property
     def pairing_seconds_left(self) -> int:
-        return max(0, int(self._pairing_closes_at - time.monotonic())) if self.pairing_open else 0
+        return max(0, int(self._pairing_left())) if self.pairing_open else 0
+
+    def _pairing_left(self) -> float:
+        return pairing_seconds_left(self._pairing_closes_at, self._pairing_opened_at)
 
     @property
     def dm_url(self) -> str:
@@ -302,15 +308,14 @@ class SlackChannel:
                 transient=False,
             )
         self._bot_token, self._app_token = bot.strip(), app.strip()
-        from dodaios.core.redact import redact_logger
-
-        # httpx logs every request at INFO; the URLs carry no key, but a
-        # Socket Mode link carries its ticket.
-        redact_logger("httpx")
-        # A logger's filter does not see its children's records: the
-        # handshake line ("> GET /link/?ticket=...") comes from the client's.
-        redact_logger("websockets")
-        redact_logger("websockets.client")
+        for what, key in (("bot token", self._bot_token), ("app-level token", self._app_token)):
+            # The HTTP library quotes a header it cannot send, key included.
+            if not (key.isascii() and key.isprintable()) or " " in key:
+                raise ChannelStartError(
+                    f"The Slack {what} has a line break, a space or another character no key "
+                    "has. Copy it again and connect Slack once more.",
+                    transient=False,
+                )
         self._stopping = False
         try:
             ws = await self._first_link()
@@ -367,6 +372,13 @@ class SlackChannel:
             # Outside the handler, so the original error is not its context.
             raise ChannelStartError(failure, transient=transient)
         self.team_id = str(me.get("team_id") or "")
+        if self._cfg.team_id and self.team_id != self._cfg.team_id:
+            # The saved owner is a member of the other workspace; here the id may be anyone's.
+            raise ChannelStartError(
+                "These Slack keys belong to another workspace than the one the app was "
+                "connected to. Connect Slack once more.",
+                transient=False,
+            )
         self.team_name = str(me.get("team") or "")
         self.team_url = str(me.get("url") or "")
         self.bot_user_id = str(me.get("user_id") or "")
@@ -591,7 +603,7 @@ class SlackChannel:
 
         paired_now = False
         if user not in self.owner_ids:
-            if not (is_dm and self._pair_first_dm(user)):
+            if not (is_dm and self._pair_first_dm(user, event.get("ts"))):
                 log.debug("Slack message dropped (not the owner, %s)", "dm" if is_dm else "mention")
                 return
             paired_now = True
@@ -614,9 +626,9 @@ class SlackChannel:
                 "slack_user_id": user,
                 "slack_thread_ts": thread_ts,
                 "slack_dm": is_dm,
-                # Only the paired owner gets here: the bridge takes this
-                # message into the lead conversation.
-                "slack_owner": True,
+                # The bridge takes the owner's messages, and only those, into
+                # the lead conversation.
+                "slack_owner": user in self.owner_ids[:1],
                 "slack_language": self.owner_language,
                 "channel_session_id": channel,
             },
@@ -624,13 +636,13 @@ class SlackChannel:
         )
         await self._deliver(channel, msg)
 
-    def _pair_first_dm(self, user: str) -> bool:
+    def _pair_first_dm(self, user: str, ts: Any) -> bool:
         """Claim an empty allowlist for the first direct message after the start."""
         if not self._cfg.pair_on_first_dm or self._cfg.allowed_user_ids:
             return False
         if not re.fullmatch(r"[UW][A-Z0-9]{2,32}", user):
             return False
-        if time.monotonic() > self._pairing_closes_at:
+        if self._pairing_left() < 0:
             if not self._pairing_closed_logged:
                 self._pairing_closed_logged = True
                 log.warning(
@@ -639,13 +651,25 @@ class SlackChannel:
                     FIRST_CONTACT_PAIRING_WINDOW_S,
                 )
             return False
-        self._cfg.allowed_user_ids.append(user)
+        try:
+            sent_at: float | None = float(ts)
+        except (TypeError, ValueError):  # no readable send time: treated as an old message
+            sent_at = None
+        if not sent_in_pairing_window(self._pairing_opened_at, sent_at):
+            log.warning(
+                "Slack first-DM pairing refused: the message was sent before this channel "
+                "started. Send the app a new message to pair."
+            )
+            return False
         try:
             from dodaios.core.config_writer import add_slack_allowed_user_id
 
-            add_slack_allowed_user_id(user)
+            if add_slack_allowed_user_id(user) is False:
+                log.warning("Slack first-DM pairing refused: the saved app has an owner")
+                return False
         except Exception as exc:  # noqa: BLE001
             log.warning("Slack first-DM pairing could not be saved: %s", exc)
+        self._cfg.allowed_user_ids.append(user)
         log.info("Slack first-DM pairing: the owner is paired")
         return True
 
@@ -769,7 +793,7 @@ class SlackChannel:
             return
         await self._post(
             channel,
-            readable_text(msg.content),
+            message_text(msg.content, msg.metadata),
             thread_ts=str(msg.metadata.get("slack_thread_ts") or ""),
         )
 
@@ -807,7 +831,7 @@ class SlackChannel:
         from dodaios.channels.telegram_approvals import callback_data
 
         # The whole command or diff, as it will run: read, not spoken.
-        cleaned = readable_text(text)
+        cleaned = request_text(text)
         if not cleaned or not self.active:
             return None
         body = _section_text(slack_escape(cleaned))
@@ -845,7 +869,7 @@ class SlackChannel:
         channel, _, ts = str(message_id or "").partition("|")
         if not channel or not ts or not self.active:
             return
-        body = _section_text(slack_escape(text))
+        body = _section_text(slack_escape(readable_text(text)))
         section = {"type": "section", "text": {"type": "mrkdwn", "text": body, "verbatim": True}}
         try:
             await self._api.call(

@@ -6,8 +6,9 @@ import asyncio
 import json
 import os
 import sqlite3
+import sys
 from pathlib import Path
-from typing import Any
+from typing import Any, BinaryIO
 
 from fastapi import (
     APIRouter,
@@ -179,6 +180,7 @@ async def attachment_file(cwd: str, reference: str) -> Any:
     included — and never SVG, which can carry script.
     """
     from fastapi.responses import FileResponse
+    from starlette.background import BackgroundTask
 
     from dodaios.agent_chat.media import MEDIA_TYPES
     from dodaios.agentic_ide import drops
@@ -188,20 +190,31 @@ async def attachment_file(cwd: str, reference: str) -> Any:
     if not folder or not relative:
         raise HTTPException(status_code=404, detail="attachment not found")
 
-    def _resolve() -> Path | None:
+    def _open() -> tuple[Path, BinaryIO] | None:
         inside = drops.within_workspace(str(Path(folder) / relative), folder)
         if inside is None:
             return None
-        target = Path(folder) / inside
-        return target if target.is_file() else None
+        target = Path(folder).resolve() / inside
+        mime = MEDIA_TYPES.get(target.suffix.lower(), "")
+        if not mime.startswith(("image/", "video/")) or mime == "image/svg+xml":
+            return None
+        try:
+            return (target, drops._open_resolved(target)) if target.is_file() else None
+        except OSError as exc:
+            _r.log.info("attachment: %s was replaced while it was opened (%s)", inside, exc)
+            return None
 
-    target = await asyncio.to_thread(_resolve)
-    mime = MEDIA_TYPES.get(target.suffix.lower(), "") if target else ""
-    if target is None or not mime.startswith(("image/", "video/")) or mime == "image/svg+xml":
+    opened = await asyncio.to_thread(_open)
+    if opened is None:
         raise HTTPException(status_code=404, detail="attachment not found")
+    target, handle = opened
     return FileResponse(
-        target,
-        media_type=mime,
+        # What is open is sent, whatever lies at the path by now. Windows keeps an open
+        # file from being replaced, and has no name for it.
+        target if sys.platform == "win32" else f"/dev/fd/{handle.fileno()}",
+        stat_result=os.fstat(handle.fileno()),
+        background=BackgroundTask(handle.close),
+        media_type=MEDIA_TYPES[target.suffix.lower()],
         content_disposition_type="inline",
         headers={"Cache-Control": "private, max-age=300", "X-Content-Type-Options": "nosniff"},
     )

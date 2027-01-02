@@ -30,7 +30,7 @@ def quiet_catalog(monkeypatch: pytest.MonkeyPatch):
 
 
 def _fake_society(
-    monkeypatch: pytest.MonkeyPatch, *, agent_id: str, runtime: str = "", killed: bool = False
+    monkeypatch: pytest.MonkeyPatch, *, agent_id: str, killed: bool = False
 ) -> list[str]:
     """A society runtime with one active agent; binding creates its chat."""
     bound: list[str] = []
@@ -63,7 +63,6 @@ def _fake_society(
             session_id=row.session_id,
             surface="society",
             account_id="subscription",
-            runtime=runtime,
         )
 
     monkeypatch.setattr("dodaios.society.runtime.current_runtime", lambda: fake)
@@ -106,25 +105,6 @@ def test_unknown_or_nested_society_ids_are_still_not_found(
             assert res.status_code == 404, sid
             assert client.post(f"/api/agent-chat/sessions/{sid}/warm").status_code == 404
     assert bound == []
-
-
-def test_warm_binds_a_new_runtime_agents_chat(tmp_path: Path, monkeypatch):
-    from dodaios.agent_chat import runner_acp
-
-    warmed: list[str] = []
-
-    async def fake_warm(session: Any, store: Any = None) -> bool:
-        warmed.append(session.session_id)
-        return True
-
-    monkeypatch.setattr(runner_acp, "warm_session", fake_warm)
-    bound = _fake_society(monkeypatch, agent_id="hermit", runtime="hermes")
-    with TestClient(_app(tmp_path)) as client:
-        res = client.post("/api/agent-chat/sessions/society:hermit/warm")
-        assert res.status_code == 200, res.text
-        assert res.json() == {"warming": True, "session_id": "society:hermit"}
-    assert bound == ["hermit"]
-    assert warmed == ["society:hermit"]
 
 
 @pytest.mark.usefixtures("scripted")

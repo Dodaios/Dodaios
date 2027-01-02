@@ -7,6 +7,8 @@ export interface PermissionModeOption {
   id: string;
   label: string;
   description: string;
+  /** The description's name in the `access_modes` locale chunk (`useModeText`). */
+  text_key?: string;
 }
 
 export interface ContextHandoverCapability {
@@ -49,11 +51,20 @@ export interface AgentChatProvider {
   /** Credential presence for an API seat without an Agents status row. */
   api_key_set?: boolean;
   native_resume: boolean;
+  /** The CLI's own voice mode; null or absent = it has none. */
+  cli_voice?: import("./cliVoiceApi").CliVoice | null;
+  /** The desktop app this CLI can hand a chat to; "" or absent = none. */
+  opens_in_app?: string;
   /** Ascending ladder; "" means "provider default". */
   effort_levels: string[];
   default_effort: string;
   /** The ladder this provider's runner offers; a "plan" entry powers the Build | Plan switch. */
   permission_modes: PermissionModeOption[];
+  /**
+   * Modes a thread can stand in that nobody picks here: an agent opened it in
+   * the person's own default mode of this CLI (`dodaios/agent_own_mode.py`).
+   */
+  other_modes?: PermissionModeOption[];
   default_permission_mode: string;
   /** null for the API runner; else whether the vendor binary is on PATH. */
   cli_installed: boolean | null;
@@ -81,6 +92,8 @@ export interface AgentChatProvider {
    * Absent on an older backend: then nothing opens.
    */
   typeahead?: string[];
+  /** Can take a fresh read-only review assignment. */
+  ship_review?: boolean;
   /**
    * Whether this runner writes sub-agent transcripts on disk that the thread
    * polls via `/sessions/{id}/subagents` (Codex, Antigravity, OpenCode, Grok).

@@ -24,6 +24,8 @@ from typing import Any, Final
 
 from loguru import logger
 
+from dodaios.core.git_safe import passive_git
+
 #: ``[words](thread:<session id>)``: the link the composer writes for a mention.
 _LINK: Final[re.Pattern[str]] = re.compile(r"\[([^\[\]\n]{1,200})\]\(thread:([0-9A-Za-z-]{8,64})\)")
 #: More threads than this in one message are named, not described.
@@ -60,9 +62,11 @@ def _branch(folder: str) -> str:
         return ""
     quiet = getattr(subprocess, "CREATE_NO_WINDOW", 0)
     try:
+        argv, env = passive_git(folder, ["rev-parse", "--abbrev-ref", "HEAD"])
         done = subprocess.run(
-            ["git", "-C", folder, "rev-parse", "--abbrev-ref", "HEAD"],
-            capture_output=True, text=True, timeout=3, check=False, creationflags=quiet,
+            argv, env=env,
+            capture_output=True, encoding="utf-8", errors="replace", timeout=3, check=False,
+            creationflags=quiet,
         )
     except (OSError, subprocess.SubprocessError) as exc:
         logger.debug("thread mention: no branch read for {}: {}", folder, exc)

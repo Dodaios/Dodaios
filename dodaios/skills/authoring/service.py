@@ -4,10 +4,7 @@ This is the "New skill" form path in the desktop app. It takes a structured
 request (name, description, body, triggers) and writes a SKILL.md
 deterministically — NO brain, no network — so it works on a headless €5 VPS.
 
-It is the sibling of the Jarvis-Agent-author *mission* pipeline
-(``SkillAuthoringRunner`` in ``runner.py``): that one spawns a frontier worker to
-generate a draft from a voice intent and forces ``state=draft``; this one
-persists an explicit, user-reviewed form submission and leaves the skill
+It persists an explicit, user-reviewed form submission and leaves the skill
 immediately usable (no ``state`` field -> the loader treats it as VALIDATED,
 i.e. "on"). A user who fills the form and hits Create expects a working skill,
 not a draft they then have to flip on. The AI-assisted creator
@@ -253,14 +250,22 @@ class SkillAuthoringService:
     def _record_self_change(self, req: SkillCreateRequest, slug: str, rendered: str) -> bool:
         """Gate an agent-made skill through the self-change registry and write it.
 
-        Returns False when no registry runs (tests, headless tools): the caller writes the
+        Returns False when no app runs (tests, headless tools): the caller writes the
         file itself. Raises when the skill fails the gate, touches the core or cannot be
-        checked: then it is not created, and nobody is asked to allow it.
+        checked: then it is not created, and nobody is asked to allow it. An app whose
+        registry did not start, or not yet, cannot check anything.
         """
         from dodaios import self_change
+        from dodaios.core import runtime_refs
 
         registry = self_change.current()
         if registry is None:
+            if runtime_refs.get_web_app() is not None:
+                raise SkillAuthoringError(
+                    "The check for the assistant's own changes is not running yet. Try "
+                    "again in a moment; if it stays that way, restart Dodaios.",
+                    status=503,
+                )
             return False
         from dodaios.self_change.registry import FileHandler
 

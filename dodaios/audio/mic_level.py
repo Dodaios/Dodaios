@@ -27,6 +27,33 @@ from collections.abc import Callable
 _log = logging.getLogger("dodaios.audio.mic_level")
 _lock = threading.Lock()
 _subscribers: list[Callable[[float], None]] = []
+from collections import deque
+
+_watchers: set[str] = set()
+# Four seconds of display heights, never PCM. A busy renderer or socket
+# can recover the intervening syllables on its next successful update.
+_dictation_levels: deque[int] = deque(maxlen=125)
+
+
+def publish_dictation(level: float) -> None:
+    with _lock:
+        _dictation_levels.append(round(level * 255))
+    publish(level)
+
+
+def dictation_active() -> bool:
+    return bool(_dictation_levels)
+
+
+def dictation_levels() -> list[int]:
+    with _lock:
+        return list(_dictation_levels)
+
+
+def end_dictation() -> None:
+    with _lock:
+        _dictation_levels.clear()
+    publish(0.0)
 
 # The adaptive floor prevents room noise from animating the meter. The visual
 # range below spans roughly -72 dBFS to -12 dBFS after gating. A logarithmic
@@ -136,6 +163,24 @@ def subscribe(sink: Callable[[float], None]) -> Callable[[], None]:
                 pass
 
     return _unsub
+
+
+def watch(owner: str) -> None:
+    """Show the level while Dodaios itself only waits for its wake word.
+
+    A voice call with a coding agent runs in the agent's own terminal, which
+    seldom says how loud the person speaks. ``owner`` is the call; end it with
+    :func:`unwatch`. Opens no microphone.
+    """
+    _watchers.add(owner)
+
+
+def unwatch(owner: str) -> None:
+    _watchers.discard(owner)
+
+
+def watched() -> bool:
+    return bool(_watchers)
 
 
 def has_subscribers() -> bool:

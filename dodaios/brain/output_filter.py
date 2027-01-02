@@ -185,7 +185,6 @@ TOOL_NAMES: tuple[str, ...] = (
     "run_shell", "screen_snapshot", "multi_spawn",
     "search_web", "open_app", "type_text", "click", "hotkey",
     "remember", "whoami", "execute_multi_action",
-    "verify_via_curl", "verify_localhost", "start_preview_server",
 )
 
 # 2026-08-18 audit OF-06: this used to be ``\b\w+\s*\(\s*\{…\}\s*\)`` — ANY word
@@ -570,8 +569,7 @@ _A_BEFORE_AGENT_RE = re.compile(rf"\ba(?=\s+{_JARGON_COMPOUND_BRAND}\b)")
 # Subagent" -> "Subagent", which JARGON_COMPOUND_RE then drops) and any
 # standalone "OpenClaw"/"OpenClore" (common STT mis-spelling of the brand).
 #
-# 2026-10-06: OpenClaw is also a society agent runtime now (docs/agent-runtimes.md).
-# The runtime is real, so its name survives where it means the runtime: before
+# OpenClaw is also a real product, so its name survives where it means that: before
 # "agent" ("your OpenClaw agent") and after "on/as/with/to" or their German
 # forms ("moved to OpenClaw"). The retired worker compounds stay scrubbed.
 LEGACY_BRAND_RE = re.compile(

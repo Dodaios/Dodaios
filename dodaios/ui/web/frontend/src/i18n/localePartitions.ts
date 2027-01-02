@@ -59,7 +59,6 @@ export const CORE_LOCALE_NAMESPACES: ReadonlySet<string> = new Set([
   "rituals",
   "self_build_badge",
   "shell_errors",
-  "shell_events",
   "shell_labels",
   "shell_sections",
   "sidebar",
@@ -113,10 +112,8 @@ const EXTENSIONS_PREFIXES = [
   "custom_apis",
   "custom_cli",
   "marketplace",
-  "subagents_",
   "providers",
   "telephony",
-  "local_models",
 ];
 
 const WORKSPACE_PREFIXES = [
@@ -129,12 +126,10 @@ const WORKSPACE_PREFIXES = [
   "tasks_",
   "run_",
   "docs_",
-  "deck",
   "session_",
   "sessions_",
   "outputs_",
   "reports",
-  "wiki_",
   "memory",
   "live",
   "action_card",

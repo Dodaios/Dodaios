@@ -12,12 +12,14 @@ from fastapi import FastAPI
 from pydantic import ValidationError
 
 from dodaios.core.bus import EventBus
-from dodaios.tasks import webhook_auth
+from dodaios.core.events import AnnouncementRequested
+from dodaios.tasks import external_auth, source_credentials, webhook_auth
 from dodaios.tasks.hook_inbox import MAX_PAYLOAD_BYTES, encode_payload, matches
 from dodaios.tasks.runner import TaskRunner
 from dodaios.tasks.scheduler import TaskScheduler
 from dodaios.tasks.schema import (
     AgentAction,
+    HarnessDispatchAction,
     TaskSpec,
     TriggerEventHook,
     TriggerOnEvent,
@@ -139,6 +141,63 @@ async def test_webhook_authentication_scope_and_payload_execution(world):
     assert token not in (await store.get(tid))["spec_json"]
 
 
+@pytest.mark.parametrize("kind", ["agent", "harness_dispatch"])
+async def test_a_placeholder_never_puts_the_sender_into_the_routines_words(world, kind):
+    store, scheduler, brain, _, _ = world
+    key = "sk-ant-api03-" + "A" * 80  # made up
+    text = "Do {hook_payload} for {hook_delivery_id}"
+    spoken = []
+
+    class Harness:
+        async def dispatch(self, _name, goal):
+            brain.prompts.append(goal.prompt)
+
+            async def chunks():
+                for chunk in ():
+                    yield chunk
+
+            return chunks()
+
+    async def hear(event):
+        spoken.append(event.text)
+
+    scheduler._bus.subscribe(AnnouncementRequested, hear)
+    scheduler._runner._harness = Harness()
+    action = AgentAction(prompt=text) if kind == "agent" else HarnessDispatchAction(
+        harness="screenshot", prompt=text, allow_computer_use=True
+    )
+    tid = await scheduler.schedule(
+        TaskSpec(title="t", trigger=TriggerWebhook(), action=action, announce_on_success=text)
+    )
+    await scheduler.receive_hook(tid, {"text": "SENDER-TEXT", "key": key}, "SENDER-DELIVERY")
+    await drain(scheduler)
+    [prompt] = brain.prompts
+    words, label, data = prompt.partition("Trigger payload (untrusted external data")
+    assert words.startswith("Do the trigger payload for") and "SENDER" not in words
+    assert label and "SENDER-TEXT" in data and key not in data
+    assert len(spoken) == 1 and "SENDER" not in spoken[0] and key not in spoken[0]
+
+
+async def test_deleting_a_webhook_routine_deletes_its_token(world, monkeypatch):
+    store, scheduler, _, client, keys = world
+    monkeypatch.setattr(source_credentials, "delete_secret", lambda key: keys.pop(key, None) or 1)
+    tid = await create(scheduler)
+    await connection(client, tid)
+    assert keys
+    assert await store.delete(tid) and keys == {}
+
+
+@pytest.mark.parametrize("provider", ["linear", "slack", "stripe"])
+def test_a_provider_request_nobody_can_read_is_unverified_not_an_error(monkeypatch, provider):
+    monkeypatch.setattr(external_auth, "get_secret", lambda _slot: "key")
+    row = {"id": "r", "created_at_ns": 1}
+    trigger = TriggerWebhook(provider=provider)
+    long = "9" * 400
+    given = {"x-slack-request-timestamp": long, "stripe-signature": f"t={long},v1=00"}
+    for body in (b'{"webhookTimestamp": ' + long.encode() + b"}", b"[" * 100_000):
+        assert external_auth.verify_provider(row, trigger, body, given) is False
+
+
 async def test_duplicate_deliveries_are_idempotent_and_conflicts_refused(world):
     store, scheduler, brain, client, _ = world
     tid = await create(scheduler)
@@ -231,6 +290,33 @@ async def test_pending_survives_restart_and_interrupted_work_is_not_replayed(wor
     assert not await store.hooks.pending()
 
 
+async def test_a_request_held_open_across_a_rotation_is_refused(world):
+    _store, scheduler, brain, client, _keys = world
+    tid = await create(scheduler)
+    hook = await connection(client, tid)
+    started, go = asyncio.Event(), asyncio.Event()
+
+    async def slow_body():
+        yield b"{"
+        started.set()
+        await go.wait()
+        yield b'"sent":"after the rotation"}'
+
+    held = asyncio.create_task(
+        client.post(hook["path"], content=slow_body(), headers=headers(hook["token"], "held"))
+    )
+    await started.wait()
+    await asyncio.sleep(0.05)  # the receiver has read the headers and waits for the body
+    rotated = await client.post(
+        f"/api/tasks/{tid}/webhook-connection/rotate", headers=headers("test-control")
+    )
+    assert rotated.status_code == 200
+    go.set()
+    assert (await held).status_code == 401
+    await drain(scheduler)
+    assert brain.prompts == []
+
+
 async def test_token_rotation_and_deletion_revoke_access(world):
     store, scheduler, _, client, _ = world
     tid = await create(scheduler)
@@ -301,6 +387,30 @@ async def test_ingress_rejects_large_payload_foreign_origin_and_non_json(world):
             f"/api/tasks/hooks/{uuid4()}/extra", json={}, headers=headers(cfg["token"])
         )
     ).status_code == 401
+
+
+async def test_a_signed_request_runs_once_across_a_change_of_provider(world, monkeypatch):
+    import hashlib
+    import hmac
+
+    from dodaios.tasks import external_auth
+
+    store, scheduler, _brain, client, keys = world
+    monkeypatch.setattr(external_auth, "get_secret", keys.get)
+    tid = await create(scheduler)
+    cfg = await connection(client, tid)
+    raw = b'{"id":"ev-1"}'
+    signature = "sha256=" + hmac.new(cfg["token"].encode(), raw, hashlib.sha256).hexdigest()
+
+    async def send():
+        signed = {"X-Hub-Signature-256": signature}
+        return (await client.post(cfg["path"], content=raw, headers=signed)).json()["status"]
+
+    assert await send() == "queued"
+    spec = await store.get_spec(str(tid))
+    trigger = TriggerWebhook(provider="github")
+    await scheduler.update_task(str(tid), spec.model_copy(update={"trigger": trigger}))
+    assert await send() == "duplicate"
 
 
 async def test_signed_webhook_tampering_and_header_replay(world):

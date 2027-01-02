@@ -586,15 +586,14 @@ export async function fetchAgentChatSession(
 }
 
 /**
- * Get a Hermes or OpenClaw agent ready before its next message: the backend
- * starts the agent's runtime and opens its conversation in the background
- * (no model call), so the reply starts without a start-up wait. Any other
- * chat answers with a no-op. Fire and forget: a failed warm-up only means the
- * next message pays the start-up itself.
+ * Load a chat's local model (Ollama) before its next message: the backend
+ * does it in the background (no model call), so the reply starts without a
+ * load wait. Any other chat answers with a no-op. Fire and forget: a failed
+ * warm-up only means the next message pays the load itself.
  */
 export function warmAgentChatSession(sessionId: string): void {
   // Once a minute per chat at most: a remount or a second panel on the same
-  // chat finds the runtime warm already.
+  // chat finds the model warm already.
   const now = Date.now();
   if (now - (lastWarm.get(sessionId) ?? 0) < WARM_COOLDOWN_MS) return;
   lastWarm.set(sessionId, now);

@@ -9,7 +9,7 @@ router = APIRouter(prefix="/api/previews", tags=["previews"])
 
 
 @router.get("")
-async def list_previews(request: Request) -> list[dict[str, Any]]:
+def list_previews(request: Request) -> list[dict[str, Any]]:
     registry = getattr(request.app.state, "preview_registry", None)
     if registry is None:
         return []

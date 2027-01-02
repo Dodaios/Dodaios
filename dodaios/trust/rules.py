@@ -50,7 +50,7 @@ _FIXED_HUMAN_TOOLS: Final[frozenset[str]] = frozenset(
 )
 
 
-def _rule_tool_key(tool: str) -> str:
+def rule_tool_key(tool: str) -> str:
     """Preserve third-party MCP server identity while canonicalizing Dodaios's own gateway."""
     from dodaios.core.mcp_names import own_cli_tool
 
@@ -63,6 +63,12 @@ def _rule_tool_key(tool: str) -> str:
     if raw.startswith("mcp__") or "/" in raw:
         return raw
     return bare_tool(raw)
+
+
+def _same_tool(stored: str, key: str) -> bool:
+    """The same tool of the same server; a server's name counts to the letter."""
+    prefix = max(stored.rfind("__"), stored.rfind("/")) + 1
+    return stored[:prefix] == key[:prefix] and stored.lower() == key.lower()
 
 
 def _is_fixed_human_tool(tool: str) -> bool:
@@ -93,12 +99,25 @@ class TrustRules:
         items = raw.get("rules") if isinstance(raw, dict) else None
         if isinstance(items, list):
             self._rules = [r for r in items if isinstance(r, dict) and r.get("id")]
+            if not raw.get("folders_resolved"):
+                self._resolve_folders()
+
+    def _resolve_folders(self) -> None:
+        """Once for a file of an earlier version, which kept folders as they were written."""
+        from dodaios.agent_chat.approval_card import resolved_path
+
+        for rule in self._rules:
+            if rule.get("kind") == "folder" and rule.get("target"):
+                rule["target"] = resolved_path(str(rule["target"]))
+        self._save()
 
     def _save(self) -> None:
         try:
             self._path.parent.mkdir(parents=True, exist_ok=True)
             self._path.write_text(
-                json.dumps({"rules": self._rules}, ensure_ascii=False, indent=1),
+                json.dumps(
+                    {"rules": self._rules, "folders_resolved": True}, ensure_ascii=False, indent=1
+                ),
                 encoding="utf-8",
             )
         except OSError as exc:
@@ -129,7 +148,7 @@ class TrustRules:
         """Add a rule (or return the identical one already stored)."""
         if kind not in RULE_KINDS:
             raise ValueError(f"kind must be one of {RULE_KINDS}")
-        key = _rule_tool_key(tool)
+        key = rule_tool_key(tool)
         if not key:
             raise ValueError("a rule needs a tool")
         if _is_fixed_human_tool(tool):
@@ -138,11 +157,17 @@ class TrustRules:
             )
         if kind != "tool" and not target:
             raise ValueError(f"a {kind} rule needs a target")
+        if kind == "folder":
+            from dodaios.agent_chat.approval_card import resolved_path
+
+            # Kept as the place it is now: a link that replaces the folder
+            # later must not take the rule somewhere else.
+            target = resolved_path(target)
         with self._lock:
             self._load()
             for rule in self._rules:
                 if (
-                    rule.get("tool", "").lower() == key.lower()
+                    _same_tool(rule.get("tool", ""), key)
                     and rule.get("kind") == kind
                     and _same_target(kind, str(rule.get("target") or ""), target)
                 ):
@@ -172,19 +197,22 @@ class TrustRules:
         return None
 
     def allows(
-        self, tool: str, args: dict[str, Any] | None, *, cwd: str = ""
+        self, tool: str, args: dict[str, Any] | None, *, cwd: str = "", kept_as: str = ""
     ) -> dict[str, Any] | None:
-        """The rule that lets this call run without a card, or ``None``.
+        """The rule that lets this call run without a card, or ``None``. ``kept_as``: the name
+        its rule is kept under, where that is not the tool's (``approval_bridge.approval_key``).
 
-        A hard limit or fixed-human tool wins over every rule: the call asks.
+        A hard limit or fixed-human tool wins over every rule: outside Bypass the call asks.
         """
-        args = args if isinstance(args, dict) else {}
+        if args is not None and not isinstance(args, dict):
+            return None  # arguments nobody can read
+        args = args or {}
         if _is_fixed_human_tool(tool) or hard_limit_for(tool, args) is not None:
             return None
-        key = _rule_tool_key(tool)
+        key = rule_tool_key(kept_as or tool)
         with self._lock:
             self._load()
-            rules = [dict(r) for r in self._rules if r.get("tool", "").lower() == key.lower()]
+            rules = [dict(r) for r in self._rules if _same_tool(r.get("tool", ""), key)]
         if not rules:
             return None
         from dodaios.agent_chat.approval_card import narrow_matches
@@ -220,7 +248,7 @@ def _same_target(kind: str, stored: str, wanted: str) -> bool:
             return os.path.normcase(os.path.normpath(path))
 
         return norm(stored) == norm(wanted)
-    return stored.strip().lower() == wanted.strip().lower()
+    return stored.strip() == wanted.strip()
 
 
 _DEFAULT: list[TrustRules] = []
@@ -242,4 +270,4 @@ def set_trust_rules(store: TrustRules | None) -> None:
         _DEFAULT.append(store)
 
 
-__all__ = ["RULE_KINDS", "TrustRules", "set_trust_rules", "trust_rules"]
+__all__ = ["RULE_KINDS", "TrustRules", "rule_tool_key", "set_trust_rules", "trust_rules"]

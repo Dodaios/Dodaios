@@ -55,15 +55,17 @@ should be. Say so if you only want to hear about real changes.
    instruction or model, start a **Test run**, or **Delete** it.
 
 Chat and voice can list routines ("show me my tasks") and cancel one after a
-confirmation.
+confirmation, which Bypass skips.
 
 ## How It Fits Together
 
 1. A routine is saved with its instruction and its trigger.
 2. The local scheduler watches the time or event. At the trigger it starts one
    run.
-3. Permissions decide which tools the run may use; safety checks classify every
-   tool call as usual.
+3. Permissions decide which tools the run may use, and safety checks classify
+   every tool call. Nobody watches a run, so a send, a delete, or a change to an
+   existing entry waits for your yes in the conversation, unless a rule you saved
+   covers it.
 4. The result arrives in the conversation. A run that failed or was skipped is in
    the routine's execution history.
 

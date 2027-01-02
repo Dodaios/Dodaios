@@ -192,6 +192,44 @@ async def test_do_not_record_category_is_declined(tmp_path):
     assert len(events) == 0
 
 
+@pytest.mark.parametrize(
+    ("value", "more", "kept"),
+    [
+        ("My wife and I fight about money", {}, False),
+        ("My knee gives out when it rains", {"private": True}, False),
+        ("My knee gives out when it rains", {"private": "true"}, False),
+        ("I live in Islamabad and work as a cancer researcher", {"private": False}, True),
+    ],
+)
+async def test_the_models_mark_and_the_word_list_decline_together(tmp_path, value, more, kept):
+    path, profile = _load(tmp_path)
+    args = {"cluster": "identity", "field": "about", "value": value, **more}
+    assert (await _tool(profile, _capturing_bus()[0]).execute(args, ctx=None)).success
+    assert (value in path.read_text(encoding="utf-8")) is kept
+
+
+async def test_a_name_that_is_also_a_religion_is_a_name(tmp_path):
+    path, profile = _load(tmp_path)
+    args = {"cluster": "identity", "field": "name", "value": "Christian", "private": False,
+            "evidence": "Hi, I'm Christian"}
+    assert (await _tool(profile, _capturing_bus()[0]).execute(args, ctx=None)).success
+    assert "Christian" in path.read_text(encoding="utf-8")
+
+
+@pytest.mark.asyncio
+async def test_a_private_topic_is_declined_in_any_wording(tmp_path):
+    path, profile = _load(tmp_path)
+    bus, events = _capturing_bus()
+    res = await _tool(profile, bus).execute(
+        {"cluster": "identity", "field": "about",
+         "value": "Has type 2 diabetes and HIV", "evidence": "I have HIV"},
+        ctx=None,
+    )
+    assert res.success and "Not stored" in res.output
+    assert "HIV" not in path.read_text(encoding="utf-8")
+    assert len(events) == 0
+
+
 @pytest.mark.asyncio
 async def test_boolean_field_coerced_from_string(tmp_path):
     _path, profile = _load(tmp_path)

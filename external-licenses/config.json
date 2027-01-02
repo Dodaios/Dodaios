@@ -38,8 +38,6 @@
     "Adapted code and icons retain the licenses in NOTICE, third_party/ and the frontend notices.",
     "Speech server 0.2.12 (speech-to-speech on PyPI, Apache-2.0). Local patches adjust",
     "manual response control and voice language selection. No upstream endorsement is implied.",
-    "KayKit Character Pack: Adventurers 1.0, Kay Lousberg, CC0-1.0. Modified rigs, clips and",
-    "meshes are documented under frontend/src/assets/society/figures/SOURCES.md.",
     "CC0 artwork collections include Simple Icons, gilbarbara/logos and Poly Haven.",
     "Trademarks remain with their owners. No permission for unrelated use is implied.",
     "The Creative Commons texts below include terms under review for models.",
@@ -343,7 +341,19 @@
         "Review terms: LGPL-3.0-only OR GPL-2.0-only OR GPL-3.0-only"
       ]
     },
+    "pypi:pyside6-addons@6.9.3": {
+      "declared": "LGPL-3.0-only OR GPL-2.0-only OR GPL-3.0-only",
+      "reasons": [
+        "Review terms: LGPL-3.0-only OR GPL-2.0-only OR GPL-3.0-only"
+      ]
+    },
     "pypi:pyside6-essentials@6.11.2": {
+      "declared": "LGPL-3.0-only OR GPL-2.0-only OR GPL-3.0-only",
+      "reasons": [
+        "Review terms: LGPL-3.0-only OR GPL-2.0-only OR GPL-3.0-only"
+      ]
+    },
+    "pypi:pyside6-essentials@6.9.3": {
       "declared": "LGPL-3.0-only OR GPL-2.0-only OR GPL-3.0-only",
       "reasons": [
         "Review terms: LGPL-3.0-only OR GPL-2.0-only OR GPL-3.0-only"
@@ -445,6 +455,12 @@
       ]
     },
     "pypi:shiboken6@6.11.2": {
+      "declared": "LGPL-3.0-only OR GPL-2.0-only OR GPL-3.0-only",
+      "reasons": [
+        "Review terms: LGPL-3.0-only OR GPL-2.0-only OR GPL-3.0-only"
+      ]
+    },
+    "pypi:shiboken6@6.9.3": {
       "declared": "LGPL-3.0-only OR GPL-2.0-only OR GPL-3.0-only",
       "reasons": [
         "Review terms: LGPL-3.0-only OR GPL-2.0-only OR GPL-3.0-only"

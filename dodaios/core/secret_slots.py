@@ -11,6 +11,9 @@ service, the uninstaller) needs the names:
   record the user created) and how to list the ones that exist right now are in
   ``dodaios.setup.secret_slot_sources``, which reads the packages above core.
 
+Every computed name is also noted in the data folder when a value is saved under
+it (:func:`note_saved_name`), for the uninstaller.
+
 ``tests/unit/setup/test_secret_slots_coverage.py`` reads every ``set_secret``
 and ``set_password`` call in the package: a fixed name must be listed here, and
 a computed one must come from a module in ``DYNAMIC_SLOT_SOURCES``. A name
@@ -22,15 +25,20 @@ uninstaller, never the thing that keeps a credential reachable.
 
 from __future__ import annotations
 
+import logging
+import os
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass
+from pathlib import Path
+
+log = logging.getLogger(__name__)
 
 # The fixed names: each is saved (or read) under exactly this spelling.
 KNOWN_SECRET_KEYS: frozenset[str] = frozenset(
     {
         # dodaios.core.control_key.KEYRING_SLOT
         "jarvis_control_api_key",
-        # dodaios.admin.client.ADMIN_HMAC_KEY
+        # Saved by the removed admin helper; listed so uninstall still deletes it.
         "jarvis_admin_hmac",
         # dodaios.channels.telegram, dodaios.marketplace.telegram_connect
         "telegram_bot_token",
@@ -47,6 +55,8 @@ KNOWN_SECRET_KEYS: frozenset[str] = frozenset(
         "mobile_vapid_private_key",
         # dodaios.ui.web.telephony_routes
         "twilio_auth_token",
+        # dodaios.trust.audit.SEAL_KEY_SLOT
+        "trust_audit_seal",
         # dodaios.core.config (team proxy credential)
         "team_proxy_token",
         # Read by name in provider adapters; saved through the wizard table.
@@ -71,4 +81,31 @@ class SlotSource:
     lister: Callable[[], Iterable[str]] | None = None
 
 
-__all__ = ["KNOWN_SECRET_KEYS", "SlotSource"]
+_SAVED_NAMES_FILE = "saved-secret-names.txt"
+
+
+def saved_names(data_dir: Path) -> frozenset[str]:
+    """Every computed name a value was saved under since names are noted (never a value)."""
+    try:
+        text = (data_dir / _SAVED_NAMES_FILE).read_text(encoding="utf-8", errors="replace")
+    except OSError:  # nothing was saved yet
+        return frozenset()
+    return frozenset(filter(None, text.split("\n")))
+
+
+def note_saved_name(data_dir: Path, key: str) -> None:
+    """Remember a computed name: a credential store cannot list its entries, and the
+    uninstaller must find every one, also of a routine or an agent deleted since."""
+    if key in KNOWN_SECRET_KEYS or key in saved_names(data_dir):
+        return
+    try:
+        data_dir.mkdir(parents=True, exist_ok=True)
+        # Private like the credential file beside it: the names say which accounts there are.
+        file = os.open(data_dir / _SAVED_NAMES_FILE, os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o600)
+        with os.fdopen(file, "a", encoding="utf-8") as names:
+            names.write(f"{key}\n")
+    except OSError as exc:
+        log.warning("the name of a secret is not noted for the uninstaller: %s", exc)
+
+
+__all__ = ["KNOWN_SECRET_KEYS", "SlotSource", "note_saved_name", "saved_names"]

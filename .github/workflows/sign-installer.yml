@@ -109,7 +109,10 @@ jobs:
   #
   # Runs `pip-audit -r requirements.txt --strict` BEFORE any signing
   # work happens, so a CVE in a hash-pinned transitive dep blocks the
-  # release at the earliest possible point. `--strict` makes pip-audit
+  # release. release-cut.yml runs the same check before it tags, because a
+  # finding here comes too late to change the version. An advisory without a
+  # fixed release passes only under a dated exception in osv-scanner.toml
+  # (scripts/ci/audit_requirements.py). `--strict` makes pip-audit
   # exit non-zero on advisory lookup failures (network/PyPI outage) in
   # addition to CVE matches — fail-closed posture. The hash-pinned
   # `requirements.txt` is signed on all five trust axes downstream
@@ -159,8 +162,7 @@ jobs:
           # outage) to exit-non-zero. Without it, a transient lookup
           # failure could silently pass the gate. We want the workflow
           # to fail when the audit cannot be completed for any reason.
-          pip-audit -r requirements.txt --strict --progress-spinner=off --disable-pip
-          echo "pip-audit: no known vulnerabilities in requirements.txt"
+          python scripts/ci/audit_requirements.py
 
   # ----------------------------------------------------------------------
   # Job 0: cross-runner-hash (Wave 3 SA-5 wiring)

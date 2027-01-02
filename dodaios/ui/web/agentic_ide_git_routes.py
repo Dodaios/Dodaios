@@ -63,7 +63,7 @@ from anyio.lowlevel import RunVar
 from anyio.to_thread import run_sync
 from fastapi import APIRouter, HTTPException, Query, Request
 from loguru import logger
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, StrictBool
 
 from dodaios.agentic_ide import (
     branch_contents,
@@ -85,6 +85,7 @@ from dodaios.agentic_ide.git_ops import GitError, PrepareMode
 from dodaios.agentic_ide.session import Session, account_home, get_registry
 from dodaios.agentic_ide.session_branches import PaneBranchRecord
 from dodaios.agentic_ide.thread_folders import allowed_thread_folder
+from dodaios.core.route_safety import ASSISTANT_CALL_HEADER
 from dodaios.ui.web.surface_security import is_loopback_request
 from dodaios.workspace import agents as workspace_agents
 from dodaios.workspace.trust import ensure_trusted
@@ -578,7 +579,6 @@ def _read_thread_commits(session: Any, folder: str, store: Any) -> list[dict]:
         runner = resolve_runner(
             session.provider,
             surface=session.surface,
-            runtime=session.runtime,
             account_id=session.account_id or "",
         )
         # Inline agents are already in the store. Separate transcripts have
@@ -1028,7 +1028,8 @@ def start_project(req: ProjectSourceRequest) -> dict:
 
 
 class PlaygroundRequest(BaseModel):
-    reset: bool = False
+    # Strict: the assistant is asked about ``true`` (``route_classes.ASKS_FOR_VALUE``).
+    reset: StrictBool = False
 
 
 @router.post("/playground", summary="Create or open the offline Dodaios Playground repository")
@@ -1119,8 +1120,14 @@ def unstage_selected_paths(req: PathsRequest) -> dict:
 
 
 @router.post("/prepare", summary="Prepare a checkout for a new workspace or agent")
-def prepare_checkout(req: PrepareRequest) -> dict:
-    return prepared_checkout(req).to_dict()
+def prepare_checkout(req: PrepareRequest, request: Request = None) -> dict:  # type: ignore[assignment]
+    """A new worktree runs the setup of the repository's ``dodaios.json``, unless the
+    assistant asked for it: only the person starts a repository's own scripts."""
+    by_assistant = request is not None and ASSISTANT_CALL_HEADER in request.headers
+    made = prepared_checkout(req, run_setup=not by_assistant).to_dict()
+    if by_assistant and made["created"] and not made["message"]:
+        made["message"] = "Created. The repository's own setup scripts, if any, did not run."
+    return made
 
 
 @router.post("/commit", summary="Commit all changes, or only staged/selected paths")

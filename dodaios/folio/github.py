@@ -21,14 +21,18 @@ branch, so Folio adopts it instead of opening a second one.
 from __future__ import annotations
 
 from dataclasses import dataclass, replace
+from datetime import datetime
 from typing import Any, Final, Protocol
 
 from dodaios.agentic_ide.github_checks import checks as aggregate
 from dodaios.agentic_ide.github_link import GitHubError
+from dodaios.self_build.code.github import HELD_BACK
 
 _PULL_FIELDS: Final[str] = """
-      id number url state isDraft headRefOid mergeCommit { oid }
+      id number url state isDraft headRefOid baseRefName mergeStateStatus mergeCommit { oid }
+      author { login } isCrossRepository createdAt
       autoMergeRequest { enabledAt }
+      baseRef { target { ... on Commit { statusCheckRollup { state } } } }
       commits(last: 1) { nodes { commit { oid statusCheckRollup {
         state contexts(first: 100) {
           totalCount
@@ -68,6 +72,20 @@ query($owner: String!, $name: String!, $branch: String!) {
 }
 """
 )
+#: The newest open pull requests, without what their checks say.
+_NEWEST: Final[str] = """
+query($owner: String!, $name: String!) {
+  viewer { login }
+  repository(owner: $owner, name: $name) {
+    pullRequests(states: OPEN, first: 50, orderBy: {field: CREATED_AT, direction: DESC}) {
+      nodes {
+        id number url state isDraft headRefOid baseRefName createdAt isCrossRepository
+        author { login } autoMergeRequest { enabledAt }
+      }
+    }
+  }
+}
+"""
 _PERMISSION: Final[str] = """
 query($owner: String!, $name: String!) {
   repository(owner: $owner, name: $name) { viewerPermission isArchived defaultBranchRef { name } }
@@ -125,6 +143,15 @@ class Pull:
     total: int = 0
 
     merge_oid: str = ""
+    #: The branch it merges into, and whether GitHub shows any check on its newest commit.
+    base: str = ""
+    base_checked: bool = False
+    #: GitHub's ``mergeStateStatus``; no merge is asked for in one of ``HELD_BACK``.
+    merge_state: str = ""
+    author: str = ""
+    #: Its branch lives in somebody's fork.
+    fork: bool = False
+    created_ms: int = 0
 
     @property
     def passing(self) -> bool:
@@ -149,6 +176,7 @@ class PullHost(Protocol):
     def permission(self, repo: str) -> str: ...
     def find(self, repo: str, branch: str) -> Pull | None: ...
     def get(self, repo: str, number: int) -> Pull: ...
+    def mine(self, repo: str) -> list[Pull]: ...
     def create(
         self, repo: str, *, head: str, base: str, title: str, body: str, draft: bool
     ) -> Pull: ...
@@ -168,6 +196,13 @@ def _split(repo: str) -> tuple[str, str]:
 
 def _text(node: dict[str, Any], key: str) -> str:
     return str(node.get(key) or "")
+
+
+def _ms(stamp: str) -> int:
+    try:
+        return int(datetime.fromisoformat(stamp).timestamp() * 1000)
+    except ValueError:  # no readable date: 0, older than every run
+        return 0
 
 
 def outcome(rollup: dict[str, Any] | None, commit: str, head: str) -> dict[str, Any]:
@@ -208,6 +243,14 @@ def _pull(node: dict[str, Any]) -> Pull:
         auto_merge=bool(node.get("autoMergeRequest")),
         head_oid=_text(node, "headRefOid"),
         merge_oid=_text(node.get("mergeCommit") or {}, "oid"),
+        base=_text(node, "baseRefName"),
+        base_checked=bool(
+            ((node.get("baseRef") or {}).get("target") or {}).get("statusCheckRollup")
+        ),
+        merge_state=_text(node, "mergeStateStatus"),
+        author=_text(node.get("author") or {}, "login"),
+        fork=bool(node.get("isCrossRepository")),
+        created_ms=_ms(_text(node, "createdAt")),
         **_head_checks(node),
     )
 
@@ -244,6 +287,8 @@ class Pulls:
         found = self._repository(_BY_BRANCH, {"owner": owner, "name": name, "branch": branch})
         nodes = (found.get("pullRequests") or {}).get("nodes") or []
         pulls = [_pull(node) for node in nodes if isinstance(node, dict)]
+        # A branch of the same name in somebody's fork is not the run's branch.
+        pulls = [pull for pull in pulls if not pull.fork]
         opened = [pull for pull in pulls if pull.state == "OPEN"]
         found_pulls = opened or pulls
         return found_pulls[0] if found_pulls else None
@@ -255,6 +300,15 @@ class Pulls:
         if not isinstance(node, dict):
             raise GitHubError("GitHub does not know this pull request.", code="not_found")
         return _pull(node)
+
+    def mine(self, repo: str) -> list[Pull]:
+        """The newest open pull requests this account opened in ``repo``, none from a fork."""
+        owner, name = _split(repo)
+        data = self._q(_NEWEST, {"owner": owner, "name": name}).get("data") or {}
+        login = _text(data.get("viewer") or {}, "login")
+        nodes = ((data.get("repository") or {}).get("pullRequests") or {}).get("nodes") or []
+        pulls = [_pull(node) for node in nodes if isinstance(node, dict)]
+        return [pull for pull in pulls if login and pull.author == login and not pull.fork]
 
     def create(
         self, repo: str, *, head: str, base: str, title: str, body: str, draft: bool
@@ -287,6 +341,11 @@ class Pulls:
             self._q(_READY, {"id": pull.id})
 
     def merge(self, pull: Pull) -> None:
+        """Merge it at the head that was read, never past a rule of the repository."""
+        if pull.merge_state == "BLOCKED":
+            raise GitHubError("A rule of the repository (a required review, perhaps) blocks it.")
+        if pull.merge_state in HELD_BACK:
+            raise GitHubError("GitHub has not said yet whether it may be merged.")
         self._api.merge_pull(pull.id, head_oid=pull.head_oid)
 
     def close(self, pull: Pull) -> None:

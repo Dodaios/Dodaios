@@ -387,6 +387,13 @@ def _fast_vite_dev_url(force_dev: bool) -> str | None:
     return vite_url if force_dev or configured_dev else None
 
 
+def _warming_headers() -> list[tuple[bytes, bytes]]:
+    from dodaios.ui.web.surface_security import default_security_headers  # its guard is not up yet
+
+    headers = {"content-type": "text/plain; charset=utf-8", "retry-after": "1"}
+    return [(k.encode(), v.encode()) for k, v in (headers | default_security_headers()).items()]
+
+
 async def _run_headless(args) -> int:
     """Headless **fast boot** (the "serve first, init behind" contract).
 
@@ -507,10 +514,7 @@ async def _run_headless(args) -> int:
                 {
                     "type": "http.response.start",
                     "status": 503,
-                    "headers": [
-                        (b"content-type", b"text/plain; charset=utf-8"),
-                        (b"retry-after", b"1"),
-                    ],
+                    "headers": _warming_headers(),
                 }
             )
             await send({"type": "http.response.body", "body": body})
@@ -531,15 +535,15 @@ async def _run_headless(args) -> int:
         from dodaios.core import control_key as _control_key
         from dodaios.ui.web.control_auth import assert_bind_safe
 
-        assert_bind_safe(_host, _control_key.get_control_key())
+        assert_bind_safe(_host, _control_key.boot_control_key())
     _port = args.port if args.port is not None else _fast_admin_port()
     # Requests from here arrive on a real socket: local open access is for
     # this user's own processes, not for every account on loopback.
-    from dodaios.ui.web import peer_owner as _peer_owner
+    from dodaios.core.calling_program import on_a_socket as _on_a_socket
 
     _bootstrap_server = uvicorn.Server(
         uvicorn.Config(
-            app=_peer_owner.from_socket(_bootstrap_app),
+            **_on_a_socket(_bootstrap_app),
             host=_host,
             port=_port,
             log_level="warning",
@@ -706,6 +710,8 @@ async def _run_headless(args) -> int:
             return
         if evt.source_layer in ("chat", "brain:mock"):
             return
+        from dodaios.channels.chat_bridge import outside_failure
+
         thread_id = evt.thread_id or "default"
         turn_started_ms = time.time_ns() // 1_000_000
         # Persist the initiating turn before the reply. Older builds stored only
@@ -741,8 +747,7 @@ async def _run_headless(args) -> int:
             await server.bus.publish(
                 ResponseGenerated(
                     trace_id=evt.trace_id,
-                    text=message,
-                    language="en",
+                    **outside_failure(evt.source_layer, evt.text, message),
                     source_layer="brain",
                 )
             )
@@ -815,8 +820,7 @@ async def _run_headless(args) -> int:
             await server.bus.publish(
                 ResponseGenerated(
                     trace_id=evt.trace_id,
-                    text=message,
-                    language="en",
+                    **outside_failure(evt.source_layer, evt.text, message),
                     source_layer="brain",
                 )
             )

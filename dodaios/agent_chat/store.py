@@ -41,7 +41,13 @@ from functools import cached_property
 from pathlib import Path
 from typing import Any, Final
 
-from dodaios.agent_chat import blob_offload, handoff_store, session_reader
+from dodaios.agent_chat import (
+    blob_offload,
+    handoff_store,
+    session_reader,
+    thread_groups,
+    thread_marks,
+)
 from dodaios.agent_chat.activity_recovery import ActivityRecovery, clean_preview
 from dodaios.agent_chat.devin_store import (
     DevinFolderTrust as DevinFolderTrust,
@@ -64,6 +70,7 @@ from dodaios.agent_chat.store_selection import SelectionMixin
 from dodaios.agent_chat.store_thread_prs import ThreadPrsMixin
 from dodaios.agent_chat.store_voice import VoiceStoreMixin
 from dodaios.agent_chat.topics_store import TOPICS_SCHEMA, TopicsStoreMixin
+from dodaios.core.redact import redact_data
 
 log = logging.getLogger(__name__)
 
@@ -251,6 +258,7 @@ CREATE UNIQUE INDEX IF NOT EXISTS idx_agent_chat_pending_resumes_one_waiting
     ON agent_chat_pending_resumes(session_id) WHERE status = 'waiting';
 """ + REMOTE_TURNS_SCHEMA + TOPICS_SCHEMA
 
+from dodaios.agent_chat.store_search import fold_text as _fold
 _VOICE_DEDUP_KEEP_MS: Final[int] = 30 * 24 * 3600 * 1000
 #: SQL: a session that is a chat of its own, not a side thread of another one.
 _NOT_A_SIDE_THREAD: Final[str] = (
@@ -282,6 +290,25 @@ _SNIPPET_CHARS: Final = 140
 SURFACES: Final[tuple[str, ...]] = ("jarvis", "agent", "local-models", "society", "side")
 DEFAULT_SURFACE: Final[str] = "agent"
 
+#: The conversation, kept as written, a draft, which is sent as it is stored, and the
+#: chat's own settings, which a form is filled with. Every other event tells what a tool,
+#: a command or a provider said: its keys are masked.
+_AS_WRITTEN: Final = frozenset(
+    {
+        "user_message", "agent_message", "assistant_text", "reasoning", "memories_used",
+        "prompt_suggestion", "question_required", "question_progress", "question_resolved",
+        "draft_required", "draft_resolved", "session_updated",
+    }
+)
+#: The same among the notices: a message that waits, came too late or lost its answer,
+#: words said in a call, the goal and the plan of the chat.
+_AS_WRITTEN_NOTICES: Final = frozenset(
+    {
+        "message_queued", "steer_arrived_late", "background_result_lost", "call_message",
+        "chat_control",
+    }
+)
+
 
 @dataclass(slots=True)
 class AgentChatSession:
@@ -301,9 +328,6 @@ class AgentChatSession:
     #: The subscription seat (``dodaios.agent_accounts`` id) a CLI turn runs on;
     #: empty = the platform's active account.
     account_id: str = ""
-    #: A society agent's external runtime (``hermes`` / ``openclaw``,
-    #: ``docs/agent-runtimes.md``); empty = the provider picks the runner.
-    runtime: str = ""
     #: A coding thread's placement: the connected computer its turns run on
     #: (``dodaios.computers``); empty = this computer.
     computer_id: str = ""
@@ -340,11 +364,19 @@ class AgentChatSession:
     cli_title: str = ""
     forked_from: str = ""
     pending_handover: str = ""
+    #: The ladder ``permission_mode`` was picked on (``permissions.ladder_key``):
+    #: the same word means more access on another one. Empty = not known.
+    permission_ladder: str = ""
+    #: ``ladder mode plan``: what the person picked, while the runner has no such
+    #: mode and gives more (``service.folded_access``). Empty = the mode is their pick.
+    permission_picked: str = ""
+    #: The mode an agent opened the thread in (``dodaios.agent_own_mode``). The thread's own mode
+    #: counts for every order from then on, whatever the chat that gives it is set to.
+    own_mode: str = ""
 
     def to_dict(self) -> dict[str, Any]:
-        data = asdict(self)
-        data.pop("cli_title", None)
-        return data
+        inner = "cli_title pending_handover permission_ladder permission_picked own_mode".split()
+        return {key: value for key, value in asdict(self).items() if key not in inner}
 
 
 def _title_from(text: str) -> str:
@@ -352,11 +384,6 @@ def _title_from(text: str) -> str:
     if len(line) > _TITLE_MAX_CHARS:
         return line[: _TITLE_MAX_CHARS - 1].rstrip() + "…"
     return line
-
-
-def _fold(value: Any) -> str:
-    """Caseless form for search (SQLite's ``lower`` only folds ASCII)."""
-    return value.casefold() if isinstance(value, str) else ""
 
 
 class AgentChatStore(
@@ -394,12 +421,17 @@ class AgentChatStore(
                 # disk only at a checkpoint, not at each commit, and still never
                 # corrupts the file; at worst a power cut loses the last events.
                 self._conn.execute("PRAGMA synchronous=NORMAL")
-            self._conn.executescript(_SCHEMA + handoff_store.SCHEMA + blob_offload.REFS_SCHEMA)
+            schema = (
+                _SCHEMA + handoff_store.SCHEMA + thread_groups.SCHEMA + thread_marks.SCHEMA
+                + blob_offload.REFS_SCHEMA + ";"
+            )
+            self._conn.executescript(schema)
             self.handoffs = handoff_store.HandoffStore(self._conn, self._lock)
             from dodaios.agent_chat.decision_ledger import ensure_mobile_decision_schema
 
             ensure_mobile_decision_schema(self._conn)
             self._migrate()
+            thread_groups.migrate(self._conn)
             # A voice turn id only has to outlive a redelivery, not the chat.
             self._conn.execute(
                 "DELETE FROM agent_chat_voice_turns WHERE ts_ms < ?",
@@ -407,6 +439,8 @@ class AgentChatStore(
             )
             self._conn.commit()
         self._sessions = session_reader.SessionReader(self._path, self._conn, self._lock)
+        self.groups = thread_groups.ThreadGroupStore(self._conn, self._lock, self._sessions)
+        self.marks = thread_marks.ThreadMarkStore(self._conn, self._lock, self._sessions)
         self._opening = session_reader.HistoryReader(self._path, self._conn, self._lock)
         self._scans = session_reader.ReadConnection(self._path, self._conn, self._lock, _fold)
         self._history = session_reader.HistoryReader(self._path, self._conn, self._lock)
@@ -437,13 +471,13 @@ class AgentChatStore(
             self._conn.execute(
                 "ALTER TABLE agent_chat_sessions ADD COLUMN account_id TEXT NOT NULL DEFAULT ''"
             )
-        if "runtime" not in have:
-            # The society agent's external runtime (hermes / openclaw); empty =
-            # the provider decides the runner (the pre-column behaviour).
+        if "runtime" in have:
+            # A chat of a removed external agent runtime (Hermes, OpenClaw) goes on
+            # with its provider; the conversation id names that runtime's own store.
             self._conn.execute(
-                "ALTER TABLE agent_chat_sessions ADD COLUMN runtime TEXT NOT NULL DEFAULT ''"
+                "UPDATE agent_chat_sessions SET runtime = '', vendor_session = '' "
+                "WHERE runtime != ''"
             )
-
         if "computer_id" not in have:
             # A coding thread's placement; empty = this computer.
             self._conn.execute(
@@ -491,20 +525,11 @@ class AgentChatStore(
             self._conn.execute(
                 "ALTER TABLE agent_chat_sessions ADD COLUMN cleared_seq INTEGER NOT NULL DEFAULT 0"
             )
-        if "cloud_repo" not in have:
-            self._conn.execute(
-                "ALTER TABLE agent_chat_sessions ADD COLUMN cloud_repo TEXT NOT NULL DEFAULT ''"
-            )
-        if "cloud_branch" not in have:
-            self._conn.execute(
-                "ALTER TABLE agent_chat_sessions ADD COLUMN cloud_branch TEXT NOT NULL DEFAULT ''"
-            )
-        self._migrate_move_columns(have)
-        if "cli_title" not in have:
-            self._conn.execute(
-                "ALTER TABLE agent_chat_sessions ADD COLUMN cli_title TEXT NOT NULL DEFAULT ''"
-            )
-        for col in ("forked_from", "pending_handover"):
+        for col in (
+            "cloud_repo", "cloud_branch", "pending_move", "conversation_on",
+            "cli_title", "forked_from", "pending_handover", "permission_ladder",
+            "permission_picked", "own_mode",
+        ):
             if col not in have:
                 self._conn.execute(
                     f"ALTER TABLE agent_chat_sessions ADD COLUMN {col} TEXT NOT NULL DEFAULT ''"  # noqa: S608 — fixed allow-list above
@@ -586,13 +611,14 @@ class AgentChatStore(
         session_id: str | None = None,
         surface: str = DEFAULT_SURFACE,
         account_id: str = "",
-        runtime: str = "",
         computer_id: str = "",
         speed: str = "",
         build_mode: str = "",
         cloud_repo: str = "",
         cloud_branch: str = "",
         forked_from: str = "",
+        permission_ladder: str = "",
+        own_mode: str = "",
     ) -> AgentChatSession:
         if surface not in SURFACES:
             raise ValueError(f"surface must be one of {SURFACES}, not {surface!r}")
@@ -605,30 +631,15 @@ class AgentChatStore(
             self._conn.execute(
                 "INSERT INTO agent_chat_sessions (session_id, title, provider, model, effort, "
                 "cwd, permission_mode, vendor_session, created_ms, updated_ms, message_count, "
-                "preview, surface, account_id, runtime, computer_id, last_message_ms, speed, "
-                "build_mode, cloud_repo, cloud_branch, forked_from) "
-                "VALUES (?, ?, ?, ?, ?, ?, ?, NULL, ?, ?, 0, '', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                "preview, surface, account_id, computer_id, last_message_ms, speed, "
+                "build_mode, cloud_repo, cloud_branch, forked_from, permission_ladder, own_mode) "
+                "VALUES (?, ?, ?, ?, ?, ?, ?, NULL, ?, ?, 0, '', "
+                "?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
                 (
-                    sid,
-                    title,
-                    provider,
-                    model,
-                    effort,
-                    cwd,
-                    mode,
-                    now,
-                    now,
-                    surface,
-                    account_id,
-                    runtime,
-                    computer_id,
-                    now,
-                    speed,
-                    # Only a session that starts in Plan has a mode to return to.
-                    build_mode if mode in _PLAN_MODES else "",
-                    cloud_repo,
-                    cloud_branch,
-                    forked_from,
+                    sid, title, provider, model, effort, cwd, mode, now, now, surface,
+                    account_id, computer_id, now, speed,
+                    build_mode if mode in _PLAN_MODES else "", cloud_repo, cloud_branch,
+                    forked_from, permission_ladder, own_mode,
                 ),
             )
             self._conn.commit()
@@ -817,7 +828,6 @@ class AgentChatStore(
             "build_mode",
             "vendor_session",
             "account_id",
-            "runtime",
             "computer_id",
             "cloud_repo",
             "cloud_branch",
@@ -827,6 +837,8 @@ class AgentChatStore(
             "started_by",
             "last_message_ms",
             "pending_handover",
+            "permission_ladder",
+            "permission_picked", "own_mode",
         }
         updates = {k: v for k, v in fields.items() if k in allowed and v is not None}
         if not updates:
@@ -835,6 +847,12 @@ class AgentChatStore(
             updates.get("vendor_session") == "" and "cli_title" not in updates
         ):
             updates["cli_title"] = ""
+        if updates.get("permission_mode", "plan") not in _PLAN_MODES:
+            # A new pick; the next turn notes its ladder when the caller did not. Plan
+            # is one word everywhere and keeps the ladder of the mode it returns to.
+            updates.setdefault("permission_ladder", "")
+        if self._picks_another_mode(session_id, updates):
+            updates.setdefault("permission_picked", "")
         updates["updated_ms"] = now_ms()
         with self._lock:
             mode = updates.get("permission_mode")
@@ -854,6 +872,13 @@ class AgentChatStore(
             )
             self._conn.commit()
         return self.get_session(session_id)
+
+    def _picks_another_mode(self, session_id: str, updates: dict[str, Any]) -> bool:
+        """Whether ``updates`` give the thread another access mode; Plan on or off does not."""
+        modes = (updates.get("permission_mode"), updates.get("build_mode"))
+        picked = next((mode for mode in modes if mode and mode not in _PLAN_MODES), "")
+        before = self.get_session(session_id) if picked else None
+        return before is not None and picked != (before.build_mode or before.permission_mode)
 
     def set_cli_title(self, session_id: str, title: str) -> bool:
         from dodaios.agent_chat.store_titles import set_cli_title
@@ -920,19 +945,12 @@ class AgentChatStore(
             cur = self._conn.execute(
                 "UPDATE agent_chat_sessions SET vendor_session = ?, conversation_on = '', "
                 "updated_ms = ? "
-                "WHERE session_id = ? AND provider = ? AND account_id = ? AND runtime = ? "
+                "WHERE session_id = ? AND provider = ? AND account_id = ? "
                 "AND cwd = ? AND computer_id = ? AND cloud_repo = ? AND cloud_branch = ?",
                 (
-                    vendor,
-                    ts,
-                    session.session_id,
-                    session.provider,
-                    session.account_id,
-                    session.runtime,
-                    session.cwd,
-                    session.computer_id,
-                    session.cloud_repo,
-                    session.cloud_branch,
+                    vendor, ts, session.session_id, session.provider,
+                    session.account_id, session.cwd, session.computer_id,
+                    session.cloud_repo, session.cloud_branch,
                 ),
             )
             if cur.rowcount and vendor and not vendor.startswith("fork:"):
@@ -1128,6 +1146,7 @@ class AgentChatStore(
                 "agent_chat_handoffs",
                 "agent_chat_topics",
                 "agent_chat_turn_topics",
+                "agent_chat_thread_group_members", "agent_chat_thread_marks",
             ):
                 self._conn.execute(
                     f"DELETE FROM {table} WHERE session_id = ?",  # noqa: S608 - fixed names
@@ -1234,6 +1253,10 @@ class AgentChatStore(
             return event
         kind = str(event.get("kind") or "")
         payload = event.get("payload") or {}
+        said = kind == "notice" and payload.get("kind") in _AS_WRITTEN_NOTICES
+        if kind not in _AS_WRITTEN and not said:
+            # A command reads the same wherever it is told, and whole where it is approved.
+            payload = redact_data(payload, labels=False, exact=kind != "tool_result")
         ts_ms = int(event.get("ts_ms") or now_ms())
         kept: dict[str, str] = {}
         stored = (
@@ -1257,6 +1280,8 @@ class AgentChatStore(
                 self._forget_counters(session_id)
                 raise
         out = dict(event)
+        if "payload" in out:
+            out["payload"] = payload
         out["seq"] = seq
         out["ts_ms"] = ts_ms
         return out
@@ -1945,7 +1970,6 @@ class AgentChatStore(
             preview=row["preview"],
             surface=str(row["surface"] or DEFAULT_SURFACE),
             account_id=s("account_id"),
-            runtime=s("runtime"),
             computer_id=s("computer_id"),
             last_message_ms=i("last_message_ms"),
             speed=s("speed"),
@@ -1958,4 +1982,6 @@ class AgentChatStore(
             forked_from=s("forked_from"),
             pending_handover=s("pending_handover"),
             **{name: s(name) for name in ("pending_move", "conversation_on")},
+            permission_ladder=s("permission_ladder"),
+            permission_picked=s("permission_picked"), own_mode=s("own_mode"),
         )

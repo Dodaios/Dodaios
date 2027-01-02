@@ -16,6 +16,7 @@ import { THREAD_ENTRY, useThreadGitHub } from "../useSessionGitHub";
 import { PaneChangesDialog } from "../PaneChangesDialog";
 import { sidePanelTab } from "../sidePanel/sidePanelTabs";
 import { ThreadMenuItem, ThreadMenuSeparator, ThreadPopover } from "./ThreadPopover";
+import { ThreadOpenInApp } from "./ThreadOpenInApp";
 import { copyThreadCode, shownThreadCode } from "./threadCode";
 import { forkCodingThread } from "./forkThread";
 import { ThreadTitleText } from "./ThreadTitleText";
@@ -213,6 +214,7 @@ export function ThreadHeader({ session, projectId, folder, workspaceId, overview
           onSelect={() => { setMenuOpen(false); void fork(false); }} />
         <ThreadMenuItem icon={<GitBranch className="h-3.5 w-3.5" />} label={t("ide_threads.fork_worktree")} disabled={busy || !folder}
           onSelect={() => { setMenuOpen(false); void fork(true); }} />
+        {session && <ThreadOpenInApp session={session} disabled={busy} onDone={() => setMenuOpen(false)} />}
         {code && <ThreadMenuItem icon={<Hash className="h-3.5 w-3.5" />} label={t("ide_threads.code.copy")} hint={<span className="font-mono">{code}</span>}
           onSelect={() => { setMenuOpen(false); void copyThreadCode(code); }} />}
         <ThreadMenuSeparator />

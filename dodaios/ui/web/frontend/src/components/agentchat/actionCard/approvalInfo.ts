@@ -60,6 +60,8 @@ export interface ApprovalCardInfo {
    * it just never covers a first message) and says so.
    */
   hardLimit?: HardLimit;
+  /** Why Dodaios itself asks, where no hard limit says it; `name`: the terminal it is about. */
+  because?: { code: ApprovalReason; name: string };
   /** The outbound check's findings (dodaios/trust/outbound.py), read out as cautions. */
   checks?: OutboundCheck[];
   /** The exact action as structured fields (dodaios/agent_chat/approval_preview.py). */
@@ -98,6 +100,11 @@ export interface PreviewItem {
   text: string;
   /** A recipient the person never wrote to from here before. */
   new: boolean;
+}
+
+/** What the server calls a public link (`ANYONE` in `trust/hard_limits.py`), in the person's language. */
+export function receiverText(text: string, t: (key: string) => string): string {
+  return text === "anyone with the link" ? t("action_card.preview.anyone") : text;
 }
 
 export interface PreviewField {
@@ -145,6 +152,9 @@ export type HardLimit = "money" | "credentials" | "permanent_delete" | "new_reci
 /** The hard limits for which no standing rule may be saved. */
 export const NO_RULE_LIMITS: ReadonlySet<HardLimit> = new Set(["money", "credentials", "permanent_delete"]);
 
+/** `REASONS` in dodaios/agent_chat/approval_card.py. "Always allow" covers the last one alone. */
+export type ApprovalReason = "safety_records" | "app_control" | "disk_access" | "terminal_in_bypass";
+
 export interface OutboundCheck {
   code: "secret" | "unknown_recipient" | "mistyped_domain" | "tone";
   severity: "block" | "ask";
@@ -180,6 +190,7 @@ const PREVIEW_CLASSES = new Set<PreviewClass>([
 const PREVIEW_KINDS = new Set<PreviewKind>(["text", "multiline", "time", "path", "code", "people"]);
 const KINDS = new Set<ApprovalSourceKind>(["terminal", "files", "browser", "computer", "plan", "agent", "connector", "tool"]);
 const HARD_LIMITS = new Set<HardLimit>(["money", "credentials", "permanent_delete", "new_recipient"]);
+const REASONS = new Set<ApprovalReason>(["safety_records", "app_control", "disk_access", "terminal_in_bypass"]);
 const CHECK_CODES = new Set<OutboundCheck["code"]>(["secret", "unknown_recipient", "mistyped_domain", "tone"]);
 const CAUTIONS = new Set<ApprovalCaution>(["irreversible", "security", "data_leaves"]);
 const SCOPES = new Set<RuleScope>(["agent", "chat"]);
@@ -194,6 +205,8 @@ export function parseApprovalCard(payload: Record<string, unknown>): ApprovalCar
   if (!source) return undefined;
   const kind = text(source.kind) as ApprovalSourceKind;
   const caution = text(payload.caution) as ApprovalCaution;
+  const because = record(payload.because);
+  const reason = text(because?.code) as ApprovalReason;
   return {
     source: { kind: KINDS.has(kind) ? kind : "tool", app: text(source.app), verb: text(source.verb) },
     where: text(payload.where),
@@ -205,6 +218,7 @@ export function parseApprovalCard(payload: Record<string, unknown>): ApprovalCar
     rule: parseRuleOffer(payload.rule),
     ...(payload.creates === true ? { creates: true } : {}),
     ...(HARD_LIMITS.has(text(payload.hard_limit) as HardLimit) ? { hardLimit: text(payload.hard_limit) as HardLimit } : {}),
+    ...(REASONS.has(reason) ? { because: { code: reason, name: text(because?.name) } } : {}),
     ...(Array.isArray(payload.checks) ? { checks: parseChecks(payload.checks) } : {}),
     ...previewPart(payload.preview),
   };

@@ -1,21 +1,9 @@
 """What the composer offers when a person types ``/``, ``@`` or ``$``.
 
-Every coding CLI has a typeahead: ``/`` lists the slash commands and skills,
-``@`` the files of the folder (and, in Claude Code, the subagents), and Codex
-spells an explicit skill ``$name``. The chat composer wears the same three
-gestures — but the seat behind a chat decides what each one means, and the
-list must be what THAT seat will honour when the sentence arrives. Nothing
-here is a catalogue typed by hand: a Claude Code seat's "/" list is the one
-the CLI itself reports, and every other row is read from the disk the runner
-reads.
-
-    runner       "/"                          "@"              "$"
-    claude-cli   the CLI's own command list   files, agents    —
-    codex-cli    —                            files            skills
-    agy-cli      —                            files            —
-    grok-cli     —                            files            —
-    api          —                            files            —
-    brain        Jarvis' own skills           —                —
+In a coding thread the IDE owns the dollar menu. Slash lists both commands
+and skills of the current runner. A runner whose skill references need a
+different prefix gets that spelling at dispatch. Other chat surfaces retain
+the runner's native triggers.
 
 A Claude Code seat reads its user-level definitions from the account's
 config dir (``CLAUDE_CONFIG_DIR``, the same seat the turn is spawned on —
@@ -48,9 +36,13 @@ import subprocess
 import threading
 import time
 from collections import deque
-from dataclasses import asdict, dataclass
+from collections.abc import Callable
+from dataclasses import asdict, dataclass, replace
 from pathlib import Path, PurePosixPath
 from typing import Any, Final
+
+from dodaios.agent_chat.typeahead_matching import Suggestion as Suggestion
+from dodaios.agent_chat.typeahead_matching import filter_definitions as _filter_definitions
 
 log = logging.getLogger(__name__)
 
@@ -111,35 +103,6 @@ _DESCRIPTION_CHARS: Final[int] = 160
 _FRONTMATTER_BYTES: Final[int] = 8192
 
 
-@dataclass(frozen=True, slots=True)
-class Suggestion:
-    """One row of the list.
-
-    ``value`` is what lands in the text box after the trigger character —
-    ``commit``, ``github:issue``, ``src/app.py`` — never the character itself.
-    """
-
-    value: str
-    label: str
-    hint: str = ""
-    #: skill | command | agent | file | folder
-    kind: str = ""
-    group: str = ""
-    #: What a command takes after its name, in the CLI's own words (``[on|off]``).
-    argument_hint: str = ""
-    #: Other names the CLI accepts for the same command.
-    aliases: tuple[str, ...] = ()
-    #: Only app-defined hints have translations. Never infer this from a reported name.
-    localize_hint: bool = False
-
-    def to_dict(self) -> dict[str, Any]:
-        row = asdict(self)
-        if not self.localize_hint:
-            row.pop("localize_hint")
-        row["aliases"] = list(self.aliases)
-        return row
-
-
 #: surface -> the trigger characters that surface honours, whatever runner it
 #: sits on. A society agent runs on the brain runner (``/`` only by default),
 #: but its chat completes teammates and capabilities with ``@`` as well.
@@ -159,9 +122,11 @@ def triggers_for(runner: str, surface: str = "") -> tuple[str, ...]:
     """The trigger characters a seat honours; unknown runners get none.
 
     A surface may honour more than its runner does (see
-    ``TRIGGERS_BY_SURFACE``); it never honours less.
+    ``TRIGGERS_BY_SURFACE``). Coding threads handle dollar actions locally.
     """
     own = TRIGGERS_BY_RUNNER.get(runner, ())
+    if surface == "agent":
+        return tuple(trigger for trigger in own if trigger != SKILL_REF)
     extra = TRIGGERS_BY_SURFACE.get(surface, ())
     if not extra:
         return own
@@ -211,6 +176,13 @@ def suggest(
                     handover_row,
                     *[r for r in rows if r.value not in {aside.COMMAND, handover_row.value}],
                 ]
+                if runner == "claude-cli" and not any(
+                    r.value in ("ultracode", "effort ultracode") for r in rows
+                ):
+                    rows.append(Suggestion(
+                        value="effort ultracode", label="ultracode", kind="command",
+                        group=GROUP_CLI, aliases=("ultracode",),
+                    ))
         else:
             rows = _provider_slash(runner, folder, surface=surface)
         if society:
@@ -662,13 +634,32 @@ def forget_cli_commands() -> None:
     _GROK_INSPECT_ASKED.clear()
 
 
+def _folder_commands(folder: Path) -> list[dict[str, str]]:
+    """The skills and commands Claude Code finds from ``folder`` up to its repository."""
+    places = [folder]
+    if repository := next((p for p in (folder, *folder.parents) if (p / ".git").exists()), None):
+        places += [p for p in folder.parents if p.is_relative_to(repository)]
+    files: list[tuple[str, Path]] = []
+    for place in places:
+        files += _skill_dirs(place / ".claude" / "skills", depth=1)
+        base = place / ".claude" / "commands"
+        # ``commands/git/sync.md`` is ``/git:sync``.
+        files += [
+            (":".join(path.relative_to(base).with_suffix("").parts), path)
+            for _name, path in _command_files(base)
+        ]
+    rows = _definition_rows(files, kind="command", group=GROUP_PROJECT, seen=set())
+    return [{"name": row.value, "description": row.hint} for row in rows]
+
+
 def _ask_cli(runner: str, folder: Path | None) -> None:
     """Ask the CLI for its command list in ``folder`` and keep the answer."""
     from dodaios.agent_chat.runner_cli import read_claude_commands
 
     reported = read_claude_commands(runner, folder)
     if reported:
-        remember_cli_commands(runner, folder, reported, from_probe=True)
+        own = _folder_commands(folder) if folder is not None else []
+        remember_cli_commands(runner, folder, [*own, *reported], from_probe=True)
 
 
 def _reported_commands(runner: str, folder: Path | None) -> dict[str, _CliCommand] | None:
@@ -1337,8 +1328,28 @@ def _provider_slash(runner: str, folder: Path | None, *, surface: str) -> list[S
     if surface == "agent":
         from dodaios.agent_chat import thread_commands
 
-        return _merge_unique([thread_commands.suggestions_for(runner), provider_rows])
+        commands = _merge_unique([thread_commands.suggestions_for(runner), provider_rows])
+        if SKILL_REF in triggers_for(runner):
+            reserved = {name.casefold() for row in commands for name in (row.value, *row.aliases)}
+            for skill in codex_skills(folder):
+                # Keep colliding skills available without shadowing commands such as /review.
+                if skill.value.casefold() in reserved or skill.value.startswith("skill:"):
+                    skill = replace(skill, value="skill:" + skill.value)
+                commands.append(skill)
+        return commands
     return provider_rows
+
+
+def skill_prompt(runner: str, cwd: str, text: str) -> str | None:
+    """Translate a known IDE slash skill to the runner's native invocation."""
+    if SKILL_REF not in triggers_for(runner) or not text.lstrip().startswith("/"):
+        return None
+    folder = Path(cwd).expanduser() if cwd else None
+    token = text.lstrip().split(maxsplit=1)[0]
+    for entry in _provider_slash(runner, folder, surface="agent"):
+        if entry.kind == "skill" and token.casefold() == "/" + entry.value.casefold():
+            return SKILL_REF + entry.value.removeprefix("skill:") + text.lstrip()[len(token):]
+    return None
 
 
 def jarvis_skills() -> list[Suggestion]:
@@ -1375,40 +1386,6 @@ def jarvis_skills() -> list[Suggestion]:
             )
         )
     return rows
-
-
-def _filter_definitions(rows: list[Suggestion], query: str) -> list[Suggestion]:
-    """Prefix matches first, then substring — on the value, the label, an alias, or the hint.
-
-    A single letter sits inside almost every description ("x" in "X-Marketing",
-    "xAI", "codex", "dropbox"), so single-character queries stay strictly
-    alphabetical: only a value or label starting with that letter may match.
-    """
-    if not query:
-        return rows
-    q = query.lower()
-    single = len(q) <= 1
-    ranked: list[tuple[int, str, str, int, Suggestion]] = []
-    for idx, row in enumerate(rows):
-        value = row.value.lower()
-        label = row.label.lower()
-        aliases = [alias.lower() for alias in row.aliases]
-        if value.startswith(q) or label.startswith(q):
-            score = 0
-        elif any(alias.startswith(q) for alias in aliases):
-            # ``/cost`` finds ``/usage``, as it does in the CLI.
-            score = 1
-        elif single:
-            continue
-        elif q in value or q in label:
-            score = 2
-        elif q in row.hint.lower():
-            score = 3
-        else:
-            continue
-        ranked.append((score, value, label, idx, row))
-    ranked.sort(key=lambda t: (t[0], t[1], t[2], t[3]))
-    return [row for _, _, _, _, row in ranked]
 
 
 # ------------------------------------------------------------------- files
@@ -1449,23 +1426,18 @@ def _git_entries(folder: Path) -> tuple[list[_FileEntry], bool] | None:
             return None
     except OSError:  # an unreadable folder is no checkout; the walk decides
         return None
-    git = shutil.which("git")
-    if not git:
+    if not shutil.which("git"):
         return None
+    from dodaios.core.git_safe import passive_git
     from dodaios.core.process_utils import NO_WINDOW_CREATIONFLAGS
 
     try:
+        argv, env = passive_git(
+            folder, ["ls-files", "-z", "--cached", "--others", "--exclude-standard"]
+        )
         proc = subprocess.run(
-            [
-                git,
-                "-C",
-                str(folder),
-                "ls-files",
-                "-z",
-                "--cached",
-                "--others",
-                "--exclude-standard",
-            ],  # noqa: E501
+            argv,
+            env=env,
             capture_output=True,
             timeout=_GIT_TIMEOUT_S,
             creationflags=NO_WINDOW_CREATIONFLAGS,

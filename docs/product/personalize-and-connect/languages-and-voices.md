@@ -133,7 +133,7 @@ voice. A missing language voice can cause the wrong accent. See
 | Realtime provider, model, or voice | The active call reconnects; otherwise the next call |
 
 A running turn may finish with its old setting. Restart only when live switching
-did not apply; a restart interrupts live terminal panes before they reattach.
+did not apply.
 
 ## How It Fits Together
 

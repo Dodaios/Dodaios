@@ -271,6 +271,14 @@ def launch_extra(agent: str) -> tuple[tuple[str, ...], ResumeHandle | None]:
     return adapter.launch()
 
 
+def resume_handle(agent: str, session_id: str, captured_at: float) -> ResumeHandle | None:
+    """The handle of a conversation known by its id alone, or None if it cannot be reopened."""
+    adapter = _adapter_for(agent)
+    if adapter is None or not session_id:
+        return None
+    return ResumeHandle(kind=adapter.kind, id=session_id, captured_at=captured_at)
+
+
 def resume_argv(agent: str, handle: ResumeHandle | None) -> tuple[str, ...] | None:
     """Extra argv that reopens ``handle``'s conversation, or None if it cannot.
 

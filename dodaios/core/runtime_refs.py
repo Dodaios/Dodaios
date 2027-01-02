@@ -272,6 +272,7 @@ def _reset_for_tests() -> None:
     _MISSION_TOOL_AUTO_APPROVER.clear()
     _SPEECH_PIPELINE.clear()
     _MCP_REGISTRY.clear()
+    _API_BASE_URL.clear()
     _WEB_APP.clear()
     _ACTIVE_CHAT_TURN.clear()
     _WAKE_MODEL_EXPECTED.clear()

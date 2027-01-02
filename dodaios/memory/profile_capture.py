@@ -44,8 +44,8 @@ from typing import TYPE_CHECKING, Any
 from dodaios.core.profile_vocabulary import (
     BOOL_FIELDS,
     CANONICAL_FIELDS,
-    DO_NOT_RECORD,
     LIST_FIELDS,
+    do_not_record,
 )
 
 if TYPE_CHECKING:
@@ -157,8 +157,7 @@ def _violates_privacy(value: Any, evidence: str) -> bool:
     pseudo-scientific typologies never reach the file, however they are
     phrased.
     """
-    haystack = f"{value} {evidence}".casefold()
-    return any(term in haystack for term in DO_NOT_RECORD)
+    return do_not_record(f"{value} {evidence}")
 
 
 # ----------------------------------------------------------------------

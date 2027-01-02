@@ -367,15 +367,18 @@ def test_resumed_non_claude_turns_do_not_repeat_protocol_guides(
     assert seen == ["now fix the test too"]
 
 
-def _fake_claude(requests: list[dict[str, Any]], out: Path) -> list[str]:
-    """A Claude Code stand-in: asks each control request, records the answers."""
+def _fake_claude(
+    requests: list[dict[str, Any]], out: Path, started_in: str = ""
+) -> list[str]:
+    """A Claude Code stand-in: asks each control request, records the answers. ``started_in``:
+    the access mode its first line names."""
     body = f"""
 import json, sys
 requests = {json.dumps(requests)!r}
 answers = []
 def send(obj):
     sys.stdout.write(json.dumps(obj) + chr(10)); sys.stdout.flush()
-send({{"type": "system", "subtype": "init", "session_id": "v1"}})
+send({{"type": "system", "subtype": "init", "session_id": "v1", "permissionMode": {started_in!r}}})
 pending = list(json.loads(requests))
 if pending:
     send(pending.pop(0))
@@ -384,6 +387,8 @@ for line in sys.stdin:
         obj = json.loads(line)
     except ValueError:
         continue
+    if str(obj.get("request_id")).startswith("jarvis-tell"):
+        answers.append(obj["request"])
     if obj.get("type") != "control_response":
         continue
     if obj["response"]["request_id"] == "jarvis-init":

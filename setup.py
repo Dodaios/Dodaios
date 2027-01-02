@@ -17,11 +17,6 @@ from setuptools import find_packages, setup
 LEGACY_PACKAGE = "jarvis"
 LEGACY_PACKAGE_DIR = "dodaios/_legacy_alias"
 
-#: ``conductor`` is the scheduled-jobs engine behind /api/conductor/* and the
-#: ``dodaios conductor`` commands. Left out, it imported only when the app ran
-#: with the checkout as its working directory (run.bat), so the console script,
-#: autostart and every wheel install served no Conductor API at all.
-#:
 #: ``ui`` is the top-level Tk orb overlay package (``ui.orb``). ``--orb-doctor``
 #: and the desktop overlay import it as ``ui.orb…``. Without it in the list,
 #: an installed console script raises ``ModuleNotFoundError: No module named

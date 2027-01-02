@@ -17,6 +17,7 @@ from dodaios.agent_chat.store import (
     AgentChatSession,
 )
 from dodaios.agent_chat.tool_context import note_input
+from dodaios.safety.bypass import ASKS_FIRST_KEY, bypass_counts, handed_on
 
 if TYPE_CHECKING:
     from dodaios.agent_chat.service_parts._host_state import AgentChatHostState as _HostBase
@@ -24,12 +25,12 @@ else:
     _HostBase = object
 
 
-def _note_order(session_id: str, turn_id: str) -> None:
+def _note_order(session_id: str, turn_id: str, asks: str) -> None:
     """A steered message is a new order, unless the watchdog only nudged the turn."""
     from dodaios.safety.reversibility import unattended_origin
 
     if unattended_origin(None) != "watchdog":
-        note_input(session_id, turn_id)
+        note_input(session_id, turn_id, asks)
 
 
 class SessionsMixin(_HostBase):
@@ -69,6 +70,8 @@ class SessionsMixin(_HostBase):
             self._bridge = _s.ChatApprovalBridge(bus)
             self._bridge.chat_keeps_always = self._chat_keeps_always
             self._bridge.deny_reason = self.take_deny_feedback
+            self._bridge.take_grant = self.deferred_approvals.take_grant
+            self._bridge.chat_stance = self._stance_now
         return self._bridge
 
     def _chat_keeps_always(self, session_id: str, tool_name: str) -> bool:
@@ -98,7 +101,11 @@ class SessionsMixin(_HostBase):
         build_mode: str = "",
         cloud_repo: str = "",
         cloud_branch: str = "",
+        by_agent: bool = False,
     ) -> AgentChatSession:
+        """Create a chat. ``by_agent``: an agent opens this coding thread, so it runs in that
+        coding agent's own default mode (``agent_own_mode``), and of ``permission_mode`` only
+        Plan counts. That reads a file: off the event loop."""
         row = _s.provider_row(provider)
         if row is None and not _s.supports_api_runner(provider):
             raise ValueError(f"Unknown agent-chat provider: {provider!r}")
@@ -109,18 +116,14 @@ class SessionsMixin(_HostBase):
             )
         runner = _s.resolve_runner(provider, surface=surface, account_id=account_id)
         ladder = _s.ladder_key(surface, runner)
-        if surface == "agent" and not permission_mode:
-            from dodaios.agent_chat.catalog import OLLAMA_IDS
-            from dodaios.agent_chat.permissions import safest_mode
-
-            if provider in OLLAMA_IDS:
-                permission_mode = safest_mode(ladder)
-        permission_mode = _s.normalize_permission(ladder, permission_mode)
-        # A thread that starts in Plan: the mode its permission pill showed, so
-        # an approved plan builds in the mode the person picked.
-        build = _s.normalize_permission(ladder, build_mode) if build_mode.strip() else ""
-        if permission_mode not in _s.PLAN_MODES or build in _s.PLAN_MODES:
-            build = ""
+        if by_agent and surface == "agent":
+            access = _s.opened_access(
+                provider, ladder, plan=permission_mode in _s.PLAN_MODES,
+                account_id=account_id, computer_id=computer_id,
+            )
+        else:
+            default = _s.local_model_mode(provider, ladder) if surface == "agent" else ""
+            access = _s.picked_modes(ladder, permission_mode or default, build_mode)
         eff = _s.normalize_effort(provider, effort) if effort is not None else ""
         if effort is None and surface != "agent":
             # A coding thread keeps "" until the person picks a level: the CLI
@@ -128,21 +131,29 @@ class SessionsMixin(_HostBase):
             from dodaios.agent_chat.effort import default_effort
 
             eff = default_effort(provider)
-        return self.store.create_session(
+        session = self.store.create_session(
             provider=provider,
             model=model or (row.default_model if row else ""),
             effort=eff,
             cwd=cwd or self.default_cwd(surface),
-            permission_mode=permission_mode,
+            permission_mode=access.permission_mode,
             title=title,
             surface=surface,
             account_id=account_id,
             computer_id=computer_id,
             speed=_s.normalize_speed(speed),
-            build_mode=build,
+            build_mode=access.build_mode,
             cloud_repo=cloud_repo,
             cloud_branch=cloud_branch,
+            permission_ladder=ladder,
+            own_mode=access.own_mode,
         )
+        if access.refused:
+            self.store.append_event(
+                session.session_id,
+                _s.access_lowered(ladder, access.refused, session.permission_mode),
+            )
+        return session
 
     def _keep_conversation(self, session: AgentChatSession, vendor: str) -> None:
         """Write a CLI's conversation id to its session while the turn still runs.
@@ -196,8 +207,65 @@ class SessionsMixin(_HostBase):
         elif self._steerers.get(session_id, ("",))[0] == turn_id:
             self._steerers.pop(session_id, None)
 
+    def _stance_now(self, session_id: str) -> str:
+        """The chat's stance as Dodaios' own gate reads it, live: the person may change it
+        while a turn runs. ``""`` for a chat nobody knows."""
+        from dodaios.agent_chat.permissions import PLAN_MODES
+        from dodaios.core.tool_read_only import chat_is_read_only
+
+        session = self.store.get_session(session_id)
+        if session is None:
+            return ""
+        if session.permission_mode in PLAN_MODES or chat_is_read_only(session_id):
+            return "plan"
+        if _s.in_bypass(session):
+            return "bypass"
+        own_words = _s.kit_for(session.surface).uses_stance and not session.permission_picked
+        return session.permission_mode or "ask" if own_words else "ask"
+
     def can_steer(self, session_id: str) -> bool:
-        return session_id in self._steerers and self.is_running(session_id)
+        return (
+            session_id in self._steerers
+            and self.is_running(session_id)
+            and self.taken_mid_turn(session_id) is not None
+        )
+
+    def taken_mid_turn(self, session_id: str) -> str | None:
+        """What work that asks may tell the running turn of a chat: an order, a message or the
+        answer to its question. ``None``: nothing, because that turn does more unasked; it waits
+        for the next turn, which asks (``_send_narrow``), or for the person. Else the mark the
+        turn keeps to its end (``tool_context.told_by``), ``""`` for any other work. Blocking for
+        work that asks."""
+        if bypass_counts(in_chat=session_id):
+            return ""
+        session = self.store.get_session(session_id)
+        if session is None or _s.runs_as_it_stands(session):
+            return ""
+        if any(map(_s.stands_above_ask, self._access_of_turn(session))):
+            return None
+        return str(handed_on(in_chat=session_id)[ASKS_FIRST_KEY])
+
+    def _access_of_turn(self, session: AgentChatSession) -> list[AgentChatSession]:
+        """``session`` in each access mode its running turn may act in: the one it began in, which
+        a CLI keeps to its end, and those the thread stood in since. A turn that asks for whoever
+        ordered it does so whatever its thread is switched to."""
+        start = self.store.latest_turn_event(session.session_id)
+        if start is None or start["kind"] != "turn_started":
+            return [session]
+        turn, sid = start["payload"], session.session_id
+        ladder = (
+            _s.mode_ladder(session)
+            if turn.get("provider") == session.provider
+            else _s.ladder_key(session.surface, str(turn.get("runner") or ""))
+        )
+        began = _s.replace(
+            session, permission_mode=turn.get("permission_mode") or "", permission_ladder=ladder
+        )
+        if self.turn_order(sid, str(turn.get("turn_id") or "")):
+            return [began]
+        since = self.store.list_events_of(sid, ("session_updated",), after_seq=start["seq"])
+        modes = [mode for e in since if (mode := e["payload"].get("permission_mode"))]
+        return [began, session, *(_s.replace(session, permission_mode=mode) for mode in modes)]
 
     async def steer(
         self,
@@ -209,6 +277,10 @@ class SessionsMixin(_HostBase):
         author: dict[str, str] | None = None,
     ) -> bool:
         """Hand a message to the CLI of the running turn; False when it cannot take one.
+
+        Work that asks gives no orders to a turn that does more unasked: its message waits
+        for the next turn. A turn that asks takes it, and goes on asking then
+        (:meth:`taken_mid_turn`).
 
         On success the message is a ``user_message`` of that turn (``steered``),
         so the transcript shows it where the agent received it. Files go along
@@ -222,8 +294,13 @@ class SessionsMixin(_HostBase):
         attached = _s.chat_attachments.to_analysis(attachments)
         if entry is None or not (body or attached) or not self.is_running(session_id):
             return False
+        asks = await asyncio.to_thread(self.taken_mid_turn, session_id)
+        if asks is None:
+            return False
         turn_id, writer = entry
         receipt: dict[str, Any] = {"turn_id": turn_id, "steered": True}
+        if asks:  # whatever goes on with this turn later reads it here (``turn_order``)
+            receipt[ASKS_FIRST_KEY] = asks
         if display_text is not None:
             receipt["typed"] = display_text
         if author:
@@ -231,7 +308,7 @@ class SessionsMixin(_HostBase):
         if not attached:
             if not await writer(body):
                 return False
-            _note_order(session_id, turn_id)
+            _note_order(session_id, turn_id, asks)
             await self._emit(
                 session_id,
                 _s.make_event("user_message", {"text": body, **receipt}),
@@ -249,7 +326,7 @@ class SessionsMixin(_HostBase):
         prompt = _s.chat_attachments.compose(body, attached)
         if self._steerers.get(session_id) is not entry or not await writer(prompt, images):
             return False
-        _note_order(session_id, turn_id)
+        _note_order(session_id, turn_id, asks)
         await self._emit(
             session_id,
             _s.make_event(
@@ -271,12 +348,20 @@ class SessionsMixin(_HostBase):
         run = self._running.get(session_id)
         return bool(run and (run.task is None or not run.task.done()))
 
+    def running_turn_id(self, session_id: str) -> str:
+        """The id of the chat's running turn; ``""`` when it is idle or still preparing."""
+        run = self._running.get(session_id)
+        return run.turn_id if run and (run.task is None or not run.task.done()) else ""
+
     def reports_running(self, session_id: str) -> bool:
         """``running`` as the UI reads it: false from the turn's ``turn_finished`` on.
 
         The task still runs its cleanup for a moment after that event; a
-        session list fetched because of the event must not call it running.
+        session list fetched because of the event must not call it running. A
+        turn in the CLI's own terminal counts too, while a call shows it here.
         """
+        if session_id in self._outside_turns:
+            return True
         if not self.is_running(session_id):
             return False
         run = self._running.get(session_id)

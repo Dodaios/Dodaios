@@ -32,6 +32,7 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from dodaios.core.page_cursor import decode_cursor, encode_cursor
 from dodaios.core.protocols import started_by_user
+from dodaios.core.route_safety import ASSISTANT_CALL_HEADER
 from dodaios.tasks.scheduler import TaskNotFound, TaskStateConflict
 from dodaios.tasks.schema import PAUSABLE_TRIGGER_TYPES, TERMINAL_STATES, TaskSpec
 
@@ -40,6 +41,8 @@ router = APIRouter(prefix="/api/tasks", tags=["tasks"])
 #: ``last_result`` is a card teaser, not the transcript — the full text stays
 #: in the task's ``agent_result`` step.
 LAST_RESULT_MAX_CHARS = 400
+#: The reason of a pause the assistant made for the person; it may end that one.
+_ASSISTANT_PAUSE = "Paused through the assistant"
 
 
 def _require_store(request: Request) -> Any:
@@ -150,6 +153,18 @@ async def create_task(spec: TaskSpec, request: Request) -> dict[str, Any]:
     ``schedule()`` path runs (incl. heap push + wakeup); otherwise it's
     a plain store insert.
     """
+    from dodaios.society.inherit import caller_chat
+
+    chat = caller_chat(request)
+    if chat:  # an agent hands it in: it gets no more than the chat it was asked in
+        from dodaios.society.autonomous_routines import as_asked_in
+        from dodaios.society.runtime import current_runtime
+
+        spec = as_asked_in(current_runtime(), chat, spec)
+    else:
+        from dodaios.society.routines import event_tags
+
+        spec = spec.model_copy(update={"tags": (*spec.tags, *event_tags())})
     store = _require_store(request)
     scheduler = _optional_scheduler(request)
     if scheduler is not None:
@@ -221,6 +236,27 @@ async def get_task(task_id: str, request: Request) -> dict[str, Any]:
     return task_out
 
 
+def pause_reason(request: Request, task_id: str, owner_reason: str) -> str:
+    """Why this pause holds. One made through the assistant says so, and never
+    replaces the owner's."""
+    from dodaios.safety.stop_hold import stop_holds
+
+    if ASSISTANT_CALL_HEADER not in request.headers:
+        return owner_reason
+    held = stop_holds().get("routine", task_id)
+    return held.reason if held else _ASSISTANT_PAUSE
+
+
+def may_lift_pause(request: Request, task_id: str) -> bool:
+    """The owner lifts any pause of a routine, the assistant only one it made."""
+    from dodaios.safety.stop_hold import stop_holds
+
+    if ASSISTANT_CALL_HEADER not in request.headers:
+        return True
+    held = stop_holds().get("routine", task_id)
+    return held is not None and held.reason == _ASSISTANT_PAUSE
+
+
 class TaskPatchRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
     enabled: bool
@@ -233,7 +269,10 @@ async def patch_task(
     request: Request,
 ) -> dict[str, Any]:
     """``{"enabled": false}`` pauses a recurring task, ``true`` resumes it at
-    its next occurrence. 409 for one-shot triggers or a conflicting state."""
+    its next occurrence. 409 for one-shot triggers or a conflicting state.
+
+    The assistant resumes what was paused through it, never a routine the owner
+    paused: that hold is the owner's to lift (``dodaios/safety/stop_hold.py``)."""
     store = _require_store(request)
     task = await store.get(task_id)
     if task is None:
@@ -246,10 +285,11 @@ async def patch_task(
     scheduler = _require_scheduler(request)
     try:
         if body.enabled:
-            await scheduler.resume(task_id, owner=True)
+            await scheduler.resume(task_id, owner=may_lift_pause(request, task_id))
             new_state = "scheduled"
         else:
-            await scheduler.pause(task_id, owner_reason="Paused by the owner")
+            reason = pause_reason(request, task_id, "Paused by the owner")
+            await scheduler.pause(task_id, owner_reason=reason)
             new_state = "paused"
     except TaskNotFound as exc:
         raise HTTPException(status_code=404, detail="Task not found") from exc

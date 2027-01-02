@@ -25,6 +25,7 @@ from typing import Any
 from dodaios.core.config import DATA_DIR, PROJECT_ROOT, get_secret
 
 from .registry import MCPServerSpec
+from .state import declare_settings
 
 log = logging.getLogger(__name__)
 
@@ -101,6 +102,7 @@ def _read_call_timeout_s() -> float:
 
 # Module-level so a test can monkeypatch it and call_tool re-reads it each call.
 _CALL_TIMEOUT_S = _read_call_timeout_s()
+_CANCEL_NOTICE_S = 5.0
 
 # Hard ceiling for stop(): the transport's anyio task group can stall for ~20 s
 # on a cross-task cancel-scope exit (see stop()). Module-level so a test can
@@ -149,6 +151,8 @@ class MCPClient:
         # time one of them leaves. A renewal waits on these before it closes.
         self._calls_in_flight: dict[int, int] = {}
         self._call_left = asyncio.Event()
+        # Cancel notices on their way to a server; held so they are not collected.
+        self._notices: set[asyncio.Task[None]] = set()
         # Renewals that failed. A call that queued behind a failed one shares
         # that failure instead of making its own slow attempt.
         self._renew_failures = 0
@@ -207,6 +211,8 @@ class MCPClient:
             from mcp import ClientSession
             from mcp.client.stdio import StdioServerParameters, stdio_client
 
+            from dodaios.cli_ctl.client import as_assistant
+
             if self.spec.transport == "stdio":
                 command, args, env = self._resolve_install_command()
                 if shutil.which(command) is None:
@@ -219,7 +225,8 @@ class MCPClient:
                 params = StdioServerParameters(
                     command=command,
                     args=args,
-                    env=env,
+                    # Its tools are the assistant's, a shell among them too.
+                    env=as_assistant(env),
                 )
                 read, write = await stack.enter_async_context(stdio_client(params))
             elif self.spec.transport == "sse":
@@ -428,12 +435,18 @@ class MCPClient:
         timeout_s = _CALL_TIMEOUT_S
         key = id(session)
         self._calls_in_flight[key] = self._calls_in_flight.get(key, 0) + 1
+        # The number the SDK gives the next request. The call runs in this same task,
+        # not in one of its own as ``wait_for`` starts on Python 3.11: nothing may
+        # send between reading the number and using it.
+        request_id = getattr(session, "_request_id", None)
         try:
-            result = await asyncio.wait_for(
-                session.call_tool(name, args),
-                timeout=timeout_s,
-            )
+            async with asyncio.timeout(timeout_s):
+                result = await session.call_tool(name, args)
+        except asyncio.CancelledError:
+            self._stop_on_server(session, request_id, "the caller cancelled the call")
+            raise
         except TimeoutError as exc:
+            self._stop_on_server(session, request_id, "the call timed out")
             # Clean, honest message so the brain's tool loop surfaces it and
             # the voice layer can speak its timeout phrase — not a bare crash.
             raise RuntimeError(
@@ -457,6 +470,32 @@ class MCPClient:
                 or f"MCP tool {name} returned isError=True"
             )
         return result
+
+    def _stop_on_server(self, session: Any, request_id: Any, reason: str) -> None:
+        """Tell the server that nobody waits for a call any more, so it can stop working.
+
+        The SDK only drops the answer. A server that supports cancellation then ends
+        the action; one that has handed it on already cannot take it back.
+        """
+        if not isinstance(request_id, int) or getattr(session, "_request_id", None) == request_id:
+            return  # never sent
+
+        async def notify() -> None:
+            from mcp import types
+
+            try:
+                params = types.CancelledNotificationParams(requestId=request_id, reason=reason)
+                note = types.CancelledNotification(method="notifications/cancelled", params=params)
+                await asyncio.wait_for(
+                    session.send_notification(types.ClientNotification(note)), _CANCEL_NOTICE_S
+                )
+            except Exception as exc:  # broad-except: the session may be gone, the call with it
+                log.debug("MCPClient[%s] cancel notice not sent: %s", self.spec.name, exc)
+
+        # A task of its own: the caller's is being cancelled.
+        task = asyncio.get_running_loop().create_task(notify())
+        self._notices.add(task)
+        task.add_done_callback(self._notices.discard)
 
     async def _renew_session(self, stale: Any) -> None:
         """Replace the session the server forgot with a freshly initialised one.
@@ -569,6 +608,9 @@ class MCPClient:
         # A spec-shaped object without the flag (a test double) is one nobody
         # built from a plugin: it keeps the default every such spec has.
         expand = getattr(self.spec, "resolve_header_secrets", True)
+        if expand:
+            required = getattr(self.spec, "required_auth", None)
+            declare_settings({"headers": self.spec.headers, "required_auth": required})
         resolved: dict[str, str] = {}
         for key, value in (self.spec.headers or {}).items():
             if not isinstance(value, str):
@@ -639,4 +681,7 @@ def _tool_to_dict(tool: Any) -> dict[str, Any]:
         "name": getattr(tool, "name", ""),
         "description": getattr(tool, "description", "") or "",
         "inputSchema": getattr(tool, "inputSchema", None) or {},
+        "annotations": {
+            "readOnlyHint": getattr(getattr(tool, "annotations", None), "readOnlyHint", None)
+        },
     }

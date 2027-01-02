@@ -39,12 +39,14 @@ async def move_out(
     checked: bool = False,
 ) -> str:
     """Caller holds attach_lock. Save the new owner even if the viewer fails."""
+    mode = await pane_launch.mode_there(term, target)
     was_live = bool(term.pty_id)
     term.placing = registry._placing_note(target)
     try:
         message = await registry._offload_locked(session, term, target, placements, checked=checked)
     finally:
         term.placing = ""
+    term.permission_mode = mode
     if was_live:
         term.was_running = True
         term.status = "pending"

@@ -26,6 +26,7 @@ account email and subscription tier.
 """
 from __future__ import annotations
 
+import asyncio
 import getpass
 import json
 import logging
@@ -39,6 +40,7 @@ from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
+from urllib.parse import urlsplit
 
 try:
     import orjson as _orjson_module
@@ -79,6 +81,10 @@ _AUTH_STATUS_CACHE: dict[
     tuple[str, str, str, str, str], tuple[float, ClaudeCliAuthSnapshot | None]
 ] = {}
 _SAFE_MODE_CACHE: dict[tuple[str, ...], bool] = {}
+#: A CLI that was too slow to answer: until when the choice of a login does not ask it
+#: again, and how long it had been given.
+_SAFE_MODE_SLOW: dict[tuple[str, ...], tuple[float, float]] = {}
+_SAFE_MODE_SLOW_S = 300.0
 _THINKING_DISPLAY_CACHE: dict[tuple[str, ...], bool] = {}
 _ALLOW_BYPASS_CACHE: dict[tuple[str, ...], bool] = {}
 _AUTH_STATUS_TTL_S = 45.0
@@ -117,6 +123,7 @@ def clear_version_cache() -> None:
     _AUTH_LOGOUT_CACHE.clear()
     _AUTH_STATUS_CACHE.clear()
     _SAFE_MODE_CACHE.clear()
+    _SAFE_MODE_SLOW.clear()
     _THINKING_DISPLAY_CACHE.clear()
     _ALLOW_BYPASS_CACHE.clear()
     with _JSON_CACHE_LOCK:
@@ -409,6 +416,12 @@ def claude_cli_argv_prefix(binary: str) -> list[str]:
     return [binary]
 
 
+def _help_timeout_s() -> float:
+    """A loaded machine starts the CLI slowly, and "no" costs the safe mode. A caller on
+    the event loop holds up the whole app meanwhile, so it waits only briefly."""
+    return 20.0 if asyncio._get_running_loop() is None else 4.0
+
+
 def claude_cli_supports_safe_mode(argv_prefix: Sequence[str]) -> bool:
     """Capability-probe Claude's customization-free, auth-preserving mode.
 
@@ -419,18 +432,24 @@ def claude_cli_supports_safe_mode(argv_prefix: Sequence[str]) -> bool:
     key = tuple(argv_prefix)
     if key in _SAFE_MODE_CACHE:
         return _SAFE_MODE_CACHE[key]
+    timeout_s = _help_timeout_s()
     try:
         proc = subprocess.run(
             [*key, "--help"],
             capture_output=True,
             encoding="utf-8",
             errors="replace",
-            timeout=4.0,
+            timeout=timeout_s,
             text=True,
             creationflags=NO_WINDOW_CREATIONFLAGS,
         )
         output = f"{proc.stdout or ''}\n{proc.stderr or ''}"
         supported = proc.returncode == 0 and "--safe-mode" in output
+    except subprocess.TimeoutExpired:
+        # A slow start says nothing about the CLI: a review asks again.
+        log.warning("claude --help gave no answer in %.0f s: safe mode is unknown", timeout_s)
+        _SAFE_MODE_SLOW[key] = (time.monotonic() + _SAFE_MODE_SLOW_S, timeout_s)
+        return False
     except (OSError, subprocess.SubprocessError):
         supported = False
     _SAFE_MODE_CACHE[key] = supported
@@ -548,6 +567,9 @@ class ClaudeAuthStatus:
     # independent of ``mode`` (which prefers the subscription when BOTH a Claude
     # Max login and an API key are present). Never carries the key value itself.
     api_key_present: bool = False
+    # A signed-in CLI whose calls cost money each (Bedrock, Vertex, a company
+    # gateway). The person may use it; work nobody asked for right now must not.
+    billed_per_use: bool = False
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -627,7 +649,8 @@ class ClaudeAuthService:
         except (FileNotFoundError, subprocess.TimeoutExpired, OSError):
             _VERSION_CACHE[binary] = None
             return None
-        out = (proc.stdout or proc.stderr or "").strip()
+        # What a failed run prints is an error text, not a version.
+        out = (proc.stdout or proc.stderr or "").strip() if proc.returncode == 0 else ""
         version = out or None
         _VERSION_CACHE[binary] = version
         return version
@@ -854,7 +877,8 @@ class ClaudeAuthService:
                 _read_json(self._identity_path(snapshot.config_dir))
             )
             email = cli_auth.email or file_email
-            label = _subscription_label(sub_type)
+            billed = _billed_per_use(cli_auth)
+            label = "Cloud provider or gateway" if billed else _subscription_label(sub_type)
             message = f"Connected via {label} ({email})." if email else (
                 f"Connected via {label}."
             )
@@ -872,6 +896,7 @@ class ClaudeAuthService:
                 subscription_type=sub_type,
                 binary_path=binary,
                 api_key_present=self._api_key_present,
+                billed_per_use=billed,
             )
 
         # Older Claude Code releases have no machine-readable auth command.
@@ -1052,6 +1077,37 @@ def native_subscription_login(
     return binary, service._probe_cli_auth(binary, env=env)
 
 
+def claude_gateway_token() -> str:
+    """The token of a company gateway in the app's environment, "" without its address."""
+    address = os.environ.get("ANTHROPIC_BASE_URL", "")
+    try:
+        host = urlsplit(address if "//" in address else f"//{address}").hostname
+    except ValueError:  # no address the CLI could use either
+        return ""
+    if host in (None, "api.anthropic.com"):
+        return ""
+    return os.environ.get("ANTHROPIC_AUTH_TOKEN", "")
+
+
+def _billed_per_use(login: ClaudeCliAuthSnapshot) -> bool:
+    """Whether a signed-in CLI pays per call instead of drawing on a Claude plan.
+
+    The CLI calls Bedrock and Vertex ``third_party``. It says ``oauth_token`` for
+    a plan's ``CLAUDE_CODE_OAUTH_TOKEN`` and for a gateway's
+    ``ANTHROPIC_AUTH_TOKEN`` alike, and takes both from its own ``settings.json``
+    too: only a known plan token, with no gateway token there, is a plan.
+    """
+    method = (login.auth_method or "").lower().replace("-", "_")
+    if method != "oauth_token":
+        return method == "third_party"
+    config_dir = os.environ.get("CLAUDE_CONFIG_DIR") or Path.home() / ".claude"
+    own = (_read_json(Path(config_dir) / "settings.json") or {}).get("env")
+    own = own if isinstance(own, dict) else {}
+    plan_token = own.get("CLAUDE_CODE_OAUTH_TOKEN") or os.environ.get("CLAUDE_CODE_OAUTH_TOKEN")
+    gateway = own.get("ANTHROPIC_AUTH_TOKEN") or claude_gateway_token()
+    return bool(gateway) or not plan_token
+
+
 def is_subscription_login(snapshot: ClaudeCliAuthSnapshot | None) -> bool:
     """Whether ``snapshot`` is a signed-in Claude plan, not an API-key login."""
     if snapshot is None or not snapshot.logged_in:
@@ -1073,4 +1129,8 @@ def usable_native_claude_subscription() -> ClaudeAuthStatus | None:
     if not (status.connected and status.mode == "subscription"):
         return None
     prefix = claude_cli_argv_prefix(status.binary_path)
+    key = tuple(prefix)
+    until, waited_s = _SAFE_MODE_SLOW.get(key, (0.0, 0.0))
+    if key not in _SAFE_MODE_CACHE and time.monotonic() < until and waited_s >= _help_timeout_s():
+        return None
     return status if claude_cli_supports_safe_mode(prefix) else None

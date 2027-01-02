@@ -148,5 +148,7 @@ describe("localPreviewUrl", () => {
     expect(localPreviewUrl("file://localhost/example")).toBeNull();
     expect(localPreviewUrl("https://example.com/")).toBeNull();
     expect(localPreviewUrl("localhost:5000")).toBeNull();
+    expect(localPreviewUrl("http://127.1:3000/")).toBe("http://127.0.0.1:3000/");
+    expect(localPreviewUrl("http://127.0.0.2:3000/")).toBeNull(); // no frame for it: see the app's policy
   });
 });

@@ -15,6 +15,7 @@ import asyncio
 import json
 import os
 import sqlite3
+from dataclasses import replace
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
@@ -30,7 +31,9 @@ from dodaios.agent_chat.events import make_event
 from dodaios.agent_chat.runner_api import TurnHandle
 from dodaios.agent_chat.service import AgentChatService
 from dodaios.agent_chat.store import AgentChatStore
+from dodaios.agent_chat.tool_context import note_input
 from dodaios.core.tool_read_only import chat_is_read_only, set_chat_read_only
+from dodaios.safety.bypass import ASKS_FIRST_KEY, ORDER, OUTSIDE, asks_first, asks_kind
 from dodaios.ui.web.agent_chat_routes import router as chat_router
 from tests.unit.agent_chat.test_turn_prompts import _can_use, _fake_claude
 
@@ -53,9 +56,11 @@ from tests.unit.agent_chat.test_turn_prompts import _can_use, _fake_claude
         ("glm-cli", "plan", "", "default"),
         ("agy-cli", "plan", "", "accept-edits"),
         ("api", "plan", "", "ask"),
-        # A mode the ladder dropped folds onto the same stance, never onto more.
-        ("claude-cli", "plan", "acceptEdits", "auto"),
-        ("claude-cli", "plan", "dontAsk", "default"),
+        # A mode of the CLI that the menu does not offer stays that mode, never more. A word of
+        # another ladder folds onto the same stance.
+        ("claude-cli", "plan", "acceptEdits", "acceptEdits"),
+        ("claude-cli", "plan", "dontAsk", "dontAsk"),
+        ("claude-cli", "plan", "ask", "default"),
         # Plan is never where Build goes.
         ("claude-cli", "plan", "plan", "default"),
         # Not in Plan: the agent planned on its own, the person's pick stands.
@@ -313,11 +318,17 @@ def _claude_thread_turn(
     on_plan_card: Any = None,
     plan_decision: str = "allow",
     rules: list[dict[str, Any]] | None = None,
+    own_mode: str = "",
+    started_in: str = "",
+    turn_in: str = "",
+    ordered: str = "",
 ) -> tuple[list[dict[str, Any]], list[str], AgentChatStore, str, list[dict[str, Any]]]:
-    """One Claude Code turn of a thread held in a real store; the plan card says Build."""
+    """One Claude Code turn of a thread held in a real store; the plan card says Build.
+    ``turn_in``: the mode of this one turn, where it may do less than its thread; ``ordered``:
+    the mark of the work that ordered it."""
     out = tmp_path / "answers.json"
     plan = rc.CliPlan(
-        _fake_claude(requests, out),
+        _fake_claude(requests, out, started_in),
         dict(os.environ),
         rc.claude_stream_input("hi"),
         "claude",
@@ -328,6 +339,7 @@ def _claude_thread_turn(
     monkeypatch.setitem(rc._PLANNERS, "claude-cli", lambda **kw: plan)
     store = AgentChatStore(":memory:")
     sid = _new(store, tmp_path, mode, build)
+    store.update_session(sid, own_mode=own_mode)
     asked: list[str] = []
     events: list[dict[str, Any]] = []
 
@@ -342,12 +354,14 @@ def _claude_thread_turn(
             return plan_decision
         return "allow"
 
+    session = store.get_session(sid)
     handle = TurnHandle(
-        session=store.get_session(sid),
+        session=replace(session, permission_mode=turn_in or session.permission_mode),
         turn_id="t1",
         emit=emit,
         request_approval=ask,
         cancel=asyncio.Event(),
+        stance="plan" if turn_in == "plan" else "",
         control_service=SimpleNamespace(
             store=store, cli_session_rules=lambda _sid: rules if rules is not None else []
         ),
@@ -355,12 +369,13 @@ def _claude_thread_turn(
     # The service marks a planning chat read-only when its turn starts.
     set_chat_read_only(sid, mode == "plan")
     try:
-        asyncio.run(rc.run_cli_turn(handle, "hi", "claude-cli"))
+        with asks_first(ordered):
+            asyncio.run(rc.run_cli_turn(handle, "hi", "claude-cli"))
         read_only = chat_is_read_only(sid)
     finally:
         set_chat_read_only(sid, False)
     answers = json.loads(out.read_text(encoding="utf-8"))
-    assert not read_only or store.get_session(sid).permission_mode == "plan"
+    assert not read_only or "plan" in (turn_in, store.get_session(sid).permission_mode)
     return answers, asked, store, sid, events
 
 
@@ -392,6 +407,41 @@ def test_after_an_approved_plan_a_bypass_thread_asks_nothing(
     assert {"permission_mode": "bypassPermissions"} in [
         e["payload"] for e in events if e["kind"] == "session_updated"
     ]
+
+
+@pytest.mark.parametrize("started_in", ["default", "manual"])
+def test_a_thread_whose_cli_does_not_start_in_its_default_mode_runs_in_the_lower_one(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, started_in: str
+) -> None:
+    """Bypass switched off by a policy, a login without Auto: the CLI's first line says so, the
+    thread shows the mode it really runs in, and the app says yes to nothing."""
+    edit = [_can_use("Bash", {"command": "git push"}, "r1")]
+    for own_mode, mode in (("bypassPermissions", "bypassPermissions"), ("auto", "auto")):
+        _, asked, store, sid, events = _claude_thread_turn(
+            monkeypatch, tmp_path, edit, mode=mode, own_mode=own_mode, started_in=started_in
+        )
+        assert asked == ["Bash"]
+        assert store.get_session(sid).permission_mode == "default"
+        [line] = [e["payload"] for e in events if e["payload"].get("kind") == "access_lowered"]
+        assert line["mode"] == "Ask before edits" and line["refused"] in line["text"]
+        assert {"permission_mode": "default"} in [
+            e["payload"] for e in events if e["kind"] == "session_updated"
+        ]
+    # A thread the person opened keeps the mode they picked, as before.
+    _, asked, store, sid, events = _claude_thread_turn(
+        monkeypatch, tmp_path, edit, mode="bypassPermissions", started_in=started_in
+    )
+    assert asked == [] and store.get_session(sid).permission_mode == "bypassPermissions"
+
+
+def test_a_plan_in_a_mode_beside_the_menu_goes_on_in_that_mode(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    answers, _, store, sid, _ = _claude_thread_turn(
+        monkeypatch, tmp_path, _BUILDING, mode="plan", build="acceptEdits", own_mode="acceptEdits"
+    )
+    assert answers[0]["updatedPermissions"] == _set_mode("acceptEdits")
+    assert store.get_session(sid).permission_mode == "acceptEdits"
 
 
 def test_an_approved_plan_returns_to_the_pill_s_mode_not_to_the_default(
@@ -579,6 +629,67 @@ def test_a_plan_the_agent_started_on_its_own_never_changes_the_thread_s_mode(
     assert asked == ["ExitPlanMode", *asked_after]
     assert store.get_session(sid).permission_mode == mode
     assert [e for e in events if e["kind"] == "session_updated"] == []
+
+
+@pytest.mark.parametrize(
+    ("ordered", "turn_in", "goes_on_in"),
+    [(ORDER, "default", "default"), (OUTSIDE, "default", "default"), ("", "plan", "plan")],
+)
+@pytest.mark.parametrize("mode", ["bypassPermissions", "plan"])
+def test_an_approved_plan_lifts_no_limit_of_the_turn_that_made_it(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, mode: str, ordered: str, turn_in: str,
+    goes_on_in: str,
+) -> None:
+    """Work that asks ordered it, or it only reads: the thread's own Bypass is for later turns."""
+    answers, asked, store, sid, _ = _claude_thread_turn(
+        monkeypatch, tmp_path, _BUILDING, mode=mode, build="bypassPermissions",
+        turn_in=turn_in, ordered=ordered,
+    )
+    assert answers[0]["updatedPermissions"] == _set_mode(goes_on_in)
+    assert asked == ["ExitPlanMode", "Bash", "Edit"]
+    assert store.get_session(sid).permission_mode == "bypassPermissions"
+
+
+@pytest.mark.parametrize(("ordered", "goes_on_in"), [("", "bypassPermissions"), (ORDER, "default")])
+def test_nor_does_a_switch_after_work_that_asks_gave_the_turn_an_order(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, ordered: str, goes_on_in: str
+) -> None:
+    def meanwhile(store: AgentChatStore, sid: str) -> None:
+        note_input(sid, "t1", ordered)
+        store.update_session(sid, permission_mode="bypassPermissions")
+
+    answers, *_ = _claude_thread_turn(
+        monkeypatch, tmp_path, _BUILDING, mode="default", on_plan_card=meanwhile
+    )
+    assert answers[0]["updatedPermissions"] == _set_mode(goes_on_in)
+
+
+@pytest.mark.parametrize("ordered", ["", ORDER, OUTSIDE])
+def test_a_plan_card_goes_on_in_the_limits_of_the_turn_that_planned(
+    tmp_path: Path, ordered: str
+) -> None:
+    async def scenario() -> None:
+        svc, sid, _ = await _service(tmp_path, mode="plan", build="full-access")
+        mark = {ASKS_FIRST_KEY: ordered} if ordered else {}
+        for kind, data in (
+            ("turn_started", mark),
+            ("assistant_text", {"text": "1. Add the table"}),
+            ("turn_finished", {"status": "done"}),
+        ):
+            await svc._emit(sid, make_event(kind, {"turn_id": "t1", **data}))
+        await svc._open_turn_prompts(sid, "t1", "codex-cli")
+        marks: list[str] = []
+
+        async def send(*_args: Any, **_kwargs: Any) -> str:
+            marks.append(asks_kind())
+            return "t2"
+
+        svc.send = send  # type: ignore[method-assign]
+        assert await svc.resolve_turn_plan(sid, "t1", "build")
+        assert marks == [ordered]
+        assert svc.store.get_session(sid).permission_mode == "full-access"
+
+    asyncio.run(scenario())
 
 
 # ------------------------------------------------------------------ the CLI's start

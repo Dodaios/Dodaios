@@ -182,7 +182,11 @@ async def window_chrome(request: Request) -> dict[str, Any]:
         return {"ok": False, "frameless": False, "controls": "none", "reason": type(exc).__name__}
 
 
-@router.post("/command", operation_id="command")
+@router.post(
+    "/command",
+    summary="Minimize, maximize or close the app window",
+    operation_id="command",
+)
 async def window_command(body: WindowCommandBody, request: Request) -> dict[str, Any]:
     """Minimize, maximize or close the window the page is showing.
 
@@ -205,7 +209,11 @@ class WindowZoomBody(BaseModel):
     view: str | None = Field(default=None, max_length=64)
 
 
-@router.post("/zoom", operation_id="zoom")
+@router.post(
+    "/zoom",
+    summary="Zoom one window's page once; its own zoom setting applies again later",
+    operation_id="zoom",
+)
 async def window_zoom(body: WindowZoomBody, request: Request) -> dict[str, Any]:
     """Zoom the page of the window the page is showing (1.0 = 100 %).
 
@@ -224,7 +232,11 @@ async def window_zoom(body: WindowZoomBody, request: Request) -> dict[str, Any]:
         return {"ok": False, "reason": "zoom_failed"}
 
 
-@router.post("/fullscreen", operation_id="fullscreen")
+@router.post(
+    "/fullscreen",
+    summary="Full screen: enter or leave fullscreen",
+    operation_id="fullscreen",
+)
 async def window_fullscreen(body: FullscreenBody, request: Request) -> dict[str, Any]:
     """Enter or leave native desktop fullscreen."""
     desktop = getattr(request.app.state, "desktop_app", None)

@@ -43,6 +43,57 @@ else:
     _HostBase = object
 
 
+#: Below this normalized RMS level a sample counts as silence and is clamped to 0.
+_AUDIO_LEVEL_NOISE_FLOOR = 0.002
+#: Match the 30 Hz native mic_level cadence so composer waveforms stay in lockstep with the bar.
+_AUDIO_LEVEL_MIN_INTERVAL_S = 1.0 / 30.0
+#: Minimum audible delta required to resend while already streaming levels.
+_AUDIO_LEVEL_MIN_DELTA = 0.001
+#: Refresh steady non-zero levels at least this often so client TTL never decays to flat.
+_AUDIO_LEVEL_KEEPALIVE_S = 0.20
+
+
+_get_speech_pipeline_cached: Any = None
+
+
+def _voice_input_streaming_active() -> bool:
+    """True when the local speech pipeline is actively listening/dictating.
+
+    When no speech pipeline is registered (headless or unit tests), return True
+    so direct ``mic_level`` publishers still flow. While the pipeline is idle
+    waiting for a wake word, suppress ambient room noise from waking the event
+    loop and flooding connected browsers 31.25 times/sec. A voice call with a
+    coding agent shows the level too (``mic_level.watch``).
+    """
+    from dodaios.audio import mic_level  # noqa: PLC0415
+
+    if mic_level.watched():
+        return True
+    global _get_speech_pipeline_cached
+    getter = _get_speech_pipeline_cached
+    if getter is None:
+        try:
+            from dodaios.core.runtime_refs import get_speech_pipeline  # noqa: PLC0415
+
+            getter = get_speech_pipeline
+            _get_speech_pipeline_cached = getter
+        except (ImportError, RuntimeError) as exc:
+            logger.debug("Speech pipeline lookup unavailable for audio level gate: {}", exc)
+            return True
+    try:
+        pipeline = getter()
+    except RuntimeError as exc:
+        logger.debug("Speech pipeline lookup unavailable for audio level gate: {}", exc)
+        return True
+    if pipeline is None:
+        return True
+    in_session = getattr(pipeline, "is_session_active", None)
+    if callable(in_session) and in_session():
+        return True
+    dictating = getattr(pipeline, "dictation_active", None)
+    return bool(callable(dictating) and dictating())
+
+
 class WebSocketMixin(_HostBase):
     """The ``/ws`` hub: client bookkeeping, level frames, and inbound frame routing."""
 

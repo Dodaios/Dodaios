@@ -438,11 +438,11 @@ _LANE_PATHS = [
     "jarvis/core/branding.py",
     "jarvis/setup/prefetch.py",
     "jarvis/__main__.py",
-    "jarvis/agent_runtimes/hermes.py",
     "jarvis/assets/browser/requirements.lock",
     "jarvis/society/roster.py",
     "jarvis/ui/desktop_app.py",
     "jarvis/brain/router.py",
+    "jarvis/folio/loop.py",
 ]
 
 
@@ -484,8 +484,6 @@ def _after_the_move(relative: str, tmp_path: Path):
 
 def test_the_classifier_still_reads_both_names_once_it_has_been_moved_itself(tmp_path):
     moved = _after_the_move("scripts/ci/classify_changes.py", tmp_path)
-    # The lane table it borrows moves in the same commit.
-    moved.agent_runtime_suite = _after_the_move("scripts/ci/agent_runtime_suite.py", tmp_path)
     for path in _LANE_PATHS:
         new = moved.classify([path.replace("jarvis/", "dodaios/", 1)])
         assert new == classify_changes.classify([path]), path

@@ -93,8 +93,13 @@ def aggregate_text(nodes: Iterable[Any], *, max_chars: int) -> tuple[str, bool]:
             continue
         if str(getattr(node, "role", "") or "") in _CHROME_ROLES:
             continue
-        for raw in (getattr(node, "name", ""), getattr(node, "value", "")):
-            text = " ".join(str(raw or "").split())
+        name = " ".join(str(getattr(node, "name", "") or "").split())
+        value = " ".join(str(getattr(node, "value", "") or "").split())
+        if name in seen and value not in seen:
+            # A repeated label stays with a new value: the privacy patterns read
+            # them together ("Password: hunter2").
+            value = f"{name} {value}".strip()
+        for text in (name, value):
             if not text or text in seen:
                 continue
             seen.add(text)
@@ -105,6 +110,10 @@ def aggregate_text(nodes: Iterable[Any], *, max_chars: int) -> tuple[str, bool]:
             total += len(text) + 1
 
     return ("\n".join(parts), truncated)
+
+
+def _has_area(bounds: Any) -> bool:
+    return bool(bounds) and len(bounds) == 4 and int(bounds[2]) > 0 and int(bounds[3]) > 0
 
 
 def _observation_matches_target(
@@ -130,6 +139,16 @@ def _observation_matches_target(
     return not (expected_pid or expected_title)
 
 
+#: The image went out without a full look for what has to be blacked out.
+UNCHECKED = Degradation(
+    code=DegradationCode.REDACTION_INCOMPLETE,
+    message=(
+        "Not every part of the window could be checked for password fields and "
+        "private numbers, so one may still be readable in the image."
+    ),
+)
+
+
 async def read_ui_text(
     reader: Any,
     *,
@@ -142,10 +161,10 @@ async def read_ui_text(
 ) -> tuple[str, str, tuple[Any, ...], tuple[Degradation, ...]]:
     """Read visible text for ``target_rect``.
 
-    Returns ``(text, source, nodes, degradations)``. ``nodes`` is handed back
-    because the redactor needs the same node list to black out secure fields in
-    the image — reading the tree twice would be both slower and racy (the
-    second read can see a different screen).
+    Returns ``(text, source, nodes, degradations)``. ``nodes`` is every node the
+    walk read, for the redactor to black out secure fields in the image —
+    reading the tree twice would be both slower and racy (the second read can
+    see a different screen).
 
     ``source`` is ``"accessibility"``, ``"none"``, and never a lie: a host
     without an accessibility layer gets ``"none"`` plus a degradation, so no
@@ -189,6 +208,17 @@ async def read_ui_text(
         target_rect,
         keep_unbounded=keep_unbounded_nodes,
     )
+    # The model's view is a short one: at most 150 nodes of chosen kinds. What
+    # is blacked out is looked for in everything the walk read.
+    everything = getattr(observation, "raw_nodes", ()) or nodes
+    unplaced = any(
+        getattr(node, "is_password", False)
+        and not getattr(node, "is_offscreen", False)
+        and not _has_area(getattr(node, "bounds", None))
+        for node in everything
+    )
+    if unplaced or (getattr(observation, "pruning_stats", None) or {}).get("cut"):
+        degradations.append(UNCHECKED)
     text, truncated = aggregate_text(nodes, max_chars=max_chars)
     if truncated:
         degradations.append(
@@ -200,9 +230,7 @@ async def read_ui_text(
                 ),
             )
         )
-    if not text:
-        return ("", "none", nodes, tuple(degradations))
-    return (text, "accessibility", nodes, tuple(degradations))
+    return (text, "accessibility" if text else "none", tuple(everything), tuple(degradations))
 
 
 # --------------------------------------------------------------------------

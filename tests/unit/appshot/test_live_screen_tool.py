@@ -139,3 +139,24 @@ async def test_a_refused_snapshot_records_nothing(wired) -> None:
     assert result.error == "Screen context is switched off."
     assert bus.events == []
     assert get_store().latest() is None
+
+
+async def test_the_one_switch_for_every_look_covers_the_live_call(wired, monkeypatch) -> None:
+    import dodaios.plugins.tool.appshot as appshot_tool
+
+    holder, bus, asked = wired
+    holder["service"] = SharedService(
+        CaptureOutcome(
+            status="captured",
+            verdict=IntentVerdict(intent=VisualIntent.SCREEN),
+            context=make_context(),
+            handle_id="h1",
+        )
+    )
+    off = SimpleNamespace(screen_context=SimpleNamespace(enabled=False))
+    monkeypatch.setattr(appshot_tool, "_load_config", lambda: off)
+
+    result = await LiveScreenTool().execute({}, _ctx())
+
+    assert not result.success and "switched off" in result.error
+    assert asked == [] and bus.events == []

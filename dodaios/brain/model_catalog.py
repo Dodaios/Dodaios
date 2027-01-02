@@ -767,7 +767,7 @@ def parse_models_response(provider: str, payload: dict) -> list[ModelInfo]:
     """
     out: list[ModelInfo] = []
     if provider == "ollama":
-        from dodaios.brain.ollama_inventory import is_hidden_alias
+        from dodaios.brain.ollama_inventory import is_cloud_row, is_hidden_alias
 
         # Native /api/tags: {"models": [{"name": "qwen3.5:9b", ...}, ...]} —
         # the installed-model list of the user's own server. DOWNLOADED models
@@ -776,7 +776,7 @@ def parse_models_response(provider: str, payload: dict) -> list[ModelInfo]:
         # the machine (maintainer report 2026-07-25).
         for m in payload.get("models", []) or []:
             raw = (m.get("name") or "").strip()
-            if not raw or raw.endswith(":cloud") or m.get("remote") or is_hidden_alias(raw):
+            if not raw or is_cloud_row(m) or is_hidden_alias(raw):
                 continue
             out.append(ModelInfo(id=raw, label=raw))
         return out

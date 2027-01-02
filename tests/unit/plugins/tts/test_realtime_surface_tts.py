@@ -21,6 +21,7 @@ from dodaios.plugins.tts import (
     build_realtime_surface_tts,
 )
 from dodaios.plugins.tts.gemini_flash_tts import GeminiFlashTTS, VertexTTS
+from dodaios.plugins.tts.grok_voice_tts import GrokVoiceTTS
 from dodaios.ui.web.provider_spec import PROVIDERS
 
 # The realtime tier's own provider ids — the ones ALLOWED to put a
@@ -219,6 +220,13 @@ def test_realtime_family_without_tts_sibling_yields_no_surface_tts() -> None:
     # emergency re-render stays text-only — never the pipeline voice.
     with override_provider_secrets({"openai-realtime": "some-key"}):
         assert build_realtime_surface_tts(_cfg(), "openai-realtime") is None
+
+
+def test_grok_live_speaks_with_the_same_voice_and_key() -> None:
+    with override_provider_secrets({"grok-realtime": "rt-grok-key"}):
+        tts = build_realtime_surface_tts(_cfg(), "grok-realtime", session_voice="ara")
+    assert isinstance(tts, GrokVoiceTTS)
+    assert (tts._api_key, tts._default_voice) == ("rt-grok-key", "ara")
 
 
 def test_empty_provider_yields_no_surface_tts() -> None:

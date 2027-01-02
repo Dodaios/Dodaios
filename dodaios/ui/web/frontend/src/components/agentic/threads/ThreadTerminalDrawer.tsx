@@ -1,17 +1,17 @@
-import { useCallback, useRef, type PointerEvent as ReactPointerEvent } from "react";
+import { useCallback, useRef, type MouseEvent, type PointerEvent as ReactPointerEvent } from "react";
 import { Plus, SquareTerminal, X } from "lucide-react";
 import { WorkspaceTerminal } from "@/components/workspace/WorkspaceTerminal";
 import { cn } from "@/lib/utils";
 import { fill, useT } from "@/i18n";
+import { useIdeSidePanelStore } from "@/store/ideSidePanel";
 import { MAX_FOLDER_SHELLS, MIN_DRAWER_HEIGHT, drawerShown, shellsIn, useThreadTerminalsStore } from "@/store/threadTerminals";
 
 /**
- * The thread layout's terminal drawer: plain shells in the open thread's
- * folder under the conversation, one tab each. The window caption's terminal
+ * Plain shells below the IDE workspace, one tab each. The window caption's terminal
  * toggle pulls it up and down; the top edge drags to resize.
  *
  * Every shell stays mounted while the person moves between threads and back to
- * the grid — a dev server keeps running — but only the open thread's folder
+ * the grid — a dev server keeps running — but only the visible workspace
  * has its tabs shown. Closing a tab ends that shell.
  */
 export function ThreadTerminalDrawer({ onScreen }: { onScreen: boolean }) {
@@ -26,6 +26,10 @@ export function ThreadTerminalDrawer({ onScreen }: { onScreen: boolean }) {
   const select = useThreadTerminalsStore((state) => state.select);
   const setHeight = useThreadTerminalsStore((state) => state.setHeight);
   const drag = useRef<{ startY: number; startHeight: number } | null>(null);
+  const focusShell = useRef<() => void>(null);
+  const focusBlankSpace = (event: MouseEvent<HTMLDivElement>) => {
+    if (event.target === event.currentTarget) focusShell.current?.();
+  };
 
   const onPointerDown = useCallback((event: ReactPointerEvent<HTMLDivElement>) => {
     if (event.button !== 0) return;
@@ -43,22 +47,25 @@ export function ThreadTerminalDrawer({ onScreen }: { onScreen: boolean }) {
   if (shells.length === 0) return null;
   const here = shellsIn(shells, folder);
   const current = here.some((shell) => shell.id === activeByFolder[folder]) ? activeByFolder[folder] : here[here.length - 1]?.id ?? "";
-  // Never taller than most of the window, even when it shrank since the drag.
-  const drawerHeight = `min(${height}px, 75vh)`;
+  // Leave room for the editor even when the IDE only occupies part of the window.
+  const drawerHeight = `min(${height}px, 75%)`;
 
   return <section aria-label={t("ide_threads.terminal")} data-testid="thread-terminal-drawer" style={{ height: drawerHeight }}
+    data-ide-terminal-drawer onFocusCapture={() => useIdeSidePanelStore.getState().setInUse(false)}
     className={cn("relative shrink-0 flex-col border-t border-border bg-background", shown ? "flex" : "hidden")}>
     <div role="separator" aria-orientation="horizontal" aria-label={t("ide_threads.resize_terminal")}
       onPointerDown={onPointerDown} onPointerMove={onPointerMove} onPointerUp={onPointerUp} onPointerCancel={onPointerUp}
       className="absolute inset-x-0 -top-1 z-10 h-2 cursor-row-resize" />
-    <div className="flex h-9 shrink-0 items-center gap-1 border-b border-border px-2">
-      <div role="tablist" aria-label={t("ide_threads.terminals")} className="flex min-w-0 flex-1 items-center gap-1 overflow-x-auto" style={{ scrollbarWidth: "none" }}>
+    <div className="flex h-9 shrink-0 items-center gap-1 border-b border-border px-2" onClick={focusBlankSpace}>
+      <div role="tablist" aria-label={t("ide_threads.terminals")} onClick={focusBlankSpace}
+        className="flex min-w-0 flex-1 items-center gap-1 overflow-x-auto" style={{ scrollbarWidth: "none" }}>
         {here.map((shell) => {
           const title = shell.action?.label ?? fill(t("ide_threads.terminal_n"), { number: shell.number });
           return <div key={shell.id} role="tab" aria-selected={shell.id === current}
-            className={cn("group/tab flex h-7 shrink-0 items-center gap-1.5 rounded-md pl-2 pr-1 text-xs transition-colors",
+            className={cn("group/tab flex h-7 shrink-0 items-center rounded-md pr-1 text-xs transition-colors",
               shell.id === current ? "bg-secondary text-foreground" : "text-muted-foreground hover:bg-secondary/60 hover:text-foreground")}>
-            <button type="button" onClick={() => select(shell.id)} className="flex items-center gap-1.5 focus-visible:outline-none">
+            <button type="button" onClick={() => shell.id === current ? focusShell.current?.() : select(shell.id)}
+              className="flex h-full items-center gap-1.5 pl-2 pr-1.5 focus-visible:outline-none">
               <SquareTerminal aria-hidden className="h-3.5 w-3.5" /><span className="max-w-[160px] truncate">{title}</span>
             </button>
             <button type="button" aria-label={fill(t("ide_threads.close_named"), { target: title })} title={t("ide_threads.close_terminal")} onClick={() => closeShell(shell.id)}
@@ -72,8 +79,9 @@ export function ThreadTerminalDrawer({ onScreen }: { onScreen: boolean }) {
       </div>
     </div>
     <div className="relative min-h-0 flex-1">
-      {shells.map((shell) => <div key={shell.id} hidden={!shown || shell.id !== current} className="absolute inset-0 p-1">
+      {shells.map((shell) => <div key={shell.id} hidden={!shown || shell.id !== current} onClick={focusBlankSpace} className="absolute inset-0 p-1">
         <WorkspaceTerminal paneKey={shell.id} agentName="shell" folder={shell.folder}
+          focusRef={onScreen && shown && shell.id === current ? focusShell : undefined}
           initialInput={() => useThreadTerminalsStore.getState().takeInput(shell.id)}
           title={shell.action?.label ?? fill(t("ide_threads.terminal_n"), { number: shell.number })} bare active={onScreen && shown && shell.id === current} />
       </div>)}

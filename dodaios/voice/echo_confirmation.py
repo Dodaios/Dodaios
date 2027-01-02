@@ -16,6 +16,7 @@ like "maybe", "wait") stays `ambiguous` — the state machine waits until timeou
 from __future__ import annotations
 
 import re
+import unicodedata
 from typing import TYPE_CHECKING, Any, Literal
 
 from dodaios.i18n import catalog as i18n_catalog
@@ -210,7 +211,8 @@ def classify_response(
     """
     if not transcript:
         return "unknown"
-    norm = transcript.lower().strip()
+    # A decomposed "não" is the same no.
+    norm = unicodedata.normalize("NFC", transcript).lower().strip()
     if not norm:
         return "unknown"
 
@@ -242,6 +244,74 @@ def classify_response(
         if re.search(pat, norm):
             return "ambiguous"
     return "unknown"
+
+
+# An approval is a short answer made only of go-ahead words: "Ja, send ihn"
+# approves (refused live 2026-10-01 by an exact-phrase list), while "yes,
+# change the target" or "ja, aber warte" carry something else and do not.
+_GO_AHEAD_WORDS = frozenset(
+    {
+        # English
+        "yes", "yeah", "yep", "sure", "ok", "okay", "please", "confirm", "confirmed",
+        "do", "it", "go", "ahead", "send", "run", "start", "that", "now",
+        # German  # i18n-allow: spoken confirmation vocabulary
+        "ja", "jo", "jep", "klar", "gerne", "genau", "bitte", "bestätigen",  # i18n-allow
+        "bestätigt", "mach", "machs", "das", "es", "ihn", "sie",  # i18n-allow
+        "schick", "schicke", "schicks",  # i18n-allow
+        "sende", "senden", "los", "ab", "raus", "jetzt", "starte", "starten",  # i18n-allow
+        # Spanish
+        "sí", "si", "claro", "vale", "dale", "confirmo", "hazlo", "envía", "envialo",
+        "envíalo", "adelante",
+        # European Portuguese  # i18n-allow: spoken confirmation vocabulary
+        "sim", "avança", "avanca", "força", "forca", "pode", "podes", "faz",
+        "isso", "manda", "envia", "certo", "confirmado",
+    }
+)  # fmt: skip
+_LOCALES = ("de", "en", "es", "pt")
+_NO_WORDS = frozenset(
+    {"no", "nope", "nah", "nein", "nee", "nö", "não", "nao"}  # i18n-allow: spoken refusals
+)
+_POLITE = frozenset(
+    {"thanks", "thank", "you", "please", "danke", "bitte", "gracias", "obrigado", "obrigada"}
+)
+
+
+def spoken(text: str) -> str:
+    """An utterance in the one form every rule here reads (NFC, lower case, plain ')."""
+    text = unicodedata.normalize("NFC", text or "").replace("\u2019", "'")
+    return " ".join(text.casefold().split())
+
+
+def only_go_ahead(text: str) -> bool:
+    """Whether an answer is made of go-ahead words alone and no locale hears a veto.
+
+    The session language cannot pick the locale (it is a guess before anyone
+    speaks), so all of them vet the answer.
+    """
+    words = re.sub(r"[^\w\s]", " ", spoken(text)).split()
+    if not words or any(word not in _GO_AHEAD_WORDS for word in words):
+        return False
+    return all(classify_response(text, language=locale) != "veto" for locale in _LOCALES)
+
+
+def is_plain_yes(text: str) -> bool:
+    """A short yes with nothing else in it, in any locale."""
+    return only_go_ahead(text) and any(
+        classify_response(text, language=locale) == "confirm" for locale in _LOCALES
+    )
+
+
+def is_bare_no(text: str) -> bool:
+    """A no with nothing but courtesies: "no", "nein danke".
+
+    A sentence that merely holds a "not" or a "stop" may be about anything
+    ("stop the music", "why not?"), and "no, send it like that" answers the
+    other half of a question.
+    """
+    words = re.sub(r"[^\w\s]", " ", spoken(text)).split()
+    return "?" not in text and bool(_NO_WORDS & set(words)) and all(
+        word in _NO_WORDS or word in _POLITE for word in words
+    )
 
 
 # ----------------------------------------------------------------------

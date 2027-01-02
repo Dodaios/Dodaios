@@ -72,7 +72,7 @@ async def list_changes(request: Request) -> dict[str, Any]:
     }
 
 
-@router.post("/rollback-since")
+@router.post("/rollback-since", summary="Take back every learned change since a time")
 async def rollback_since(body: SinceBody, request: Request) -> dict[str, Any]:
     done = await _run(_registry(request).rollback_since, body.since_ms, request_actor(request))
     return {"ok": True, "reverted": [c.public() for c in done]}
@@ -83,13 +83,13 @@ async def get_change(change_id: str, request: Request) -> dict[str, Any]:
     return await _run(_registry(request).detail, change_id)
 
 
-@router.post("/{change_id}/keep")
+@router.post("/{change_id}/keep", summary="Keep a learned change that is on trial")
 async def keep(change_id: str, request: Request) -> dict[str, Any]:
     kept = await _run(_registry(request).promote, change_id, request_actor(request))
     return {"ok": True, "change": kept.public()}
 
 
-@router.post("/{change_id}/rollback")
+@router.post("/{change_id}/rollback", summary="Take back a learned change")
 async def rollback(change_id: str, request: Request) -> dict[str, Any]:
     done = await _run(_registry(request).rollback, change_id, request_actor(request))
     return {"ok": True, "reverted": [c.public() for c in done]}

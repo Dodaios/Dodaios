@@ -10,11 +10,12 @@ same and none of them can drift.
 from __future__ import annotations
 
 import asyncio
+from dataclasses import replace
 from pathlib import Path
 
 import pytest
 
-from dodaios.agentic_ide import resume_store
+from dodaios.agentic_ide import library, resume_store
 from dodaios.agentic_ide import session as ide
 from dodaios.agentic_ide.agent_sessions import ResumeHandle
 from tests.fakes.fake_pty_manager import FakePtyManager
@@ -367,6 +368,20 @@ async def test_restore_rebuilds_titles_agents_and_positions(
     assert restored.folder == str(tmp_path)
     assert restored.find("T4").resume.id == "t4-conv"
     assert restored.find("T4").prompts_sent == 2
+
+
+async def test_a_workspace_remembers_which_folder_it_was_opened_on(
+    registry: ide.Registry, tmp_path: Path
+) -> None:
+    """Its folder grant compares with this, also after a restart (thread_folders)."""
+    opened = await registry.start(str(tmp_path), [{"agent": "claude"}])
+    assert opened.folder_id == library.project_id_for(tmp_path)
+    space = replace(_workspace(tmp_path), session_id="ide_other", folder_id="as-it-was")
+    kept = resume_store.SnapshotWorkspace.from_dict(space.to_dict())
+    restored = (await registry.restore(replace(_snapshot(), workspaces=[kept]))).sessions[-1]
+    assert restored.folder_id == "as-it-was"
+    saved = {w.session_id: w.folder_id for w in registry.snapshot().workspaces}
+    assert saved == {opened.id: opened.folder_id, restored.id: "as-it-was"}
 
 
 async def test_restore_starts_nothing_by_itself(

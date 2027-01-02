@@ -26,17 +26,21 @@ from __future__ import annotations
 
 import asyncio
 import base64
+import html
 import json
 import logging
 import os
 import re
 import threading
 import time
-from collections.abc import Mapping
+from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Final, Protocol
-from urllib.parse import quote, urlsplit
+from urllib.parse import urlsplit
+
+from dodaios.core.credential_file import unreadable_copy, why_not_deleted, why_not_saved
+from dodaios.core.redact import public_slot
 
 log = logging.getLogger(__name__)
 
@@ -50,8 +54,12 @@ __all__ = [
     "MAX_VALUE_CHARS",
     "SECRET_KINDS",
     "login_key",
+    "login_patterns",
     "login_site",
+    "only_front_page",
+    "printed",
     "secret_kind",
+    "sign_in_page",
     "validate_env_name",
 ]
 
@@ -78,19 +86,33 @@ MAX_NOTE_CHARS: Final[int] = 300
 #: Shorter values are never scrubbed from text: "1234" would eat every number.
 _MIN_REDACT_CHARS: Final[int] = 6
 
+#: How long a store that refused is not asked again: it may open a dialog each time.
+_RETRY_S: Final[float] = 30.0
+_LOCKED: Final[str] = (
+    "{} cannot be read: unlock the system's password store, or save it again or delete it "
+    "in the vault"
+)
+_DAMAGED: Final[str] = (
+    "the list of stored credentials is damaged: save a credential again in the vault"
+)
+
 _ENV_NAME: Final[re.Pattern[str]] = re.compile(r"^[A-Z][A-Z0-9_]{1,63}$")
 
-#: Names the shell or the app itself depends on: refused outright.
+#: Names the shell, a language runtime or the app itself depends on: refused outright.
 _RESERVED_NAMES: Final[frozenset[str]] = frozenset(
     {
-        "APPDATA", "COMSPEC", "HOME", "HOMEDRIVE", "HOMEPATH", "LANG", "LD_LIBRARY_PATH",
-        "LD_PRELOAD", "LOCALAPPDATA", "NODE_OPTIONS", "PATH", "PATHEXT", "PROGRAMDATA",
-        "PROGRAMFILES", "PSMODULEPATH", "PWD", "PYTHONHOME", "PYTHONIOENCODING", "PYTHONPATH",
-        "SHELL", "SYSTEMDRIVE", "SYSTEMROOT", "TEMP", "TERM", "TMP", "TMPDIR", "USER",
-        "USERNAME", "USERPROFILE", "WINDIR",
+        "APPDATA", "BASHOPTS", "CDPATH", "COMSPEC", "ENV", "GCONV_PATH", "HOME", "HOMEDRIVE",
+        "HOMEPATH", "IFS", "LANG", "LOCALAPPDATA", "NODE_OPTIONS", "NODE_PATH", "PATH", "PATHEXT",
+        "PERL5LIB", "PERL5OPT", "PROGRAMDATA", "PROGRAMFILES", "PROMPT_COMMAND", "PS4",
+        "PSMODULEPATH", "PWD", "PYTHONHOME", "PYTHONIOENCODING", "PYTHONPATH", "PYTHONSTARTUP",
+        "RUBYLIB", "RUBYOPT", "SHELL", "SHELLOPTS", "SYSTEMDRIVE", "SYSTEMROOT", "TEMP", "TERM",
+        "TMP", "TMPDIR", "USER", "USERNAME", "USERPROFILE", "WINDIR", "ZDOTDIR",
     }
 )
-_RESERVED_PREFIXES: Final[tuple[str, ...]] = ("JARVIS", "DYLD_")
+#: The app reads each of its names in both spellings (``dodaios.core.env_prefix``).
+_RESERVED_PREFIXES: Final[tuple[str, ...]] = (
+    "JARVIS", "DODAIOS", "BASH_", "DYLD_", "GIT_CONFIG", "GLIBC_", "LD_",
+)
 
 _SLOT_PREFIX: Final[str] = "society_credential"
 _SAFE_ID: Final[re.Pattern[str]] = re.compile(r"[^A-Za-z0-9_.-]")
@@ -104,6 +126,10 @@ class SecretStore(Protocol):
     def set(self, slot: str, value: str) -> bool: ...
 
     def delete(self, slot: str) -> bool: ...
+
+    def refuses(self, slots: Sequence[str]) -> bool:
+        """A locked store: ``get`` found nothing, which does not mean nothing is there."""
+        ...
 
 
 class OsSecrets:
@@ -123,7 +149,13 @@ class OsSecrets:
     def delete(self, slot: str) -> bool:
         from dodaios.core.config import delete_secret
 
-        return delete_secret(slot)
+        # A file nobody can read or change must not keep the row for good: the routes name it.
+        return delete_secret(slot) or unreadable_copy(slot) is not None
+
+    def refuses(self, slots: Sequence[str]) -> bool:
+        from dodaios.core.secret_reads import secret_reads_refused
+
+        return secret_reads_refused(slots)
 
 
 class CredentialError(ValueError):
@@ -156,6 +188,11 @@ def normalize_value(value: str, *, kind: str = "") -> str:
     return value
 
 
+#: A Discord bot token: the bot's id, a timestamp and a signature. No other service's key
+#: looks like it, so only such a value is ever sent to Discord.
+_DISCORD_TOKEN: Final[re.Pattern[str]] = re.compile(r"[\w-]{18,40}\.[\w-]{4,10}\.[\w-]{20,}", re.A)
+
+
 async def validate_token(env: str, value: str, *, label: str = "") -> None:
     """Check identifiable Discord tokens only at the fixed, official endpoint.
 
@@ -165,13 +202,16 @@ async def validate_token(env: str, value: str, *, label: str = "") -> None:
     import httpx
 
     value = normalize_value(value)
-    discord = ("DISCORD" in env.split("_") and "TOKEN" in env.split("_")) or (
-        "discord" in label.casefold() and "token" in label.casefold()
-    )
-    if not discord:
+    named = "DISCORD" in env.split("_") and "TOKEN" in env.split("_")
+    if not _DISCORD_TOKEN.fullmatch(value):
+        if named:
+            raise CredentialError(
+                "This is not a Discord bot token. Paste only the token from the Bot page in the "
+                "Developer Portal, without an authorization prefix."
+            )
         return
-    if not value.isascii() or any(ch.isspace() for ch in value):
-        raise CredentialError("Paste only the Discord bot token, without an authorization prefix.")
+    if not named and not ("discord" in label.casefold() and "token" in label.casefold()):
+        return
     try:
         # One user-triggered validation, no retry, redirect, paid generation or
         # token in the URL. A context-managed client closes its resources.
@@ -259,52 +299,62 @@ def validate_env_name(raw: Any) -> str:
     return name
 
 
-def _encodings(value: str) -> list[str]:
-    """The forms a printed value commonly takes: plain, base64 (also with the
-    newline ``echo`` adds), URL-encoded."""
+def printed(value: str) -> re.Pattern[str]:
+    """``value`` as a command, an address, a page or a log line writes it.
+
+    Each character that is no letter or digit may stand for itself or be escaped for a web
+    address, a page, JSON or a shell (``%2F``, ``&amp;``, ``\\u0026``, ``\\&``), white space may
+    be any other, a line may end anywhere, and base64 may be wrapped into lines, as ``base64``
+    prints it, or be part of a longer text (``user:token``).
+    """
     raw = value.encode("utf-8")
-    forms = {value, quote(value, safe="")}
-    for data in (raw, raw + b"\n"):
-        forms.add(base64.b64encode(data).decode("ascii"))
-        forms.add(base64.b64encode(data).decode("ascii").rstrip("="))
-        forms.add(base64.urlsafe_b64encode(data).decode("ascii").rstrip("="))
-    return [form for form in forms if len(form) >= _MIN_REDACT_CHARS]
+    forms = []
+    if len(value) >= _MIN_REDACT_CHARS:
+        chars = []
+        for char in " ".join(value.split()):  # one run of white space, however long
+            if char == " ":
+                chars.append(r"(?:\s|\\[nrt ]|\+|(?i:%20|%0[ad]|&#(?:32|x20);))+")
+            elif char.isascii() and char.isalnum():
+                chars.append(char)
+            else:
+                point, percent = ord(char), "".join(f"%{b:02x}" for b in char.encode("utf-8"))
+                also = {html.escape(char), json.dumps(char)[1:-1], f"\\u{point:04x}", percent}
+                also |= {"'\"'\"'", "'\\''"} if char == "'" else set()
+                chars.append(
+                    rf"(?:\\{{0,4}}{re.escape(char)}|(?i:{'|'.join(map(re.escape, sorted(also)))}"
+                    rf"|&#0*{point};|&#x0*{point:x};))"
+                )
+        forms.append(r"(?:\\?\r?\n)?".join(chars))
+    for lead in range(3):  # where in a group of three bytes the value starts
+        padded = b"\0" * lead + raw
+        code, line = (base64.b64encode(data).decode("ascii") for data in (padded, padded + b"\n"))
+        end = 8 * len(padded) // 6
+        # Without the characters the neighbours share; a line ends between groups of four.
+        groups = [code[max(i, -(-8 * lead // 6)) : min(i + 4, end)] for i in range(0, end, 4)]
+        if len("".join(groups)) >= _MIN_REDACT_CHARS:
+            body = r"(?:\s|\\n)*".join(
+                g.replace("+", "[+-]").replace("/", "[/_]") for g in groups if g
+            )
+            last = re.escape(code[end : end + 1].strip("=") + line[end : end + 1])
+            forms.append(rf"{body}(?:[\w+/-]{{0,3}}={{1,2}}|[{last}]K?)?")
+    return re.compile("|".join(forms) or r"(?!)", re.I if "@" in value else 0)
+
+
+def _masks_for(
+    loaded: Mapping[str, str], logins: Mapping[str, tuple[str, str]]
+) -> list[tuple[str, re.Pattern[str], str]]:
+    """What to mask: the value, how it may be printed, and the name shown in its place."""
+    secrets = [(value, env) for env, value in loaded.items()]
+    for key, (username, password) in logins.items():
+        if username_is_private(username):
+            secrets.append((username, f"{key} username"))
+        secrets.append((password, f"{key} password"))
+    return [(value, printed(value), name) for value, name in secrets]
 
 
 #: A login's key names its browser placeholders: ``<secret>reddit_password</secret>``.
 _LOGIN_KEY: Final[re.Pattern[str]] = re.compile(r"^[a-z][a-z0-9_]{0,39}$")
 _LOGIN_SLOT_PREFIX: Final[str] = "society_login"
-#: Second-level labels under which a country code is the public suffix (co.uk, com.au).
-_SHARED_SECOND_LEVEL: Final[frozenset[str]] = frozenset(
-    {"ac", "co", "com", "edu", "gov", "ltd", "net", "ne", "or", "org", "plc"}
-)
-#: Multi-tenant hosting suffixes where each subdomain is an independent site;
-#: collapsing ``app.vercel.app`` to ``*.vercel.app`` would expose credentials
-#: to unrelated tenants on the same platform.
-_MULTI_TENANT_SUFFIXES: Final[frozenset[str]] = frozenset(
-    {
-        "appspot.com",
-        "azurewebsites.net",
-        "cloudfront.net",
-        "deno.dev",
-        "firebaseapp.com",
-        "fly.dev",
-        "github.io",
-        "gitlab.io",
-        "glitch.me",
-        "herokuapp.com",
-        "netlify.app",
-        "onrender.com",
-        "pages.dev",
-        "pythonanywhere.com",
-        "railway.app",
-        "replit.app",
-        "surge.sh",
-        "vercel.app",
-        "web.app",
-        "workers.dev",
-    }
-)
 MAX_LOGIN_FIELD_CHARS: Final[int] = 1024
 
 
@@ -323,9 +373,12 @@ def login_site(raw: Any) -> tuple[str, str]:
     """The sign-in page ``raw`` as ``(https URL, registrable domain)``.
 
     The domain decides where the browser may type the login: the site itself
-    and its subdomains, over HTTPS only. Anything that is not a public web
+    and its subdomains, over HTTPS only, never another tenant of the platform
+    that hosts it (``public_suffix``). Anything that is not a public web
     address (an IP, localhost, another scheme) is refused.
     """
+    from .public_suffix import OWN_SIGN_IN, site_of
+
     text = str(raw or "").strip()
     if text and "://" not in text:
         text = f"https://{text}"
@@ -334,29 +387,69 @@ def login_site(raw: Any) -> tuple[str, str]:
     if parts.scheme not in {"https", "http"} or not host or "." not in host:
         raise CredentialError("url must be the website's address, e.g. https://www.reddit.com")
     labels = host.split(".")
-    if all(label.isdigit() for label in labels) or not all(
+    # A browser reads a host that ends in a number, also ``0x7f.0.0.1``, as an IP address.
+    if re.fullmatch(r"\d+|0x[0-9a-f]*|localhost|localdomain", labels[-1]) or not all(
         re.fullmatch(r"[a-z0-9-]{1,63}", label) for label in labels
     ):
         raise CredentialError("url must be a website's domain name, not an IP address")
-    shared_cctld = labels[-2] in _SHARED_SECOND_LEVEL and len(labels[-1]) == 2
-    multi_tenant = ".".join(labels[-2:]) in _MULTI_TENANT_SUFFIXES
-    shared = shared_cctld or multi_tenant
-    if shared and len(labels) < 3:
-        raise CredentialError("url must name one website, not a shared platform or country domain")
-    keep = 3 if shared else 2
-    domain = ".".join(labels[-keep:])
-    path = parts.path or "/"
+    plain, path = host.removeprefix("www."), parts.path or "/"
+    domain = plain if plain in OWN_SIGN_IN else site_of(host)
+    if domain is None and path != "/":  # the platform's own sign-in page (``carrd.co/login``)
+        domain = host
+    if domain is None:
+        raise CredentialError(
+            "url must name one website, not a shared platform or country domain. To sign in to the "
+            "platform itself, enter the address of the page with the password field"
+        )
     return f"https://{host}{path}"[:300], domain
 
 
+def only_front_page(url: str) -> bool:
+    """Whether ``url`` is just the front page of a site that rents out names below its own.
+
+    A login for it is bound to that one host, and the form is often on another host of the
+    site (``admin.typeform.com``).
+    """
+    from .public_suffix import OWN_SIGN_IN, rents_out_names
+
+    parts = urlsplit(url)
+    host = (parts.hostname or "").removeprefix("www.")
+    return parts.path in ("", "/") and host not in OWN_SIGN_IN and rents_out_names(host)
+
+
+def sign_in_page(raw: Any) -> tuple[str, str]:
+    """:func:`login_site` for a login that is being set up, where the address can still change."""
+    url, domain = login_site(raw)
+    if only_front_page(url):
+        raise CredentialError(
+            f"Other people have pages below {domain.removeprefix('www.')}, so this login works on "
+            "one address only. Enter the address of the page with the password field."
+        )
+    return url, domain
+
+
+def login_patterns(domain: str) -> tuple[str, ...]:
+    """browser-use's patterns: the domain and its subdomains, HTTPS only.
+
+    A site that rents out names below its own is held to its one host. A tenant of a platform
+    may have to sign in at the platform's own address, where nobody else's page stands.
+    """
+    from .public_suffix import OWN_SIGN_IN, rents_out_names
+
+    platform = domain if domain in OWN_SIGN_IN else domain.partition(".")[2]
+    own = () if platform == domain else (domain if rents_out_names(domain) else f"*.{domain}",)
+    return (*own, platform, f"www.{platform}") if platform in OWN_SIGN_IN else own
+
+
 def username_is_private(username: str) -> bool:
-    """An email address is private; a site username is public on its own profile.
+    """An email address or a phone, customer or account number is private; a site
+    username is public on its own profile.
 
     A public username is shown to the agent and typed as it is: hiding it
     would mask every mention of that name (often the project's own name) in
     the chat and in every page the browser reads.
     """
-    return "@" in username
+    return "@" in username or not any(char.isalpha() for char in username)
 
 
 def _login_field(value: Any, what: str, *, strip: bool) -> str:
@@ -386,11 +479,6 @@ class LoginInfo:
     @property
     def placeholders(self) -> tuple[str, str]:
         return (f"{self.key}_username", f"{self.key}_password")
-
-    @property
-    def domain_pattern(self) -> str:
-        """browser-use's pattern: the domain and its subdomains, HTTPS only."""
-        return f"*.{self.domain}"
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -439,9 +527,19 @@ class CredentialVault:
         self._values: dict[str, dict[str, str]] = {}
         #: Website logins by agent and key: (username, password).
         self._logins: dict[str, dict[str, tuple[str, str]]] = {}
-        #: (needle, env) per agent, longest first, so a longer secret that
-        #: contains a shorter one is masked whole.
-        self._masks: dict[str, list[tuple[str, str]]] = {}
+        #: (value, pattern, name) per agent, longest value first, so a longer secret
+        #: that contains a shorter one is masked whole.
+        self._masks: dict[str, list[tuple[str, re.Pattern[str], str]]] = {}
+        #: What was replaced or deleted since the start: a command that still runs, or
+        #: ran before, may print it.
+        self._former: dict[str, list[tuple[str, re.Pattern[str], str]]] = {}
+        #: The end of a streamed text that is not shown yet, with the message it belongs to.
+        self._held: dict[str, tuple[str, str]] = {}
+        #: Agents whose store refused a read: when it is asked again, and for what.
+        self._ask_again: dict[str, float] = {}
+        self._refused: dict[str, list[str]] = {}
+        #: Agents of whose values none could be read, and why.
+        self._unreadable: dict[str, str] = {}
         #: Bumped by every store/delete: a load that raced one is discarded.
         self._generation = 0
 
@@ -456,7 +554,8 @@ class CredentialVault:
             raise ValueError("Agent credential index escapes the vault")
         return Path(path)
 
-    def _read_raw(self, agent_id: str) -> dict[str, Any]:
+    def _read_raw(self, agent_id: str) -> dict[str, Any] | None:
+        """The index as it stands on disk; ``None`` when it cannot be read."""
         path = self._index_path(agent_id)
         try:
             raw = json.loads(path.read_text(encoding="utf-8"))
@@ -464,22 +563,29 @@ class CredentialVault:
             return {}
         except (OSError, ValueError):
             log.warning("society credentials: unreadable index %s", path, exc_info=True)
-            return {}
-        return raw if isinstance(raw, dict) else {}
+            return None
+        return raw if isinstance(raw, dict) else None
 
     def _read_logins(self, agent_id: str) -> dict[str, LoginInfo]:
         rows: dict[str, LoginInfo] = {}
-        for entry in self._read_raw(agent_id).get("logins", []):
+        for entry in (self._read_raw(agent_id) or {}).get("logins", []):
             if not isinstance(entry, dict):
                 continue
             key = str(entry.get("key") or "")
             domain = str(entry.get("domain") or "")
             if not _LOGIN_KEY.fullmatch(key) or not domain:
                 continue
+            url = str(entry.get("url") or "")[:300]
+            try:
+                bound = login_site(url)[1]
+            except CredentialError:  # An address the rules refuse today keeps its site.
+                bound = domain
+            if bound.endswith(f".{domain}"):
+                domain = bound  # Saved before its platform was listed here.
             rows[key] = LoginInfo(
                 key=key,
                 label=str(entry.get("label") or "")[:120],
-                url=str(entry.get("url") or "")[:300],
+                url=url,
                 domain=domain[:253],
                 created_ms=int(entry.get("created_ms") or 0),
                 updated_ms=int(entry.get("updated_ms") or 0),
@@ -487,7 +593,7 @@ class CredentialVault:
         return rows
 
     def _read_index(self, agent_id: str) -> dict[str, CredentialInfo]:
-        raw = self._read_raw(agent_id)
+        raw = self._read_raw(agent_id) or {}
         rows: dict[str, CredentialInfo] = {}
         for entry in raw.get("credentials", []):
             if not isinstance(entry, dict):
@@ -524,8 +630,9 @@ class CredentialVault:
         tmp.replace(path)
 
     @staticmethod
-    def _slot(agent_id: str, env: str) -> str:
-        return f"{_SLOT_PREFIX}.{_SAFE_ID.sub('_', agent_id)}.{env}"
+    def _slot(agent_id: str, env: str, kind: str = "") -> str:
+        slot = f"{_SLOT_PREFIX}.{_SAFE_ID.sub('_', agent_id)}.{env}"
+        return public_slot(slot) if kind == "client_id" else slot
 
     # ------------------------------------------------------------- public
 
@@ -564,7 +671,7 @@ class CredentialVault:
                 kind=chosen,
                 note=(kept_note if note is None else " ".join(note.split()))[:MAX_NOTE_CHARS],
             )
-            slot = self._slot(agent_id, env)
+            slot = self._slot(agent_id, env, chosen)
             previous_value: str | None = None
             attempted = False
             try:
@@ -591,7 +698,7 @@ class CredentialVault:
                     except Exception:
                         log.error("society credentials: rollback failed for %s", env)
                 raise CredentialError(
-                    "The credential could not be stored. Please try saving again.",
+                    why_not_saved("The credential could not be stored. Please try saving again."),
                     code="storage_failed",
                 ) from None
             finally:
@@ -605,8 +712,11 @@ class CredentialVault:
             rows = self._read_index(agent_id)
             if env not in rows:
                 return False
-            if not self._secrets.delete(self._slot(agent_id, env)):
-                raise CredentialError("the credential store could not delete the value")
+            slot = self._slot(agent_id, env)
+            if not self._secrets.delete(slot):
+                raise CredentialError(
+                    why_not_deleted(slot, "the credential store could not delete the value")
+                )
             rows.pop(env)
             self._write_index(agent_id, rows)
             self._forget(agent_id)
@@ -618,41 +728,76 @@ class CredentialVault:
         self._generation += 1
         self._values.pop(agent_id, None)
         self._logins.pop(agent_id, None)
-        self._masks.pop(agent_id, None)
+        self._unreadable.pop(agent_id, None)
+        self._ask_again.pop(agent_id, None)
+        self._refused.pop(agent_id, None)
+        self._keep_masking(agent_id)
+
+    def _keep_masking(self, agent_id: str) -> None:
+        """What was known stays masked, whatever the next read finds (caller holds the lock)."""
+        former = self._former.setdefault(agent_id, [])
+        known = {value for value, _, _ in former}
+        former += [
+            mask for mask in self._masks.pop(agent_id, [])
+            if mask[0] not in known and not mask[2].endswith(" username")
+        ]
 
     def values(self, agent_id: str) -> dict[str, str]:
         """Every stored credential of ``agent_id`` by name (reads the store once)."""
         while True:
             with self._lock:
-                cached = self._values.get(agent_id)
-                if cached is not None:
-                    return dict(cached)
+                if self.is_loaded(agent_id):
+                    return dict(self._values[agent_id])
+                whole = self._read_raw(agent_id) is not None
                 rows = self._read_index(agent_id)
                 login_rows = self._read_logins(agent_id)
                 generation = self._generation
+                refused = self._refused.get(agent_id, [])
+            if refused and self._secrets.refuses(refused):  # one question, not one per entry
+                with self._lock:
+                    self._ask_again[agent_id] = time.monotonic() + _RETRY_S
+                    return dict(self._values.get(agent_id, {}))
             loaded = self._load(agent_id, rows)
             logins = self._load_logins(agent_id, login_rows)
+            missing = self._missing(agent_id, rows.keys() - loaded, login_rows.keys() - logins)
+            masks = _masks_for(loaded, logins)
             with self._lock:
                 if generation != self._generation:
                     continue  # a store or delete ran meanwhile: load again
+                self._refused[agent_id] = list(missing.values())
+                self._unreadable.pop(agent_id, None)
+                self._ask_again.pop(agent_id, None)
+                if missing or not whole:
+                    self._ask_again[agent_id] = time.monotonic() + _RETRY_S
+                if not whole or (missing and not loaded and not logins):
+                    # What to mask is not known. An entry the store lost, or one among others,
+                    # hides nothing: no command got its value since the start.
+                    self._unreadable[agent_id] = (
+                        _LOCKED.format(", ".join(sorted(missing))) if whole else _DAMAGED
+                    )
+                    return dict(loaded)
+                self._keep_masking(agent_id)
                 self._values[agent_id] = loaded
                 self._logins[agent_id] = logins
-                needles = [(value, env) for env, value in loaded.items()]
-                for key, (username, password) in logins.items():
-                    if username_is_private(username):
-                        needles.append((username, f"{key} username"))
-                    needles.append((password, f"{key} password"))
+                current = {value for value, _, _ in masks}
+                former = (m for m in self._former.get(agent_id, ()) if m[0] not in current)
                 self._masks[agent_id] = sorted(
-                    ((form, name) for value, name in needles for form in _encodings(value)),
-                    key=lambda pair: len(pair[0]),
-                    reverse=True,
+                    [*masks, *former], key=lambda mask: len(mask[0]), reverse=True
                 )
                 return dict(loaded)
 
+    def _missing(
+        self, agent_id: str, envs: Iterable[str], keys: Iterable[str]
+    ) -> dict[str, str]:
+        """The slots of entries a locked store kept back, by name; none when it lost them."""
+        slots = {env: self._slot(agent_id, env) for env in envs}
+        slots |= {f"{key} login": self._login_slot(agent_id, key, "password") for key in keys}
+        return slots if slots and self._secrets.refuses(list(slots.values())) else {}
+
     def _load(self, agent_id: str, rows: Mapping[str, CredentialInfo]) -> dict[str, str]:
         loaded: dict[str, str] = {}
-        for env in rows:
-            value = self._secrets.get(self._slot(agent_id, env))
+        for env, info in rows.items():
+            value = self._secrets.get(self._slot(agent_id, env, info.kind))
             if value:
                 loaded[env] = value
             else:
@@ -676,7 +821,8 @@ class CredentialVault:
 
     @staticmethod
     def _login_slot(agent_id: str, key: str, field: str) -> str:
-        return f"{_LOGIN_SLOT_PREFIX}.{_SAFE_ID.sub('_', agent_id)}.{key}.{field}"
+        slot = f"{_LOGIN_SLOT_PREFIX}.{_SAFE_ID.sub('_', agent_id)}.{key}.{field}"
+        return public_slot(slot) if field == "username" else slot
 
     # ------------------------------------------------------------- logins
 
@@ -741,7 +887,7 @@ class CredentialVault:
                     except Exception:
                         log.error("society credentials: login rollback failed for %s", key)
                 raise CredentialError(
-                    "The login could not be stored. Please try saving again.",
+                    why_not_saved("The login could not be stored. Please try saving again."),
                     code="storage_failed",
                 ) from None
             finally:
@@ -757,8 +903,10 @@ class CredentialVault:
                 return False
             for field in ("username", "password"):
                 slot = self._login_slot(agent_id, key, field)
-                if self._secrets.get(slot) is not None and not self._secrets.delete(slot):
-                    raise CredentialError("the credential store could not delete the login")
+                if not self._secrets.delete(slot):
+                    raise CredentialError(
+                        why_not_deleted(slot, "the credential store could not delete the login")
+                    )
             logins.pop(key)
             self._write_index(agent_id, logins=logins)
             self._forget(agent_id)
@@ -781,10 +929,11 @@ class CredentialVault:
             if info is None:
                 continue
             user_name, pass_name = info.placeholders
-            scoped = out.setdefault(info.domain_pattern, {})
-            scoped[pass_name] = password
-            if username_is_private(username):
-                scoped[user_name] = username
+            for pattern in login_patterns(info.domain):
+                scoped = out.setdefault(pattern, {})
+                scoped[pass_name] = password
+                if username_is_private(username):
+                    scoped[user_name] = username
         return out
 
     def login_values(self, agent_id: str, key: str) -> tuple[str, str] | None:
@@ -803,30 +952,67 @@ class CredentialVault:
         return pair[0]
 
     def is_loaded(self, agent_id: str) -> bool:
-        return agent_id in self._values
+        """The values are known, and the store is not to be asked again yet."""
+        return agent_id in self._values and not self._due(agent_id)
 
-    def _any_secret(self, agent_id: str) -> bool:
-        if self.values(agent_id):
-            return True
+    def _due(self, agent_id: str) -> bool:
+        return self._ask_again.get(agent_id, float("inf")) <= time.monotonic()
+
+    def _masks_of(self, agent_id: str) -> Sequence[tuple[str, re.Pattern[str], str]]:
+        """What to mask for ``agent_id``; raises while that cannot be said for sure."""
+        if self._due(agent_id) or not (agent_id in self._values or agent_id in self._unreadable):
+            self.values(agent_id)
         with self._lock:
-            return bool(self._logins.get(agent_id))
+            why = self._unreadable.get(agent_id)
+            masks = self._masks.get(agent_id, [])
+        if why:
+            raise CredentialError(why, code="storage_failed")
+        return masks
 
     def shell_env(self, agent_id: str) -> dict[str, str]:
         """The variables an agent's own ``society_shell`` commands run with."""
         return self.values(agent_id)
 
-    def redact(self, agent_id: str, text: str) -> str:
-        """``text`` with every credential value of ``agent_id`` masked (may read the store)."""
-        if not text or not self._any_secret(agent_id):
+    def redact(self, agent_id: str, text: str, *, cut: bool = False) -> str:
+        """``text`` with every credential value of ``agent_id`` masked (may read the store).
+
+        ``cut``: the text was shortened, so its end may hold the start of a value.
+        """
+        if not text:
             return text
-        for needle, env in self._masks.get(agent_id, ()):
-            if needle in text:
-                text = text.replace(needle, f"[credential {env}]")
+        for _, pattern, env in self._masks_of(agent_id):
+            text = pattern.sub(f"[credential {env}]", text)
+        if cut and (start := self._open_end(agent_id, text)) >= _MIN_REDACT_CHARS:
+            text = f"{text[:-start]}[credential]"
+        return text
+
+    def _open_end(self, agent_id: str, text: str) -> int:
+        """How many characters at the end of ``text`` may be the start of a stored value."""
+        longest = 0
+        for value, _, _ in self._masks_of(agent_id):
+            at = text.find(value[0], max(0, len(text) - len(value) + 1))
+            while at >= 0 and not value.startswith(text[at:]):
+                at = text.find(value[0], at + 1)
+            if at >= 0 and len(value) >= _MIN_REDACT_CHARS:
+                longest = max(longest, len(text) - at)
+        return longest
+
+    def redact_delta(self, agent_id: str, stream: str, message: str, piece: str) -> str:
+        """What may be shown of ``stream`` after its next ``piece``.
+
+        An end that may be the start of a value waits for the piece that tells; the
+        finished block brings the whole text anyway.
+        """
+        before, held = self._held.pop(stream, ("", ""))
+        text = self.redact(agent_id, held + piece if before == message else piece)
+        if waiting := self._open_end(agent_id, text):
+            self._held[stream] = (message, text[-waiting:])
+            return text[:-waiting]
         return text
 
     def redact_payload(self, agent_id: str, payload: Any) -> Any:
         """``payload`` with every string in it redacted; unchanged objects are reused."""
-        if not self._any_secret(agent_id):
+        if not self._masks_of(agent_id):
             return payload
         if isinstance(payload, str):
             return self.redact(agent_id, payload)
@@ -834,14 +1020,15 @@ class CredentialVault:
             out: dict[Any, Any] = {}
             changed = False
             for key, item in payload.items():
+                name = self.redact(agent_id, key) if isinstance(key, str) else key
                 new = self.redact_payload(agent_id, item)
-                changed = changed or new is not item
-                out[key] = new
+                changed = changed or new is not item or name != key
+                out[name] = new
             return out if changed else payload
-        if isinstance(payload, list):
+        if isinstance(payload, (list, tuple)):
             items = [self.redact_payload(agent_id, item) for item in payload]
             changed = any(a is not b for a, b in zip(items, payload, strict=True))
-            return items if changed else payload
+            return type(payload)(items) if changed else payload
         return payload
 
 

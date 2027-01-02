@@ -1,0 +1,15 @@
+{
+  "access_modes": {
+    "everything": "Everything runs without asking. It also pays, deletes for good and writes to new people without asking.",
+    "claude": "Nothing asks. It also pays, deletes for good and writes to new people without asking. Use it on a folder you can afford to lose.",
+    "codex": "No sandbox and no approvals. It also pays, deletes for good and writes to new people without asking. The agent may touch anything on this machine.",
+    "opencode": "Grants every permission that OpenCode's rules do not deny outright. It also pays, deletes for good and writes to new people without asking.",
+    "kimi": "Kimi runs on its own. Tools run without asking. It also pays, deletes for good and writes to new people without asking.",
+    "custom": "Runs your CLI's command as written. That CLI decides what it may do. It also pays, deletes for good and writes to new people without asking.",
+    "dsh": "DeepSeek Harness's own settings decide what runs. Nothing asks. It also pays, deletes for good and writes to new people without asking.",
+    "cursor": "Full tool access. In the chat, edits apply without asking. It also pays, deletes for good and writes to new people without asking.",
+    "devin": "Nothing asks. It also pays, deletes for good and writes to new people without asking. What your organization's Devin rules would ask about is answered with yes.",
+    "assistant": "Nothing asks. It also pays, deletes for good and writes to new people without asking. Blacklisted actions stay blocked.",
+    "team": "Nothing asks. It also pays, deletes for good and writes to new people without asking. Dodaios blocks, denied capabilities and credential boundaries still apply; vendor-native CLI tools use that runner's controls."
+  }
+}

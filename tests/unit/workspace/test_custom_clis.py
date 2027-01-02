@@ -6,11 +6,15 @@ or damage the maintainer's own stored CLIs.
 
 from __future__ import annotations
 
+import io
 import json
+import wave
+import zipfile
 from pathlib import Path
 
 import pytest
 
+from dodaios.agentic_ide.session import accepts_prompts
 from dodaios.workspace import agents as registry
 from dodaios.workspace import custom_clis
 
@@ -447,3 +451,105 @@ def test_a_hyphenated_id_stays_a_spoken_alias_and_call_sign() -> None:
     assert entry.id == "acme-coding"
     assert registry.spoken_aliases().get("acme-coding") == "acme-coding"
     assert "acme-coding" in registry.reserved_call_signs()
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        "bash -i", "/usr/bin/zsh", "fish", "pwsh.exe -NoLogo", "wsl", "ssh box",
+        "env bash --rcfile x -i", "sudo -i", "sudo -E bash", "docker exec -it box bash",
+        "kubectl exec -it pod -- sh", "ssh -t me@box bash", "wsl bash", "cmd /k", "bash -c bash",
+        "su - bob", "tmux new -s main", 'bash -lc "exec zsh"', "cd app && bash",
+        "tmux attach", "screen -S work", "nix-shell -p git", "poetry shell",
+        "docker run -it --entrypoint bash box", "docker run -it --entrypoint=/bin/sh box",
+        "docker run --rm -it bash", "arch -arm64 zsh", "nohup bash", "launcher -q -- bash",
+    ],
+)
+def test_a_shell_takes_no_prompt(command):
+    entry = custom_clis.create_custom_cli("My Box", command)
+    registry.refresh_custom_agents()
+    assert registry.get_agent(entry.id) is not None
+    assert not accepts_prompts(entry.id)
+
+
+def test_a_built_in_agent_still_takes_prompts():
+    assert accepts_prompts("claude")
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        "mycli --shell bash", "mycli --default-shell zsh", "bash -lc 'cd x && agent'",
+        "cd x && agent; bash", "bash -lc 'agent; exec bash'",
+        "ssh -t box agent", "wsl -d Ubuntu agent", "docker exec -it box agent", "cmd /k agent",
+        "sudo -u bob agent", "bash run-agent.sh", "tmux attach -t agent", "pwsh -File agent.ps1",
+        "screen -S work agent", "nix-shell -p git --run agent", "poetry run agent",
+        "docker run -it --entrypoint bash box -c agent", "agent --screen", "agent shell-mode",
+        "agent --disallowedTools Bash", "agent --allowedTools Read Edit Bash",
+        "env A=1 agent --disallowed-tools PowerShell", "agent --test-cmd bash",
+        "agent --allow-tool shell", "agent --enable shell",
+    ],
+)
+def test_a_command_that_starts_an_agent_is_no_shell(command):
+    assert not custom_clis.is_shell(command)
+
+
+def _wav() -> bytes:
+    buffer = io.BytesIO()
+    with wave.open(buffer, "wb") as sound:
+        sound.setnchannels(1)
+        sound.setsampwidth(2)
+        sound.setframerate(8000)
+        sound.writeframes(b"\0\0" * 100)
+    return buffer.getvalue()
+
+
+def _zip() -> bytes:
+    buffer = io.BytesIO()
+    with zipfile.ZipFile(buffer, "w") as archive:
+        archive.writestr("<svg", "payload")
+    return buffer.getvalue()
+
+
+HTML = b"<!doctype html><html><body><svg></svg></body></html>"
+
+
+@pytest.mark.parametrize(
+    ("filename", "data"),
+    [
+        ("mark.webp", _wav()),
+        ("mark.svg", _zip()),
+        ("mark.svg", HTML),
+        ("mark.svg", b"I wrote <svg once"),
+    ],
+    ids=["wav-as-webp", "zip-as-svg", "html-as-svg", "sentence-as-svg"],
+)
+def test_a_file_that_is_not_an_image_is_refused(filename: str, data: bytes) -> None:
+    entry = custom_clis.create_custom_cli("FixtureCLI", "fixture-cli")
+    with pytest.raises(custom_clis.CustomCliError):
+        custom_clis.set_logo(entry.id, data, filename)
+    assert custom_clis.logo_file(entry.id) is None
+
+
+@pytest.mark.parametrize(
+    ("filename", "data"),
+    [
+        ("mark.webp", b"RIFF\x1a\x00\x00\x00WEBPVP8L" + b"\x00" * 16),
+        ("mark.svg", b'<svg xmlns="http://www.w3.org/2000/svg"></svg>'),
+        (
+            "mark.svg",
+            b'\xef\xbb\xbf<?xml version="1.0"?>\n<!-- made by hand -->\n'
+            b'<!DOCTYPE svg PUBLIC "-//W3C//DTD SVG 1.1//EN" "svg11.dtd">\n'
+            b'<svg xmlns="http://www.w3.org/2000/svg"></svg>',
+        ),
+        # A run of comments is read once, not once for every way to split it.
+        (
+            "mark.svg",
+            b"<!-- a -->" * 5000 + b'<svg:svg xmlns:svg="http://www.w3.org/2000/svg"/>',
+        ),
+    ],
+    ids=["webp", "svg", "svg-with-prologue", "svg-after-many-comments"],
+)
+def test_a_real_image_is_still_taken(filename: str, data: bytes) -> None:
+    entry = custom_clis.create_custom_cli("FixtureCLI", "fixture-cli")
+    assert custom_clis.set_logo(entry.id, data, filename).logo

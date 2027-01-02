@@ -403,6 +403,8 @@ export interface DictationWordingProvider {
   needs_key: boolean;
   /** Whether the chain came back non-empty — i.e. something will answer. */
   ready: boolean;
+  /** A keyed cloud model is there, but nobody picked it: text is read and kept here. */
+  stays_here?: boolean;
 }
 
 export interface DictationChoices {

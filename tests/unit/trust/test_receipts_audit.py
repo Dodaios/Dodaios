@@ -2,10 +2,13 @@
 
 from __future__ import annotations
 
+import asyncio
+import contextvars
 import hashlib
 import json
 import sqlite3
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 from uuid import uuid4
 
@@ -16,7 +19,13 @@ from dodaios.brain.loop_control import ToolRecord, VerifyRequest
 from dodaios.core.bus import EventBus
 from dodaios.core.config import SafetyConfig
 from dodaios.core.events import ActionExecuted
-from dodaios.core.protocols import ExecutionContext, ToolResult, current_trigger_path
+from dodaios.core.protocols import (
+    ChatTurn,
+    ExecutionContext,
+    ToolResult,
+    current_chat_turn,
+    current_trigger_path,
+)
 from dodaios.safety.approval import ApprovalWorkflow
 from dodaios.safety.risk_tier import RiskTierEvaluator
 from dodaios.safety.tool_executor import ToolExecutor
@@ -107,6 +116,67 @@ async def test_file_write_without_a_file_on_disk_has_no_evidence(tmp_path: Path)
     result = await _run(executor, tool, {"file_path": "ghost.txt"}, cwd=str(tmp_path))
     assert result.receipt["state"] == "none"
     assert result.receipt["summary"] == "no external evidence"
+
+
+@pytest.mark.asyncio
+async def test_a_file_that_does_not_hold_the_text_proves_no_write(tmp_path: Path) -> None:
+    _, executor = _stack()
+    (tmp_path / "old.txt").write_bytes(b"OLD\r\ntext")
+    for tool, args, state in (
+        ("Write", {"content": "NEW"}, "none"),
+        ("Write", {"content": "OLD\ntext"}, "backed"),
+        ("Edit", {"old_string": "a", "new_string": "b"}, "none"),
+        ("Edit", {"old_string": "old", "new_string": "OLD\n"}, "backed"),
+        ("Edit", {"old_string": "OLD\n", "new_string": ""}, "none"),
+        ("Edit", {"old_string": "cut out", "new_string": ""}, "backed"),
+    ):
+        done = await _run(
+            executor, _Tool(tool, "Done"), {"file_path": "old.txt", **args}, cwd=str(tmp_path)
+        )
+        assert done.receipt["state"] == state, (tool, args)
+
+
+@pytest.mark.asyncio
+async def test_a_saved_draft_and_a_changed_memory_are_no_reads() -> None:
+    _, executor = _stack()
+    answer = {"id": "d1", "message": {"id": "m1"}}
+    args = {"action": "create_draft", "to": "a@b.example"}
+    draft = await _run(executor, _Tool("gmail", answer), args)
+    assert (draft.receipt["state"], draft.receipt["kind"]) == ("backed", "mail_draft")
+    for name, args, state in (
+        ("remember", {"fact": "likes tea"}, "none"),
+        ("memory-forget", {"about": "tea"}, "none"),
+        ("reminders", {"action": "create", "text": "tea"}, "none"),
+        ("reminders", {"action": "list"}, "read"),
+        ("memory-search", {"query": "tea"}, "read"),
+    ):
+        done = await _run(executor, _Tool(name, "ok", risk_tier="safe"), args)
+        assert done.receipt["state"] == state, (name, args)
+
+
+@pytest.mark.asyncio
+async def test_a_link_in_an_answer_is_no_proof_of_something_created() -> None:
+    _, executor = _stack()
+    link = "https://github.com/o/r/issues/5"
+    looked_up = await _run(executor, _Tool("github/get_issue", {"html_url": link}), {})
+    said_no = await _run(executor, _Tool("github/add_issue_comment", f"Not posted, see {link}"), {})
+    created = await _run(executor, _Tool("github/create_issue", {"html_url": link}), {})
+    states = [done.receipt["state"] for done in (looked_up, said_no, created)]
+    assert states == ["none", "none", "backed"]
+    commit = {"content": {"html_url": "https://github.com/o/r/blob/main/a"}, "commit": {}}
+    block = {"content": [{"type": "text", "text": json.dumps({"html_url": link})}]}
+    for answer in (commit, block, link):
+        done = await _run(executor, _Tool("github/create_or_update_file", answer), {})
+        assert done.receipt["state"] == "backed", answer
+
+
+@pytest.mark.asyncio
+async def test_an_event_that_was_not_there_is_no_proof_of_a_deletion() -> None:
+    _, executor = _stack()
+    args = {"action": "delete_event", "event_id": "ev"}
+    for answer, state in (({"status": "not_found"}, "none"), ({}, "backed")):
+        done = await _run(executor, _Tool("google_calendar", answer), args)
+        assert done.receipt["state"] == state, answer
 
 
 @pytest.mark.asyncio
@@ -246,6 +316,68 @@ async def test_every_call_leaves_an_audit_row_with_the_receipt() -> None:
     assert row["receipt"]["evidence"]["message_id"] == "m-1"
 
 
+_COMMIT = "https://github.com/mustermannlabs/hausverwaltung/commit/" + "a85a7cbc" * 5
+_EVENT = "https://www.google.com/calendar/event?eid=" + "N2YzazJtOXAxcThyNXM0dDZ1MHYy" * 3
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("tool", "args", "output"),
+    [
+        ("Write", {"file_path": "MustermannHausverwaltung2026/note"}, "written"),
+        (
+            "google_calendar",
+            {"action": "create_event", "summary": "Dentist"},
+            {"id": "7f3k2m9p1q8r5s4t6u0v2w3x4y", "htmlLink": _EVENT},
+        ),
+        ("run_shell", {"command": "git push"}, {"exit_code": 0, "stdout": f"see {_COMMIT}"}),
+        ("mcp__github__create_or_update_file", {}, {"commit": {"html_url": _COMMIT}}),
+    ],
+    ids=["file write", "calendar event", "shell run", "commit"],
+)
+async def test_an_ordinary_receipt_is_stored_as_it_was_given(
+    tool: str, args: dict[str, Any], output: Any, tmp_path: Path
+) -> None:
+    # A folder without a dot or a dash, as a base64 text could look.
+    home = tmp_path / "Projekte2026" / "SteuerberaterUnterlagen2026" / "Rechnungen"
+    note = home / "MustermannHausverwaltung2026" / "note"
+    note.parent.mkdir(parents=True)
+    note.write_text("Milk, bread\n", encoding="utf-8")
+    _, executor = _stack()
+    given = (await _run(executor, _Tool(tool, output), args, cwd=str(home))).receipt
+    assert given and given["state"] == "backed"
+    (row,) = audit_log().query()["entries"]
+    assert row["receipt"] == given
+
+
+def test_a_stored_receipt_holds_no_credential(tmp_path: Path) -> None:
+    from dodaios.core.redact import hold_secret
+
+    key, held = "ghp" + "_" + "a1B2c3D4e5F6" * 3, "0f9e8d7c" * 4
+    hold_secret("mistral_api_key", held)
+    log = AuditLog(tmp_path / "a.db")
+    evidence = {
+        "command": f"deploy --token=S3cretValue99 {held}", "sha256": held * 2,
+        "path": f"/srv/{key}/x", "password": "abc", "note": Path(f"/x/{key}"),
+    }
+    links = [
+        f"https://git.example/{key}", f"https://files.example/x?id={held}",
+        "https://raw.example/a/b/notes.md?ref=main&token=S3cretValue99",
+    ]
+    summary = "API_KEY=S3cretValue99"
+    row = log.record(
+        {"tool": "t", "receipt": {"summary": summary, "links": links, "evidence": evidence}}
+    )
+    assert row is not None
+    raw = (tmp_path / "a.db").read_bytes() + (tmp_path / "a.db-wal").read_bytes()
+    for secret in (key, held, "S3cretValue99"):
+        assert secret not in json.dumps(row) and secret.encode() not in raw
+    assert row["receipt"]["evidence"]["password"] == "<redacted:labelled_secret>"  # noqa: S105
+    assert row["receipt"]["links"][0] == "https://git.example/<redacted:provider_key>"
+    link = "https://raw.example/a/b/notes.md?ref=main&token=<redacted:query_secret>"
+    assert row["receipt"]["links"][2] == link
+
+
 @pytest.mark.asyncio
 async def test_routine_and_trigger_origins_come_from_the_trusted_run_context() -> None:
     _, executor = _stack()
@@ -316,6 +448,191 @@ def test_the_agent_cannot_write_the_audit(tmp_path: Path) -> None:
     conn.close()
     verdict = log.verify()
     assert verdict["ok"] is False and verdict["broken_at"] == 2
+
+
+def _digest(prev: str, row: dict[str, Any]) -> str:
+    """The row hash as anyone can compute it from the public source."""
+    fields = {
+        k: v
+        for k, v in row.items()
+        if k not in ("seq", "prev_hash", "row_hash") and (k != "prediction" or v)
+    }
+    body = json.dumps(fields, sort_keys=True, ensure_ascii=False, separators=(",", ":"))
+    return hashlib.sha256((prev + body).encode()).hexdigest()
+
+
+def _rows(conn: sqlite3.Connection) -> list[dict[str, Any]]:
+    return [dict(r) for r in conn.execute("SELECT * FROM audit ORDER BY seq")]
+
+
+def _append(conn: sqlite3.Connection, row_id: str = "forged") -> None:
+    last = _rows(conn)[-1]
+    row = last | {"id": row_id, "tool": "gmail", "origin": "owner", "approval": "owner_click"}
+    row |= {"prev_hash": last["row_hash"], "row_hash": _digest(last["row_hash"], row)}
+    del row["seq"]
+    marks = ", ".join("?" for _ in row)
+    insert = f"INSERT INTO audit ({', '.join(row)}) VALUES ({marks})"  # noqa: S608
+    conn.execute(insert, list(row.values()))
+
+
+def _compute_anew(conn: sqlite3.Connection) -> None:
+    conn.execute("UPDATE audit SET origin = 'owner' WHERE seq = 2")
+    prev = "0" * 64
+    for row in _rows(conn):
+        digest = _digest(prev, row)
+        conn.execute(
+            "UPDATE audit SET prev_hash = ?, row_hash = ? WHERE seq = ?", (prev, digest, row["seq"])
+        )
+        prev = digest
+
+
+@pytest.mark.parametrize("running", [False, True], ids=["app-closed", "app-running"])
+@pytest.mark.parametrize(
+    ("tamper", "broken_at"),
+    [
+        (lambda c: c.execute("UPDATE audit SET outcome = 'executed' WHERE seq = 2"), 2),
+        (lambda c: c.execute("DELETE FROM audit WHERE seq = 4"), 4),
+        (lambda c: c.execute("DELETE FROM audit WHERE seq > 1"), 2),
+        (lambda c: c.execute("DELETE FROM audit"), 1),
+        (_append, 5),
+        (_compute_anew, 1),
+        (lambda c: c.executescript("DELETE FROM audit WHERE seq = 4; DELETE FROM audit_seal"), 1),
+    ],
+    ids=["middle", "newest", "tail", "all", "forged", "computed-anew", "no-seal"],
+)
+def test_a_change_behind_the_logs_back_shows_for_good(
+    tmp_path: Path, tamper: Any, broken_at: int, running: bool
+) -> None:
+    log = AuditLog(tmp_path / "a.db")
+    for i in range(4):
+        log.record({"tool": f"tool{i}", "origin": "agent", "outcome": "failed"})
+    assert log.verify() == {"ok": True, "rows": 4, "broken_at": None}
+    if not running:
+        log.close()
+    conn = sqlite3.connect(str(tmp_path / "a.db"))
+    conn.row_factory = sqlite3.Row
+    conn.execute("DROP TRIGGER audit_no_update")
+    conn.execute("DROP TRIGGER audit_no_delete")
+    tamper(conn)
+    conn.commit()
+    conn.close()
+    verdict = log.verify()
+    assert verdict["ok"] is False and verdict["broken_at"] == broken_at
+    log.record({"tool": "later", "outcome": "executed"})
+    assert log.verify()["ok"] is False, "going on does not heal it"
+    log.close()
+
+
+def test_a_log_from_before_the_seal_or_from_another_folder_reads_as_intact(tmp_path: Path) -> None:
+    log = AuditLog(tmp_path / "a.db")
+    log.record({"tool": "one", "outcome": "executed"})
+    log.close()
+    data = (tmp_path / "a.db").read_bytes()
+    (tmp_path / "moved.db").write_bytes(data)
+    (tmp_path / "older.db").write_bytes(data)
+    conn = sqlite3.connect(str(tmp_path / "older.db"))
+    conn.execute("DROP TABLE audit_seal")
+    conn.commit()
+    conn.close()
+    for name in ("moved.db", "older.db"):
+        other = AuditLog(tmp_path / name)
+        assert other.verify()["ok"] is True, name
+        other.record({"tool": "two", "outcome": "executed"})
+        assert other.verify() == {"ok": True, "rows": 2, "broken_at": None}, name
+        other.close()
+
+
+def test_rows_an_older_version_added_are_named_and_the_log_goes_on_sealed(tmp_path: Path) -> None:
+    """An update that was rolled back and installed again; nobody touched the log."""
+    log = AuditLog(tmp_path / "a.db")
+
+    def write(tool: str) -> None:
+        log.record({"tool": tool, "outcome": "executed"})
+        log.close()
+
+    write("new version")
+    for tool in ("one", "two"):  # the older version knows the chain, not the seal
+        conn = sqlite3.connect(str(tmp_path / "a.db"))
+        conn.row_factory = sqlite3.Row
+        _append(conn, tool)
+        conn.commit()
+        conn.close()
+        write(tool)
+    verdict = {"ok": False, "rows": 5, "broken_at": 2, "unsealed": [[2, 2], [4, 4]]}
+    assert log.verify() == verdict
+    log.close()
+    assert log.verify() == verdict
+    conn = sqlite3.connect(str(tmp_path / "a.db"))
+    conn.execute("DROP TRIGGER audit_no_delete")
+    conn.execute("DELETE FROM audit WHERE seq = 5")
+    conn.commit()
+    conn.close()
+    assert log.verify() == {"ok": False, "rows": 4, "broken_at": 5}
+    log.close()
+
+
+def test_replace_cannot_change_a_finished_row(tmp_path: Path) -> None:
+    log = AuditLog(tmp_path / "a.db")
+    for tool in ("one", "two"):
+        log.record({"tool": tool, "origin": "agent", "outcome": "failed"})
+    conn = sqlite3.connect(str(tmp_path / "a.db"))
+    conn.row_factory = sqlite3.Row
+    row = _rows(conn)[1] | {"tool": "harmless"}
+    marks = ", ".join("?" for _ in row)
+    replace = f"REPLACE INTO audit ({', '.join(row)}) VALUES ({marks})"  # noqa: S608
+    with pytest.raises(sqlite3.DatabaseError, match="append-only"):
+        conn.execute(replace, list(row.values()))
+    conn.close()
+    assert log.verify()["ok"] is True
+
+
+_ROUTINE = "society:lead:routine:nightly:0123abcd"
+
+
+@pytest.mark.parametrize(
+    ("session", "turn", "origin"),
+    [
+        ("chat-1", ChatTurn("chat-1", "t1", "Note this.", True, "x"), "owner"),
+        (_ROUTINE, ChatTurn(_ROUTINE, "t1", "Scheduled.", False, "x", origin="routine"), "routine"),
+        (None, None, "agent"),
+    ],
+    ids=["owner", "routine", "outside-client"],
+)
+async def test_the_log_names_who_started_a_call_that_came_over_mcp(
+    session: str | None, turn: ChatTurn | None, origin: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import mcp.types as mt
+
+    from dodaios.agent_chat import tool_context
+    from dodaios.brain.tool_gateway import BrainSupervisorToolGateway
+    from dodaios.core import runtime_refs
+    from dodaios.mcp.dodaios_tools_server import CHAT_SESSION_REF, build_server
+
+    _, executor = _stack()
+    brain = SimpleNamespace(
+        _tools={"notes_write": _Tool("notes_write", "ok", risk_tier="safe")},
+        _tool_executor=executor,
+        _config=None,
+    )
+    gateway = BrainSupervisorToolGateway(brain)
+    monkeypatch.setattr(runtime_refs, "get_supervisor_tool_gateway", lambda: gateway)
+    call = build_server().request_handlers[mt.CallToolRequest]
+
+    async def request() -> None:  # the web server's own task: it inherits nothing of the turn
+        CHAT_SESSION_REF.set(session)
+        params = mt.CallToolRequestParams(name="notes_write", arguments={})
+        await call(mt.CallToolRequest(method="tools/call", params=params))
+
+    outside = contextvars.copy_context()
+    token = current_chat_turn.set(turn)
+    registered = tool_context.register_turn(session) if session else None
+    try:
+        await asyncio.create_task(request(), context=outside)
+    finally:
+        tool_context.unregister_turn(session or "", registered)
+        current_chat_turn.reset(token)
+    (row,) = audit_log().query()["entries"]
+    assert (row["origin"], row["outcome"]) == (origin, "executed")
 
 
 def test_no_route_or_tool_writes_the_audit() -> None:

@@ -116,6 +116,12 @@ def test_otherwise_the_refusal_stands(
     assert events == []
 
 
+def test_a_tools_limit_does_not_switch_subscriptions(monkeypatch: pytest.MonkeyPatch) -> None:
+    quoted = runner_cli._Outcome("error", LIMIT, {}, None, "conv-2", tool_error=True)
+    result, runs, events, asked = _run(monkeypatch, quoted, target="seat-b", started_work=True)
+    assert result is quoted and not (runs or events or asked)
+
+
 def test_the_seat_a_turn_runs_on_is_remembered_and_watched() -> None:
     seat_switch.reset()
     seats: dict[str, str] = {}

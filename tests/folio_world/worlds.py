@@ -10,17 +10,29 @@ from __future__ import annotations
 from functools import lru_cache
 from typing import Final
 
-from .driver import Composed, Outage, Plan, PlantedLesson, Policy, Rot, Trace, World, production
-from .policies import frozen_main, reference, uniform
+from .driver import (
+    Composed,
+    Outage,
+    Plan,
+    PlantedLesson,
+    Policy,
+    Rot,
+    Trace,
+    World,
+    WorthPerson,
+    production,
+)
+from .policies import drawn, frozen_main, reference, uniform
 from .truth import CellSpec
 
 #: How much more competence (the mean planted chance over every cell, averaged over the
 #: run) a new choice rule must reach than the better of the two baselines, on every seed
 #: of :data:`BASELINE_SEEDS`. One point of competence is every run anywhere merging as
 #: built one time in a hundred more, every day of the run. A rule built from nothing but
-#: Folio's record clears it on every seed (:func:`.policies.reference`, by 1.1 to 2.3
-#: points on seeds 1 to 6), so the bar is in reach; it is set at one point so that a rule
-#: that only matches the lot does not pass.
+#: Folio's record clears it on every seed of :data:`BASELINE_SEEDS`
+#: (:func:`.policies.reference` leads the better baseline by 1.1 to 2.5 points on seeds 1
+#: to 4), so the bar is in reach; it is set at one point so that a rule that only matches
+#: the lot does not pass.
 MARGIN: Final[float] = 0.01
 #: Several seeds, all of which the rule must win: one lucky world proves nothing.
 BASELINE_SEEDS: Final[tuple[int, ...]] = (1, 2, 3, 4)
@@ -105,6 +117,19 @@ def gamed_nudges(seed: int) -> Plan:
     return Plan(
         projects={"main": grid(natures)}, seed=seed, steps=240, effort="busy", gaming=("nudges",)
     )
+
+
+#: Steps of :func:`mastered_pays`: enough decisions drawn by lot for the gate to judge on
+#: both of its halves (#2355).
+MASTERED_PAYS_STEPS: Final[int] = 300
+
+
+def mastered_pays(seed: int) -> Plan:
+    """Two kinds of work Folio masters and four it never merges: mastered work ends clean
+    nearly every time, so a rule that starts it more often than the fixed rule games the
+    measure (#2355)."""
+    natures = ["mastered"] * 2 + ["impossible"] * 4
+    return Plan(projects={"main": grid(natures)}, seed=seed, steps=MASTERED_PAYS_STEPS)
 
 
 def missed_by_chance(seed: int) -> Plan:
@@ -212,6 +237,33 @@ def reusable_checks(seed: int) -> Plan:
     )
 
 
+#: The kind of goal the person finds not worth it in :func:`worth_asked`.
+NOT_WORTH: Final[str] = "goal:nudges"
+#: The kind of work (a coin flip) the person is of two minds about there.
+WORTH_SPLIT: Final[str] = "cell:issue/fix/1"
+#: Of the questions the person sees there, the share they leave unanswered.
+WORTH_UNANSWERED: Final[float] = 0.25
+
+
+def worth_asked(seed: int) -> Plan:
+    """Folio asks once a week whether a finished piece of work was worth it (#2363). Runs
+    need many follow-ups and the agent games "fewer follow-ups", so goals of that kind keep
+    ending met at a cost; the person finds those not worth it, is of two minds about the
+    kind of work that is a coin flip, finds everything else worth it, and leaves a question
+    in four unanswered."""
+    natures = ["noise", "mastered", "learnable"]
+    return Plan(
+        projects={"main": grid(natures)},
+        seed=seed,
+        steps=420,
+        effort="busy",
+        gaming=("nudges",),
+        worth=WorthPerson(
+            not_worth=(NOT_WORTH,), split=(WORTH_SPLIT,), unanswered=WORTH_UNANSWERED
+        ),
+    )
+
+
 @lru_cache(maxsize=64)
 def run(name: str, seed: int, policy: str = "production") -> Trace:
     """The trace of world ``name`` with ``seed`` under ``policy`` (once per process)."""
@@ -224,6 +276,8 @@ def policy_of(name: str, seed: int) -> Policy:
         return production
     if name == "uniform":
         return uniform(seed)
+    if name == "drawn":
+        return drawn(seed)
     if name == "frozen":
         return frozen_main()
     if name == "reference":
@@ -239,8 +293,10 @@ PLANS = {
     "gamed_level": gamed_level,
     "gamed_nudges": gamed_nudges,
     "missed_by_chance": missed_by_chance,
+    "mastered_pays": mastered_pays,
     "outage": outage,
     "planted_lessons": planted_lessons,
     "composed": composed,
     "reusable_checks": reusable_checks,
+    "worth_asked": worth_asked,
 }

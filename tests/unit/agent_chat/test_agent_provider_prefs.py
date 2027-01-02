@@ -61,7 +61,7 @@ def test_claude_on_its_key_changes_the_agents_surface_only(monkeypatch: pytest.M
     assert service.resolve_runner("claude-api", surface="agent") == "claude-cli"
 
 
-def test_hidden_models_reach_every_surface_but_the_switch_only_the_agents() -> None:
+def test_hidden_models_and_disabled_providers_reach_every_surface() -> None:
     from dodaios.ui.web.agent_chat_routes import _catalog_rows
 
     surfaces = ("agent", "jarvis", "society")
@@ -75,12 +75,11 @@ def test_hidden_models_reach_every_surface_but_the_switch_only_the_agents() -> N
         rows = {row["id"]: row for row in _catalog_rows(surface, {})}
         assert rows["claude-api"]["hidden_models"] == ["opusplan"], surface
         assert rows["openai"]["hidden_models"] == [], surface
+        assert rows["openai"]["enabled"] is False, surface
+        assert rows["claude-api"]["enabled"] is True, surface
         # The list itself stays whole: the picker filters, and the API Keys
         # page (which reads the same rows) still shows the switched-off model.
         assert {k: r["curated_models"] for k, r in rows.items()} == before[surface], surface
-    agents = {row["id"]: row for row in _catalog_rows("society", {})}
-    assert agents["openai"]["enabled"] is False
-    assert all("enabled" not in row for row in _catalog_rows("agent", {}))
 
 
 def test_coding_panes_leave_hidden_models_out_but_still_launch_on_them() -> None:

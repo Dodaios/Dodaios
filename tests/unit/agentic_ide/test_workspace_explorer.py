@@ -161,6 +161,8 @@ async def test_workspace_file_route_streams_inline_without_exposing_host_path(
     assert response.headers["content-disposition"].startswith("inline;")
     assert response.headers["cache-control"] == "no-store"
     assert "sandbox" in response.headers["content-security-policy"]
+    assert "allow-scripts" not in response.headers["content-security-policy"]
+    assert "script-src" not in response.headers["content-security-policy"]
     assert response.headers["x-content-type-options"] == "nosniff"
     assert str(workspace) not in repr(response.headers)
 

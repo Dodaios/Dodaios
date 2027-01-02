@@ -10,7 +10,7 @@ from unittest.mock import AsyncMock
 
 import pytest
 
-from dodaios.agent_chat import dodaios_harness, runner_acp, runner_api, runner_cli
+from dodaios.agent_chat import dodaios_harness, runner_api, runner_cli
 from dodaios.agent_chat import provider_failover as pf
 from dodaios.agent_chat.events import make_event
 from dodaios.agent_chat.runner_cli import agy, turn
@@ -20,10 +20,7 @@ from dodaios.agent_chat.runner_cli.turn_models import turn_model_ladder
 from dodaios.agent_chat.store import AgentChatStore
 from dodaios.agent_chat.tools import READ_ONLY_TOOLS
 from dodaios.agent_chat.turn_prompts import ASK_PROTOCOL
-from dodaios.agent_runtimes import RUNNER_RUNTIMES
 from dodaios.agent_runtimes.acp import AcpTurn
-from dodaios.agent_runtimes.base import RuntimeLaunch, RuntimeTurn
-from dodaios.agent_runtimes.model_map import ModelRoute
 from dodaios.workspace import custom_clis
 from tests.fakes.fake_runtime_brain import ReplayRuntimeBrain
 
@@ -150,22 +147,6 @@ def test_ambiguous_template_is_refused_before_the_cli_runs(tmp_path, planners, t
     entry = custom_clis.create_custom_cli("Example", "custom", headless_command=template)
     with pytest.raises(runner_cli.CliUnavailable, match="only once"):
         runner_cli.plan_custom_cli(provider="custom-" + entry.id, prompt=_ORDER, cwd=tmp_path)
-
-
-@pytest.mark.parametrize("runner", sorted(RUNNER_RUNTIMES))
-def test_external_runtime_gets_the_complete_acp_message(handle, tmp_path, runner):
-    runtime = RUNNER_RUNTIMES[runner]
-    route = ModelRoute("test", "selected", "", "chat_completions", None)
-    launch = RuntimeLaunch([runtime], {}, tmp_path, acp_resume="previous")
-    session = replace(handle.session, runtime=runtime)
-    spec = RuntimeTurn("test", "Test", session.session_id, tmp_path, route, "previous", False)
-    plan = runner_acp._plan(
-        replace(handle, session=session), launch, spec, None, None,
-        prompt=_ORDER, plan_mode=True, identity=None, resume="previous", client_version="test",
-    )
-    assert sum(part.count(_ORDER) for part in _wire(plan)) == 1
-    assert plan.acp.auto_deny and plan.acp.resume == "previous"
-    assert plan.acp.context_model == "selected"
 
 
 @pytest.mark.parametrize("resume", [None, "prior"])

@@ -1,5 +1,9 @@
-import { Fragment, useLayoutEffect, useMemo, useRef, type ReactNode } from "react";
+import { Fragment, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 
+import { useThemeValue } from "@/hooks/useTheme";
+import { previewLanguage } from "@/components/agentic/editor/fileLanguage";
+import { prepareGrammar, preparedGrammar } from "@/components/agentic/editor/syntaxAssets";
+import { previewTokens } from "@/components/agentic/editor/textMate";
 import type { DiffHunk } from "@/components/agentic/sidePanel/explorer/explorerApi";
 import { extractEditorDiff } from "./editHunks";
 
@@ -18,7 +22,8 @@ const ROWS_ABOVE = 300;
  * Line numbers come from CSS, and removed lines cannot be selected, so a
  * selection copies the file's own text.
  */
-export function QuickFileView({ text, hunks, line, label }: {
+export function QuickFileView({ path, text, hunks, line, label }: {
+  path?: string;
   text: string;
   hunks: readonly DiffHunk[] | null;
   /** The line the answer pointed at; else the first change is brought into view. */
@@ -27,7 +32,21 @@ export function QuickFileView({ text, hunks, line, label }: {
   label: string;
 }) {
   const overlay = useMemo(() => (hunks?.length ? extractEditorDiff(hunks) : null), [hunks]);
-  const lines = useMemo(() => text.split(/\r?\n/), [text]);
+  const language = path ? previewLanguage(path) : "plaintext";
+  const plain = language === "plaintext";
+  const dark = useThemeValue() === "dark";
+  const [, refresh] = useState(0);
+  const grammar = language && preparedGrammar(language);
+  useLayoutEffect(() => {
+    if (!language || plain || grammar) return;
+    let current = true;
+    void prepareGrammar(language).then(() => { if (current) refresh((value) => value + 1); });
+    return () => { current = false; };
+  }, [language, grammar, plain]);
+
+  // Only tokenize a bounded prefix. A deep jump needs the model's real line state.
+  const lines = useMemo(() => text.split(/\r?\n/, plain ? undefined : 100), [text, plain]);
+  const tokens = useMemo(() => grammar ? previewTokens(grammar, lines, dark) : null, [grammar, lines, dark]);
   const target = Math.max(1, Math.min(lines.length, line ?? overlay?.firstChangedLine ?? 1));
   const start = Math.max(0, Math.min(target - 1 - ROWS_ABOVE, lines.length - MAX_ROWS));
   const end = Math.min(lines.length, start + MAX_ROWS);
@@ -51,7 +70,7 @@ export function QuickFileView({ text, hunks, line, label }: {
     if (top < box.scrollTop || top > box.scrollTop + box.clientHeight - 20) {
       box.scrollTop = Math.max(0, top - box.clientHeight / 3);
     }
-  }, [target, start]);
+  }, [target, start, tokens]);
 
   const removedRows = (after: number) => removedAfter.get(after)?.map((removed, index) => (
     <span key={`r${after}:${index}`} aria-hidden data-removed=""
@@ -59,6 +78,10 @@ export function QuickFileView({ text, hunks, line, label }: {
       {removed || " "}
     </span>
   ));
+
+  if (!plain && (!tokens || (line ?? overlay?.firstChangedLine ?? 1) > lines.length)) {
+    return <div role="status" aria-busy="true" className="p-3 text-sm text-muted-foreground">{label}</div>;
+  }
 
   const rows: ReactNode[] = [];
   if (start === 0) rows.push(<Fragment key="r0">{removedRows(0)}</Fragment>);
@@ -68,7 +91,8 @@ export function QuickFileView({ text, hunks, line, label }: {
       {index > start && "\n"}
       <span ref={number === target ? targetRow : undefined} data-n={number}
         className={`block whitespace-pre before:mr-4 before:inline-block before:w-[4ch] before:select-none before:text-right before:text-muted-foreground/70 before:content-[attr(data-n)] ${added.has(number) ? "bg-success/15" : ""}`}>
-        {lines[index]}
+        {tokens ? tokens[index].map((token) =>
+          <span key={token.start} style={{ color: token.color }}>{token.text}</span>) : lines[index]}
       </span>
       {removedRows(number)}
     </Fragment>);

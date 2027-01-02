@@ -7,6 +7,7 @@ needed on the test path. Discord ``Message``/``Client`` objects are faked with
 from __future__ import annotations
 
 import time
+from datetime import UTC, datetime
 from types import SimpleNamespace
 from typing import Any
 from unittest.mock import AsyncMock, Mock
@@ -47,6 +48,7 @@ def _make_message(
         author=author,
         guild=guild,
         mentions=mentions,
+        created_at=datetime.now(UTC),
     )
 
 
@@ -109,8 +111,9 @@ def test_is_allowed_dm_user_not_in_allowlist() -> None:
     assert ch._is_allowed(_make_message(user_id=200)) is False  # noqa: SLF001
 
 
-def test_is_allowed_guild_policy_disabled() -> None:
-    cfg = DiscordConfig(enabled=True, guild_policy="disabled")
+@pytest.mark.parametrize("policy", ["disabled", "Disabled", "allow_list", "off", ""])
+def test_is_allowed_guild_policy_disabled_or_unknown(policy: str) -> None:
+    cfg = DiscordConfig(enabled=True, guild_policy=policy, require_mention=False)
     ch = _make_channel(cfg)
     msg = _make_message(user_id=100, guild_id=1, channel_id=-7)
     assert ch._is_allowed(msg) is False  # noqa: SLF001

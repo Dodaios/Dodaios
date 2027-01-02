@@ -39,9 +39,8 @@ def test_canonical_session_is_a_pure_function():
     assert canonical_session_id("scout") == "society:scout"
 
 
-@pytest.mark.parametrize("runtime", ["jarvis", "hermes", "openclaw"])
-async def test_create_then_adopt_by_name(roster: Roster, runtime):
-    scout, created = await roster.create(name="Scout", title="Research scout", runtime=runtime)
+async def test_create_then_adopt_by_name(roster: Roster):
+    scout, created = await roster.create(name="Scout", title="Research scout")
     assert created is True
     assert scout.agent_id == "scout"
     assert scout.tier is Tier.SPECIALIST
@@ -247,3 +246,9 @@ async def test_focus_keeps_the_order_it_was_given(roster: Roster):
     assert agent.grants == ["a", "z"]  # grants stay a sorted set
     updated = await roster.update("mailbox", {"focus": ["core:search-web", "plugin:gmail"]})
     assert updated.focus == ["core:search-web", "plugin:gmail"]
+
+
+@pytest.mark.parametrize("name", ["User", "Scheduler", "Shared"])
+async def test_an_agent_never_takes_an_id_the_society_uses(roster: Roster, name: str):
+    agent, created = await roster.create(name=name)
+    assert created and agent.name == name and agent.agent_id != slugify(name)

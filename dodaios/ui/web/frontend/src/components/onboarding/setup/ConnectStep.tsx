@@ -8,30 +8,37 @@
  *
  * Rows group and sort immediately on open:
  *   1. Top green summary banner + detected & ready CLIs, keys, or Ollama.
- *   2. "Installed — 1-click sign-in" for installed but unauthenticated CLIs.
+ *   2. "Installed on this computer": CLIs that need a sign-in, and CLIs whose
+ *      sign-in cannot be checked. Those can be chosen, but are never "Ready".
  *   3. Collapsible "More providers & local model (Ollama)" (or visible right
  *      away on a fresh machine with nothing detected yet), with upfront
  *      collapsible install commands for not-installed CLIs.
  */
-import { Check, ChevronRight, Copy, Loader2, Lock, Terminal } from "lucide-react";
+import { Check, ChevronRight, Loader2, Lock, Terminal } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { AgentMark } from "@/components/agentic/AgentMark";
 import { ApiKeyForm } from "@/components/ApiKeyForm";
 import { providerFamily, ProviderLogo } from "@/components/providers/ProviderLogo";
 import { Button } from "@/components/ui/button";
 import { switchBrainProvider, useProviders, type ProviderDescriptor } from "@/hooks/useProviders";
 import { applyStarterPlan, getStarterPlans, selectStarterPlan, type StarterPlan } from "@/hooks/useStarterPlans";
 import { fill, useT } from "@/i18n";
+import type { AgentAccount } from "@/lib/agentAccountsApi";
 import { subscriptionConnected } from "@/lib/providerFamilies";
 import { SUBSCRIPTION_CLI } from "@/lib/subscriptionLogin";
 import { cn } from "@/lib/utils";
 import { planKeysComplete, primarySlot, slotConfigured, slotEffective, startableProviders } from "../brainPlans";
 import { LocalModelQuickstart } from "../localModel/LocalModelQuickstart";
+import type { QuickstartPlan } from "../localModel/localQuickstart";
 import {
+  cliState,
   fetchDiscoveredEnvironment,
+  type CliState,
   type DiscoveredCli,
   type OllamaProbeState,
 } from "./connectDetection";
+import { AccountLines, CliVersion, mainAccount, useCliFacts, type CliFacts } from "./cliAccounts";
+import { CommandPanel, DiscoveredCliRow, KeyToggle, ReadyMark } from "./connectRows";
+import type { FirstSeatPick } from "@/lib/firstSeat";
 
 /** How a subscription reads its CLI login, and when it counts as signed in. */
 export interface SubscriptionSpec {
@@ -39,6 +46,8 @@ export interface SubscriptionSpec {
   loginUrl: string;
   /** The plans that sign in here — product names, the same in every language. */
   plans: string;
+  /** Where the person finishes the sign-in. */
+  where: "browser" | "terminal";
 }
 
 export interface CliStatus {
@@ -72,6 +81,7 @@ export const PROVIDER_ROWS: readonly ProviderRowSpec[] = [
       statusUrl: "/api/claude/status",
       loginUrl: "/api/claude/login",
       plans: "Claude Pro · Max",
+      where: SUBSCRIPTION_CLI.claude_cli.where,
     },
   },
   {
@@ -84,6 +94,7 @@ export const PROVIDER_ROWS: readonly ProviderRowSpec[] = [
       statusUrl: "/api/codex/status",
       loginUrl: "/api/codex/login",
       plans: "ChatGPT Plus · Pro",
+      where: SUBSCRIPTION_CLI.codex.where,
     },
   },
   {
@@ -96,6 +107,7 @@ export const PROVIDER_ROWS: readonly ProviderRowSpec[] = [
       statusUrl: "/api/antigravity/status",
       loginUrl: "/api/antigravity/login",
       plans: "Google AI Pro · Ultra",
+      where: SUBSCRIPTION_CLI.antigravity.where,
     },
   },
   {
@@ -108,6 +120,7 @@ export const PROVIDER_ROWS: readonly ProviderRowSpec[] = [
       statusUrl: "/api/grok-build/status",
       loginUrl: "/api/grok-build/login",
       plans: "Grok · Cursor",
+      where: SUBSCRIPTION_CLI.grok_build.where,
     },
   },
   {
@@ -120,6 +133,7 @@ export const PROVIDER_ROWS: readonly ProviderRowSpec[] = [
       statusUrl: "/api/devin/status",
       loginUrl: "/api/devin/login",
       plans: SUBSCRIPTION_CLI.devin.name,
+      where: SUBSCRIPTION_CLI.devin.where,
     },
   },
 ];
@@ -151,13 +165,27 @@ interface SubRowState {
 
 const INITIAL_SUB: SubRowState = { phase: "checking", status: null, error: null, installCommand: null };
 
+/** The row's place in the one CLI state logic; the phase only says what its sign-in is doing. */
+function rowState(sub: SubRowState, discovered: DiscoveredCli | undefined): CliState {
+  const checking = sub.phase === "checking";
+  // Without an answer from its account check the registry's word stands.
+  const account = checking || sub.status
+    ? { checking, connected: sub.phase === "ready", installed: sub.status?.installed }
+    : undefined;
+  return cliState(discovered, account);
+}
+
+function rowInstalled(sub: SubRowState, discovered: DiscoveredCli | undefined): boolean {
+  return sub.status?.installed ?? discovered?.installed ?? false;
+}
+
 function initialSubMap(specs: readonly ProviderRowSpec[]): Record<string, SubRowState> {
   return Object.fromEntries(specs.map((spec) => [spec.id, INITIAL_SUB]));
 }
 
 /**
  * Lifted subscription state across all managed CLI rows so rows can move
- * between "Ready", "Installed — 1-click sign-in", and "More providers"
+ * between "Ready", "Installed on this computer", and "More providers"
  * without losing login progress or re-polling on group transitions.
  */
 function useAllSubscriptions(
@@ -200,14 +228,15 @@ function useAllSubscriptions(
     };
   }, [specs]);
 
+  /** Signs in; true once the login is there. */
   const connect = useCallback(
-    async (spec: ProviderRowSpec) => {
+    async (spec: ProviderRowSpec): Promise<boolean> => {
       patch(spec.id, { error: null, phase: "checking" });
       const current = await readStatus(spec.subscription.statusUrl);
-      if (!alive.current) return;
+      if (!alive.current) return false;
       if (subscriptionConnected(current)) {
         patch(spec.id, { status: current, phase: "ready", installCommand: null });
-        return;
+        return true;
       }
       patch(spec.id, { status: current, phase: "starting" });
       try {
@@ -226,25 +255,26 @@ function useAllSubscriptions(
               phase: "idle",
             });
           }
-          return;
+          return false;
         }
       } catch (e) {
         patch(spec.id, { error: (e as Error).message, phase: "idle" });
-        return;
+        return false;
       }
       patch(spec.id, { installCommand: null, phase: "waiting" });
       const deadline = Date.now() + LOGIN_POLL_MAX_MS;
       while (alive.current && Date.now() < deadline) {
         await new Promise((r) => setTimeout(r, LOGIN_POLL_MS));
         const fresh = await readStatus(spec.subscription.statusUrl);
-        if (!alive.current) return;
+        if (!alive.current) return false;
         if (subscriptionConnected(fresh)) {
           patch(spec.id, { status: fresh, phase: "ready" });
-          return;
+          return true;
         }
         patch(spec.id, { status: fresh });
       }
       patch(spec.id, { phase: "idle" });
+      return false;
     },
     [patch],
   );
@@ -272,16 +302,6 @@ function Mark({ providerId, label }: { providerId: string; label: string }) {
   return <ProviderLogo providerId={providerId} label={label} className="h-5 w-5 rounded-none bg-transparent" />;
 }
 
-function ReadyMark() {
-  const t = useT();
-  return (
-    <span className="inline-flex items-center gap-1.5 text-xs font-medium text-success">
-      <Check aria-hidden className="h-3.5 w-3.5" />
-      {t("first_run.connect.ready")}
-    </span>
-  );
-}
-
 /** The key field for one brain key card, opened inside its row. */
 function KeyPanel({ provider, onChanged }: { provider: ProviderDescriptor; onChanged: () => void }) {
   const slot = primarySlot(provider);
@@ -300,45 +320,14 @@ function KeyPanel({ provider, onChanged }: { provider: ProviderDescriptor; onCha
   );
 }
 
-function KeyToggle({ open, saved, onClick, testId }: { saved: boolean; open: boolean; onClick: () => void; testId: string }) {
-  const t = useT();
-  return (
-    <Button size="sm" variant="ghost" onClick={onClick} aria-expanded={open} data-testid={testId} className="text-muted-foreground">
-      {t(saved ? "first_run.connect.manage_key" : "first_run.connect.api_key")}
-      <ChevronRight aria-hidden className={cn("transition-transform", open && "rotate-90")} />
-    </Button>
-  );
-}
-
-function InstallCommandPanel({
-  command,
-  onCheckAgain,
-  testId,
-}: {
-  command: string;
-  onCheckAgain: () => void;
-  testId: string;
-}) {
-  const t = useT();
-  return (
-    <div className="space-y-2 border-t border-border/70 px-4 py-3 pl-12" data-testid={testId}>
-      <p className="text-xs text-muted-foreground">{t("first_run.connect.install_first")}</p>
-      <CommandBlock command={command} />
-      <Button size="sm" variant="ghost" onClick={onCheckAgain}>
-        {t("first_run.connect.check_again")}
-      </Button>
-    </div>
-  );
-}
-
 function subscriptionRowLabel(
   spec: ProviderRowSpec,
   sub: SubRowState,
   discovered: DiscoveredCli | undefined,
   keyProvider: ProviderDescriptor | undefined,
 ): string {
-  const signedIn = sub.phase === "ready" || discovered?.signedIn === true;
-  const installed = sub.status?.installed ?? discovered?.installed ?? false;
+  const signedIn = rowState(sub, discovered) === "ready";
+  const installed = rowInstalled(sub, discovered);
   const keySaved = Boolean(keyProvider && slotEffective(keyProvider));
   if (!signedIn && !installed && keySaved && keyProvider) return keyProvider.label;
   return discovered?.label || spec.label;
@@ -357,10 +346,14 @@ function ProviderRow({
   onConnect,
   onCheckAgain,
   onKeyChanged,
+  facts,
+  onAddLogin,
 }: {
   spec: ProviderRowSpec;
   sub: SubRowState;
   discovered: DiscoveredCli | undefined;
+  facts: CliFacts;
+  onAddLogin: (login: AgentAccount) => Promise<void>;
   keyProvider: ProviderDescriptor | undefined;
   keyOpen: boolean;
   installOpen: boolean;
@@ -371,20 +364,20 @@ function ProviderRow({
   onKeyChanged: () => void;
 }) {
   const t = useT();
-  const signedIn = sub.phase === "ready" || discovered?.signedIn === true;
+  const state = rowState(sub, discovered);
+  const signedIn = state === "ready";
   const keySaved = Boolean(keyProvider && slotEffective(keyProvider));
-  const installed = sub.status?.installed ?? discovered?.installed ?? false;
+  const installed = rowInstalled(sub, discovered);
   const installCommand = sub.installCommand ?? discovered?.installCommand ?? null;
   const showInstall = !signedIn && Boolean(installCommand) && (installOpen || Boolean(sub.installCommand));
   const label = subscriptionRowLabel(spec, sub, discovered, keyProvider);
 
+  const main = mainAccount(facts.accounts, sub.status?.user_email);
+  const email = sub.status?.user_email ?? main?.email;
   const parts: string[] = [];
   if (signedIn) {
-    parts.push(
-      sub.status?.user_email
-        ? fill(t("first_run.connect.signed_in_as"), { account: sub.status.user_email })
-        : t("first_run.connect.signed_in"),
-    );
+    parts.push(email ? fill(t("first_run.connect.signed_in_as"), { account: email }) : t("first_run.connect.signed_in"));
+    if (main?.plan) parts.push(main.plan);
   }
   if (keySaved) parts.push(t("first_run.connect.key_saved"));
   const detail =
@@ -392,16 +385,21 @@ function ProviderRow({
       ? t("first_run.connect.finish_in_browser")
       : parts.length > 0
         ? parts.join(" · ")
+        : installed
+        ? `${t("first_run.connect.not_signed_in")} · ${t(`first_run.connect.sign_in_${spec.subscription.where}`)}`
         : keyProvider
           ? fill(t("first_run.connect.plans_or_key"), { plans: spec.subscription.plans })
           : spec.subscription.plans;
 
   return (
-    <div className="rounded-lg border border-border bg-popover" data-testid={`setup-sub-${spec.id}`} data-state={sub.phase}>
+    <div className="rounded-lg border border-border bg-popover" data-testid={`setup-sub-${spec.id}`} data-state={state}>
       <div className="flex flex-wrap items-center gap-3 px-4 py-3">
         <Mark providerId={spec.logoId} label={label} />
         <div className="min-w-0 flex-1">
-          <p className="text-sm font-medium text-foreground">{label}</p>
+          <p className="text-sm font-medium text-foreground">
+            {label}
+            <CliVersion version={facts.version} />
+          </p>
           <p className="mt-0.5 truncate text-xs text-muted-foreground">{detail}</p>
         </div>
         <div className="flex shrink-0 items-center gap-1.5">
@@ -441,78 +439,22 @@ function ProviderRow({
               data-testid={`setup-sub-${spec.id}-connect`}
             >
               {sub.phase === "starting" && <Loader2 aria-hidden className="animate-spin" />}
-              {t("first_run.connect.sign_in")}
+              {t(installed ? "first_run.connect.sign_in_installed" : "first_run.connect.sign_in")}
             </Button>
           )}
         </div>
       </div>
       {showInstall && installCommand && (
-        <InstallCommandPanel
+        <CommandPanel
+          text={t("first_run.connect.install_first")}
           command={installCommand}
           onCheckAgain={onCheckAgain}
           testId={`setup-sub-${spec.id}-install`}
         />
       )}
+      <AccountLines accounts={facts.accounts.filter((a) => a !== main)} found={facts.found} onAdd={onAddLogin} />
       {sub.error && !signedIn && <p className="px-4 pb-3 pl-12 text-xs text-destructive">{sub.error}</p>}
       {keyOpen && keyProvider && <KeyPanel provider={keyProvider} onChanged={onKeyChanged} />}
-    </div>
-  );
-}
-
-/** Any coding CLI discovered from the agent registry/catalog without a managed subscription row. */
-function DiscoveredCliRow({
-  cli,
-  onCheckAgain,
-}: {
-  cli: DiscoveredCli;
-  onCheckAgain: () => void;
-}) {
-  const t = useT();
-  const [installOpen, setInstallOpen] = useState(false);
-  const ready = cli.installed && cli.signedIn !== false;
-  const state = ready ? "ready" : cli.installed ? "installed" : "missing";
-
-  return (
-    <div
-      className="rounded-lg border border-border bg-popover"
-      data-testid={`setup-cli-${cli.agent}`}
-      data-state={state}
-    >
-      <div className="flex flex-wrap items-center gap-3 px-4 py-3">
-        <AgentMark agent={cli.agent} label={cli.label} logoUrl={cli.logoUrl} variant="plain" size="md" />
-        <div className="min-w-0 flex-1">
-          <p className="text-sm font-medium text-foreground">{cli.label}</p>
-          <p className="mt-0.5 truncate text-xs text-muted-foreground">
-            {ready
-              ? t(cli.custom ? "first_run.connect.cli_custom" : "first_run.connect.cli_detected")
-              : t("first_run.connect.cli_not_installed")}
-          </p>
-        </div>
-        <div className="flex shrink-0 items-center gap-1.5">
-          {ready ? (
-            <ReadyMark />
-          ) : cli.installCommand ? (
-            <Button
-              size="sm"
-              variant="ghost"
-              onClick={() => setInstallOpen((o) => !o)}
-              aria-expanded={installOpen}
-              data-testid={`setup-cli-${cli.agent}-install-toggle`}
-              className="text-muted-foreground"
-            >
-              <Terminal aria-hidden className="h-3.5 w-3.5" />
-              {t("first_run.connect.install_helper")}
-            </Button>
-          ) : null}
-        </div>
-      </div>
-      {!ready && installOpen && cli.installCommand && (
-        <InstallCommandPanel
-          command={cli.installCommand}
-          onCheckAgain={onCheckAgain}
-          testId={`setup-cli-${cli.agent}-install`}
-        />
-      )}
     </div>
   );
 }
@@ -542,36 +484,6 @@ function KeyOnlyRow({ provider, onKeyChanged }: { provider: ProviderDescriptor; 
   );
 }
 
-function CommandBlock({ command }: { command: string }) {
-  const t = useT();
-  const [copied, setCopied] = useState(false);
-  async function copy() {
-    try {
-      await navigator.clipboard.writeText(command);
-      setCopied(true);
-      window.setTimeout(() => setCopied(false), 1500);
-    } catch {
-      // No clipboard access: the command stays selectable on screen.
-    }
-  }
-  return (
-    <div className="flex items-center justify-between gap-3 rounded-lg border border-border bg-secondary px-3 py-2 font-mono text-xs">
-      <span className="min-w-0 select-all truncate">
-        <span className="mr-2 text-muted-foreground">$</span>
-        {command}
-      </span>
-      <button
-        type="button"
-        onClick={() => void copy()}
-        aria-label={t("first_run.connect.copy")}
-        className="shrink-0 rounded p-1 text-muted-foreground transition-colors hover:bg-surface-raised hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-      >
-        {copied ? <Check aria-hidden className="h-3.5 w-3.5" /> : <Copy aria-hidden className="h-3.5 w-3.5" />}
-      </button>
-    </div>
-  );
-}
-
 export interface KeyActivation {
   /** A key (or a local brain) is there to think with. */
   hasKey: boolean;
@@ -581,6 +493,8 @@ export interface KeyActivation {
   partial: string | null;
   /** A saved key runs live voice (a realtime starter plan is complete). */
   liveVoice: boolean;
+  /** The brain provider whose key was saved during setup. */
+  savedProvider: string | null;
 }
 
 /**
@@ -657,7 +571,10 @@ export function useKeyActivation(providers: ProviderDescriptor[]): KeyActivation
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [savedSlot, providers, plans]);
 
-  return { hasKey, connecting, connected, partial, liveVoice };
+  const savedProvider = savedSlot
+    ? startableNow.find((p) => p.secret_keys.includes(savedSlot) && slotEffective(p))?.id ?? null
+    : null;
+  return { hasKey, connecting, connected, partial, liveVoice, savedProvider };
 }
 
 function DetectedBanner({ labels }: { labels: readonly string[] }) {
@@ -716,11 +633,9 @@ function bucketSubscriptions(
     const sub = subStates[spec.id] ?? INITIAL_SUB;
     const discovered = discoveredByAgent.get(spec.agent);
     const kp = keyFor(spec.keyFamily);
-    const signedIn = sub.phase === "ready" || discovered?.signedIn === true;
     const keySaved = Boolean(kp && slotEffective(kp));
-    const installed = sub.status?.installed ?? discovered?.installed ?? false;
-    if (signedIn || keySaved) readySubs.push(spec);
-    else if (installed) installedSignInSubs.push(spec);
+    if (rowState(sub, discovered) === "ready" || keySaved) readySubs.push(spec);
+    else if (rowInstalled(sub, discovered)) installedSignInSubs.push(spec);
     else moreSubs.push(spec);
   }
   return { readySubs, installedSignInSubs, moreSubs };
@@ -731,23 +646,35 @@ function bucketDiscoveredClis(
   subAgents: ReadonlySet<string>,
 ) {
   const readyClis: DiscoveredCli[] = [];
+  const installedClis: DiscoveredCli[] = [];
   const moreClis: DiscoveredCli[] = [];
   for (const cli of clis) {
     if (subAgents.has(cli.agent)) continue;
-    if (cli.installed && cli.signedIn !== false) readyClis.push(cli);
-    else moreClis.push(cli);
+    const state = cliState(cli);
+    if (state === "ready") readyClis.push(cli);
+    else if (state === "not_installed") moreClis.push(cli);
+    else installedClis.push(cli);
   }
-  return { readyClis, moreClis };
+  return { readyClis, installedClis, moreClis };
 }
+
+/**
+ * What the window may say about the first chat. `chosen`: the person picked a
+ * CLI whose sign-in cannot be checked, so it may start but nothing is promised.
+ */
+export type ConnectOutcome = "checking" | "nothing" | "chosen" | "ready";
 
 /**
  * The connect body: detects all coding CLIs, API keys, and local Ollama on
  * open and reports readiness so the first screen can offer "Start coding".
  */
 export function ConnectStep({
-  onConnectedChange,
+  onOutcome,
+  onPick,
 }: {
-  onConnectedChange: (any: boolean, checking?: boolean) => void;
+  onOutcome: (outcome: ConnectOutcome) => void;
+  /** What the person just connected here; the first chat starts on it. */
+  onPick: (pick: FirstSeatPick) => void;
 }) {
   const t = useT();
   const { providers, refetch } = useProviders();
@@ -758,6 +685,7 @@ export function ConnectStep({
   const [ollamaProbe, setOllamaProbe] = useState<OllamaProbeState>({ ready: false, label: null });
   const [envChecking, setEnvChecking] = useState(true);
   const [localQuickstartReady, setLocalQuickstartReady] = useState(false);
+  const [chosen, setChosen] = useState<string | null>(null);
   const [moreOpen, setMoreOpen] = useState(false);
   const [openKeys, setOpenKeys] = useState<Record<string, boolean>>({});
   const [openInstalls, setOpenInstalls] = useState<Record<string, boolean>>({});
@@ -804,18 +732,14 @@ export function ConnectStep({
     () => bucketSubscriptions(PROVIDER_ROWS, subs.states, discoveredByAgent, keyFor),
     [subs.states, discoveredByAgent, keyFor],
   );
-  const { readyClis, moreClis } = useMemo(
+  const { readyClis, installedClis, moreClis } = useMemo(
     () => bucketDiscoveredClis(discoveredClis, subAgentSet),
     [discoveredClis, subAgentSet],
   );
 
   const readyOthers = useMemo(() => others.filter(slotEffective), [others]);
   const moreOthers = useMemo(() => others.filter((p) => !slotEffective(p)), [others]);
-  const localBrain = useMemo(
-    () => providers.some((p) => p.tier === "brain" && p.active && (p.secret_keys?.length ?? 0) === 0),
-    [providers],
-  );
-  const localReady = localQuickstartReady || localBrain || ollamaProbe.ready;
+  const localReady = localQuickstartReady || ollamaProbe.ready;
 
   const readyLabels = useMemo(() => {
     const labels: string[] = [
@@ -834,22 +758,35 @@ export function ConnectStep({
     return labels;
   }, [readySubs, readyClis, readyOthers, localReady, ollamaProbe.label, discoveredByAgent, subs.states, keyFor]);
 
-  const anything = readyLabels.length > 0 || activation.hasKey;
   const checking = subs.initialChecking || envChecking;
-  const hasDetected = readyLabels.length > 0 || installedSignInSubs.length > 0;
+  const hasInstalled = installedSignInSubs.length > 0 || installedClis.length > 0;
+  const hasDetected = readyLabels.length > 0 || hasInstalled;
+  const outcome: ConnectOutcome = checking ? "checking" : readyLabels.length > 0 ? "ready" : chosen ? "chosen" : "nothing";
   const hasReadyRows = readySubs.length > 0 || readyClis.length > 0 || readyOthers.length > 0;
   const hasMoreToggle = hasDetected || moreClis.length > 0 || moreOthers.length > 0;
 
   useEffect(() => {
-    onConnectedChange(anything, checking);
-  }, [anything, checking, onConnectedChange]);
+    onOutcome(outcome);
+  }, [outcome, onOutcome]);
+
+  const { savedProvider } = activation;
+  useEffect(() => {
+    if (savedProvider) onPick({ provider: savedProvider });
+  }, [savedProvider, onPick]);
 
   const toggleKey = (id: string) => setOpenKeys((prev) => ({ ...prev, [id]: !prev[id] }));
   const toggleInstall = (id: string) => setOpenInstalls((prev) => ({ ...prev, [id]: !prev[id] }));
-  const onLocalReady = () => {
+  const onLocalReady = (plan: QuickstartPlan) => {
     setLocalQuickstartReady(true);
+    onPick({ provider: "ollama", model: plan.model });
     void refetch();
   };
+
+  const onLoginAdded = useCallback((agent: string) => {
+    onPick({ provider: agent });
+    void refreshEnv();
+  }, [onPick, refreshEnv]);
+  const cliFacts = useCliFacts(readySubs.map((spec) => spec.id).join(), onLoginAdded);
 
   const renderSubRow = (spec: ProviderRowSpec) => (
     <ProviderRow
@@ -862,9 +799,26 @@ export function ConnectStep({
       installOpen={Boolean(openInstalls[spec.id])}
       onToggleKey={() => toggleKey(spec.id)}
       onToggleInstall={() => toggleInstall(spec.id)}
-      onConnect={() => void subs.connect(spec)}
+      onConnect={() => void subs.connect(spec).then((ready) => ready && onPick({ provider: spec.agent }))}
       onCheckAgain={() => void subs.checkAgain(spec)}
       onKeyChanged={onKeyChanged}
+      facts={cliFacts.of(spec.agent)}
+      onAddLogin={cliFacts.add}
+    />
+  );
+
+  const renderCliRow = (cli: DiscoveredCli) => (
+    <DiscoveredCliRow
+      key={cli.agent}
+      cli={cli}
+      // A plan with a key of its own runs on another CLI's program: that version is not its own.
+      version={cli.keySlot ? undefined : cliFacts.of(cli.agent).version}
+      selected={chosen === cli.agent}
+      onSelect={() => {
+        setChosen(cli.agent);
+        onPick({ provider: cli.agent });
+      }}
+      onCheckAgain={() => void refreshEnv()}
     />
   );
 
@@ -890,21 +844,20 @@ export function ConnectStep({
       {hasReadyRows && (
         <div className="space-y-1.5" data-testid="setup-ready-group">
           {readySubs.map(renderSubRow)}
-          {readyClis.map((cli) => (
-            <DiscoveredCliRow key={cli.agent} cli={cli} onCheckAgain={() => void refreshEnv()} />
-          ))}
+          {readyClis.map(renderCliRow)}
           {readyOthers.map((p) => (
             <KeyOnlyRow key={p.id} provider={p} onKeyChanged={onKeyChanged} />
           ))}
         </div>
       )}
 
-      {installedSignInSubs.length > 0 && (
+      {hasInstalled && (
         <div className="space-y-1.5" data-testid="setup-installed-signin">
           <p className="px-0.5 text-xs font-medium uppercase tracking-wide text-muted-foreground">
-            {t("first_run.connect.group_installed_signin")}
+            {t("first_run.connect.group_installed")}
           </p>
           {installedSignInSubs.map(renderSubRow)}
+          {installedClis.map(renderCliRow)}
         </div>
       )}
 
@@ -930,9 +883,7 @@ export function ConnectStep({
           {moreOpen && (
             <div className="mt-2 space-y-1.5">
               {hasDetected && moreSubs.map(renderSubRow)}
-              {moreClis.map((cli) => (
-                <DiscoveredCliRow key={cli.agent} cli={cli} onCheckAgain={() => void refreshEnv()} />
-              ))}
+              {moreClis.map(renderCliRow)}
               {moreOthers.map((p) => (
                 <KeyOnlyRow key={p.id} provider={p} onKeyChanged={onKeyChanged} />
               ))}

@@ -18,7 +18,6 @@ that has git at all, and every call is bounded:
 
 from __future__ import annotations
 
-import os
 import re
 import subprocess
 from collections.abc import Sequence
@@ -28,7 +27,9 @@ from pathlib import Path, PurePosixPath
 from loguru import logger
 
 from dodaios.core.path_guards import validate_repo_relative_path
+from dodaios.core.git_safe import passive_git, unchecked_edits, unchecked_files
 from dodaios.core.process_utils import NO_WINDOW_CREATIONFLAGS
+from dodaios.core.secret_files import is_own_secret_file, names_own_secret
 
 _GIT_TIMEOUT_S = 8.0
 #: Put before a `git diff` that prints counts or a patch: it then leaves the index
@@ -55,7 +56,8 @@ class ChangedFile:
     """One changed path, relative to the workspace root."""
 
     path: str
-    #: ``modified`` | ``added`` | ``deleted`` | ``untracked`` | ``conflicted``
+    #: ``modified`` | ``added`` | ``deleted`` | ``untracked`` | ``conflicted``, or
+    #: ``unchecked``: behind a filter of the repository that the app does not run.
     status: str
     added: int | None = None
     removed: int | None = None
@@ -116,20 +118,16 @@ class FolderFileStats:
 def _git(
     args: list[str], cwd: Path, stdin: str | None = None
 ) -> subprocess.CompletedProcess[str] | None:
-    """Run git; None when git is missing or does not answer in time.
+    """Run git by :func:`passive_git`; None when it is missing or does not answer.
 
     ``stdin`` is fed to git when given; otherwise git reads nothing, so a
     command that would wait for input can never hang the caller.
     """
-    env = dict(os.environ)
-    # These reads are polled while people and agents run their own git in
-    # the same checkout. A status that refreshes the index takes its lock:
-    # their command then fails, and a read killed at the timeout leaves the
-    # lock behind for good.
-    env["GIT_OPTIONAL_LOCKS"] = "0"
     try:
+        safe_args = args[2:] if args[:2] == NO_INDEX_REFRESH else args
+        argv, env = passive_git(cwd, safe_args)
         return subprocess.run(
-            ["git", "-c", "core.quotePath=false", *args],
+            argv,
             cwd=str(cwd),
             env=env,
             input=stdin if stdin is not None else "",
@@ -147,6 +145,27 @@ def _git(
     except subprocess.TimeoutExpired:
         logger.info("Agentic IDE git changes: git timed out in {}", cwd)
         return None
+    except subprocess.SubprocessError as exc:
+        logger.info("Agentic IDE git changes: no answer in {}: {}", cwd, exc)
+        return None
+
+
+def _unchecked(folder: Path) -> set[str]:
+    """:func:`unchecked_files`, empty when git does not answer."""
+    try:
+        return unchecked_files(folder)
+    except (OSError, subprocess.SubprocessError) as exc:
+        logger.info("Agentic IDE git changes: filters unknown in {}: {}", folder, exc)
+        return set()
+
+
+def _untouched(folder: Path, unchecked: set[str]) -> set[str]:
+    """Those of ``unchecked`` that are as git wrote them, empty when git does not answer."""
+    try:
+        return unchecked - unchecked_edits(folder, unchecked).keys()
+    except (OSError, subprocess.SubprocessError) as exc:
+        logger.info("Agentic IDE git changes: edits unknown in {}: {}", folder, exc)
+        return set()
 
 
 def _repo_prefix(folder: Path) -> tuple[bool, str, str]:
@@ -166,7 +185,9 @@ def _strip_prefix(repo_path: str, prefix: str) -> str | None:
     return repo_path[len(prefix) :] if repo_path.startswith(prefix) else None
 
 
-def _status_word(xy: str) -> str:
+def _status_word(xy: str, checked: bool = True) -> str:
+    if xy in {" M", ".M"} and not checked:
+        return "unchecked"
     if xy == "??":
         return "untracked"
     if "U" in xy or xy in {"AA", "DD"}:
@@ -196,6 +217,26 @@ def _count_lines(path: Path) -> int | None:
     if not data:
         return 0
     return data.count(b"\n") + (0 if data.endswith(b"\n") else 1)
+
+
+def _line_counts(root: Path, unchecked: set[str]) -> dict[str, tuple[int | None, int | None]]:
+    """Lines added and removed per changed file, without those Git cannot check."""
+    counts: dict[str, tuple[int | None, int | None]] = {}
+    numstat_args = [*NO_INDEX_REFRESH, "diff", "--numstat", "-z", "--no-renames"]
+    if _has_head(root):
+        numstat_args.append("HEAD")
+    numstat = _git([*numstat_args, "--", "."], root)
+    if numstat is not None and numstat.returncode == 0:
+        for record in numstat.stdout.split("\0"):
+            parts = record.split("\t")
+            if len(parts) != 3 or parts[2] in unchecked:
+                continue
+            added, removed, repo_path = parts
+            counts[repo_path] = (
+                int(added) if added.isdigit() else None,
+                int(removed) if removed.isdigit() else None,
+            )
+    return counts
 
 
 def workspace_changes(folder: str | Path, only: set[str] | None = None) -> WorkspaceChanges:
@@ -229,22 +270,9 @@ def workspace_changes(folder: str | Path, only: set[str] | None = None) -> Works
             available=False, branch=branch, reason="Git could not read the changes."
         )
 
-    counts: dict[str, tuple[int | None, int | None]] = {}
-    numstat_args = [*NO_INDEX_REFRESH, "diff", "--numstat", "-z", "--no-renames"]
-    if _has_head(root):
-        numstat_args.append("HEAD")
-    numstat = _git([*numstat_args, "--", "."], root)
-    if numstat is not None and numstat.returncode == 0:
-        for record in numstat.stdout.split("\0"):
-            parts = record.split("\t")
-            if len(parts) != 3:
-                continue
-            added, removed, repo_path = parts
-            counts[repo_path] = (
-                int(added) if added.isdigit() else None,
-                int(removed) if removed.isdigit() else None,
-            )
-
+    unchecked = _unchecked(root)
+    untouched = _untouched(root, unchecked)
+    counts = _line_counts(root, unchecked)
     files: list[ChangedFile] = []
     truncated = False
     for record in status.stdout.split("\0"):
@@ -256,10 +284,12 @@ def workspace_changes(folder: str | Path, only: set[str] | None = None) -> Works
             continue
         if only is not None and rel not in only:
             continue
+        word = _status_word(xy, repo_path not in unchecked)
+        if word == "unchecked" and repo_path in untouched:
+            continue
         if len(files) >= MAX_CHANGED_FILES:
             truncated = True
             break
-        word = _status_word(xy)
         is_dir = rel.endswith("/")
         added, removed = counts.get(repo_path, (None, None))
         if word == "untracked" and not is_dir:
@@ -305,6 +335,10 @@ def normalize_workspace_path(folder: str | Path, path: str) -> str:
             raise ValueError("That path is outside the open workspace.") from exc
     if rel in {"", "."}:
         raise ValueError("That is the workspace folder itself.")
+    if is_own_secret_file(root / rel) or names_own_secret(root, rel):
+        raise ValueError("This file holds a secret of the app.")
+    return rel
+
     return validate_repo_relative_path(rel)
 
 
@@ -382,6 +416,18 @@ def head_text(folder: str | Path, path: str, ref: str = "") -> str | None:
         return None
     # The editor shows a BOM file's text without its BOM; so must the diff.
     return result.stdout.removeprefix("﻿")
+
+
+#: Why one version of a file is not here although a commit has it.
+NOT_HELD = (
+    "Git could not read this change. A partial clone does not hold every version of a file."
+)
+
+
+def is_not_held(folder: Path, ref: str, path: str) -> bool:
+    """Whether commit ``ref`` has the file ``path``, for a version that could not be read."""
+    entry = _git(["ls-tree", ref, "--", path], folder)
+    return entry is not None and " blob " in entry.stdout
 
 
 def untracked_diff(root: Path, rel: str) -> FileDiff:
@@ -551,7 +597,12 @@ def file_diff(
     if record.startswith("? "):
         return untracked_diff(root, rel)
 
-    word = _status_word(record[2:4])
+    unchecked = _unchecked(root)
+    name = record.split(" ", 8)[8]
+    word = _status_word(record[2:4], name not in unchecked)
+    if word == "unchecked":
+        same = name in _untouched(root, unchecked)
+        return FileDiff(path=rel, status="unchanged" if same else word)
     args = [*NO_INDEX_REFRESH, "--literal-pathspecs", "diff", "--no-color", "--no-ext-diff",
             "--no-renames", "-U3"]
     if "# branch.oid (initial)" not in records:

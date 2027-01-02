@@ -15,7 +15,9 @@ import os
 import re
 import shutil
 import subprocess
+import unicodedata
 from typing import Any
+from urllib.parse import unquote
 
 from dodaios.core.protocols import ExecutionContext, ToolResult
 from dodaios.platform import detect_platform, window_state
@@ -234,9 +236,9 @@ def _is_plausible_app_name(app_name: str) -> tuple[bool, str, str]:
 
 
 _RISKY_LAUNCH_BINARIES: frozenset[str] = frozenset({
-    "sh", "bash", "zsh", "dash", "ksh", "fish", "ash", "csh", "tcsh",
-    "cmd", "powershell", "pwsh", "python", "python3", "python2", "py",
-    "node", "nodejs", "deno", "bun", "perl", "ruby", "php", "lua",
+    "sh", "bash", "rbash", "zsh", "dash", "ksh", "fish", "ash", "csh", "tcsh",
+    "cmd", "powershell", "pwsh", "python", "pythonw", "ipython", "py", "pyw",
+    "node", "nodejs", "deno", "bun", "perl", "ruby", "irb", "php", "lua", "tclsh",
     "osascript", "wscript", "cscript", "mshta", "rundll32", "regsvr32",
     "certutil", "regedit", "sudo", "doas",
 })
@@ -245,16 +247,93 @@ _DESTRUCTIVE_LAUNCH_BINARIES: frozenset[str] = frozenset({
     "shutdown", "reboot", "poweroff", "halt", "truncate",
     "del", "erase", "rd", "format", "diskpart",
 })
-_DARK_WEB_LAUNCH_RE = re.compile(
-    r"(?:\.onion\b|\btor(?:\.exe)?\b|\btorsocks\b|\bi2pd?\b)", re.IGNORECASE
+#: Opening one is ordinary; what it is started with is a command.
+_TERMINALS: frozenset[str] = frozenset({
+    "xterm", "uxterm", "gnome-terminal", "konsole", "kitty", "alacritty", "terminator",
+    "tilix", "wezterm", "ghostty", "xfce4-terminal", "x-terminal-emulator",
+    "terminal", "iterm", "wt", "windowsterminal", "conhost",
+})
+#: Their argument is a folder to show.
+_FILE_MANAGERS: frozenset[str] = frozenset({"explorer", "finder", "nautilus", "files"})
+#: They take a web address, with or without ``https://`` in front.
+_BROWSERS: frozenset[str] = frozenset({
+    "chrome", "google-chrome", "chromium", "chromium-browser", "firefox", "edge", "msedge",
+    "brave", "brave-browser", "opera", "vivaldi", "epiphany", "safari", "arc",
+})
+#: Options that only say how the window opens. Any other one may name a program, a
+#: script, an extension or a profile, and each app has its own.
+_WINDOW_OPTIONS: frozenset[str] = frozenset({
+    "n", "new-window", "new-tab", "new-instance", "reuse-window", "app",
+    "incognito", "inprivate", "private", "private-window",
+    "start-maximized", "start-minimized", "start-fullscreen", "maximized", "minimized",
+    "fullscreen", "writer", "calc", "impress",
+})
+_WEB_ADDRESS_RE = re.compile(r"https?://\S+", re.IGNORECASE)
+_SITE_RE = re.compile(r"(?:localhost|(?:[\w-]+\.)+[\w-]+)(?::\d+)?(?:[/?#]\S*)?")
+_DARK_ADDRESS_RE = re.compile(
+    r"\.onion\b|\.i2p(?=[:/?#\s]|$)|\btor2web\.|\bdark\.fail\b", re.IGNORECASE
+)
+_DARK_PROGRAM_RE = re.compile(
+    r"\btor(?:\.exe)?\b|\btor-?browser|\btorsocks\b|\bi2p(?:d|router)?\b", re.IGNORECASE
 )
 
 
+def _as_opened(text: str) -> str:
+    """``text`` as a browser reads an address: decoded, ordinary dots, nothing invisible."""
+    plain = unicodedata.normalize("NFKC", unquote(unquote(text))).replace("\u3002", ".")
+    return "".join(c for c in plain if unicodedata.category(c) != "Cf")
+
+
+def _value(word: str) -> str:
+    """What an argument hands over: ``--app=https://example.com`` counts as its address."""
+    word = word.strip("\"'")
+    return word.partition("=")[2].strip("\"'") if word.startswith("-") and "=" in word else word
+
+
 def _blocked_launch_reason(app_name: str, cli_args: str) -> str | None:
-    """Block dark-web launches directly without importing higher layers."""
-    if _DARK_WEB_LAUNCH_RE.search(f"{app_name} {cli_args}".strip()):
+    """Refuse a dark-web program or address, however it is written.
+
+    Here and not in ``safety``, which a plugin does not import.
+    """
+    text = f"{app_name} {cli_args}"
+    # "Tor" in the path of an ordinary address is a word, not the program.
+    names = " ".join(word for word in text.split() if not _WEB_ADDRESS_RE.fullmatch(_value(word)))
+    if _DARK_ADDRESS_RE.search(_as_opened(text)) or _DARK_PROGRAM_RE.search(_as_opened(names)):
         return "Blocked by safety policy: dark-web targets are not permitted."
     return None
+
+
+def _program(app_name: str) -> str:
+    """The program a name starts: ``python3.11`` and ``python.exe`` are both python."""
+    base = os.path.basename(app_name.replace("\\", "/")).lower()
+    base = re.sub(r"\.(?:exe|cmd|bat|com)$", "", base)
+    base = base.partition(".")[0] if base.startswith("mkfs.") else base
+    return re.sub(r"[\d.]+$", "", base) or base
+
+
+def _only_opens(cli_args: str, program: str) -> bool:
+    """Whether the arguments do no more than open a web address, choose the window or, in a
+    file manager, show a folder. Everything else is a file or an instruction to the app."""
+    if program in _FILE_MANAGERS:
+        folder = os.path.expanduser(cli_args.strip("\"' "))
+        if (
+            not folder.replace("\\", "/").startswith("//")  # a server's share
+            and os.path.isdir(folder)
+            and not folder.rstrip("/").lower().endswith(".app")
+        ):
+            return True
+    for word in cli_args.split():
+        option, joined, _ = word.strip("\"'").partition("=")
+        value = _value(word)
+        web = _WEB_ADDRESS_RE.fullmatch(value) is not None
+        if option.startswith("-"):
+            if option.lstrip("-").lower() not in _WINDOW_OPTIONS or (joined and not web):
+                return False
+        elif not web and (
+            program not in _BROWSERS or not _SITE_RE.fullmatch(value) or os.path.exists(value)
+        ):
+            return False  # ``page.html`` is a site only when no such file is here
+    return True
 
 
 def _needs_launch_confirmation(app_name: str, cli_args: str) -> bool:
@@ -272,14 +351,13 @@ def _needs_launch_confirmation(app_name: str, cli_args: str) -> bool:
     )
     if is_path:
         return True
-    base = os.path.basename(app_name.replace("\\", "/")).lower().removesuffix(".exe")
-    if base in _DESTRUCTIVE_LAUNCH_BINARIES:
+    program = _program(app_name)
+    if program in _DESTRUCTIVE_LAUNCH_BINARIES or program in _RISKY_LAUNCH_BINARIES:
         return True
-    if base in _RISKY_LAUNCH_BINARIES:
-        return True
-    if bool(cli_args.strip()) and base not in KNOWN_APPS:
-        return True
-    return False
+    if not cli_args.strip():
+        return False
+    known = low.removesuffix(".exe") in KNOWN_APPS or program in KNOWN_APPS
+    return program in _TERMINALS or not known or not _only_opens(cli_args, program)
 
 
 def _validate_launch_args(app_name: str, cli_args: str) -> str | None:
@@ -414,7 +492,8 @@ class OpenAppTool:
     }
 
     def risk_tier_for_args(self, args: dict[str, Any]) -> str:
-        """Escalate shells, interpreters, destructive binaries, or dark-web targets to ``ask``."""
+        """Ask for a shell or interpreter, a destructive program, a command handed to a
+        terminal, a file path and any address that is not http(s)."""
         app_name = str(args.get("app_name") or "").strip()
         cli_args = str(args.get("arguments") or "").strip()
         return "ask" if _needs_launch_confirmation(app_name, cli_args) else self.risk_tier

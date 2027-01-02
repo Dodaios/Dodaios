@@ -202,7 +202,7 @@ class _Society:
         self.approvals = _Approvals(rows or [])
         self._agents = {
             aid: SimpleNamespace(agent_id=aid, name=aid.capitalize(), tier="specialist")
-            for aid in ("brain", "cli", "hermes", "openclaw", "scout")
+            for aid in ("brain", "cli", "devin", "api", "scout")
         }
 
     def cached_agent(self, agent_id: str) -> Any:
@@ -221,15 +221,15 @@ async def _settle(attention: Any) -> None:
         await asyncio.sleep(0)  # let the done callbacks drop the finished tasks
 
 
-async def test_aggregates_cards_from_every_runtime() -> None:
+async def test_aggregates_cards_from_every_runner() -> None:
     svc = _service()
     seats = {
-        "brain": ("openai", ""),
-        "cli": ("claude-api", ""),
-        "hermes": ("openrouter", "hermes"),
-        "openclaw": ("openrouter", "openclaw"),
+        "brain": "openai",
+        "cli": "claude-api",
+        "devin": "devin",
+        "api": "openrouter",
     }
-    for agent_id, (provider, runtime) in seats.items():
+    for agent_id, provider in seats.items():
         svc.store.create_session(
             provider=provider,
             model="m",
@@ -237,7 +237,6 @@ async def test_aggregates_cards_from_every_runtime() -> None:
             cwd=".",
             surface="society",
             session_id=f"society:{agent_id}",
-            runtime=runtime,
         )
     lead = svc.store.create_session(
         provider="openai", model="m", effort="", cwd=".", surface="jarvis"
@@ -247,9 +246,9 @@ async def test_aggregates_cards_from_every_runtime() -> None:
         "society:brain", _ev("approval_required", approval_id="a", name="shell", summary="Run")
     )
     await svc._emit("society:cli", _ev("question_required", question_id="q", questions=[_QUESTION]))
-    await svc._emit("society:hermes", _ev("credential_required", request_id="c", label="Token"))
+    await svc._emit("society:devin", _ev("credential_required", request_id="c", label="Token"))
     await svc._emit(
-        "society:openclaw",
+        "society:api",
         _ev("question_required", question_id="d", questions=[_QUESTION], deferred=True),
     )
     await svc._emit(
@@ -259,11 +258,11 @@ async def test_aggregates_cards_from_every_runtime() -> None:
 
     items = await attention.items()
     assert sorted((i.agent_id, i.kind) for i in items) == [
+        ("api", "question"),
         ("brain", "approval"),
         ("cli", "question"),
-        ("hermes", "credential"),
+        ("devin", "credential"),
         ("jarvis", "approval"),
-        ("openclaw", "question"),
     ]
     assert install(svc) is attention  # idempotent
 

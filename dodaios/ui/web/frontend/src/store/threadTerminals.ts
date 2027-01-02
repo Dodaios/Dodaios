@@ -1,8 +1,7 @@
 import { create } from "zustand";
 
 /**
- * The thread layout's terminal drawer: plain shells under the conversation,
- * in the open thread's folder.
+ * The IDE's terminal drawer: plain shells in the folder shown by the editor.
  *
  * The caption's terminal toggle and the drawer itself both need the answer,
  * and the caption cannot reach the thread view by props, so it lives here.
@@ -38,7 +37,7 @@ function storedHeight(): number {
 }
 
 interface ThreadTerminalsState {
-  /** The open thread's folder, published by the thread view; "" without one. */
+  /** The folder shown by the IDE's side panel and editor, or "" without one. */
   folder: string;
   /** The drawer is pulled up. It only shows when the folder has a shell. */
   open: boolean;

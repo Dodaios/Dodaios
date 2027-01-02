@@ -197,6 +197,19 @@ def test_env_seed_used_when_no_keyring_no_file(isolated, monkeypatch) -> None:
     assert ck.KEYRING_SLOT not in isolated
 
 
+@pytest.mark.parametrize("place", ["environment", "file"])
+def test_a_key_no_store_handed_out_is_masked_too(isolated, monkeypatch, place) -> None:
+    from dodaios.core.redact import redact_secrets
+
+    own = "my-own-key-123456"
+    if place == "environment":
+        monkeypatch.setenv("JARVIS_CONTROL_API_KEY", own)
+    else:
+        assert ck._write_file_key(own)
+    assert ck.ensure_control_key() == own
+    assert own not in redact_secrets(f"401 for {own}")
+
+
 # --- one-time macOS Keychain ownership migration ---
 
 
@@ -388,8 +401,10 @@ def test_macos_owner_stamp_requires_a_successful_platform_write(
     ck.set_control_key("correct-horse-battery")
     assert ck._macos_owner_file().read_text(encoding="utf-8") == identity
 
-    # A failed Keychain write can still succeed via the dedicated 0600 file,
-    # but it must not retain a false claim that the app owns a Keychain item.
+    # A failed Keychain write can still succeed via the dedicated 0600 file when
+    # the Keychain holds no other key, but it must not retain a false claim that
+    # the app owns a Keychain item.
+    isolated.clear()
     monkeypatch.setattr(cfg, "set_secret", lambda *args, **kwargs: False)
     ck.set_control_key("another-correct-key")
     assert not ck._macos_owner_file().exists()
@@ -451,6 +466,23 @@ def test_get_treats_a_copied_example_key_as_unset(isolated, monkeypatch) -> None
 
     assert ck.get_control_key() is None
     assert ck.verify_control_key("jctl_change_me") is False
+
+
+@pytest.mark.parametrize(
+    "value",
+    ["   ", '""', "''", "\u200b", "-"]
+    + ['"jctl_change_me"', " jctl_change_me ", "\u200bjctl_change_me"],
+)
+def test_a_blank_or_dressed_up_example_value_is_no_key(isolated, monkeypatch, value) -> None:
+    monkeypatch.setenv("JARVIS_CONTROL_API_KEY", value)
+    assert ck.get_control_key() is None
+
+
+def test_a_padded_or_foreign_character_seed_can_be_presented(isolated, monkeypatch) -> None:
+    monkeypatch.setenv("JARVIS_CONTROL_API_KEY", "  schl\u00fcssel-0001 ")
+    assert ck.verify_control_key("schl\u00fcssel-0001") is True
+    for wrong in ("schl\u00f6ssel-0001", "\ud800"):
+        assert ck.verify_control_key(wrong) is False
 
 
 def test_the_dockerfile_prints_no_fixed_example_key() -> None:

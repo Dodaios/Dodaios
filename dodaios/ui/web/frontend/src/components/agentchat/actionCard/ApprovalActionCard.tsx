@@ -108,6 +108,13 @@ export function trustLines(info: ApprovalCardInfo, t: T): ReactNode[] {
     const text = NO_RULE_LIMITS.has(info.hardLimit) ? `${limit} ${t("trust.card.always_asks")}` : limit;
     lines.push(<span className="text-warning" data-testid="action-card-hard-limit">{text}</span>);
   }
+  if (info.because) {
+    const { code, name } = info.because;
+    const reason = fill(t(`action_card.because.${code}`), { terminal: name });
+    lines.push(<span className="text-warning" data-testid="action-card-because">
+      {code === "terminal_in_bypass" ? reason : `${reason} ${t("trust.card.always_asks")}`}
+    </span>);
+  }
   for (const check of info.checks ?? []) {
     if (check.code === "unknown_recipient" && info.hardLimit === "new_recipient") continue; // said above
     lines.push(<span className="text-warning" data-testid={`action-card-check-${check.code}`}>

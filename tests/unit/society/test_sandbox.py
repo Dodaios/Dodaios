@@ -2,13 +2,19 @@
 
 from __future__ import annotations
 
+import json
+import logging
+import shutil
+import subprocess
+import sys
 from types import SimpleNamespace
 
 import pytest
 
+from dodaios.society import sandbox
 from dodaios.society.capabilities import capability_id_for_tool, tool_name_for_capability
 from dodaios.society.roster import RosterError
-from dodaios.society.sandbox import Sandbox, SandboxTool, for_agent
+from dodaios.society.sandbox import IMAGE, Sandbox, SandboxTool, for_agent
 from dodaios.society.surface import society_system_extra, society_tool_filter, society_tools
 from tests.unit.society.test_surface import _live_chat, _tool
 
@@ -36,7 +42,6 @@ async def test_environment_round_trip_and_refused_runners(rt):
     assert (await rt.roster.get(agent.agent_id)).to_dict()["execution_environment"] == "sandbox"
     for fields in (
         {"provider": "codex"},
-        {"runtime": "hermes"},
         {"execution_environment": "unknown"},
     ):
         with pytest.raises(RosterError):
@@ -182,3 +187,102 @@ async def test_sandbox_briefing_includes_read_only_user_preferences(rt, tmp_path
         assert "Lives in Lisbon." not in briefing
     finally:
         vault_runtime.set_active(None)
+
+
+def test_the_docker_clients_proxy_login_never_enters_the_container(tmp_path):
+    args = Sandbox(tmp_path)._arguments("t")
+    env = dict(args[i + 1].split("=", 1) for i, a in enumerate(args) if a == "--env")
+    for name in ("HTTP_PROXY", "HTTPS_PROXY", "FTP_PROXY", "ALL_PROXY", "NO_PROXY"):
+        assert env[name] == env[name.lower()] == ""
+
+
+def _in_a_pid_namespace(tmp_path, command: bytes, timeout_s: float):
+    """``command`` as the first processes of a container see it, without the container."""
+    unshare = ["unshare", "--user", "--map-root-user", "--pid", "--fork", "--kill-child",
+               "--mount-proc"]
+    if not shutil.which("unshare") or subprocess.run(
+        [*unshare, "true"], capture_output=True
+    ).returncode:
+        pytest.skip("no pid namespaces here")
+    args = Sandbox(tmp_path)._arguments("t", timeout_s=timeout_s)
+    inside = [args[args.index("--entrypoint") + 1], *args[args.index(IMAGE) + 1:]]
+    # With --init the engine puts its own init at PID 1 and the deadline below it.
+    init = ["/bin/sh", "-c", '"$@"; exit $?', "init"] if "--init" in args else []
+    return subprocess.run([*unshare, *init, *inside], input=command, capture_output=True,
+                          timeout=timeout_s + 7)
+
+
+@pytest.mark.skipif(sys.platform != "linux", reason="needs Linux pid namespaces")
+@pytest.mark.parametrize("stop", [b"kill -STOP $PPID", b"kill -KILL $PPID", b"kill -STOP 1 $PPID"])
+def test_agent_code_cannot_stop_the_container_deadline(tmp_path, stop):
+    try:
+        _in_a_pid_namespace(tmp_path, stop + b"\nsleep 30\n", 1)
+    except subprocess.TimeoutExpired:
+        pytest.fail("the command outlived its 1 s deadline")
+
+
+@pytest.mark.skipif(sys.platform != "linux", reason="needs Linux pid namespaces")
+def test_ended_background_processes_do_not_pile_up_in_the_container(tmp_path):
+    """128 processes are the limit, and ended ones nobody asked for count until then."""
+    command = (
+        b"for i in $(seq 30); do (true &); done; sleep 0.5\n"
+        b"grep -l '^State:.Z' /proc/[0-9]*/status 2>/dev/null | wc -l; cat - <<E\nin\nE\nexit 7\n"
+    )
+    run = _in_a_pid_namespace(tmp_path, command, 10)
+    assert (run.stdout.split(), run.returncode) == ([b"0", b"in"], 7)
+
+
+async def test_a_refused_removal_is_reported(tmp_path, monkeypatch, caplog):
+    async def docker(*args, stdin=b"", timeout_s=30):
+        return (1, b"Error response from daemon: busy") if args[0] == "rm" else (0, b"")
+
+    monkeypatch.setattr(sandbox, "_docker", docker)
+    with caplog.at_level(logging.WARNING, logger=sandbox.__name__):
+        await Sandbox(tmp_path)._run(b"true\n", 1)
+    assert "could not reap" in caplog.text
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="needs symlinks")
+def test_folder_swapped_after_the_check_is_not_followed(tmp_path):
+    root, outside = tmp_path / "workspace", tmp_path / "outside"
+    (root / "d").mkdir(parents=True)
+    outside.mkdir()
+    (root / "d" / "f").write_text("INSIDE")
+    (outside / "f").write_text("ESCAPED")
+    payload = json.dumps({"action": "read", "path": "d/f", "content": ""})
+    program = sandbox._FILE_PROGRAM.replace("PAYLOAD", repr(payload)).replace(
+        "'/workspace'", repr(str(root)))
+    # A second command of the agent, at the worst moment: just before the open.
+    swap = (
+        "import os, sys\n"
+        "def swap(event, args):\n"
+        "    if event == 'open' and str(args[0]).split('/')[-1] == 'f'"
+        f" and not os.path.islink({str(root / 'd')!r}):\n"
+        f"        os.rename({str(root / 'd')!r}, {str(root / 'old')!r})\n"
+        f"        os.symlink({str(outside)!r}, {str(root / 'd')!r})\n"
+        "sys.addaudithook(swap)\n"
+    )
+    run = subprocess.run([sys.executable, "-I", "-c", swap + program],
+                         capture_output=True, text=True, timeout=30)
+    assert (root / "d").is_symlink(), "the swap did not happen"
+    assert "ESCAPED" not in run.stdout
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="the program runs in a Linux container")
+def test_the_file_actions_of_the_sandbox_work_inside_its_folder(tmp_path):
+    def act(action, path, content=""):
+        payload = json.dumps({"action": action, "path": path, "content": content})
+        program = sandbox._FILE_PROGRAM.replace("PAYLOAD", repr(payload))
+        run = subprocess.run(
+            [sys.executable, "-I", "-c", program.replace("'/workspace'", repr(str(tmp_path)))],
+            capture_output=True, text=True, timeout=30,
+        )
+        return run.stdout.strip() if run.returncode == 0 else run.stderr
+
+    assert json.loads(act("write", "a/b/c.txt", "hi"))["path"] == "a/b/c.txt"
+    (tmp_path / "link").symlink_to(tmp_path / "a" / "b")
+    assert act("read", "link/c.txt") == "hi" and act("download", "a/b/c.txt") == "aGk="
+    assert json.loads(act("list", ".")) == [
+        {"name": "a", "directory": True}, {"name": "link", "directory": True}
+    ]
+    assert "Choose a regular file" in act("read", "a") and "ValueError" in act("read", "../x")

@@ -100,7 +100,15 @@ LEAD_DROPPED_TOOLS: Final[frozenset[str]] = frozenset({"agentic-ide-prompt", "ag
 #: ``spawn-subagents``) stay withheld from every chat on purpose: the router set
 #: leaves them out (``brain/factory.py``), and the CLI seat must not offer more
 #: than the brain seat.
-LEAD_SPAWN_TOOLS: Final[frozenset[str]] = frozenset({"spawn-worker", "spawn_worker"})
+LEAD_SPAWN_TOOLS: Final[frozenset[str]] = frozenset(
+    {
+        "spawn-worker",
+        "spawn_worker",
+        "delegate-to-agent",
+        "delegate_to_agent",
+        "agentic-ide-spawn-terminals",
+    }
+)
 
 
 @dataclass(frozen=True)

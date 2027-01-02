@@ -102,6 +102,34 @@ def test_routes_validate_and_404(client: TestClient) -> None:
     assert client.post("/api/computers/local", json={"name": "Bad Name"}).status_code in (400, 409)
 
 
+@pytest.mark.parametrize(
+    ("method", "path", "body"),
+    [
+        ("POST", "", {"host": "203.0.113.5", "auth": "password", "password": "S3CRET"}),
+        ("PUT", "/c_1/credentials", {"password": "S3CRET"}),
+        ("POST", "/c_1/install-key", {"password": "S3CRET" * 400}),
+        ("PUT", "/cloud/hetzner/token", {"token": ["S3CRET"]}),
+    ],
+)
+def test_an_invalid_request_is_not_answered_with_its_secret(
+    client: TestClient, method: str, path: str, body: dict[str, object]
+) -> None:
+    answer = client.request(method, f"/api/computers{path}", json=body)
+    assert answer.status_code == 422
+    assert "S3CRET" not in answer.text and "body." in answer.json()["detail"]
+
+
+def test_a_token_no_header_can_carry_leaves_the_working_one(
+    client: TestClient, secret_box  # noqa: ANN001
+) -> None:
+    secret_box.set("hetzner_api_token", "working-token")
+    answer = client.put(
+        "/api/computers/cloud/hetzner/token", json={"token": "\u201ccopied-token\u201d"}
+    )
+    assert answer.status_code == 400
+    assert secret_box.get("hetzner_api_token") == "working-token"
+
+
 def test_rename_and_remove(client: TestClient, computer_service: ComputerService) -> None:
     created = client.post(
         "/api/computers", json={"name": "old", "host": "127.0.0.1", "port": 1}

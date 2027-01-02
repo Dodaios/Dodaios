@@ -12,6 +12,7 @@ from fastapi.testclient import TestClient
 
 from dodaios.agent_chat.store import AgentChatStore
 from dodaios.agentic_ide import code_review, git_changes, github_link, review_work
+from tests.fakes.canary_repository import git as plain_git
 from dodaios.agentic_ide.session_branches import PaneBranchRecord
 from dodaios.ui.web.code_review_routes import router
 
@@ -102,11 +103,9 @@ def test_rebased_agent_keeps_only_its_work_after_landing(
     monkeypatch.setenv("GIT_CONFIG_GLOBAL", str(tmp_path / "empty.gitconfig"))
 
     def git(*args: str) -> str:
-        result = git_changes._git(
-            ["-c", "user.name=Tester", "-c", "user.email=t@example.invalid", *args], tmp_path
-        )
-        assert result and result.returncode == 0, result.stderr if result else "git failed"
-        return result.stdout.strip()
+        return plain_git(
+            tmp_path, "-c", "user.name=Tester", "-c", "user.email=t@example.invalid", *args
+        ).strip()
 
     def commit(file: str) -> None:
         (tmp_path / file).write_text(file + "\n", encoding="utf-8")

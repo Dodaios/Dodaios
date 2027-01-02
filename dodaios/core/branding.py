@@ -273,14 +273,16 @@ HTTP_USER_AGENT = "Dodaios/1.0"
 
 # --- MCP server names ---------------------------------------------------------
 # What the app calls its own MCP servers when it registers them in another
-# tool's configuration: the tools server a chat's coding CLI mounts, and the
-# agents surface an outside client connects. A client derives its tool names
+# tool's configuration: the tools server a chat's coding CLI mounts, the agents
+# surface an outside client connects, and the threads surface a coding thread
+# opens other coding agents on. A client derives its tool names
 # from that name (``mcp__<name>__<tool>``), so the legacy names stay readable
 # forever: registrations and transcripts written under them still exist.
 MCP_TOOLS_SERVER_NAME = "dodaios"
 LEGACY_MCP_TOOLS_SERVER_NAMES = ("jarvis",)
 MCP_AGENTS_SERVER_NAME = "dodaios-agents"
 LEGACY_MCP_AGENTS_SERVER_NAMES = ("jarvis-agents",)
+MCP_THREADS_SERVER_NAME = "dodaios-threads"
 
 # --- Import names --------------------------------------------------------------
 # Every import name the Python package has been published under. A stored
@@ -349,6 +351,7 @@ __all__ = [
     "MANAGED_INSTALL_MARKER",
     "MANAGED_INSTALL_MARKERS",
     "MCP_AGENTS_SERVER_NAME",
+    "MCP_THREADS_SERVER_NAME",
     "MCP_TOOLS_SERVER_NAME",
     "LEGACY_MCP_AGENTS_SERVER_NAMES",
     "LEGACY_MCP_TOOLS_SERVER_NAMES",

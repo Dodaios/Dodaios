@@ -1,0 +1,21 @@
+[
+  {
+    "word": "Claude",
+    "ambiguous": ["cloud"],
+    "before": ["Anthropic", "Anthropic's", "Anthropic’s"],
+    "after": ["Code", "Sonnet", "Opus", "Haiku", "von Anthropic", "by Anthropic", "from Anthropic", "de Anthropic", "da Anthropic"],
+    "exclude_before": ["Google", "Google's", "Google’s", "der", "die", "the", "la", "na"]
+  },
+  {
+    "word": "Codex",
+    "ambiguous": ["kodex", "codecs"],
+    "before": ["OpenAI", "OpenAI's", "OpenAI’s"],
+    "after": ["CLI", "von OpenAI", "by OpenAI", "from OpenAI", "de OpenAI", "da OpenAI"]
+  },
+  {"word": "Anthropic"},
+  {"word": "OpenAI"},
+  {"word": "DeepSeek"},
+  {"word": "TypeScript"},
+  {"word": "PostgreSQL"},
+  {"word": "Kubernetes"}
+]

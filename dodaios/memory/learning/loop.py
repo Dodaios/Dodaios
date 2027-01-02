@@ -6,9 +6,12 @@ What it costs:
   (:mod:`dodaios.memory.learning.signals`) marks the few turns in which the
   user talks about themselves, a preference, a correction or a plan; a
   conversation without such a turn is never shown to a model;
-* nothing for "remember that X": an explicit request with its content is
+* next to nothing for "remember that X": an explicit request with its content is
   saved at once in the user's own words, without a model, so it can never be
-  lost to a provider failure;
+  lost to a provider failure. On a turn without the remember tool (typed chat)
+  one tiny call then asks whether the sentence is private, unless the word list
+  has said so: no other model has judged it, and it would be always in mind. A
+  private one is then reviewed once, to end what it corrects;
 * one small model call per conversation that did hold a signal, when the
   call ends (``VoiceSessionEnded``), after ``idle_review_seconds`` of quiet,
   or after ``review_every_turns`` turns in a very long conversation. A bare
@@ -45,7 +48,7 @@ import logging
 import threading
 import time
 from collections.abc import Awaitable, Callable
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import Any, Final
 
 from dodaios.memory.learning.notebook import JarvisNotebook
@@ -167,6 +170,7 @@ class JarvisLearningLoop:
         vault_reviewer: Reviewer | None = None,
         upkeep_reviewer: Reviewer | None = None,
         episode_reviewer: Reviewer | None = None,
+        privacy_judge: Callable[[str], Awaitable[Any]] | None = None,
     ) -> None:
         self.notebook = notebook
         self._reviewer = reviewer
@@ -176,6 +180,8 @@ class JarvisLearningLoop:
         self._upkeep_reviewer = upkeep_reviewer
         #: Turns compacted conversation summaries into episodes (vault.episodes).
         self._episode_reviewer = episode_reviewer
+        #: Says whether a sentence saved without a model is private.
+        self._privacy_judge = privacy_judge
         self._compactor = compactor
         self._every = max(1, int(review_every_turns))
         self._idle_s = max(0.0, float(idle_review_seconds))
@@ -346,7 +352,7 @@ class JarvisLearningLoop:
             seq = int(messages[-1].get("seq") or 0) if messages else 0
         except (TypeError, ValueError):
             seq = 0  # An unnumbered event: the memory links by its quote instead.
-        if not user:
+        if not messages:
             user = user_evidence({"payload": {"text": getattr(turn, "user_text", "")}}).strip()
         answer = "\n".join(
             str((e.get("payload") or {}).get("text") or "")
@@ -400,9 +406,7 @@ class JarvisLearningLoop:
             conversation.signals[-2] = True
             conversation.unreviewed = max(conversation.unreviewed, 2)
         if request:
-            self._spawn(
-                self._remember(turn.user, request, turn.anchor()), name="jarvis-learning-remember"
-            )
+            self._spawn(self._remember(turn, request), name="jarvis-learning-remember")
         if request == "":
             self._schedule(key, reason="remember request", force=True)
         elif conversation.unreviewed >= self._every:
@@ -644,12 +648,19 @@ class JarvisLearningLoop:
         reviewer = self._vault_reviewer
         if reviewer is None:
             return 0, False
-        if vault_runtime.learning_paused():
-            # The user paused learning: these turns are dropped, never queued for later.
+        stored = said[-1].get("stored_as", "")
+        if vault_runtime.learning_paused() and not stored:
+            # The user paused learning: these turns are dropped, never queued for later. What
+            # they asked to remember is no learning, and it is stored while paused.
             log.info("learning: paused by the user; %d turn(s) not reviewed", len(said))
             self._asked = None  # No model was asked, so the ledger names no seat.
             return 0, True
+        if stored and not await asyncio.to_thread(self._is_private, vault, stored):
+            return 0, True  # Forgotten, replaced or called "Not private" since: nothing to do.
         shown = await asyncio.to_thread(reconcile.nearest, vault, said)
+        if stored:
+            asked_at = (anchors or [{}])[-1].get("asked_at", "")
+            shown = await asyncio.to_thread(self._correctable, vault, shown, asked_at)
         prompt = reconcile.build_prompt(said, shown)
         log.info("learning: reconciling %d picked turn(s) with the vault (%s)", len(said), reason)
         self.review_calls += 1
@@ -664,14 +675,25 @@ class JarvisLearningLoop:
             self._last_failure = getattr(reviewer, "last_failure", None)
             return 0, False
         ops, rejected = reconcile.validate(
-            raw, user_texts=[row["user"] for row in said], shown=shown
+            reconcile.corrections(raw, vault.get(stored)) if stored else raw,
+            user_texts=[row["user"] for row in said],
+            shown=shown,
+            outside=[
+                row.get(key, "") for row in said for key in ("assistant_before", "tool_trace")
+            ],
         )
         for why in rejected:
             log.info("learning: rejected a vault op — %s", why)
         source = {"via": "review", "reason": reason, **_seat_of(reviewer)}
         receipts: list[dict[str, Any]] = []
         written = await asyncio.to_thread(
-            reconcile.apply, vault, ops, source=source, receipts=receipts, anchors=anchors
+            reconcile.apply,
+            vault,
+            ops,
+            source=source,
+            receipts=receipts,
+            anchors=anchors,
+            stored=stored,
         )
         if written:
             vault_runtime.changed()
@@ -728,11 +750,111 @@ class JarvisLearningLoop:
             return 0
         return 1 if change is not None else 0
 
-    async def _remember(
-        self, said: str, content: str, anchor: dict[str, Any] | None = None
-    ) -> None:
-        if await asyncio.to_thread(self._keep_request, said, content, anchor):
+    async def _remember(self, turn: Turn, content: str) -> None:
+        saved = await asyncio.to_thread(self._keep_request, turn.user, content, turn.anchor())
+        await self._settle(turn, content)  # also when it is stored already but was never judged
+        if saved:
             await self.compact()
+
+    def settle(self, said: str, content: str) -> None:
+        """:meth:`_settle` for what the remember tool saved from the user's words ``said``."""
+        self._spawn(self._settle(Turn(said, channel=""), content), name="jarvis-learning-private")
+
+    async def _settle(self, turn: Turn, content: str) -> None:
+        """Is a saved request private? Then a review ends what it corrects.
+
+        It leaves the always-on part, so the outdated sentence would stand there alone, and the
+        daily tidy-up sees no private memory. The review gets a conversation of its own, which
+        tries again when the provider fails.
+        """
+        from dodaios.memory.vault import runtime as vault_runtime
+
+        vault = vault_runtime.active()
+        asked_at = "" if vault is None else vault.now()  # the judge may take a while
+        await self._judge_privacy(content)
+        vault = vault_runtime.active()
+        if vault is None or self._vault_reviewer is None or not turn.user:
+            return
+        private = await asyncio.to_thread(self._to_correct, vault, content)
+        if not private or not await asyncio.to_thread(vault.profile_selection):
+            return
+        self._make_room()
+        key = f"request:{private[0]}"
+        self._conversations[key] = _Conversation(
+            turns=[replace(turn, stored_as=private[0], asked_at=asked_at)],
+            signals=[True],
+            unreviewed=1,
+            last_seen=time.monotonic(),
+        )
+        self._schedule(key, reason="private request", drop=True, force=True)
+
+    @staticmethod
+    def _correctable(vault: Any, near: list[Any], asked_at: str) -> list[Any]:
+        """What the review of a private request is shown: the memories ``near`` it and all that
+        is in mind, because what it corrects may be told in quite other words ("vegan", "I eat
+        fish again"). A second try may come after a newer request, which it does not correct."""
+        from dodaios.memory.vault import runtime as vault_runtime
+
+        found = {m.id: m for m in near}
+        for _, group in vault.profile_selection(max_chars=vault_runtime.budget_chars()):
+            found.update((m.id, m) for m in group)
+        return [m for m in found.values() if not asked_at or m.recorded_at <= asked_at]
+
+    @staticmethod
+    def _to_correct(vault: Any, content: str) -> list[str]:
+        """The private memories that say ``content``, without those that replaced one: that
+        corrected it already. What a review ended does not count, more may be outdated."""
+        found = []
+        for memory in vault.saying(content):
+            prior = vault.get(memory.supersedes_id) if memory.supersedes_id else None
+            replaced = prior is not None and prior.expired_at is not None
+            if memory.sensitivity == "sensitive" and not replaced:
+                found.append(memory.id)
+        return found
+
+    @staticmethod
+    def _is_private(vault: Any, memory_id: str) -> bool:
+        memory = vault.get(memory_id)
+        return bool(memory and memory.sensitivity == "sensitive" and memory.is_current(vault.now()))
+
+    async def _judge_privacy(self, content: str) -> None:
+        """Take a sentence that was saved as said out of the always-on part when it is private.
+
+        The model decides; without its answer the broad list does, as in a review. While
+        learning is paused no model is asked, and after "Not private" nothing is.
+        """
+        from dodaios.core.profile_vocabulary import do_not_record
+        from dodaios.memory.vault import runtime as vault_runtime
+
+        vault = vault_runtime.active()
+        judge = None if vault_runtime.learning_paused() else self._privacy_judge
+        saved = [] if vault is None else await asyncio.to_thread(vault.saying, content)
+        open_to_all = [
+            m.id
+            for m in saved
+            if m.sensitivity == "normal" and m.source.get("private") is not False
+        ]
+        if vault is None or not open_to_all:
+            return
+        answer = None
+        if judge is not None:
+            try:
+                answer = await judge(json.dumps({"sentence": content}, ensure_ascii=False))
+            except Exception:  # broad-except: without an answer the broad list decides
+                log.warning("learning: could not ask whether a request is private", exc_info=True)
+        marked = 0
+        if do_not_record(content) if answer is None else answer:
+            for memory_id in open_to_all:
+                marked += await asyncio.to_thread(vault.mark_private, memory_id)
+            vault_runtime.changed()
+        if judge is not None:
+            await asyncio.to_thread(
+                self.notebook.note_review,
+                source="review: is a request private",
+                outcome="failed" if answer is None else "answered",
+                changes=marked,
+                seat=_seat_of(judge),
+            )
 
     # ── compaction ───────────────────────────────────────────────────────
 
@@ -913,6 +1035,13 @@ def start_learning(config: Any, bus: Any) -> JarvisLearningLoop | None:
             parser=episodes.parse,
             max_tokens=episodes.REVIEW_MAX_TOKENS,
             caller="memory-vault-episodes",
+        ),
+        privacy_judge=ModelReviewer(
+            config,
+            system=reconcile.judge_prompt,
+            parser=reconcile.parse_judgement,
+            max_tokens=reconcile.REVIEW_MAX_TOKENS,
+            caller="memory-vault-private",
         ),
     )
     _loop.start(bus)

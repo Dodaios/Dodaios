@@ -38,7 +38,6 @@ from dodaios.society.routines import _routine_prompt
 from dodaios.society.runtime import SocietyRuntime, _agent_frame
 from dodaios.society.surface import build_briefing, society_system_extra
 from dodaios.ui.web.society_routes import router
-from tests.fakes.meeting_chat import MeetingChatFake
 
 STORED = "Jarvis"
 CTX = SimpleNamespace(trace_id=uuid4(), user_utterance="", config={})
@@ -343,21 +342,3 @@ def test_the_rest_surface_shows_the_lead_under_its_shown_name(tmp_path: Path):
         app.state.config = None
         assert lead()["name"] == DEFAULT_ASSISTANT_NAME
     svc.store.close()
-
-
-async def test_a_meeting_without_a_wake_word_uses_the_neutral_name(tmp_path: Path):
-    svc = MeetingChatFake(AgentChatStore(tmp_path / "chat.db"))
-    cfg = _config(tmp_path, "")
-    rt = SocietyRuntime(tmp_path, chat_service=lambda: svc, cfg=lambda: cfg)
-    await rt.ensure_started()
-    try:
-        await rt.roster.create(name="Scout", provider="ollama", model="fake")
-        await rt.roster.update("jarvis", {"provider": "ollama", "model": "fake"})
-        await rt.store.create_chat_group("team", "Team", ["jarvis", "scout"])
-        await rt.meetings.start("team", "Plan the week")
-        await asyncio.gather(*rt.meetings._tasks.values())  # noqa: SLF001
-        assert f"these agents: {DEFAULT_ASSISTANT_NAME}, Scout" in svc.sent[0][1]
-        assert STORED not in svc.sent[0][1] and STORED not in svc.sent[1][1]
-    finally:
-        await rt.close()
-        svc.store.close()

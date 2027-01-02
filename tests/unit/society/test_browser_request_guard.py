@@ -5,6 +5,8 @@ from __future__ import annotations
 import asyncio
 import socket
 import threading
+import time
+from types import SimpleNamespace
 
 import pytest
 
@@ -18,6 +20,7 @@ ADDRESSES = {
     "localhost": ["127.0.0.1", "::1"],
     "169.254.169.254": ["169.254.169.254"],
     "127.0.0.1": ["127.0.0.1"],
+    "market.onion.ws": ["93.184.215.14"],
 }
 
 
@@ -247,9 +250,180 @@ async def test_a_request_that_is_gone_before_its_answer_is_no_error(lookups):
         guard.close()
 
 
-def test_the_request_check_ships_with_the_frozen_app():
-    """The worker loads it by file beside itself; a build without it starts no browser."""
+@pytest.mark.parametrize("module", ["request_guard", "commit_target", "login_forms"])
+def test_the_request_check_ships_with_the_frozen_app(module):
+    """The worker loads these by file beside itself; without them no browser or login works."""
     from pathlib import Path
 
     spec = (Path(__file__).parents[3] / "packaging" / "dodaios.spec").read_text(encoding="utf-8")
-    assert "dodaios/society/browser/request_guard.py" in spec
+    assert f"dodaios/society/browser/{module}.py" in spec
+
+
+async def test_no_hop_leads_to_the_dark_web_and_the_list_is_the_apps(lookups):
+    """A link or a redirect reaches the worker only; the host sees the address before a step."""
+    from dodaios.safety import action_policy
+    from dodaios.society.browser import request_guard
+
+    assert request_guard._DARK_TLDS == action_policy._DARK_TLDS
+    assert request_guard._DARK_GATEWAYS == action_policy._DARK_GATEWAYS  # pattern and flags
+    ends = "ws ly to pet re cab city direct sh dog link in.net pw".split()
+    names = [*(f"abc{tld}" for tld in action_policy._DARK_TLDS), *(f"onion.{end}" for end in ends)]
+    names += ["tor2web.org", "dark.fail", "a.dark.fail", "market.i2p.to"]
+    names += ["example.org", "onion.example", "notdark.fail", "bit.ly"]
+    guard = RequestGuard(allowed_domains=["market.onion.ws", *names])
+    try:
+        assert await guard.permits("https://example.org/", navigation=True) is True
+        for url in ("https://market.onion.ws/x", "https://market.onion.ws./x"):
+            assert await guard.permits(url, navigation=False) is False
+        for name in names:
+            url = f"https://{name}/"
+            dark = action_policy.host_risk(url) is not None
+            assert await guard.permits(url, navigation=False) is not dark, name
+    finally:
+        guard.close()
+
+
+async def _through_proxy(guard: RequestGuard, head: str, body: bytes = b"") -> bytes:
+    reader, writer = await asyncio.open_connection("127.0.0.1", await guard.serve())
+    writer.write(head.encode() + body)
+    try:
+        return await asyncio.wait_for(reader.read(), 5)
+    finally:
+        writer.close()
+
+
+@pytest.mark.parametrize("tunnel", [True, False])
+async def test_the_browser_connects_only_to_an_address_that_was_checked(monkeypatch, tunnel):
+    """What ``Fetch`` never shows (a WebSocket) and a name that changes its answer end here."""
+    seen: list[str] = []
+
+    async def serve(reader, writer):
+        head = (await reader.readuntil(b"\r\n\r\n")).decode()
+        seen.append(head)
+        writer.write(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nhi")
+        await writer.drain()
+        writer.close()
+
+    server = await asyncio.start_server(serve, "127.0.0.1", 0)
+    port = server.sockets[0].getsockname()[1]
+    looked_up: list[str] = []
+
+    def getaddrinfo(host, _port, *args, **kwargs):
+        looked_up.append(host)
+        return [(None, None, None, "", ("127.0.0.1", 0))]
+
+    monkeypatch.setattr(socket, "getaddrinfo", getaddrinfo)
+
+    def head(host: str) -> str:
+        page = "GET / HTTP/1.1\r\nHost: x\r\n\r\n"
+        if tunnel:
+            return f"CONNECT {host}:{port} HTTP/1.1\r\n\r\n{page}"
+        keep = "Proxy-Connection: keep-alive\r\n"
+        return f"GET http://{host}:{port}/a?b=c HTTP/1.1\r\nHost: x\r\n{keep}\r\n"
+
+    guard = RequestGuard(allowed_domains=[f"http://localhost:{port}"])
+    other = RequestGuard(allowed_domains=["http://localhost:1"])
+    try:
+        assert await _through_proxy(guard, head("rebind.example")) == b""
+        assert await _through_proxy(other, head("localhost")) == b""
+        assert seen == []
+        answer = await _through_proxy(guard, head("localhost"))
+        assert answer.endswith(b"\r\n\r\nhi") and len(seen) == 1
+        if not tunnel:
+            assert seen[0].startswith("GET /a?b=c HTTP/1.1\r\nConnection: close\r\n")
+            assert "Proxy-Connection" not in seen[0]
+        # One lookup decides and is the one that is used.
+        assert looked_up == ["rebind.example", "localhost", "localhost"]
+    finally:
+        guard.close()
+        other.close()
+        server.close()
+
+
+@pytest.mark.parametrize("first", ["silent", "refused"])
+async def test_a_dead_address_does_not_hold_a_connection_up(monkeypatch, first):
+    """A name often lists an address that is dead on this network, such as broken IPv6."""
+    if first == "refused":  # The next address then needs no head start at all.
+        monkeypatch.setattr("dodaios.society.browser.request_guard.NEXT_ADDRESS_S", 30)
+    guard = RequestGuard(allowed_domains=["site.example"])
+    given_up = []
+
+    async def addresses(_host):
+        return ["2001:db8::1", "203.0.113.7"]
+
+    async def open_connection(address, _port):
+        if address == "2001:db8::1":
+            if first == "refused":
+                raise ConnectionRefusedError
+            try:
+                await asyncio.sleep(60)
+            finally:
+                given_up.append(address)
+        return address, None
+
+    monkeypatch.setattr(guard, "addresses", addresses)
+    monkeypatch.setattr(asyncio, "open_connection", open_connection)
+    started = time.monotonic()
+    try:
+        assert (await guard.reach("site.example", 443))[0] == "203.0.113.7"
+        assert time.monotonic() - started < 3
+        await asyncio.sleep(0)
+        assert given_up == (["2001:db8::1"] if first == "silent" else [])
+    finally:
+        guard.close()
+
+
+PAC, PAGE = "data:,function FindProxyForURL(url, host) {}", "data:,<title>Router</title>"
+GONE = "http://127.0.0.1:1/proxy.pac"
+
+
+@pytest.mark.parametrize(
+    ("settings", "dhcp", "network", "used"),
+    [
+        ({}, None, PAC, False),  # Windows does not search: what the network offers is not asked
+        ({"proxy": "10.0.0.1:8080"}, None, GONE, True),
+        ({"script": PAC}, None, GONE, True),
+        ({"script": GONE}, None, GONE, False),  # left behind by a removed program
+        ({"searches": 1}, PAC, GONE, True),
+        ({"searches": 1}, None, PAC, True),
+        ({"searches": 1}, None, PAGE, False),  # the name leads somewhere, but to no script
+        ({"searches": 1}, None, GONE, False),
+        (None, PAC, PAC, False),
+    ],
+)
+def test_windows_is_asked_for_its_proxy_as_chrome_asks(monkeypatch, settings, dhcp, network, used):
+    from dodaios.society.browser import request_guard
+
+    class WinHttp:
+        def WinHttpGetIEProxyConfigForCurrentUser(self, to):  # noqa: N802
+            for name, value in (settings or {}).items():
+                setattr(to._obj, name, value)
+            return settings is not None
+
+        def WinHttpDetectAutoProxyConfigUrl(self, _how, to):  # noqa: N802
+            to._obj.value = dhcp
+            return dhcp is not None
+
+    monkeypatch.setattr(request_guard.urllib.request, "getproxies", dict)
+    monkeypatch.setattr(request_guard, "sys", SimpleNamespace(platform="win32"))
+    monkeypatch.setattr(request_guard.ctypes, "WinDLL", {"winhttp": WinHttp()}.get, raising=False)
+    monkeypatch.setattr(request_guard, "_NETWORK_SCRIPT", network)
+    assert request_guard.computer_uses_a_proxy() is used
+
+
+def test_a_computer_with_its_own_proxy_keeps_it(monkeypatch):
+    from dodaios.society.browser import request_guard
+
+    monkeypatch.setattr(request_guard.urllib.request, "getproxies", lambda: {"https": "http://p:1"})
+    assert request_guard.computer_uses_a_proxy()
+    monkeypatch.setattr(request_guard.urllib.request, "getproxies", dict)
+    monkeypatch.setattr(request_guard.sys, "platform", "darwin")
+    for shown, script, used in (
+        ("  ProxyAutoConfigEnable : 1", GONE, True), ("  ProxyAutoDiscoveryEnable : 1", PAC, True),
+        ("  ProxyAutoDiscoveryEnable : 1", GONE, False),
+        ("  ProxyAutoConfigEnable : 0\n  HTTPEnable : 0", PAC, False),
+    ):
+        monkeypatch.setattr(request_guard, "_NETWORK_SCRIPT", script)
+        done = request_guard.subprocess.CompletedProcess([], 0, stdout=shown)
+        monkeypatch.setattr(request_guard.subprocess, "run", lambda *_a, _d=done, **_k: _d)
+        assert request_guard.computer_uses_a_proxy() is used

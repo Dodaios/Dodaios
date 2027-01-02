@@ -94,6 +94,29 @@ describe("patches", () => {
     expect(fa.rows.map((r) => r.jarvis)).toEqual(["ollama", "local-openai"]);
     expect(onPatch(fa, false, NONE)).toEqual({ disabled: ["ollama", "local-openai"] });
   });
+
+  it("enables CLI-only and unconfigured coding agents by default and lets them be toggled off", () => {
+    const opencode = family({
+      id: "opencode", label: "OpenCode", key_slot: null, key_present: false,
+      subscription: null, agent_ids: ["opencode"], cli_agent: "opencode",
+    });
+    const fa = familyAccess(opencode, ROWS, NONE, undefined, false);
+    expect(fa.access).toBe("cli");
+    expect(fa.enabled).toBe(true);
+    expect(onPatch(fa, false, NONE)).toEqual({ disabled: ["opencode"] });
+
+    const off = familyAccess(opencode, ROWS, { ...NONE, disabled: ["opencode"] }, undefined, false);
+    expect(off.enabled).toBe(false);
+    expect(onPatch(off, true, { ...NONE, disabled: ["opencode"] })).toEqual({ disabled: [] });
+
+    const deepseek = family({
+      id: "deepseek", label: "DeepSeek", key_slot: "deepseek_api_key", key_present: false,
+      subscription: null, agent_ids: ["deepseek", "deepseek-harness"], cli_agent: "deepseek-harness",
+    });
+    const ds = familyAccess(deepseek, ROWS, NONE, undefined);
+    expect(ds.enabled).toBe(true);
+    expect(onPatch(ds, false, NONE)).toEqual({ disabled: ["deepseek", "deepseek-harness"] });
+  });
 });
 
 describe("nextDefault", () => {

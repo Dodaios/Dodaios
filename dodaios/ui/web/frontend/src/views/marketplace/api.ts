@@ -8,6 +8,7 @@
 import { useMutation, useQuery, useQueryClient, type QueryClient } from "@tanstack/react-query";
 
 import { fill, translate } from "@/i18n";
+import { warnUnreadableCopy } from "@/lib/unreadableCopy";
 import type { CommunityResponse, EntryContentsWire } from "@/views/PluginsCommunity";
 import type { Entry, InstallResultWire } from "./model";
 
@@ -90,6 +91,7 @@ export function useRemoveEntry(onRemoved: (entry: Entry) => void) {
         { method: "DELETE" },
       );
       if (!res.ok) throw await failure(res, "marketplace.remove_failed");
+      warnUnreadableCopy(await res.json().catch(() => null));
     },
     onSuccess: (_result, entry) => {
       onRemoved(entry);

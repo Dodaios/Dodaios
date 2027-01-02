@@ -82,8 +82,14 @@ def get_settings() -> dict[str, Any]:
     return load_settings().to_dict()
 
 
-@router.put("/settings")
+@router.put(
+    "/settings",
+    summary="Change notifications: turn them on or off, set quiet hours",
+    # It says who is rung, where and when, so an agent asks before it changes that.
+    openapi_extra={"x-jarvis-dangerous": True},
+)
 def put_settings(body: SettingsPatch) -> dict[str, Any]:
+    """Quiet hours are a do-not-disturb time every day."""
     patch = body.model_dump(exclude_none=True)
     quiet = patch.get("quiet_hours") or {}
     for key in ("start", "end"):
@@ -92,7 +98,7 @@ def put_settings(body: SettingsPatch) -> dict[str, Any]:
     return save_settings(patch).to_dict()
 
 
-@router.post("/test")
+@router.post("/test", summary="Send a test notification")
 async def test_notification(request: Request) -> dict[str, Any]:
     from dodaios.notify.notifier import current_notifier
 
@@ -112,17 +118,19 @@ async def test_notification(request: Request) -> dict[str, Any]:
 @router.get("/telegram")
 def telegram_state(request: Request) -> dict[str, Any]:
     """Whether a waiting approval could reach the owner's Telegram right now."""
-    from dodaios.channels.telegram_approvals import owner_chat_id
+    from dodaios.channels.telegram_approvals import owner_chat_id, telegram_owner
 
     manager = getattr(request.app.state, "channel_manager", None)
-    connected = False
+    channel = None
     try:
-        connected = manager is not None and "telegram" in manager.started()
+        if manager is not None and "telegram" in manager.started():
+            channel = manager.get("telegram")
     except Exception:  # noqa: BLE001 — a manager mid-start counts as not connected
-        connected = False
+        channel = None
     cfg = getattr(request.app.state, "config", None) or getattr(request.app.state, "cfg", None)
-    owner = owner_chat_id(cfg) if cfg is not None else None
-    return {"connected": bool(connected), "owner_known": owner is not None}
+    live = getattr(channel, "telegram_config", None)
+    owner = telegram_owner(live) if live is not None else owner_chat_id(cfg)
+    return {"connected": channel is not None, "owner_known": owner is not None}
 
 
 @router.get("/slack")
@@ -148,7 +156,7 @@ def list_reminders(days: int = Query(default=14, ge=1, le=365)) -> dict[str, Any
     return {"items": reminders.list_due(_vault(), days=days)}
 
 
-@router.post("/reminders", status_code=201)
+@router.post("/reminders", summary="Create a reminder", status_code=201)
 def create_reminder(body: NewReminder) -> dict[str, Any]:
     vault = _vault()
     now = _now(body.timezone)
@@ -169,14 +177,18 @@ def create_reminder(body: NewReminder) -> dict[str, Any]:
     return {**row, "has_time": has_time, "existing": result.action == "existing"}
 
 
-@router.post("/reminders/capture", status_code=201)
+@router.post(
+    "/reminders/capture",
+    summary="Turn a text with several things to do into reminders",
+    status_code=201,
+)
 def capture(body: Dump) -> dict[str, Any]:
     vault = _vault()
     rows = reminders.capture_dump(vault, body.text, now=_now(body.timezone), evidence=body.text)
     return {"items": rows}
 
 
-@router.post("/reminders/{memory_id}/done")
+@router.post("/reminders/{memory_id}/done", summary="Mark a reminder as done")
 def done(memory_id: str) -> dict[str, Any]:
     vault = _vault()
     if reminders.mark_done(vault, memory_id):
@@ -188,7 +200,7 @@ def done(memory_id: str) -> dict[str, Any]:
     raise HTTPException(status_code=404, detail="no reminder with that id")
 
 
-@router.post("/reminders/{memory_id}/snooze")
+@router.post("/reminders/{memory_id}/snooze", summary="Snooze a reminder until later")
 def snooze(memory_id: str, body: Snooze) -> dict[str, Any]:
     vault = _vault()
     now = _now(body.timezone)

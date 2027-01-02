@@ -29,6 +29,7 @@ Three properties shape everything here:
 from __future__ import annotations
 
 import logging
+import re
 import time
 from collections.abc import Awaitable, Callable
 from datetime import UTC, datetime, timedelta
@@ -123,6 +124,64 @@ def _default_connection() -> tuple[str | None, str | None]:
 def default_connection() -> tuple[str | None, str | None]:
     """Return ``(base_url, token)`` for the connected Home Assistant."""
     return _default_connection()
+
+
+_NAME = re.compile(r"[a-z0-9_]+")
+#: One entity, several, or every one of the service's domain.
+_ENTITIES = re.compile(r"all|[a-z0-9_]+\.[a-z0-9_]+(?:\s*,\s*[a-z0-9_]+\.[a-z0-9_]+)*")
+#: What a service call may be aimed with. ``entities`` sets the state of each (scene.apply).
+_TARGET_KEYS = ("entity_id", "area_id", "device_id", "floor_id", "label_id", "target", "entities")
+_ONE_ENTITY = re.compile(r"[a-z_][a-z0-9_]*\.[a-z0-9_]+", re.IGNORECASE)
+
+
+def _aims(value: Any) -> list[str]:
+    """What a target field names: one, several with commas, a list, or a state for each."""
+    if isinstance(value, list | tuple):
+        return [name for one in value for name in _aims(one)]
+    if isinstance(value, dict):
+        names: list[str] = []
+        for key, inner in value.items():
+            state = inner.get("state") if isinstance(inner, dict) else inner
+            names += _aims(inner) if key in _TARGET_KEYS else [f"{key} {state or ''}".strip()]
+        return names
+    return [name.strip() for name in str(value or "").split(",") if name.strip()]
+
+
+def _mentioned(value: Any) -> list[str]:
+    """Every entity id anywhere in the rest of the data, such as the speaker of an announcement."""
+    if isinstance(value, dict):
+        return [name for pair in value.items() for name in _mentioned(list(pair))]
+    if isinstance(value, list | tuple):
+        return [name for one in value for name in _mentioned(one)]
+    return [name for name in _aims(value) if _ONE_ENTITY.fullmatch(name)]
+
+
+def _joined(entity_id: Any) -> str | None:
+    """One entity id or a list of them, the way Home Assistant takes several in one field."""
+    return ", ".join(_aims(entity_id)).lower() or None
+
+
+def _call_problem(
+    *, domain: Any, service: Any, entity_id: Any, data: dict[str, Any] | None
+) -> str | None:
+    """Why a service call must not be sent, or ``None``.
+
+    Domain and service become part of the address, so they are plain names.
+    A call that names an entity acts on that entity: what else ``data`` aims at
+    would never have been in the question the person answered.
+    """
+    if not (_NAME.fullmatch(str(domain)) and _NAME.fullmatch(str(service))):
+        return "domain and service must be plain names such as light and turn_on"
+    if entity_id is None:
+        return None
+    _vals = entity_id if isinstance(entity_id, (list, tuple)) else [entity_id]
+    if not _vals or not all(_ENTITIES.fullmatch(str(e).strip()) for e in _vals):
+        return f"{entity_id!r} is not an entity id such as light.kitchen"
+    named = set(_aims(entity_id))
+    wider = [k for k in _TARGET_KEYS if set(_aims((data or {}).get(k))) - named]
+    if wider:
+        return f"entity_id already names the target; leave {', '.join(wider)} out of data"
+    return None
 
 
 def _summarize(state: dict[str, Any]) -> dict[str, Any]:
@@ -265,6 +324,28 @@ class HomeAssistantRestTool:
         """Close the pooled HTTP client."""
         await self._pool.aclose()
 
+    def describe_args(self, args: dict[str, Any]) -> dict[str, str]:
+        """What the confirmation question names: the action and everything it is aimed at."""
+        args = args if isinstance(args, dict) else {}
+        if args.get("action") != "call_service":
+            return {"level": "read", "commands": str(args.get("action") or "list_entities")}
+        raw = args.get("data")
+        data: dict[str, Any] = raw if isinstance(raw, dict) else {}
+        aims = [args.get("entity_id"), *(data.get(k) for k in _TARGET_KEYS)]
+        rest = [v for k, v in data.items() if k not in _TARGET_KEYS]
+        names = list(dict.fromkeys([*_aims(aims), *_mentioned(rest)]))
+        target = ", ".join(names) or str(args.get("domain") or "")
+        commands = f"{args.get('service') or ''} {target}".strip()
+        if len(commands) > 50 and len(names) > 1:
+            # A spoken question is cut short: say how many first.
+            commands = f"{args.get('service') or ''} {len(names)} targets: {target}"
+        extra = ", ".join(f"{k}: {v}" for k, v in data.items() if k not in _TARGET_KEYS)
+        return {
+            "level": "modify",
+            "commands": commands,
+            "summary": f"{commands} ({extra})" if extra else commands,
+        }
+
     # -- internal helpers ---------------------------------------------------
 
     def _resolve(self) -> tuple[str, dict[str, str]] | None:
@@ -374,6 +455,8 @@ class HomeAssistantRestTool:
         return {"total": len(states), "returned": len(rows), "entities": rows}
 
     async def get_state(self, *, entity_id: str, full_attributes: bool = False) -> dict[str, Any]:
+        if not _ENTITIES.fullmatch(str(entity_id)) or "," in entity_id:
+            return {"error": f"{entity_id!r} is not an entity id such as light.kitchen"}
         resolved = self._resolve()
         if resolved is None:
             return {"error": _NOT_CONNECTED}
@@ -446,12 +529,18 @@ class HomeAssistantRestTool:
         data: dict[str, Any] | None = None,
         return_response: bool = False,
     ) -> dict[str, Any]:
+        problem = _call_problem(domain=domain, service=service, entity_id=entity_id, data=data)
+        if problem:
+            return {"error": problem}
         resolved = self._resolve()
         if resolved is None:
             return {"error": _NOT_CONNECTED}
-        payload: dict[str, Any] = dict(data or {})
+        # An empty target field aims at nothing and is only refused by the server.
+        payload: dict[str, Any] = {
+            k: v for k, v in (data or {}).items() if v or k not in _TARGET_KEYS
+        }
         if entity_id:
-            payload["entity_id"] = entity_id
+            payload["entity_id"] = _joined(entity_id)
         path = f"/api/services/{domain}/{service}"
         resp = await self._request(
             "POST", path + ("?return_response" if return_response else ""), json=payload

@@ -220,7 +220,6 @@ def _create_side(store: Any, parent_id: str, display: str) -> str:
         title=_short(display, 80),
         surface=parent.surface,
         account_id=getattr(parent, "account_id", ""),
-        runtime=getattr(parent, "runtime", ""),
     )
     store.save_side_thread(side.session_id, parent_id, _short(display))
     return side.session_id
